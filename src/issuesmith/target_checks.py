@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -15,13 +16,13 @@ import yaml
 from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
-from issuesmith.gates.command import (
-    _OUTPUT_TAIL,
-    CommandStartError,
-    _command_timeout_sec,
-)
+from issuesmith.gates.command import CommandStartError
 
 CHECKS_RELPATH = Path(".issuesmith/checks.yaml")
+
+_OUTPUT_TAIL = 2000
+_PYTEST_TIMEOUT_ENV = "ISSUESMITH_PYTEST_TIMEOUT_SEC"
+_PYTEST_TIMEOUT_DEFAULT_SEC = 1500.0
 
 _TOP_KEYS = frozenset({"lint", "test", "setup"})
 _LINT_KEYS = frozenset({"command", "fix_command"})
@@ -205,6 +206,8 @@ def _parse_setup(raw: Any) -> SetupChecks:
 class TargetSetupError(CommandStartError):
     """Declared setup command failed or its stamp file could not be resolved."""
 
+    code = "FAILED"
+
 
 def _setup_marker_path(worktree: Path) -> Path:
     proc = subprocess.run(
@@ -262,8 +265,16 @@ def _write_setup_stamp(marker: Path, key: str) -> None:
     marker.write_text(json.dumps({"key": key}), encoding="utf-8")
 
 
+def _setup_command_timeout_sec() -> float:
+    raw = (os.environ.get(_PYTEST_TIMEOUT_ENV) or "").strip()
+    try:
+        return float(raw) if raw else _PYTEST_TIMEOUT_DEFAULT_SEC
+    except ValueError:
+        return _PYTEST_TIMEOUT_DEFAULT_SEC
+
+
 def _run_setup_command(worktree: Path, command: tuple[str, ...]) -> None:
-    limit = _command_timeout_sec()
+    limit = _setup_command_timeout_sec()
     try:
         proc = subprocess.run(
             list(command),
