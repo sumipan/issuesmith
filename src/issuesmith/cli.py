@@ -63,16 +63,34 @@ def _run_context(argv: list[str]) -> int:
     return 0
 
 
+def _preflight_normalize_allow_paths(metadata: dict) -> list[str]:
+    raw = metadata.get("allow_paths", [])
+    if isinstance(raw, str):
+        return [p.lstrip("- ").strip() for p in raw.splitlines() if p.strip()]
+    if isinstance(raw, list):
+        return [str(p).lstrip("- ").strip() for p in raw if str(p).strip()]
+    return []
+
+
+def _preflight_host_gate_error(gate_id: str, exc: BaseException):
+    from issuesmith.gate_registry import Violation
+
+    return Violation(
+        rule_id="step_verify.host_gate_error",
+        severity="fail",
+        message=f"{gate_id}: {type(exc).__name__}: {exc}",
+        location=None,
+        auto_fixable=False,
+        fix_hint=None,
+    )
+
+
 def _preflight_step(step_id: str, body: str, labels: list[str]) -> dict[str, Any]:
     """Run ``steps.<step_id>.requires`` issue gates against *body*; see gate_rules README."""
     from issuesmith.config import get_config
     from issuesmith.context_hook import parse_issue_metadata
     from issuesmith.gates import GateBuildContext, resolve_gate
     from issuesmith.scope_gate import resolve_scope_root
-    from issuesmith.step_verify import (
-        _host_gate_error_violation,
-        _normalize_metadata_allow_paths,
-    )
 
     cfg = get_config()
     step = cfg.steps[step_id]
@@ -81,7 +99,7 @@ def _preflight_step(step_id: str, body: str, labels: list[str]) -> dict[str, Any
         metadata = parse_issue_metadata(body)
         root = resolve_scope_root(metadata, cfg)
         base_branch = str(metadata.get("base_branch") or "main")
-        allow_paths = _normalize_metadata_allow_paths(metadata)
+        allow_paths = _preflight_normalize_allow_paths(metadata)
     except Exception:
         root = None
         allow_paths = []
@@ -101,7 +119,7 @@ def _preflight_step(step_id: str, body: str, labels: list[str]) -> dict[str, Any
         try:
             entry = resolve_gate(gate_id)
         except Exception as exc:
-            v = _host_gate_error_violation(gate_id, exc)
+            v = _preflight_host_gate_error(gate_id, exc)
             violations.append({**asdict(v), "gate": gate_id})
             continue
         if entry.input_kind != "issue" or gate_id == "deps":
@@ -110,14 +128,14 @@ def _preflight_step(step_id: str, body: str, labels: list[str]) -> dict[str, Any
         try:
             gate = entry.build(build_ctx)
         except Exception as exc:
-            v = _host_gate_error_violation(gate_id, exc)
+            v = _preflight_host_gate_error(gate_id, exc)
             violations.append({**asdict(v), "gate": gate_id})
             continue
         try:
             for v in gate.check(body, labels):
                 violations.append({**asdict(v), "gate": gate_id})
         except Exception as exc:
-            v = _host_gate_error_violation(gate_id, exc)
+            v = _preflight_host_gate_error(gate_id, exc)
             violations.append({**asdict(v), "gate": gate_id})
 
     return {"step": step_id, "violations": violations, "skipped": skipped}
