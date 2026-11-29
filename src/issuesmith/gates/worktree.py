@@ -1310,8 +1310,8 @@ class TestsGate:
         return inp  # no deterministic fix for test failures
 
 
-# CJK detection for public-repository targets. Ranges are built from code points so
-# this module itself stays ASCII (the same rule it enforces).
+# CJK detection used by repository tests. Ranges are built from code points so
+# this module itself stays ASCII.
 _CJK_RANGE_RE = re.compile(
     "["
     + chr(0x3000) + "-" + chr(0x30FF)
@@ -1322,7 +1322,6 @@ _CJK_RANGE_RE = re.compile(
     + "]"
 )
 _UNICODE_ESC_RE = re.compile(r"\\[uU]([0-9a-fA-F]{4,8})")
-_HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
 def line_has_cjk(line: str) -> bool:
@@ -1337,52 +1336,6 @@ def line_has_cjk(line: str) -> bool:
             return ""
 
     return bool(_CJK_RANGE_RE.search(_UNICODE_ESC_RE.sub(_decode, line)))
-
-
-def cjk_added_lines(worktree_path: Path, base_branch: str) -> list[tuple[str, int, str]]:
-    """``(path, line_no, text)`` for lines added in ``origin/<base>...HEAD`` that contain CJK.
-
-    Only added lines are scanned so pre-existing CJK never blocks a branch.
-    Raises ``RuntimeError`` when git cannot produce the diff.
-    """
-    proc = subprocess.run(
-        [
-            "git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color",
-            "--no-ext-diff", f"origin/{base_branch}...HEAD",
-        ],
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-        check=False, cwd=str(worktree_path),
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f"git diff failed: {proc.stderr.strip()}")
-    hits: list[tuple[str, int, str]] = []
-    path: str | None = None
-    lineno = 0
-    in_header = False
-    for line in proc.stdout.splitlines():
-        if line.startswith("diff --git "):
-            in_header = True
-            path = None
-            continue
-        if in_header:
-            if line.startswith("+++ "):
-                target = line[4:]
-                path = None if target == "/dev/null" else target.removeprefix("b/")
-                continue
-            if not line.startswith("@@"):
-                continue
-            in_header = False
-        m = _HUNK_HEADER_RE.match(line)
-        if m:
-            lineno = int(m.group(1))
-            continue
-        if path is None or not line.startswith("+"):
-            continue
-        added = line[1:]
-        if line_has_cjk(added):
-            hits.append((path, lineno, added))
-        lineno += 1
-    return hits
 
 
 def external_target_state(body: str) -> Literal["external", "host", "unknown"]:
@@ -1862,7 +1815,6 @@ __all__ = [
     "TestsGate",
     "ExternalLeakGate",
     "line_has_cjk",
-    "cjk_added_lines",
     "external_target_state",
     "is_external_target",
     "BaseFreshnessGate",

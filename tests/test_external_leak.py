@@ -8,15 +8,19 @@ from pathlib import Path
 import pytest
 import yaml
 
-from issuesmith.config import ConfigError, get_config, reset_config_cache
+from issuesmith.config import ConfigError, load_config, reset_config_cache
 from issuesmith.gates.worktree import (
     ExternalLeakGate,
     external_target_state,
     is_external_target,
+    line_has_cjk,
 )
 
 _CJK_WORD = chr(0x65E5) + chr(0x672C)
 _FAKE_GHP = "ghp_" + "a" * 36
+_FULLWIDTH_PAREN = chr(0xFF08)
+_HANGUL = chr(0xD55C)
+_BACKSLASH = chr(0x5C)
 
 
 def _git(root: Path, *args: str) -> None:
@@ -93,13 +97,16 @@ def test_config_rejects_external_leak_section(tmp_path: Path, monkeypatch) -> No
     """Top-level external_leak: is no longer valid issuesmith.yaml."""
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
-        yaml.safe_dump({"repo": "example/app", "external_leak": {}}),
+        yaml.safe_dump(
+            {"repo": "example/app", "external_leak": {"cjk_free_external_targets": True}}
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
-    with pytest.raises(ConfigError, match="external_leak"):
-        get_config()
+    with pytest.raises(ConfigError, match="external_leak") as excinfo:
+        load_config(cfg_path)
+    assert excinfo.value.code == "CONFIG_UNKNOWN_KEY"
 
 
 def test_is_external_target_compares_with_host_repo(tmp_path: Path, monkeypatch) -> None:
@@ -108,6 +115,23 @@ def test_is_external_target_compares_with_host_repo(tmp_path: Path, monkeypatch)
     assert not is_external_target("```yaml\ntarget_repo: sumipan/host\n```\n")
     assert external_target_state("") == "unknown"
     assert external_target_state("```yaml\nbase_branch: main\n```\n") == "unknown"
+
+
+def test_line_has_cjk_literal_fullwidth_and_hangul() -> None:
+    assert line_has_cjk("x = 1  # " + _CJK_WORD)
+    assert line_has_cjk("see " + _FULLWIDTH_PAREN)
+    assert line_has_cjk(_HANGUL)
+
+
+def test_line_has_cjk_decodes_unicode_escapes() -> None:
+    assert line_has_cjk("s = '" + _BACKSLASH + "u65e5'")
+    assert line_has_cjk("s = '" + _BACKSLASH + "U0000672C'")
+
+
+def test_line_has_cjk_accepts_ascii_and_latin_escapes() -> None:
+    assert not line_has_cjk("plain ascii (#3909)")
+    assert not line_has_cjk("s = '" + _BACKSLASH + "u00e9'")
+    assert not line_has_cjk("")
 
 
 def test_no_external_leak_symbols_in_src() -> None:
@@ -120,6 +144,7 @@ def test_no_external_leak_symbols_in_src() -> None:
         + Path(wt.__file__).read_text(encoding="utf-8")
     )
     for needle in (
+        "cjk_added_line",
         "cjk_free_external_targets",
         "cjk_allowed_targets",
         "ExternalLeakConfig",
