@@ -1,0 +1,127 @@
+"""external_leak gate: secrets only; helpers (sumipan/issuesmith#8234)."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from issuesmith.config import ConfigError, get_config, reset_config_cache
+from issuesmith.gates.worktree import (
+    ExternalLeakGate,
+    external_target_state,
+    is_external_target,
+)
+
+_CJK_WORD = chr(0x65E5) + chr(0x672C)
+_FAKE_GHP = "ghp_" + "a" * 36
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=str(root), capture_output=True, check=True)
+
+
+def _write_config(tmp_path: Path, monkeypatch) -> None:
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump({"repo": "sumipan/host"}), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+
+
+@pytest.fixture()
+def repo(tmp_path: Path):
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-b", "main")
+    _git(origin, "config", "user.email", "test@test.com")
+    _git(origin, "config", "user.name", "Test")
+    (origin / "keep.py").write_text("x = 1\n", encoding="utf-8")
+    _git(origin, "add", "keep.py")
+    _git(origin, "commit", "-m", "init")
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", str(origin), str(clone)], capture_output=True, check=True)
+    _git(clone, "config", "user.email", "test@test.com")
+    _git(clone, "config", "user.name", "Test")
+    _git(clone, "checkout", "-b", "feat")
+    return clone
+
+
+def _commit(repo_path: Path, name: str, text: str) -> None:
+    (repo_path / name).write_text(text, encoding="utf-8")
+    _git(repo_path, "add", name)
+    _git(repo_path, "commit", "-m", f"add {name}")
+
+
+_EXTERNAL_BODY = "```yaml\ntarget_repo: sumipan/other\nbase_branch: main\n```\n\n## Overview\n"
+_NO_TARGET_BODY = "```yaml\nbase_branch: main\n```\n\n## Overview\n"
+
+
+def test_added_cjk_does_not_fail_external_leak_gate(
+    repo: Path, tmp_path: Path, monkeypatch
+) -> None:
+    """Added CJK lines must not produce external_leak violations (#8234)."""
+    _write_config(tmp_path, monkeypatch)
+    _commit(repo, "a.py", "# " + _CJK_WORD + "\n")
+    violations = ExternalLeakGate(repo, ["a.py"], "main").check(_EXTERNAL_BODY, [])
+    assert violations == []
+
+
+def test_github_token_pattern_still_fails(
+    repo: Path, tmp_path: Path, monkeypatch
+) -> None:
+    """Secret patterns in changed files still fail the external_leak gate."""
+    _write_config(tmp_path, monkeypatch)
+    _commit(repo, "leak.py", "TOKEN = '" + _FAKE_GHP + "'\n")
+    violations = ExternalLeakGate(repo, ["leak.py"], "main").check(_NO_TARGET_BODY, [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "external_leak.secret_pattern"
+
+
+def test_missing_target_repo_with_cjk_passes(
+    repo: Path, tmp_path: Path, monkeypatch
+) -> None:
+    """Issue body without target_repo must not fail when CJK is added."""
+    _write_config(tmp_path, monkeypatch)
+    _commit(repo, "a.py", "# " + _CJK_WORD + "\n")
+    violations = ExternalLeakGate(repo, ["a.py"], "main").check(_NO_TARGET_BODY, [])
+    assert violations == []
+
+
+def test_config_rejects_external_leak_section(tmp_path: Path, monkeypatch) -> None:
+    """Top-level external_leak: is no longer valid issuesmith.yaml."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump({"repo": "example/app", "external_leak": {}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    with pytest.raises(ConfigError, match="external_leak"):
+        get_config()
+
+
+def test_is_external_target_compares_with_host_repo(tmp_path: Path, monkeypatch) -> None:
+    _write_config(tmp_path, monkeypatch)
+    assert is_external_target("```yaml\ntarget_repo: sumipan/other\n```\n")
+    assert not is_external_target("```yaml\ntarget_repo: sumipan/host\n```\n")
+    assert external_target_state("") == "unknown"
+    assert external_target_state("```yaml\nbase_branch: main\n```\n") == "unknown"
+
+
+def test_no_external_leak_symbols_in_src() -> None:
+    """Config and gate must not keep removed external_leak YAML keys."""
+    import issuesmith.config as config_mod
+    from issuesmith.gates import worktree as wt
+
+    src = (
+        Path(config_mod.__file__).read_text(encoding="utf-8")
+        + Path(wt.__file__).read_text(encoding="utf-8")
+    )
+    for needle in (
+        "cjk_free_external_targets",
+        "cjk_allowed_targets",
+        "ExternalLeakConfig",
+    ):
+        assert needle not in src

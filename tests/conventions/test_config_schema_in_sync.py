@@ -59,7 +59,6 @@ _SYNC_TABLE: list[tuple[tuple[str, ...], frozenset[str], bool]] = [
     (("properties", "lint"), config_module._LINT_KEYS, True),
     (("properties", "tests"), config_module._TESTS_KEYS, True),
     (("properties", "derived_allow"), config_module._DERIVED_ALLOW_KEYS, True),
-    (("properties", "external_leak"), config_module._EXTERNAL_LEAK_KEYS, True),
     (("properties", "paths"), config_module._PATHS_CONFIG_KEYS, True),
     (("properties", "concurrency"), config_module._CONCURRENCY_OVERLAY_KEYS, True),
 ]

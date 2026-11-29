@@ -1414,14 +1414,7 @@ def is_external_target(body: str) -> bool:
 
 
 class ExternalLeakGate:
-    """Check for accidental secrets or external references in changed files.
-
-    With ``external_leak.cjk_free_external_targets`` enabled, a branch for an Issue
-    whose ``target_repo`` is not the host repository must not add CJK lines
-    (``external_leak.cjk_added_line``, one violation per file, not auto-fixable:
-    the repair step rewrites the lines). Repositories listed in
-    ``external_leak.cjk_allowed_targets`` skip the CJK added-line check.
-    """
+    """Check changed files for accidental secret patterns (e.g. GitHub tokens)."""
 
     _LEAK_PATTERNS: tuple[str, ...] = (
         r"ghp_[A-Za-z0-9]{36}",
@@ -1461,72 +1454,6 @@ class ExternalLeakGate:
                         fix_hint="Remove or redact the secret before proceeding",
                     ))
                     break
-        violations.extend(self._cjk_violations(body))
-        return violations
-
-    def _cjk_violations(self, body: str) -> list[Violation]:
-        from issuesmith.config import get_config
-
-        if not get_config().external_leak.cjk_free_external_targets:
-            print("[external_leak] cjk: skipped (reason=disabled)", file=sys.stderr)
-            return []
-        state = external_target_state(body)
-        if state == "host":
-            print("[external_leak] cjk: skipped (reason=host_target)", file=sys.stderr)
-            return []
-        if state == "unknown":
-            # Fail closed: an unreadable body must not look like a clean pass for external_leak.
-            print("[external_leak] cjk: skipped (reason=target_unknown)", file=sys.stderr)
-            return [Violation(
-                rule_id="external_leak.target_unknown",
-                severity="fail",
-                message=(
-                    "target_repo could not be determined from the Issue body; "
-                    "the CJK check for external targets was not evaluated"
-                ),
-                location="",
-                auto_fixable=False,
-                fix_hint=(
-                    "Issue body could not be read or has no target_repo; the CJK check "
-                    "for external targets was not evaluated. Retry after the forge is "
-                    "reachable or fix the metadata block"
-                ),
-            )]
-        from issuesmith.context_hook import parse_issue_metadata
-
-        target_repo = str(parse_issue_metadata(body).get("target_repo") or "").strip()
-        if target_repo in get_config().external_leak.cjk_allowed_targets:
-            print(
-                "[external_leak] cjk: skipped (reason=cjk_allowed_target)",
-                file=sys.stderr,
-            )
-            return []
-        hits = cjk_added_lines(self._root, self._base_branch)
-        by_file: dict[str, list[tuple[int, str]]] = {}
-        for path, lineno, text in hits:
-            by_file.setdefault(path, []).append((lineno, text))
-        print(
-            f"[external_leak] cjk: checked (target={target_repo}), "
-            f"{len(hits)} CJK line(s) in {len(by_file)} file(s)",
-            file=sys.stderr,
-        )
-        violations: list[Violation] = []
-        for path, items in by_file.items():
-            lines = ", ".join(str(n) for n, _ in items[:10])
-            more = f" (+{len(items) - 10} more)" if len(items) > 10 else ""
-            sample = items[0][1].strip()[:80]
-            violations.append(Violation(
-                rule_id="external_leak.cjk_added_line",
-                severity="fail",
-                message=f"{path}: CJK in added line(s) {lines}{more}; e.g. line {items[0][0]}: {sample}",
-                location=path,
-                auto_fixable=False,
-                fix_hint=(
-                    "This target repository is English-only: rewrite added comments, "
-                    "docstrings, messages and docs in English; encode CJK test data as "
-                    "ASCII (cXXXX_) and never as \\uXXXX escapes"
-                ),
-            ))
         return violations
 
     def fix(self, inp: ContractInput) -> ContractInput:

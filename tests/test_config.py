@@ -719,21 +719,21 @@ def test_config_error_preserves_value_error_mro():
     assert issubclass(ConfigError, ValueError)
 
 
-def test_external_leak_cjk_rejects_string_false(tmp_path, monkeypatch):
-    """Refs sumipan/issuesmith#8128 — external_leak booleans reject string literals."""
+def test_external_leak_yaml_section_rejected(tmp_path, monkeypatch):
+    """Refs sumipan/issuesmith#8234 — issuesmith.yaml no longer supports external_leak:."""
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
         yaml.safe_dump(
             {
                 "repo": "example/app",
-                "external_leak": {"cjk_free_external_targets": "false"},
+                "external_leak": {"cjk_free_external_targets": False},
             }
         ),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
-    with pytest.raises(ConfigError, match="external_leak.cjk_free_external_targets"):
+    with pytest.raises(ConfigError, match="external_leak"):
         load_config(cfg_path)
 
 
