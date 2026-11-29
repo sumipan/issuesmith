@@ -8,6 +8,7 @@ from pathlib import Path
 
 from issuesmith.config import get_config
 from issuesmith.errors import IssuesmithError
+from issuesmith.target_checks import CHECKS_RELPATH
 
 _PYTHON_BIN_TIMEOUT_SEC = 600.0
 _STDERR_TAIL = 2000
@@ -34,11 +35,14 @@ def _stderr_tail(proc: subprocess.CompletedProcess[str]) -> str:
 
 def python_bin_for(worktree: Path) -> Path | None:
     """Return the bin directory for ``worktree``, or ``None`` when not configured."""
+    worktree_resolved = worktree.resolve()
+    if (worktree_resolved / CHECKS_RELPATH).is_file():
+        return None
     cfg = get_config()
     command = cfg.tests.python_bin_command
     if not command:
         return None
-    worktree_abs = str(worktree.resolve())
+    worktree_abs = str(worktree_resolved)
     cmd = [*command, worktree_abs]
     cmd_display = " ".join(cmd)
     try:
