@@ -63,28 +63,83 @@ def _run_context(argv: list[str]) -> int:
     return 0
 
 
+def _preflight_step(step_id: str, body: str, labels: list[str]) -> dict[str, Any]:
+    """Run ``steps.<step_id>.requires`` issue gates against *body*; see gate_rules README."""
+    from issuesmith.config import get_config
+    from issuesmith.context_hook import parse_issue_metadata
+    from issuesmith.gates import GateBuildContext, resolve_gate
+    from issuesmith.scope_gate import resolve_scope_root
+    from issuesmith.step_verify import (
+        _host_gate_error_violation,
+        _normalize_metadata_allow_paths,
+    )
+
+    cfg = get_config()
+    step = cfg.steps[step_id]
+
+    try:
+        metadata = parse_issue_metadata(body)
+        root = resolve_scope_root(metadata, cfg)
+        base_branch = str(metadata.get("base_branch") or "main")
+        allow_paths = _normalize_metadata_allow_paths(metadata)
+    except Exception:
+        root = None
+        allow_paths = []
+        base_branch = "main"
+
+    build_ctx = GateBuildContext(
+        worktree_path=root,
+        allow_paths=allow_paths,
+        base_branch=base_branch,
+        step_id=step_id,
+        variables={},
+    )
+
+    violations: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    for gate_id in step.requires:
+        try:
+            entry = resolve_gate(gate_id)
+        except Exception as exc:
+            v = _host_gate_error_violation(gate_id, exc)
+            violations.append({**asdict(v), "gate": gate_id})
+            continue
+        if entry.input_kind != "issue" or gate_id == "deps":
+            skipped.append(gate_id)
+            continue
+        try:
+            gate = entry.build(build_ctx)
+        except Exception as exc:
+            v = _host_gate_error_violation(gate_id, exc)
+            violations.append({**asdict(v), "gate": gate_id})
+            continue
+        try:
+            for v in gate.check(body, labels):
+                violations.append({**asdict(v), "gate": gate_id})
+        except Exception as exc:
+            v = _host_gate_error_violation(gate_id, exc)
+            violations.append({**asdict(v), "gate": gate_id})
+
+    return {"step": step_id, "violations": violations, "skipped": skipped}
+
+
 def _run_gate_preflight(argv: list[str]) -> int:
     from pathlib import Path
 
     import issuesmith.gate_rules  # noqa: F401 — populates GATE_REGISTRY
+    from issuesmith.config import get_config
     from issuesmith.gate_registry import GATE_REGISTRY
 
     parser = ContractParser(command="gate-preflight")
-    parser.add_argument("--gate", required=True, help="Gate name (rule-class GATE_REGISTRY)")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--gate", help="Gate name (rule-class GATE_REGISTRY)")
+    mode.add_argument("--step", help="Step id (runs steps.<id>.requires issue gates)")
     parser.add_argument("--body-file", required=True, help="Path to issue body text file")
     parser.add_argument("--labels-file", default=None, help="Path to newline-separated labels file")
     parsed = _parse_args(parser, argv)
     if isinstance(parsed, int):
         return parsed
     args = parsed
-
-    if args.gate not in GATE_REGISTRY:
-        registered = ", ".join(sorted(GATE_REGISTRY))
-        return fail(
-            "INVALID_VALUE",
-            f"gate {args.gate!r} is not registered",
-            f"registered gates: {registered}",
-        )
 
     body_path = Path(args.body_file)
     if not body_path.exists():
@@ -101,6 +156,28 @@ def _run_gate_preflight(argv: list[str]) -> int:
                 for line in labels_path.read_text(encoding="utf-8").splitlines()
                 if line.strip()
             ]
+
+    if args.step is not None:
+        if args.step not in get_config().steps:
+            configured = ", ".join(sorted(get_config().steps))
+            return fail(
+                "INVALID_VALUE",
+                f"step {args.step!r} is not configured",
+                f"configured steps: {configured}",
+            )
+        payload = _preflight_step(args.step, body, labels)
+        print(json.dumps(payload))
+        if any(v.get("severity") == "fail" for v in payload["violations"]):
+            return 1
+        return 0
+
+    if args.gate not in GATE_REGISTRY:
+        registered = ", ".join(sorted(GATE_REGISTRY))
+        return fail(
+            "INVALID_VALUE",
+            f"gate {args.gate!r} is not registered",
+            f"registered gates: {registered}",
+        )
 
     rule_cls = GATE_REGISTRY[args.gate]
     violations = rule_cls().check(body, labels)
