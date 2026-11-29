@@ -80,16 +80,16 @@ def test_malformed_reply_is_retried_and_succeeds(tmp_path: Path, capsys) -> None
 def test_retry_still_malformed_fails_with_contract_violation(capsys) -> None:
     """Refs #8302 AC2 — a second malformed reply still fails with contract violation."""
     broken = "no status here\n"
+    execute = MagicMock(
+        side_effect=[
+            _make_proc(0, broken),
+            _make_proc(0, broken),
+        ]
+    )
 
     with (
         patch("issuesmith.engine._render_template", return_value="order"),
-        patch(
-            "issuesmith.engine._execute",
-            side_effect=[
-                _make_proc(0, broken),
-                _make_proc(0, broken),
-            ],
-        ),
+        patch("issuesmith.engine._execute", execute),
     ):
         rc, _stdout = _run_guarded_order(
             "implementation",
@@ -100,6 +100,7 @@ def test_retry_still_malformed_fails_with_contract_violation(capsys) -> None:
         )
 
     assert rc == 1
+    assert execute.call_count == 2
     out = capsys.readouterr().out
     assert "REASON: status contract violated: found 0 standalone status lines" in out
 
