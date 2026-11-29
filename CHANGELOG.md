@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.230.1 - 2026-11-29
+
+### Fixed
+
+- worktree_python: skip python_bin_command when checks.yaml exists
+
 ## 0.230.0 - 2026-11-29
 
 ### Added
