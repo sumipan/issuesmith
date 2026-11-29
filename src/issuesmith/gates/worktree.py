@@ -1419,7 +1419,8 @@ class ExternalLeakGate:
     With ``external_leak.cjk_free_external_targets`` enabled, a branch for an Issue
     whose ``target_repo`` is not the host repository must not add CJK lines
     (``external_leak.cjk_added_line``, one violation per file, not auto-fixable:
-    the repair step rewrites the lines).
+    the repair step rewrites the lines). Repositories listed in
+    ``external_leak.cjk_allowed_targets`` skip the CJK added-line check.
     """
 
     _LEAK_PATTERNS: tuple[str, ...] = (
@@ -1494,6 +1495,12 @@ class ExternalLeakGate:
         from issuesmith.context_hook import parse_issue_metadata
 
         target_repo = str(parse_issue_metadata(body).get("target_repo") or "").strip()
+        if target_repo in get_config().external_leak.cjk_allowed_targets:
+            print(
+                "[external_leak] cjk: skipped (reason=cjk_allowed_target)",
+                file=sys.stderr,
+            )
+            return []
         hits = cjk_added_lines(self._root, self._base_branch)
         by_file: dict[str, list[tuple[int, str]]] = {}
         for path, lineno, text in hits:
