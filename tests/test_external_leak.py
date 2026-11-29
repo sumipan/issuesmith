@@ -62,7 +62,7 @@ _EXTERNAL_BODY = "```yaml\ntarget_repo: sumipan/other\nbase_branch: main\n```\n\
 _NO_TARGET_BODY = "```yaml\nbase_branch: main\n```\n\n## Overview\n"
 
 
-def test_added_cjk_does_not_fail_external_leak_gate(
+def test_gate_ignores_added_cjk_on_external_target(
     repo: Path, tmp_path: Path, monkeypatch
 ) -> None:
     """Added CJK lines must not produce external_leak violations (#8234)."""
@@ -72,18 +72,18 @@ def test_added_cjk_does_not_fail_external_leak_gate(
     assert violations == []
 
 
-def test_github_token_pattern_still_fails(
+def test_gate_reports_secret_pattern_on_external_target(
     repo: Path, tmp_path: Path, monkeypatch
 ) -> None:
     """Secret patterns in changed files still fail the external_leak gate."""
     _write_config(tmp_path, monkeypatch)
     _commit(repo, "leak.py", "TOKEN = '" + _FAKE_GHP + "'\n")
-    violations = ExternalLeakGate(repo, ["leak.py"], "main").check(_NO_TARGET_BODY, [])
+    violations = ExternalLeakGate(repo, ["leak.py"], "main").check(_EXTERNAL_BODY, [])
     assert len(violations) == 1
     assert violations[0].rule_id == "external_leak.secret_pattern"
 
 
-def test_missing_target_repo_with_cjk_passes(
+def test_gate_has_no_target_unknown_for_body_without_target_repo(
     repo: Path, tmp_path: Path, monkeypatch
 ) -> None:
     """Issue body without target_repo must not fail when CJK is added."""

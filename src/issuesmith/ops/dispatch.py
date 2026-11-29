@@ -515,7 +515,7 @@ def _fetch_fresh_issue_body(context: dict[str, str]) -> str:
     if not fallback:
         print(
             f"[requires] issue body unavailable (issue={issue_num}, reason={reason}); "
-            "body-dependent gates may use incomplete metadata",
+            "body-dependent gates run with an empty body",
             file=sys.stderr,
         )
     return fallback

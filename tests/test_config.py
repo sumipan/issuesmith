@@ -720,7 +720,7 @@ def test_config_error_preserves_value_error_mro():
 
 
 def test_external_leak_yaml_section_rejected(tmp_path, monkeypatch):
-    """Refs sumipan/issuesmith#8234 — issuesmith.yaml no longer supports external_leak:."""
+    """Refs sumipan/nexus#8234 — issuesmith.yaml no longer supports external_leak:."""
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
         yaml.safe_dump(
