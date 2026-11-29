@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.230.0 - 2026-11-29
+
+### Added
+
+- target_checks: read .issuesmith/checks.yaml for lint and tests gates
+
 ## 0.229.2 - 2026-11-29
 
 ### Added
