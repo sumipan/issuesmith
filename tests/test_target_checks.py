@@ -164,3 +164,23 @@ def test_invalid_declaration_raises_config_error(declared_worktree: Path) -> Non
         WORKTREE_GATES["tests"](declared_worktree, [], "main")
     assert build_exc.value.code == "CONFIG_ERROR"
     assert build_exc.value.hint
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"setup": {"extra": ["x"]}},
+        {"setup": {"command": "not-a-list"}},
+        {"setup": {"inputs": ["/absolute"]}},
+        {"setup": {"path": ["../escape"]}},
+    ],
+)
+def test_invalid_setup_declaration_raises_config_error(
+    declared_worktree: Path,
+    payload: dict,
+) -> None:
+    """Refs #8281 AC4 — invalid setup shapes raise CONFIG_ERROR."""
+    _write_checks(declared_worktree, payload)
+    with pytest.raises(TargetChecksError) as exc_info:
+        load_target_checks(declared_worktree)
+    assert exc_info.value.code == "CONFIG_ERROR"

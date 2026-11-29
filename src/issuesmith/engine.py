@@ -48,6 +48,7 @@ from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.worktree import count_commits_excluding_wip
+from issuesmith.target_checks import TargetChecksError, TargetSetupError, ensure_setup
 from issuesmith.template_ids import template_identifiers
 from issuesmith.worktree_python import WorktreePythonError, python_bin_for
 
@@ -255,16 +256,18 @@ def _engine_signal_guard() -> Iterator[None]:
 
 
 @contextmanager
-def _engine_child_env(role: str, bin_dir: Path | None) -> Iterator[None]:
+def _engine_child_env(role: str, bin_dirs: tuple[Path, ...]) -> Iterator[None]:
     saved: dict[str, str | None] = {}
     config_path = _active_config_path()
     if config_path is not None:
         saved["ISSUESMITH_CONFIG"] = os.environ.get("ISSUESMITH_CONFIG")
         os.environ["ISSUESMITH_CONFIG"] = str(config_path.resolve())
-    if bin_dir is not None:
+    if bin_dirs:
         saved[_PATH_ENV] = os.environ.get(_PATH_ENV)
         os.environ[_PATH_ENV] = (
-            str(bin_dir) + os.pathsep + os.environ.get(_PATH_ENV, "")
+            os.pathsep.join(str(d) for d in bin_dirs)
+            + os.pathsep
+            + os.environ.get(_PATH_ENV, "")
         )
     github_ctx = (
         _without_env(_LLM_GITHUB_ENV_DENY) if role == "implementation" else nullcontext()
@@ -1230,11 +1233,16 @@ def _execute(
             selection = RoleSelection(engine=engine, model=heavy)
 
     working_directory = _working_directory(cwd)
-    engine_bin_dir: Path | None = None
+    engine_bin_dirs: tuple[Path, ...] = ()
     if working_directory is not None:
         try:
-            engine_bin_dir = python_bin_for(working_directory)
-        except WorktreePythonError as exc:
+            setup_dirs = ensure_setup(working_directory)
+            python_bin = python_bin_for(working_directory)
+            dirs: list[Path] = list(setup_dirs)
+            if python_bin is not None:
+                dirs.append(python_bin)
+            engine_bin_dirs = tuple(dirs)
+        except (WorktreePythonError, TargetSetupError, TargetChecksError) as exc:
             return _EngineProcess(
                 args=[],
                 returncode=1,
@@ -1294,7 +1302,7 @@ def _execute(
     try:
         try:
             with call_guard():
-                with _engine_child_env(role, engine_bin_dir):
+                with _engine_child_env(role, engine_bin_dirs):
                     engine_invoked = True
                     result = call(
                         content,
@@ -1367,7 +1375,7 @@ def _execute(
             )
             if retry_route:
                 with call_guard():
-                    with _engine_child_env(role, engine_bin_dir):
+                    with _engine_child_env(role, engine_bin_dirs):
                         engine_invoked = True
                         result = call(
                             content,

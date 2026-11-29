@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.232.0 - 2026-11-29
+
+### Added
+
+- target_checks: declare worktree setup in checks.yaml
+
+### Fixed
+
+- repair: TargetSetupError code and local setup output tail (#8281)
+
 ## 0.231.0 - 2026-11-29
 
 ### Added
