@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.232.1 - 2026-11-29
+
+### Changed
+
+- checks: declare setup, lint, and test for issuesmith gates
+
 ## 0.232.0 - 2026-11-29
 
 ### Added
