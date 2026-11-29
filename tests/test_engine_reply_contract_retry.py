@@ -1,0 +1,196 @@
+"""Guarded orders retry malformed reply blocks once (#8302)."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+from ghdag.core import reply_block, vocabulary
+
+from issuesmith.engine import _run_guarded_order, extract_status_values
+
+
+@pytest.fixture(autouse=True)
+def _clear_task_uuid(monkeypatch) -> None:
+    monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+
+_MALFORMED_OK = (
+    "```ghdag\n"
+    "status: ok\n"
+    "code: REPAIR_DONE\n"
+    "```Issue #8289 の p1 修復は完了しています。\n"
+)
+_WELLFORMED_REPAIR = "```ghdag\nstatus: ok\ncode: REPAIR_DONE\n```\n"
+_WELLFORMED_IMPL = "```ghdag\nstatus: ok\ncode: IMPL_DONE\n```\n"
+_FAILED_IMPL = "```ghdag\nstatus: failed\ncode: IMPL\n```\n"
+
+
+def _make_proc(
+    returncode: int,
+    stdout: str,
+    *,
+    engine_used: str = "cursor",
+) -> MagicMock:
+    proc = MagicMock()
+    proc.returncode = returncode
+    proc.stdout = stdout
+    proc.stderr = ""
+    proc.engine_used = engine_used
+    proc.failure_class = None
+    return proc
+
+
+def test_malformed_reply_is_retried_and_succeeds(tmp_path: Path, capsys) -> None:
+    """Refs #8302 AC1 — one malformed ok reply is re-ordered once and can succeed."""
+    calls: list[dict[str, object]] = []
+
+    def fake_execute(role, content, **kwargs):
+        calls.append({"role": role, "content": content, **kwargs})
+        if len(calls) == 1:
+            return _make_proc(0, _MALFORMED_OK, engine_used="cursor")
+        return _make_proc(0, _WELLFORMED_REPAIR, engine_used="cursor")
+
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch("issuesmith.engine._execute", side_effect=fake_execute),
+    ):
+        rc, stdout = _run_guarded_order(
+            "implementation",
+            "fake.md",
+            [],
+            ["REPAIR_DONE"],
+            "REPAIR_FAILED",
+            cwd=str(tmp_path),
+        )
+
+    assert rc == 0
+    assert stdout == _WELLFORMED_REPAIR
+    assert len(calls) == 2
+    assert calls[1]["role"] == "implementation"
+    assert calls[1]["cwd"] == str(tmp_path)
+    assert calls[1]["engine"] == "cursor"
+    assert "found 0 standalone status lines" in str(calls[1]["content"])
+    assert _MALFORMED_OK[-80:] in str(calls[1]["content"])
+    err = capsys.readouterr().err
+    assert "[issuesmith-engine] reply contract retry:" in err
+
+
+def test_retry_still_malformed_fails_with_contract_violation(capsys) -> None:
+    """Refs #8302 AC2 — a second malformed reply still fails with contract violation."""
+    broken = "no status here\n"
+
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch(
+            "issuesmith.engine._execute",
+            side_effect=[
+                _make_proc(0, broken),
+                _make_proc(0, broken),
+            ],
+        ),
+    ):
+        rc, _stdout = _run_guarded_order(
+            "implementation",
+            "fake.md",
+            [],
+            ["REPAIR_DONE"],
+            "REPAIR_FAILED",
+        )
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "REASON: status contract violated: found 0 standalone status lines" in out
+
+
+def test_wellformed_reply_is_not_retried() -> None:
+    """Refs #8302 AC3 — a valid success reply is not re-executed."""
+    execute = MagicMock(return_value=_make_proc(0, _WELLFORMED_IMPL))
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch("issuesmith.engine._execute", execute),
+    ):
+        rc, stdout = _run_guarded_order(
+            "implementation",
+            "fake.md",
+            [],
+            ["IMPL_DONE"],
+            "IMPL_FAILED",
+        )
+
+    assert rc == 0
+    assert stdout == _WELLFORMED_IMPL
+    assert execute.call_count == 1
+
+
+def test_nonzero_exit_is_not_retried() -> None:
+    """Refs #8302 AC4 — non-zero exit does not trigger reply-shape retry."""
+    execute = MagicMock(return_value=_make_proc(1, ""))
+    sink = io.StringIO()
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch("issuesmith.engine._execute", execute),
+    ):
+        rc, _stdout = _run_guarded_order(
+            "implementation",
+            "fake.md",
+            [],
+            ["IMPL_DONE"],
+            "IMPL_FAILED",
+            out=sink,
+        )
+
+    assert rc == 1
+    assert execute.call_count == 1
+    assert "REASON: role process exited with code 1" in sink.getvalue()
+
+
+def test_single_failure_status_is_not_retried() -> None:
+    """Refs #8302 AC5 — one allowed failure code is not treated as shape violation."""
+    execute = MagicMock(return_value=_make_proc(0, _FAILED_IMPL))
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch("issuesmith.engine._execute", execute),
+    ):
+        rc, _stdout = _run_guarded_order(
+            "implementation",
+            "fake.md",
+            [],
+            ["IMPL_DONE"],
+            "IMPL_FAILED",
+        )
+
+    assert rc == 1
+    assert execute.call_count == 1
+
+
+def test_retry_writes_only_retry_stdout_to_sink() -> None:
+    """Refs #8302 AC6 — sink keeps only the retried stdout on success."""
+    sink = io.StringIO()
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch(
+            "issuesmith.engine._execute",
+            side_effect=[
+                _make_proc(0, _MALFORMED_OK),
+                _make_proc(0, _WELLFORMED_REPAIR),
+            ],
+        ),
+    ):
+        rc, _stdout = _run_guarded_order(
+            "implementation",
+            "fake.md",
+            [],
+            ["REPAIR_DONE"],
+            "REPAIR_FAILED",
+            out=sink,
+        )
+
+    assert rc == 0
+    body = sink.getvalue()
+    assert _MALFORMED_OK not in body
+    assert extract_status_values(body) == ["REPAIR_DONE"]
+    block = reply_block.parse_reply_block(body)
+    assert block is not None and block.code == "REPAIR_DONE"
+    assert vocabulary.REPLY_BLOCK_INFO in body

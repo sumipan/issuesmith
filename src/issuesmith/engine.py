@@ -1738,6 +1738,55 @@ def _mirror_stdout_tail(prefix: str, stdout: str) -> None:
             print(line, file=sys.stderr)
 
 
+_REPLY_RETRY_TAIL_CHARS = 4000
+
+
+def _reply_contract_violation(
+    statuses: list[str],
+    stdout: str,
+    success_statuses: list[str],
+) -> str | None:
+    """Return a one-line violation summary when reply shape is malformed, else None."""
+    if len(statuses) == 1 and statuses[0] != vocabulary.PIPELINE_REPLY_BLOCK_FAILED:
+        return None
+    if len(statuses) == 1:
+        detail = "reply block could not be parsed"
+    else:
+        detail = f"found {len(statuses)} standalone status lines ({statuses})"
+        if _has_inline_marker(stdout, success_statuses):
+            detail += "; marker exists only inline — it must be a standalone line"
+    return detail
+
+
+def _render_reply_retry_order(
+    previous_stdout: str,
+    violation: str,
+    success_statuses: list[str],
+    failure_status: str,
+) -> str:
+    """Build the one-shot reorder prompt for a malformed reply block (#8302)."""
+    tail = previous_stdout[-_REPLY_RETRY_TAIL_CHARS:]
+    fence = vocabulary.REPLY_BLOCK_INFO
+    failure_code = _failure_code_for_reply_block(failure_status)
+    success_list = ", ".join(success_statuses)
+    return (
+        "Your previous reply violated the output contract. "
+        "Do not redo the work or change files. "
+        "Re-emit the same result as exactly one reply block.\n\n"
+        f"Contract violation: {violation}\n\n"
+        "Previous reply (tail):\n"
+        f"{tail}\n\n"
+        "Reply block rules:\n"
+        f"- One fenced block starting with ```{fence} on its own line\n"
+        "- Close the fence with ``` on its own line; put no text on the same line "
+        "after ```\n"
+        "- Exactly one status line inside the block\n"
+        f"- Allowed success codes: {success_list}\n"
+        f"- On failure use status: failed with code: {failure_code} "
+        f"(from {failure_status})\n"
+    )
+
+
 def _run_guarded_order(
     role: str,
     template_path: str,
@@ -1806,6 +1855,32 @@ def _run_guarded_order(
             path = Path(issue_body_path)
             if path.is_file():
                 path.unlink()
+    statuses = extract_status_values(proc.stdout)
+    violation: str | None = None
+    if proc.returncode == 0 and (proc.stdout or "").strip():
+        violation = _reply_contract_violation(
+            statuses, proc.stdout, success_statuses
+        )
+    if violation is not None:
+        print(
+            f"[issuesmith-engine] reply contract retry: {violation}",
+            file=sys.stderr,
+        )
+        _mirror_stdout_tail("reply-retry", proc.stdout)
+        sys.stderr.write(proc.stderr or "")
+        proc = _execute(
+            role,
+            _render_reply_retry_order(
+                proc.stdout, violation, success_statuses, failure_status
+            ),
+            cwd=cwd,
+            template=Path(template_path).name,
+            tier=tier,
+            engine=getattr(proc, "engine_used", None),
+        )
+        _maybe_raise_guarded_transient(
+            proc, role=role, tier=tier, template_path=template_path
+        )
     sink.write(proc.stdout)
     sys.stderr.write(proc.stderr)
     statuses = extract_status_values(proc.stdout)
