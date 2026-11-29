@@ -355,6 +355,12 @@
           "preconditions": {
             "description": "issuesmith.yaml key 'preconditions'."
           },
+          "repos": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "role": {
             "type": "string"
           },

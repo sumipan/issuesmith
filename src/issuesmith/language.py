@@ -200,6 +200,10 @@ _EN_MESSAGES: dict[str, str] = {
         "target_repo {repo} is not supported by this workflow ({namespace}); "
         "supported repos: {supported}"
     ),
+    "queue_triage.phase_passed_through": (
+        "issuesmith queue passed phase `{phase}` through: target_repo `{repo}` is not in"
+        " phases[].repos ({repos}); added `{label}`."
+    ),
     # gate_rules/scope_breadth (CP1 autofix note)
     "scope_breadth.autofix_note": (
         "## CP1: allow_paths narrowed automatically\n\n"

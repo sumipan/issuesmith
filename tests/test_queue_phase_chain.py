@@ -12,6 +12,7 @@ import yaml
 from issuesmith.config import ConfigError, load_config, reset_config_cache
 from issuesmith.queue_store import QueueStore
 from tests.conftest import NEXUS_TEST_PHASES
+from tests.test_queue import _ProdShapeClient
 
 _FIXED_NOW = datetime(2026, 9, 1, 0, 0, tzinfo=timezone.utc)
 _NOW = _FIXED_NOW.isoformat()
@@ -201,7 +202,7 @@ class _FailOnceClient(_Client):
         return super().issue_get(number, fields=fields)
 
 
-def _body() -> str:
+def _chain_issue_body() -> str:
     return (
         "```yaml\n"
         "target_repo: sumipan/nexus\n"
@@ -261,7 +262,7 @@ class TestQueueChainEnqueue:
                 42: {
                     "state": "OPEN",
                     "labels": [{"name": "issuesmith:draft-done"}],
-                    "body": _body(),
+                    "body": _chain_issue_body(),
                 }
             }
         )
@@ -290,7 +291,7 @@ class TestQueueChainEnqueue:
                         {"name": "scope:milestone"},
                         {"name": "issuesmith:draft-done"},
                     ],
-                    "body": _body(),
+                    "body": _chain_issue_body(),
                 }
             }
         )
@@ -317,7 +318,7 @@ class TestQueueChainEnqueue:
                         {"name": "issuesmith:develop-done"},
                         {"name": "issuesmith:merge-done"},
                     ],
-                    "body": _body(),
+                    "body": _chain_issue_body(),
                 }
             }
         )
@@ -344,7 +345,7 @@ class TestQueueChainEnqueue:
                         {"name": "issuesmith:draft-done"},
                         {"name": "issuesmith:develop-done"},
                     ],
-                    "body": _body(),
+                    "body": _chain_issue_body(),
                 }
             }
         )
@@ -354,6 +355,368 @@ class TestQueueChainEnqueue:
         assert len(merge) == 1
         assert merge[0].source == "queue-chain"
         assert {e["issue"] for e in snap.in_flight} == {42}
+
+_LIB_A = "owner/lib-a"
+_HOST_X = "owner/host-x"
+
+
+def _pass_through_phases():
+    phases = []
+    for ph in NEXUS_TEST_PHASES:
+        item = dict(ph)
+        if item["name"] == "draft":
+            item["repos"] = [_LIB_A]
+        phases.append(item)
+    return phases
+
+
+def _target_body(target_repo: str, *, allow_paths: bool = True) -> str:
+    lines = [
+        "```yaml",
+        f"target_repo: {target_repo}",
+        "base_branch: main",
+    ]
+    if allow_paths:
+        lines.extend(['allow_paths:', '  - "src/**"'])
+    lines.extend(["```", ""])
+    return "\n".join(lines)
+
+
+@pytest.fixture
+def pass_through_config(tmp_path, monkeypatch):
+    cfg_path = tmp_path / "issuesmith.yaml"
+    payload = {
+        "repo": "sumipan/nexus",
+        "label_namespace": "issuesmith",
+        "timezone": "Asia/Tokyo",
+        "supported_repos": [
+            "sumipan/nexus",
+            "sumipan/issuesmith",
+            _LIB_A,
+            _HOST_X,
+        ],
+        "phases": _pass_through_phases(),
+        "terminal_labels": ["issuesmith:merge-done", "bump:done"],
+        "terminal_without_merge": [
+            "rejected",
+            "superseded",
+            "sub-ready",
+            "sub-done",
+        ],
+        "paths": {
+            "queue": "jobs/issuesmith-queue.jsonl",
+            "queue_state": "logs/issuesmith-queue-state.json",
+            "queue_lock": "logs/issuesmith-queue.lock",
+            "seed": "configs/night-queue.yaml",
+            "night_state": "logs/night-queue-state.json",
+            "exec_jsonl": "jobs/exec.jsonl",
+            "done_dir": "jobs/done",
+            "quota_state": "jobs/quota-gate.json",
+            "metrics": "jobs/metrics.jsonl",
+            "worktrees_dir": ".claude/worktrees",
+            "external_dir": ".claude/external",
+            "workflow": "workflows/issuesmith.yml",
+            "template_dir": "workflows/issuesmith",
+            "engine_state": ".pipeline-state/issuesmith-engine.yml",
+        },
+        "engines": {
+            "design": {
+                "heavy": [["claude", "claude-sonnet-4-6"]],
+                "timeout_sec": 1800,
+            },
+            "implementation": {
+                "heavy": [["claude", "claude-sonnet-4-6"]],
+                "timeout_sec": 3600,
+            },
+        },
+        "concurrency": {"default": 1, "per_engine": {"claude": 2}},
+    }
+    cfg_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    yield cfg_path
+    reset_config_cache()
+
+
+def _tracking_client(client):
+    original_update = client.issue_update
+
+    def tracking_update(number, labels_add=None, labels_remove=None):
+        original_update(number, labels_add=labels_add, labels_remove=labels_remove)
+        row = client.issues.setdefault(number, {"labels": []})
+        labels = list(row.get("labels") or [])
+        remove = set(labels_remove or [])
+        labels = [
+            lab
+            for lab in labels
+            if (lab.get("name") if isinstance(lab, dict) else lab) not in remove
+        ]
+        for lab in labels_add or []:
+            if not any(
+                (existing.get("name") if isinstance(existing, dict) else existing) == lab
+                for existing in labels
+            ):
+                labels.append({"name": lab})
+        row["labels"] = labels
+
+    client.issue_update = tracking_update  # type: ignore[method-assign]
+    return client
+
+
+class TestPhasePassThrough:
+    def test_pass_through_skips_phase_and_chains_next(
+        self, tmp_path, monkeypatch, pass_through_config
+    ):
+        """refs sumipan/nexus#8223."""
+        from issuesmith import queue as qmod
+
+        _patch_paths(tmp_path, monkeypatch, pass_through_config)
+        store = _store(tmp_path)
+        body = _target_body(_HOST_X)
+        req = store.enqueue(
+            issue=42,
+            phase="draft",
+            source="skill",
+            actor_kind="human",
+            priority="high",
+            requested_by=["alice"],
+            requested_at=_NOW,
+        )
+        client = _tracking_client(
+            _ProdShapeClient(
+                issues={
+                    42: {
+                        "state": "OPEN",
+                        "title": "t",
+                        "body": body,
+                        "labels": [],
+                    }
+                }
+            )
+        )
+        monkeypatch.setattr(qmod, "advance_milestone_chains", lambda *a, **k: None)
+        qmod.dispatch_one(client=client, store=store, skip_seed=True)
+        snap = store.snapshot()
+        assert snap.in_flight == []
+        assert not any(
+            lab == "issuesmith:draft-ready"
+            for _, adds, _ in client.updates
+            for lab in (adds or [])
+        )
+        assert any(
+            lab == "issuesmith:draft-done"
+            for _, adds, _ in client.updates
+            for lab in (adds or [])
+        )
+        assert (snap.request_meta.get(req.request_id) or {}).get("outcome") == "passed_through"
+        develop = [
+            r
+            for r in snap.requests.values()
+            if r.phase == "develop" and r.source == "queue-chain"
+        ]
+        assert len(develop) == 1
+
+    def test_listed_target_repo_dispatches_phase(
+        self, tmp_path, monkeypatch, pass_through_config
+    ):
+        """refs sumipan/nexus#8223."""
+        from datetime import datetime
+
+        from issuesmith import queue as qmod
+
+        _patch_paths(tmp_path, monkeypatch, pass_through_config)
+        store = _store(tmp_path)
+        body = _target_body(_LIB_A)
+        client = _tracking_client(
+            _ProdShapeClient(
+                issues={
+                    42: {
+                        "state": "OPEN",
+                        "title": "t",
+                        "body": body,
+                        "labels": [],
+                    }
+                },
+                open_issue_rows=[
+                    {
+                        "number": 42,
+                        "title": "t",
+                        "state": "open",
+                        "body": body,
+                        "labels": [],
+                    }
+                ],
+            )
+        )
+        store.enqueue(
+            issue=42,
+            phase="draft",
+            source="skill",
+            actor_kind="human",
+            priority="high",
+            requested_by=["alice"],
+            requested_at=_NOW,
+        )
+        monkeypatch.setattr(qmod, "advance_milestone_chains", lambda *a, **k: None)
+        monkeypatch.setattr(qmod, "_pipeline_idle_enough", lambda idle, now: True)
+        monkeypatch.setattr(qmod, "_required_engines_paused", lambda *a, **k: [])
+        monkeypatch.setattr(qmod, "_handler_key_consumed", lambda handler, issue: False)
+        monkeypatch.setattr(
+            qmod, "_trigger_ghdag_redispatch", lambda issue, handler, reason: 0
+        )
+        now = datetime(2026, 9, 5, 12, 0, tzinfo=_JST)
+        qmod.dispatch_one(now=now, client=client, store=store, skip_seed=True)
+        assert store.snapshot().in_flight
+        assert any(
+            lab == "issuesmith:draft-ready"
+            for _, adds, _ in client.updates
+            for lab in (adds or [])
+        )
+
+    def test_missing_target_repo_dispatches_phase(
+        self, tmp_path, monkeypatch, pass_through_config
+    ):
+        """refs sumipan/nexus#8223."""
+        from datetime import datetime
+
+        from issuesmith import queue as qmod
+
+        _patch_paths(tmp_path, monkeypatch, pass_through_config)
+        store = _store(tmp_path)
+        body = "```yaml\nbase_branch: main\nallow_paths:\n  - \"src/**\"\n```\n"
+        client = _tracking_client(
+            _ProdShapeClient(
+                issues={
+                    42: {
+                        "state": "OPEN",
+                        "title": "t",
+                        "body": body,
+                        "labels": [],
+                    }
+                },
+                open_issue_rows=[
+                    {
+                        "number": 42,
+                        "title": "t",
+                        "state": "open",
+                        "body": body,
+                        "labels": [],
+                    }
+                ],
+            )
+        )
+        store.enqueue(
+            issue=42,
+            phase="draft",
+            source="skill",
+            actor_kind="human",
+            priority="high",
+            requested_by=["alice"],
+            requested_at=_NOW,
+        )
+        monkeypatch.setattr(qmod, "advance_milestone_chains", lambda *a, **k: None)
+        monkeypatch.setattr(qmod, "_pipeline_idle_enough", lambda idle, now: True)
+        monkeypatch.setattr(qmod, "_required_engines_paused", lambda *a, **k: [])
+        monkeypatch.setattr(qmod, "_handler_key_consumed", lambda handler, issue: False)
+        monkeypatch.setattr(
+            qmod, "_trigger_ghdag_redispatch", lambda issue, handler, reason: 0
+        )
+        now = datetime(2026, 9, 5, 12, 0, tzinfo=_JST)
+        qmod.dispatch_one(now=now, client=client, store=store, skip_seed=True)
+        assert any(
+            lab == "issuesmith:draft-ready"
+            for _, adds, _ in client.updates
+            for lab in (adds or [])
+        )
+        outcomes = {
+            (store.snapshot().request_meta.get(rid) or {}).get("outcome")
+            for rid in store.snapshot().requests
+        }
+        assert "passed_through" not in outcomes
+
+    def test_pass_through_comment_once_over_two_ticks(
+        self, tmp_path, monkeypatch, pass_through_config
+    ):
+        """refs sumipan/nexus#8223."""
+        from issuesmith import queue as qmod
+        from issuesmith.queue_triage import comment_marker
+
+        _patch_paths(tmp_path, monkeypatch, pass_through_config)
+        store = _store(tmp_path)
+        body = _target_body(_HOST_X)
+        req = store.enqueue(
+            issue=42,
+            phase="draft",
+            source="skill",
+            actor_kind="human",
+            priority="high",
+            requested_by=["alice"],
+            requested_at=_NOW,
+        )
+        client = _tracking_client(
+            _ProdShapeClient(
+                issues={
+                    42: {
+                        "state": "OPEN",
+                        "title": "t",
+                        "body": body,
+                        "labels": [],
+                    }
+                }
+            )
+        )
+        marker = comment_marker(req.request_id, "passed_through")
+
+        def get_comments(number):
+            return [{"body": body} for _, body in client.comments if marker in body]
+
+        client.get_issue_comments = get_comments  # type: ignore[method-assign]
+        monkeypatch.setattr(qmod, "advance_milestone_chains", lambda *a, **k: None)
+        for _ in range(2):
+            qmod.dispatch_one(client=client, store=store, skip_seed=True)
+        passed_comments = [body for _, body in client.comments if marker in body]
+        assert len(passed_comments) == 1
+
+    def test_missing_yaml_rejected_when_design_passed_through(
+        self, tmp_path, monkeypatch, pass_through_config
+    ):
+        """refs sumipan/nexus#8223."""
+        from issuesmith import queue as qmod
+
+        _patch_paths(tmp_path, monkeypatch, pass_through_config)
+        store = _store(tmp_path)
+        body = _target_body(_HOST_X, allow_paths=False)
+        client = _tracking_client(
+            _ProdShapeClient(
+                issues={
+                    42: {
+                        "state": "OPEN",
+                        "title": "t",
+                        "body": body,
+                        "labels": [{"name": "issuesmith:draft-done"}],
+                    }
+                }
+            )
+        )
+        req = store.enqueue(
+            issue=42,
+            phase="develop",
+            source="skill",
+            actor_kind="human",
+            priority="high",
+            requested_by=["alice"],
+            requested_at=_NOW,
+        )
+        monkeypatch.setattr(qmod, "advance_milestone_chains", lambda *a, **k: None)
+        qmod.dispatch_one(client=client, store=store, skip_seed=True)
+        snap = store.snapshot()
+        assert (snap.request_meta.get(req.request_id) or {}).get("outcome") == "rejected"
+        assert not [
+            r
+            for r in snap.requests.values()
+            if r.issue == 42 and r.phase == "draft"
+        ]
+
 
 class TestTerminalLabelsUseNamespace:
     def test_rejected_uses_label_namespace(
