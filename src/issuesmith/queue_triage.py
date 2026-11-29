@@ -25,6 +25,7 @@ DecisionKind = Literal[
     "rejected",
     "duplicate",
     "repair",
+    "pass_through",
 ]
 
 
@@ -215,21 +216,40 @@ def deterministic_decision(
                     add_rejected_label=True,
                 )
 
-    target_repo = parse_frontmatter_fields(str(issue.get("body") or "")).get("target_repo")
-    if isinstance(target_repo, str) and target_repo.strip():
-        if target_repo not in cfg.supported_repos:
-            supported = ", ".join(sorted(cfg.supported_repos)) or "(none)"
-            return Decision(
-                kind="rejected",
-                reason=_msg(
-                    "unsupported_repo",
-                    repo=target_repo,
-                    namespace=cfg.label_namespace,
-                    supported=supported,
-                ),
-                comment=True,
-                add_rejected_label=True,
-            )
+    parsed_body = parse_frontmatter_fields(str(issue.get("body") or ""))
+    target_repo_raw = parsed_body.get("target_repo")
+    if isinstance(target_repo_raw, str):
+        target_repo_key = target_repo_raw.strip()
+    else:
+        target_repo_key = ""
+    if target_repo_key and target_repo_key not in cfg.supported_repos:
+        supported = ", ".join(sorted(cfg.supported_repos)) or "(none)"
+        return Decision(
+            kind="rejected",
+            reason=_msg(
+                "unsupported_repo",
+                repo=target_repo_key,
+                namespace=cfg.label_namespace,
+                supported=supported,
+            ),
+            comment=True,
+            add_rejected_label=True,
+        )
+
+    if ph is not None and cfg.phase_passes_through(phase, target_repo_key):
+        _, _, done_label = cfg.phase_labels(phase)
+        repos = ", ".join(ph.repos)
+        return Decision(
+            kind="pass_through",
+            reason=_msg(
+                "phase_passed_through",
+                phase=phase,
+                repo=target_repo_key,
+                repos=repos,
+                label=done_label,
+            ),
+            comment=True,
+        )
 
     # force=True: allow redispatch even when the done label is present.
     # This is the path for re-enqueueing, via the suggested `enqueue --force`, an Issue
@@ -243,9 +263,17 @@ def deterministic_decision(
         if design_done in labels:
             missing = validate_frontmatter(str(issue.get("body") or ""))
             if missing:
+                fields = ", ".join(missing)
+                if cfg.phase_passes_through(design.name, target_repo_key):
+                    return Decision(
+                        kind="rejected",
+                        reason=_msg("missing_yaml", fields=fields),
+                        comment=True,
+                        add_rejected_label=True,
+                    )
                 return Decision(
                     kind="repair",
-                    reason=_msg("missing_yaml", fields=", ".join(missing)),
+                    reason=_msg("missing_yaml", fields=fields),
                     comment=True,
                     add_rejected_label=False,
                 )

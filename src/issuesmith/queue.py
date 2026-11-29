@@ -1739,6 +1739,38 @@ def _ensure_comment(
     client.issue_comment(issue_number, f"{body}\n\n{marker}")
 
 
+def _apply_pass_through(
+    store: QueueStore,
+    client: ForgePort,
+    request_id: str,
+    req: QueueRequest,
+    issue: dict[str, Any],
+    reason: str,
+) -> None:
+    meta = store.snapshot().request_meta.get(request_id) or {}
+    if meta.get("outcome") == "passed_through":
+        return
+    cfg = get_config()
+    _, _, done = cfg.phase_labels(req.phase)
+    try:
+        client.issue_update(req.issue, labels_add=[done], labels_remove=[])
+    except Exception as exc:
+        print(f"warning: failed to add done label: {exc}", file=sys.stderr)
+    _ensure_comment(client, req.issue, request_id, "passed_through", reason)
+    store.complete(request_id, "passed_through", extra_meta={"reason": reason})
+    labels = label_names(issue)
+    labels.add(done)
+    issue_with_done = dict(issue)
+    issue_with_done["labels"] = [{"name": name} for name in sorted(labels)]
+    snap = store.snapshot()
+    _try_enqueue_queue_chain(
+        store,
+        {"issue": req.issue, "phase": req.phase},
+        snap,
+        issue_with_done,
+    )
+
+
 def _apply_repair(
     store: QueueStore,
     client: ForgePort,
@@ -2322,6 +2354,7 @@ def dispatch_one(
 
     # Deterministic decisions first.
     snap = store.snapshot()
+    pass_through_this_tick = False
     for rid in list(snap.active_order):
         req = store.effective_request(snap, rid)
         if req is None:
@@ -2335,6 +2368,10 @@ def dispatch_one(
             force=store.is_force(snap, rid),
         )
         if decision.kind == "keep":
+            continue
+        if decision.kind == "pass_through":
+            _apply_pass_through(store, client, rid, req, issue, decision.reason)
+            pass_through_this_tick = True
             continue
         if decision.kind == "repair":
             _apply_repair(store, client, rid, req, issue, decision.reason)
@@ -2350,6 +2387,9 @@ def dispatch_one(
             add_rejected_label=decision.add_rejected_label,
             comment=decision.comment,
         )
+
+    if pass_through_this_tick:
+        return DispatchResult(False, reason="phase passed through", pruned=pruned)
 
     snap = store.snapshot()
     triage_revision = snap.revision

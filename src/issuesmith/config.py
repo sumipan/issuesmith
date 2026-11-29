@@ -135,6 +135,7 @@ _PHASE_KEYS = frozenset({
     "handler",
     "name",
     "preconditions",
+    "repos",
     "role",
     "steps",
     "writes_files",
@@ -363,6 +364,7 @@ class PhaseConfig:
     handler: str = ""
     preconditions: tuple[str, ...] = ()
     excludes: tuple[str, ...] = ()
+    repos: tuple[str, ...] = ()
     writes_files: bool = True
     advance_when: tuple[str, ...] = ()
     # Steps of the phase in run order; empty means ``(entry_step,)`` (#4807).
@@ -638,6 +640,19 @@ class IssuesmithConfig:
             if ph.name == name:
                 return ph
         raise KeyError(name)
+
+    def phase_passes_through(self, phase_name: str, target_repo: str) -> bool:
+        """True when ``phase.repos`` is set and ``target_repo`` is outside that list."""
+        try:
+            ph = self.phase(phase_name)
+        except KeyError:
+            return False
+        if not ph.repos:
+            return False
+        repo = target_repo.strip() if target_repo else ""
+        if not repo:
+            return False
+        return repo not in ph.repos
 
     def phase_for_handler(self, handler: str) -> str | None:
         for ph in self.phases:
@@ -1029,7 +1044,11 @@ def _label_list(raw: Any, *, field: str, index: int) -> tuple[str, ...]:
     return tuple(str(x) for x in raw if x)
 
 
-def _build_phases(raw: Any) -> tuple[PhaseConfig, ...]:
+def _build_phases(
+    raw: Any,
+    *,
+    known_repos: frozenset[str],
+) -> tuple[PhaseConfig, ...]:
     if raw is None:
         raise ConfigError("phases must be declared")
     if not isinstance(raw, list):
@@ -1060,6 +1079,22 @@ def _build_phases(raw: Any) -> tuple[PhaseConfig, ...]:
             raise ConfigError(f"phases[{i}].handler is required")
         preconditions = _label_list(item.get("preconditions"), field="preconditions", index=i)
         excludes = _label_list(item.get("excludes"), field="excludes", index=i)
+        repos_raw = item.get("repos")
+        if repos_raw is None:
+            repos: tuple[str, ...] = ()
+        elif isinstance(repos_raw, list):
+            repos = tuple(str(x) for x in repos_raw if x)
+            for value in repos:
+                if value not in known_repos:
+                    raise ConfigError(
+                        f"phases[{i}].repos has unknown repo {value!r}",
+                        hint="add it to supported_repos",
+                    )
+        else:
+            raise ConfigError(
+                f"phases[{i}].repos must be a list of strings",
+                hint="expected a list of strings",
+            )
         writes_files = _as_bool(item.get("writes_files", True), f"phases[{i}].writes_files")
         advance_when = _label_list(item.get("advance_when"), field="advance_when", index=i)
         for pred in advance_when:
@@ -1090,6 +1125,7 @@ def _build_phases(raw: Any) -> tuple[PhaseConfig, ...]:
                 handler=handler,
                 preconditions=preconditions,
                 excludes=excludes,
+                repos=repos,
                 writes_files=writes_files,
                 advance_when=advance_when,
                 steps=steps,
@@ -2222,7 +2258,10 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         engines=_build_engines(engines_raw),
         concurrency=_build_concurrency(concurrency_merged or None),
         milestone_chain=_build_milestone_chain(milestone_raw),
-        phases=_build_phases(data.get("phases")),
+        phases=_build_phases(
+            data.get("phases"),
+            known_repos=supported | {repo},
+        ),
         sections=dict(language.sections),
         sub_design_subsections=language.sub_design_subsections,
         steps=_build_steps(steps_raw),

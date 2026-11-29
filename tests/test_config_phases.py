@@ -235,6 +235,64 @@ def test_advance_when_report_ok(tmp_path, monkeypatch):
 
 
 @pytest.mark.no_auto_phases
+def test_phase_repos_parsed(tmp_path, monkeypatch):
+    """refs sumipan/nexus#8223."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "supported_repos": ["owner/lib-a"],
+            "phases": [
+                {
+                    "name": "draft",
+                    "role": "design",
+                    "entry_step": "b1",
+                    "handler": "brushup",
+                    "repos": ["owner/lib-a"],
+                    "advance_when": ["deps_terminal"],
+                },
+                {
+                    "name": "develop",
+                    "role": "implementation",
+                    "entry_step": "cp2",
+                    "handler": "impl",
+                    "advance_when": ["deps_terminal"],
+                },
+            ],
+        },
+    )
+    load_config()
+    assert get_config().phase("draft").repos == ("owner/lib-a",)
+    assert get_config().phase("develop").repos == ()
+
+
+@pytest.mark.no_auto_phases
+def test_phase_repos_unknown_repo_is_config_error(tmp_path, monkeypatch):
+    """refs sumipan/nexus#8223."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "supported_repos": ["owner/lib-a"],
+            "phases": [
+                {
+                    "name": "draft",
+                    "role": "design",
+                    "entry_step": "b1",
+                    "handler": "brushup",
+                    "repos": ["owner/unknown"],
+                    "advance_when": ["deps_terminal"],
+                },
+            ],
+        },
+    )
+    with pytest.raises(ConfigError, match="owner/unknown"):
+        load_config()
+
+
+@pytest.mark.no_auto_phases
 def test_advance_when_report_external_unresolved(tmp_path, monkeypatch):
     from issuesmith.ops.doctor import advance_when_report
 
