@@ -96,7 +96,6 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "concurrency",
     "derived_allow",
     "engines",
-    "external_leak",
     "forbidden_pr_paths",
     "forbidden_pr_paths_except",
     "host_is_repo_checkout",
@@ -207,7 +206,6 @@ _TESTS_KEYS = frozenset({
     "report_path",
 })
 _DERIVED_ALLOW_KEYS = frozenset({"enabled", "ledger_globs"})
-_EXTERNAL_LEAK_KEYS = frozenset({"cjk_allowed_targets", "cjk_free_external_targets"})
 
 _CONFIG_ENV = "ISSUESMITH_CONFIG"
 _CONFIG_FILENAME = "issuesmith.yaml"
@@ -529,24 +527,6 @@ class DerivedAllowConfig:
 
 
 @dataclass(frozen=True)
-class ExternalLeakConfig:
-    """Options of the ``external_leak`` worktree gate.
-
-    ``cjk_free_external_targets``: when true, added lines of a branch whose Issue
-    targets another repository (``target_repo`` differs from ``repo``) must not
-    contain CJK characters (literal or ``\\uXXXX`` escaped). Hosts that keep their
-    public repositories English-only enable this so P1's repair loop fixes the lines
-    instead of a later publish check stopping the pipeline.
-
-    ``cjk_allowed_targets``: ``owner/repo`` names whose external branches skip the
-    CJK added-line check while ``cjk_free_external_targets`` is enabled (default: none).
-    """
-
-    cjk_free_external_targets: bool = False
-    cjk_allowed_targets: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
 class MainHealthConfig:
     """Periodic base-branch test run (issuesmith.yaml observe.main_health:, #3664)."""
 
@@ -613,7 +593,6 @@ class IssuesmithConfig:
     merge: MergeConfig = field(default_factory=MergeConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     derived_allow: DerivedAllowConfig = field(default_factory=DerivedAllowConfig)
-    external_leak: ExternalLeakConfig = field(default_factory=ExternalLeakConfig)
     terminal_labels: tuple[str, ...] = ()
     terminal_without_merge: tuple[str, ...] = ()
     observe: ObserveConfig = field(default_factory=ObserveConfig)
@@ -1848,31 +1827,6 @@ def _build_derived_allow(raw: Mapping[str, Any] | None) -> DerivedAllowConfig:
     return DerivedAllowConfig(enabled=enabled, ledger_globs=tuple(globs_raw))
 
 
-def _build_cjk_allowed_targets(raw: Any) -> tuple[str, ...]:
-    if raw is None:
-        return ()
-    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
-        raise ConfigError(
-            "external_leak.cjk_allowed_targets must be a list of strings",
-            hint="expected a list of non-empty owner/repo strings",
-        )
-    return tuple(str(item).strip() for item in raw)
-
-
-def _build_external_leak(raw: Mapping[str, Any] | None) -> ExternalLeakConfig:
-    if raw:
-        _reject_unknown_keys(raw, _EXTERNAL_LEAK_KEYS, "external_leak")
-    if not raw:
-        return ExternalLeakConfig()
-    target_raw = raw.get("cjk_free_external_targets", False)
-    return ExternalLeakConfig(
-        cjk_free_external_targets=_as_bool(
-            target_raw, "external_leak.cjk_free_external_targets"
-        ),
-        cjk_allowed_targets=_build_cjk_allowed_targets(raw.get("cjk_allowed_targets")),
-    )
-
-
 def _build_main_health(raw: Any, root: Path) -> MainHealthConfig | None:
     if raw is None:
         return None
@@ -2234,9 +2188,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     derived_allow_raw = (
         data.get("derived_allow") if isinstance(data.get("derived_allow"), dict) else None
     )
-    external_leak_raw = (
-        data.get("external_leak") if isinstance(data.get("external_leak"), dict) else None
-    )
     observe_raw = data.get("observe") if isinstance(data.get("observe"), dict) else None
     api_brake_raw = (
         data.get("api_brake") if isinstance(data.get("api_brake"), dict) else None
@@ -2278,7 +2229,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         merge=_build_merge(merge_raw),
         metrics=_build_metrics(metrics_raw),
         derived_allow=_build_derived_allow(derived_allow_raw),
-        external_leak=_build_external_leak(external_leak_raw),
         terminal_labels=_build_terminal_labels(data.get("terminal_labels")),
         terminal_without_merge=_build_terminal_without_merge(
             data.get("terminal_without_merge"),

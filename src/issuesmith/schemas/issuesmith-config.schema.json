@@ -119,22 +119,6 @@
         }
       }
     },
-    "external_leak": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "cjk_allowed_targets": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "issuesmith.yaml key 'cjk_allowed_targets'."
-        },
-        "cjk_free_external_targets": {
-          "description": "issuesmith.yaml key 'cjk_free_external_targets'."
-        }
-      }
-    },
     "forbidden_pr_paths": {
       "type": "array",
       "items": {
