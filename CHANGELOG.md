@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.232.3 - 2026-11-29
+
+### Added
+
+- checks: run P1 tests only for files changed on the branch
+
 ## 0.232.2 - 2026-11-29
 
 ### Added
