@@ -267,6 +267,7 @@ def test_phase_repos_parsed(tmp_path, monkeypatch):
     assert get_config().phase("develop").repos == ()
 
 
+@pytest.mark.no_auto_phases
 def test_phase_repos_unknown_repo_is_config_error(tmp_path, monkeypatch):
     """refs sumipan/nexus#8223."""
     _write_config(
@@ -291,6 +292,7 @@ def test_phase_repos_unknown_repo_is_config_error(tmp_path, monkeypatch):
         load_config()
 
 
+@pytest.mark.no_auto_phases
 def test_advance_when_report_external_unresolved(tmp_path, monkeypatch):
     from issuesmith.ops.doctor import advance_when_report
 
