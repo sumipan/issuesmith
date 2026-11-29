@@ -206,7 +206,7 @@ _TESTS_KEYS = frozenset({
     "report_path",
 })
 _DERIVED_ALLOW_KEYS = frozenset({"enabled", "ledger_globs"})
-_EXTERNAL_LEAK_KEYS = frozenset({"cjk_free_external_targets"})
+_EXTERNAL_LEAK_KEYS = frozenset({"cjk_allowed_targets", "cjk_free_external_targets"})
 
 _CONFIG_ENV = "ISSUESMITH_CONFIG"
 _CONFIG_FILENAME = "issuesmith.yaml"
@@ -535,9 +535,13 @@ class ExternalLeakConfig:
     contain CJK characters (literal or ``\\uXXXX`` escaped). Hosts that keep their
     public repositories English-only enable this so P1's repair loop fixes the lines
     instead of a later publish check stopping the pipeline.
+
+    ``cjk_allowed_targets``: ``owner/repo`` names whose external branches skip the
+    CJK added-line check while ``cjk_free_external_targets`` is enabled (default: none).
     """
 
     cjk_free_external_targets: bool = False
+    cjk_allowed_targets: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1808,6 +1812,17 @@ def _build_derived_allow(raw: Mapping[str, Any] | None) -> DerivedAllowConfig:
     return DerivedAllowConfig(enabled=enabled, ledger_globs=tuple(globs_raw))
 
 
+def _build_cjk_allowed_targets(raw: Any) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise ConfigError(
+            "external_leak.cjk_allowed_targets must be a list of strings",
+            hint="expected a list of non-empty owner/repo strings",
+        )
+    return tuple(str(item).strip() for item in raw)
+
+
 def _build_external_leak(raw: Mapping[str, Any] | None) -> ExternalLeakConfig:
     if raw:
         _reject_unknown_keys(raw, _EXTERNAL_LEAK_KEYS, "external_leak")
@@ -1818,6 +1833,7 @@ def _build_external_leak(raw: Mapping[str, Any] | None) -> ExternalLeakConfig:
         cjk_free_external_targets=_as_bool(
             target_raw, "external_leak.cjk_free_external_targets"
         ),
+        cjk_allowed_targets=_build_cjk_allowed_targets(raw.get("cjk_allowed_targets")),
     )
 
 
