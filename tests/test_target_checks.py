@@ -1,0 +1,166 @@
+"""Target-repo checks declaration (.issuesmith/checks.yaml) for lint/tests gates (refs #8228)."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from issuesmith.config import reset_config_cache
+from issuesmith.gates import GateBuildError
+from issuesmith.gates.command import CommandLintGate
+from issuesmith.gates.worktree import WORKTREE_GATES, LintGate, TestsGate
+from issuesmith.target_checks import (
+    CHECKS_RELPATH,
+    TargetChecksError,
+    load_target_checks,
+)
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        capture_output=True,
+        check=False,
+    )
+
+
+def _setup_repo(tmp_path: Path) -> Path:
+    origin = tmp_path / "origin"
+    clone = tmp_path / "clone"
+    origin.mkdir()
+    subprocess.run(["git", "init", "-b", "main", str(origin)], check=True, capture_output=True)
+    _git(origin, "config", "user.email", "t@example.com")
+    _git(origin, "config", "user.name", "T")
+    (origin / "README.md").write_text("init\n", encoding="utf-8")
+    _git(origin, "add", "README.md")
+    _git(origin, "commit", "-m", "init")
+    subprocess.run(["git", "clone", str(origin), str(clone)], check=True, capture_output=True)
+    _git(clone, "config", "user.email", "t@example.com")
+    _git(clone, "config", "user.name", "T")
+    return clone
+
+
+def _write_checks(worktree: Path, data: dict) -> None:
+    path = worktree / CHECKS_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _load_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: dict) -> None:
+    base = {
+        "repo": "example/repo",
+        "phases": [
+            {
+                "name": "develop",
+                "role": "implementation",
+                "entry_step": "prepare",
+                "handler": "develop",
+            }
+        ],
+    }
+    base.update(extra)
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump(base), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+
+
+@pytest.fixture()
+def declared_worktree(tmp_path: Path) -> Path:
+    return _setup_repo(tmp_path)
+
+
+def test_declared_test_command_runs(
+    declared_worktree: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8228 — declared test command runs without tests/ or host tests.command."""
+    _load_config(
+        tmp_path,
+        monkeypatch,
+        {"tests": {"command": ["/bin/sh", "-c", "exit 0"]}},
+    )
+    _write_checks(
+        declared_worktree,
+        {"test": {"command": ["sh", "-c", "exit 1"]}},
+    )
+    gate = WORKTREE_GATES["tests"](declared_worktree, [], "main")
+    violations = gate.check("", [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "tests.command_failure"
+
+
+def test_declared_lint_command_runs(
+    declared_worktree: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8228 — declared lint command becomes CommandLintGate with lint.command_failure."""
+    _load_config(
+        tmp_path,
+        monkeypatch,
+        {"lint": {"command": ["/bin/sh", "-c", "exit 0"]}},
+    )
+    _write_checks(
+        declared_worktree,
+        {"lint": {"command": ["sh", "-c", "exit 1"]}},
+    )
+    gate = WORKTREE_GATES["lint"](declared_worktree, [], "main")
+    assert isinstance(gate, CommandLintGate)
+    violations = gate.check("", [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "lint.command_failure"
+
+
+def test_empty_declaration_skips_lint_and_tests(
+    declared_worktree: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Refs #8228 — empty command lists skip ruff/pytest and log target_declares_none."""
+    _write_checks(
+        declared_worktree,
+        {"lint": {"command": []}, "test": {"command": []}},
+    )
+    lint_gate = WORKTREE_GATES["lint"](declared_worktree, [], "main")
+    tests_gate = WORKTREE_GATES["tests"](declared_worktree, [], "main")
+    assert lint_gate.check("", []) == []
+    assert tests_gate.check("", []) == []
+    err = capsys.readouterr().err
+    assert "[lint] skipped (reason=target_declares_none)" in err
+    assert "[tests] skipped (reason=target_declares_none)" in err
+
+
+def test_no_declaration_falls_back_to_host_default(
+    declared_worktree: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8228 — without checks.yaml, empty host commands use LintGate / TestsGate."""
+    _load_config(tmp_path, monkeypatch, {})
+    lint_gate = WORKTREE_GATES["lint"](declared_worktree, [], "main")
+    tests_gate = WORKTREE_GATES["tests"](declared_worktree, [], "main")
+    assert isinstance(lint_gate, LintGate)
+    assert isinstance(tests_gate, TestsGate)
+
+
+def test_invalid_declaration_raises_config_error(declared_worktree: Path) -> None:
+    """Refs #8228 — bad keys or command shapes raise CONFIG_ERROR / GateBuildError."""
+    _write_checks(declared_worktree, {"test": {"cmd": ["make"]}})
+    with pytest.raises(TargetChecksError) as load_exc:
+        load_target_checks(declared_worktree)
+    assert load_exc.value.code == "CONFIG_ERROR"
+    assert load_exc.value.hint
+
+    _write_checks(declared_worktree, {"test": {"command": "make test"}})
+    with pytest.raises(TargetChecksError):
+        load_target_checks(declared_worktree)
+
+    _write_checks(declared_worktree, {"test": {"cmd": ["make"]}})
+    with pytest.raises(GateBuildError) as build_exc:
+        WORKTREE_GATES["tests"](declared_worktree, [], "main")
+    assert build_exc.value.code == "CONFIG_ERROR"
+    assert build_exc.value.hint
