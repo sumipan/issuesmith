@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.230.3 - 2026-11-29
+
+### Added
+
+- cli: add gate-preflight --step for step requires
+
+### Fixed
+
+- repair: drop step_verify private imports in gate-preflight (#8224)
+
 ## 0.230.2 - 2026-11-29
 
 ### Added
