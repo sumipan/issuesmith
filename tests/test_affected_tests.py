@@ -126,3 +126,46 @@ def test_timeout_returns_124(
     err.write.assert_called()
     written = "".join(call.args[0] for call in err.write.call_args_list)
     assert "affected tests exceeded 300s" in written
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_changed_files_includes_untracked_and_excludes_deleted(
+    tmp_path: Path, affected_tests
+) -> None:
+    """Refs #8310 AC2: real git repo; untracked tests selected, deleted ones not."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    _touch(repo, "tests/test_keep.py")
+    _touch(repo, "tests/test_gone.py")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "base")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "feature")
+
+    _touch(repo, "tests/test_keep.py", "# changed\n")
+    _touch(repo, "tests/test_new.py")
+    (repo / "tests" / "test_gone.py").unlink()
+
+    changed = affected_tests.changed_files(repo)
+    assert changed == ["tests/test_keep.py", "tests/test_new.py"]
+    assert affected_tests.select_tests(repo, changed) == [
+        "tests/test_keep.py",
+        "tests/test_new.py",
+    ]
+
+
+def test_changed_files_without_origin_main_raises(
+    tmp_path: Path, affected_tests
+) -> None:
+    """Refs #8310: missing origin/main makes changed_files raise RuntimeError."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    with pytest.raises(RuntimeError):
+        affected_tests.changed_files(repo)
