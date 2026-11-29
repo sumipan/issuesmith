@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.231.0 - 2026-11-29
+
+### Added
+
+- external_leak: drop YAML config and CJK gate check
+
+### Fixed
+
+- repair: remove CJK test modules per paths_must_not_exist (#8234)
+
 ## 0.230.3 - 2026-11-29
 
 ### Added
