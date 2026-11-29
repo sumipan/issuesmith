@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,12 +15,18 @@ import yaml
 from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
+from issuesmith.gates.command import (
+    _OUTPUT_TAIL,
+    CommandStartError,
+    _command_timeout_sec,
+)
 
 CHECKS_RELPATH = Path(".issuesmith/checks.yaml")
 
-_TOP_KEYS = frozenset({"lint", "test"})
+_TOP_KEYS = frozenset({"lint", "test", "setup"})
 _LINT_KEYS = frozenset({"command", "fix_command"})
 _TEST_KEYS = frozenset({"command", "report", "report_path"})
+_SETUP_KEYS = frozenset({"command", "inputs", "path"})
 
 
 class TargetChecksError(IssuesmithError, ValueError):
@@ -46,9 +55,17 @@ class TestChecks:
 
 
 @dataclass(frozen=True)
+class SetupChecks:
+    command: tuple[str, ...]
+    inputs: tuple[str, ...]
+    path: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TargetChecks:
     lint: LintChecks
     test: TestChecks
+    setup: SetupChecks = SetupChecks((), (), ())
 
 
 def _checks_file(worktree: Path) -> Path:
@@ -148,6 +165,156 @@ def _parse_test(raw: Any) -> TestChecks:
     return TestChecks(command=command, report=report, report_path=report_path)
 
 
+def _parse_relative_path(raw: Any, *, field: str) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: {field} must be a non-empty string",
+            hint="use a relative path under the worktree",
+        )
+    rel = raw.strip()
+    if Path(rel).is_absolute() or ".." in Path(rel).parts:
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: {field} must be a relative path",
+            hint="use a path relative to the worktree root without '..'",
+        )
+    return rel
+
+
+def _parse_relative_path_list(raw: Any, *, field: str) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    paths = _string_list(raw, field=field)
+    return tuple(_parse_relative_path(p, field=f"{field}[{i}]") for i, p in enumerate(paths))
+
+
+def _parse_setup(raw: Any) -> SetupChecks:
+    if raw is None:
+        return SetupChecks((), (), ())
+    if not isinstance(raw, Mapping):
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: setup must be a mapping",
+            hint="setup: {command: [...], inputs: [...], path: [...]}",
+        )
+    _reject_unknown_keys(raw, _SETUP_KEYS, "setup")
+    command = _string_list(raw.get("command"), field="setup.command")
+    inputs = _parse_relative_path_list(raw.get("inputs"), field="setup.inputs")
+    path = _parse_relative_path_list(raw.get("path"), field="setup.path")
+    return SetupChecks(command=command, inputs=inputs, path=path)
+
+
+class TargetSetupError(CommandStartError):
+    """Declared setup command failed or its stamp file could not be resolved."""
+
+
+def _setup_marker_path(worktree: Path) -> Path:
+    proc = subprocess.run(
+        ["git", "-C", str(worktree), "rev-parse", "--git-path", "issuesmith-setup.json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise TargetSetupError(
+            "could not resolve setup stamp path via git",
+            hint="ensure the worktree is a git checkout",
+        )
+    rel = proc.stdout.strip()
+    if not rel:
+        raise TargetSetupError("git returned an empty setup stamp path")
+    marker = Path(rel)
+    if not marker.is_absolute():
+        marker = worktree / marker
+    return marker
+
+
+def _setup_cache_key(worktree: Path, inputs: tuple[str, ...]) -> str:
+    checks_path = worktree / CHECKS_RELPATH
+    digest = hashlib.sha256()
+    digest.update(checks_path.read_bytes())
+    for rel in inputs:
+        digest.update(rel.encode())
+        digest.update(b"\0")
+        inp = worktree / rel
+        if inp.is_file():
+            digest.update(inp.read_bytes())
+        else:
+            digest.update(b"missing")
+    return digest.hexdigest()
+
+
+def _resolve_setup_paths(worktree: Path, path: tuple[str, ...]) -> tuple[Path, ...]:
+    root = worktree.resolve()
+    return tuple((root / rel).resolve() for rel in path)
+
+
+def _read_setup_stamp(marker: Path, key: str) -> bool:
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(data, Mapping):
+        return False
+    return data.get("key") == key
+
+
+def _write_setup_stamp(marker: Path, key: str) -> None:
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(json.dumps({"key": key}), encoding="utf-8")
+
+
+def _run_setup_command(worktree: Path, command: tuple[str, ...]) -> None:
+    limit = _command_timeout_sec()
+    try:
+        proc = subprocess.run(
+            list(command),
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=str(worktree),
+            timeout=limit,
+        )
+    except subprocess.TimeoutExpired as exc:
+        partial = (exc.stdout or "") if isinstance(exc.stdout, str) else (
+            (exc.stdout or b"").decode(errors="replace")
+        )
+        err = (exc.stderr or "") if isinstance(exc.stderr, str) else (
+            (exc.stderr or b"").decode(errors="replace")
+        )
+        tail = (partial + err)[-_OUTPUT_TAIL:]
+        raise TargetSetupError(
+            f"setup command {list(command)!r} timed out after {limit:.0f} s: {tail}"
+        ) from exc
+    except OSError as exc:
+        raise TargetSetupError(
+            f"setup command could not be started: {command!r}: {exc}",
+        ) from exc
+    if proc.returncode == 0:
+        return
+    output = (proc.stdout or "") + (proc.stderr or "")
+    tail = output[-_OUTPUT_TAIL:]
+    raise TargetSetupError(
+        f"setup command {list(command)!r} failed with exit code {proc.returncode}: {tail}"
+    )
+
+
+def ensure_setup(worktree: Path) -> tuple[Path, ...]:
+    """Run declared setup when needed; return absolute PATH prefix directories."""
+    declared = load_target_checks(worktree)
+    if declared is None:
+        return ()
+    setup = declared.setup
+    paths = _resolve_setup_paths(worktree, setup.path)
+    if not setup.command:
+        return paths
+    key = _setup_cache_key(worktree, setup.inputs)
+    marker = _setup_marker_path(worktree)
+    if _read_setup_stamp(marker, key):
+        return paths
+    _run_setup_command(worktree, setup.command)
+    _write_setup_stamp(marker, key)
+    return paths
+
+
 def load_target_checks(worktree: Path) -> TargetChecks | None:
     """Return declared checks, or ``None`` when the declaration file is absent."""
     path = _checks_file(worktree)
@@ -177,6 +344,7 @@ def load_target_checks(worktree: Path) -> TargetChecks | None:
     return TargetChecks(
         lint=_parse_lint(data.get("lint")),
         test=_parse_test(data.get("test")),
+        setup=_parse_setup(data.get("setup")),
     )
 
 
@@ -203,9 +371,12 @@ class SkippedGate:
 __all__ = [
     "CHECKS_RELPATH",
     "LintChecks",
+    "SetupChecks",
     "TestChecks",
     "TargetChecks",
     "TargetChecksError",
+    "TargetSetupError",
+    "ensure_setup",
     "load_target_checks",
     "SkippedGate",
 ]

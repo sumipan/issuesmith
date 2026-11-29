@@ -133,6 +133,36 @@ def test_execute_python_bin_failure_sets_engine_environment_error(
     assert "venv missing" in proc.stderr
 
 
+def test_execute_setup_failure_sets_engine_environment_error(
+    execute_mocks, monkeypatch, tmp_path: Path,
+):
+    """Refs #8281 AC6 — TargetSetupError classifies before LLM call."""
+    from issuesmith.target_checks import TargetSetupError
+
+    def _raise_setup(_cwd: object) -> None:
+        raise TargetSetupError("setup failed")
+
+    monkeypatch.setattr("issuesmith.engine.ensure_setup", _raise_setup)
+    call_count = {"n": 0}
+
+    def fake_call(*_args, **_kwargs):
+        call_count["n"] += 1
+        return LLMResult(
+            body="",
+            stdout="",
+            stderr="",
+            returncode=0,
+        )
+
+    monkeypatch.setattr("issuesmith.engine.call", fake_call)
+    proc = _execute("implementation", "prompt", cwd=tmp_path)
+
+    assert call_count["n"] == 0
+    assert proc.returncode == 1
+    assert proc.failure_class == FailureClass.ENGINE_ENVIRONMENT_ERROR.value
+    assert "setup failed" in proc.stderr
+
+
 def test_execute_engine_error_pauses_engine_via_quota_gate(execute_mocks, monkeypatch):
     """Refs sumipan/nexus#6604 — ENGINE_ERROR reports a single quota pause."""
     call_count = {"n": 0}

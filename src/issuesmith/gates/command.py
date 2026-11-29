@@ -50,6 +50,9 @@ def run_command(
     env = dict(os.environ)
     env.pop("ISSUESMITH_CONFIG", None)
     resolve_root = python_root if python_root is not None else root
+    from issuesmith.target_checks import ensure_setup
+
+    setup_dirs = ensure_setup(resolve_root)
     try:
         python_bin = python_bin_for(resolve_root)
     except WorktreePythonError as exc:
@@ -57,9 +60,11 @@ def run_command(
         raise CommandStartError(
             f"{cmd_hint or 'python_bin_command'}: {exc}"
         ) from exc
+    path_prefixes = [str(d) for d in setup_dirs]
     if python_bin is not None:
-        prefix = str(python_bin)
-        env["PATH"] = prefix + os.pathsep + env.get("PATH", "")
+        path_prefixes.append(str(python_bin))
+    if path_prefixes:
+        env["PATH"] = os.pathsep.join(path_prefixes) + os.pathsep + env.get("PATH", "")
     limit = _command_timeout_sec()
     try:
         proc = subprocess.run(
