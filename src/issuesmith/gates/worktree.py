@@ -1826,7 +1826,29 @@ def _build_publish_diff(
     return PublishDiffGate(worktree_path, base_branch)
 
 
+def _load_declared_checks(worktree_path: Path):
+    from issuesmith.target_checks import TargetChecksError, load_target_checks
+
+    try:
+        return load_target_checks(worktree_path)
+    except TargetChecksError as exc:
+        from issuesmith.gates import GateBuildError
+
+        raise GateBuildError(str(exc), hint=exc.hint) from exc
+
+
 def _build_lint(worktree_path: Path, allow_paths: list[str], base_branch: str) -> LintGate:
+    declared = _load_declared_checks(worktree_path)
+    if declared is not None:
+        if declared.lint.command:
+            from issuesmith.gates.command import CommandLintGate
+
+            return CommandLintGate(
+                worktree_path, declared.lint.command, declared.lint.fix_command
+            )
+        from issuesmith.target_checks import SkippedGate
+
+        return SkippedGate("lint")
     from issuesmith.config import get_config
 
     lint = get_config().lint
@@ -1838,6 +1860,22 @@ def _build_lint(worktree_path: Path, allow_paths: list[str], base_branch: str) -
 
 
 def _build_tests(worktree_path: Path, allow_paths: list[str], base_branch: str) -> TestsGate:
+    declared = _load_declared_checks(worktree_path)
+    if declared is not None:
+        if declared.test.command:
+            from issuesmith.gates.command import CommandTestsGate
+
+            return CommandTestsGate(
+                worktree_path,
+                base_branch,
+                declared.test.command,
+                report=declared.test.report,
+                report_path=declared.test.report_path,
+                flaky_reruns=0,
+            )
+        from issuesmith.target_checks import SkippedGate
+
+        return SkippedGate("tests")
     from issuesmith.config import get_config
 
     tests = get_config().tests
