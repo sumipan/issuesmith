@@ -128,7 +128,7 @@ Runs before LLM when the host registers this gate on P0. Compares Issue YAML
 
 ## gate-preflight CLI
 
-`python -m issuesmith gate-preflight` imports `issuesmith.gate_rules` to register rules, resolves the gate from rule-class `issuesmith.gate_registry.GATE_REGISTRY`, and prints violations as JSON on stdout.
+`python -m issuesmith gate-preflight` imports `issuesmith.gate_rules` to register rules. Pass either `--gate <name>` (rule-class `issuesmith.gate_registry.GATE_REGISTRY`) or `--step <step id>` (`issuesmith.yaml` `steps.<id>.requires`). `--gate` and `--step` are mutually exclusive; one is required.
 
 ```bash
 # Run the CP1 gate against body.md
@@ -139,9 +139,14 @@ python -m issuesmith gate-preflight --gate cp1 --body-file body.md --labels-file
 
 # Run the M2 gate
 python -m issuesmith gate-preflight --gate m2 --body-file body.md
+
+# Run issue-kind gates declared on step p1 (skips worktree/artifact gates and deps)
+python -m issuesmith gate-preflight --step p1 --body-file body.md --labels-file labels.txt
 ```
 
-The output is a JSON array: `[]` when there are no violations, otherwise a list of `Violation` objects.
+### `--gate` output
+
+The output is a JSON array: `[]` when there are no violations, otherwise a list of `Violation` objects. Exit code is **always 0** when the gate runs, even when violations have `severity: "fail"`.
 
 ```json
 [
@@ -154,4 +159,26 @@ The output is a JSON array: `[]` when there are no violations, otherwise a list 
     "fix_hint": "replace it with a concrete description"
   }
 ]
+```
+
+### `--step` output
+
+Stdout is one JSON object: `step`, `violations`, and `skipped`. Each violation is a `Violation` object plus a `gate` field (the `requires` id that produced it). Gates with `input_kind` other than `issue` and the `deps` gate are listed in `skipped` and are not executed. Exit code is **1** when any violation has `severity: "fail"`, otherwise **0** (`warn` violations are included and do not affect the exit code).
+
+```json
+{
+  "step": "p1",
+  "violations": [
+    {
+      "rule_id": "lint.e501",
+      "severity": "fail",
+      "message": "line too long",
+      "location": null,
+      "auto_fixable": true,
+      "fix_hint": "wrap the line",
+      "gate": "lint"
+    }
+  ],
+  "skipped": ["base_freshness", "deps", "tests"]
+}
 ```

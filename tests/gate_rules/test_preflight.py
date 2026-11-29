@@ -1,20 +1,87 @@
 import json
 import tempfile
+from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+import yaml
+
 import issuesmith.gate_rules  # noqa: F401 - populates issuesmith.gate_registry.GATE_REGISTRY
+import issuesmith.gates as gates_mod
 from issuesmith.cli import _run_gate_preflight
 from issuesmith.config import reset_config_cache
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
+from issuesmith.gates import GateEntry
 from issuesmith.ops.preflight import _check_upstream_apis, check_post_merge, main
+
+
+@pytest.fixture(autouse=True)
+def _clear_config():
+    reset_config_cache()
+    yield
+    reset_config_cache()
 
 
 def run_preflight_direct(argv):
     with patch("sys.stdout", new_callable=StringIO) as mock_stdout:
         rc = _run_gate_preflight(argv)
         return mock_stdout.getvalue(), rc
+
+
+def _write_config(tmp_path, monkeypatch, payload: dict) -> None:
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+
+
+def _body_file(tmp_path) -> str:
+    path = tmp_path / "body.md"
+    path.write_text("## Overview\nminimal body\n", encoding="utf-8")
+    return str(path)
+
+
+def _issue_gate_factory(gate_id: str, *, on_check):
+    class _Gate:
+        def check(self, body: str, labels: list[str]) -> list[Violation]:
+            on_check(gate_id, body, labels)
+            return []
+
+    return GateEntry(input_kind="issue", build=lambda _ctx: _Gate())
+
+
+def _violating_gate_factory(gate_id: str, *, severity: str):
+    class _Gate:
+        def check(self, body: str, labels: list[str]) -> list[Violation]:
+            return [
+                Violation(
+                    rule_id=f"{gate_id}.fail",
+                    severity=severity,
+                    message="boom",
+                    location=None,
+                    auto_fixable=False,
+                    fix_hint=None,
+                )
+            ]
+
+    return GateEntry(input_kind="issue", build=lambda _ctx: _Gate())
+
+
+def _exploding_build_gate():
+    def _build(_ctx):
+        raise RuntimeError("build failed")
+
+    return GateEntry(input_kind="issue", build=_build)
+
+
+def _worktree_gate_factory(gate_id: str):
+    class _Gate:
+        def check(self, body: str, labels: list[str]) -> list[Violation]:
+            return []
+
+    return GateEntry(input_kind="worktree", build=lambda _ctx: _Gate())
 
 
 
@@ -148,3 +215,233 @@ def test_check_post_merge_stable_install_fails_with_recovery_command():
     assert ok is False
     assert "pip install -e" in msg
     assert "/var/tmp/issuesmith" in msg
+
+
+def test_step_runs_issue_gates_in_order_and_skips_others(tmp_path, monkeypatch):
+    """refs #8224 AC-1: issue gates run in requires order; worktree and deps are skipped."""
+    calls: list[str] = []
+
+    def on_check(gate_id, _body, _labels):
+        calls.append(gate_id)
+
+    for gate_id in ("_test_issue_a", "_test_issue_b"):
+        monkeypatch.setitem(
+            gates_mod.GATE_REGISTRY,
+            gate_id,
+            _issue_gate_factory(gate_id, on_check=on_check),
+        )
+    monkeypatch.setitem(
+        gates_mod.GATE_REGISTRY,
+        "_test_worktree",
+        _worktree_gate_factory("_test_worktree"),
+    )
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "steps": {
+                "preflight_probe": {
+                    "requires": ["_test_issue_a", "_test_worktree", "deps", "_test_issue_b"],
+                }
+            },
+        },
+    )
+    body_path = _body_file(tmp_path)
+    output, rc = run_preflight_direct(
+        ["--step", "preflight_probe", "--body-file", body_path]
+    )
+    assert rc == 0
+    payload = json.loads(output)
+    assert payload["step"] == "preflight_probe"
+    assert calls == ["_test_issue_a", "_test_issue_b"]
+    assert payload["skipped"] == ["_test_worktree", "deps"]
+
+
+def test_step_exit_1_on_fail_violation(tmp_path, monkeypatch):
+    """refs #8224 AC-2: exit 1 when any violation has severity fail."""
+    monkeypatch.setitem(
+        gates_mod.GATE_REGISTRY,
+        "_test_fail_gate",
+        _violating_gate_factory("_test_fail_gate", severity="fail"),
+    )
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "steps": {"s1": {"requires": ["_test_fail_gate"]}},
+        },
+    )
+    _, rc = run_preflight_direct(
+        ["--step", "s1", "--body-file", _body_file(tmp_path)]
+    )
+    assert rc == 1
+
+
+def test_step_exit_0_without_fail_violation(tmp_path, monkeypatch):
+    """refs #8224 AC-3: warn-only violations keep exit 0."""
+    monkeypatch.setitem(
+        gates_mod.GATE_REGISTRY,
+        "_test_warn_gate",
+        _violating_gate_factory("_test_warn_gate", severity="warn"),
+    )
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "steps": {"s1": {"requires": ["_test_warn_gate"]}},
+        },
+    )
+    output, rc = run_preflight_direct(
+        ["--step", "s1", "--body-file", _body_file(tmp_path)]
+    )
+    assert rc == 0
+    payload = json.loads(output)
+    assert len(payload["violations"]) == 1
+    assert payload["violations"][0]["severity"] == "warn"
+
+
+def test_step_violation_has_gate(tmp_path, monkeypatch):
+    """refs #8224 AC-4: each violation includes the gate id that produced it."""
+    for gate_id in ("_test_gate_one", "_test_gate_two"):
+        monkeypatch.setitem(
+            gates_mod.GATE_REGISTRY,
+            gate_id,
+            _violating_gate_factory(gate_id, severity="fail"),
+        )
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "steps": {"s1": {"requires": ["_test_gate_one", "_test_gate_two"]}},
+        },
+    )
+    output, _rc = run_preflight_direct(
+        ["--step", "s1", "--body-file", _body_file(tmp_path)]
+    )
+    payload = json.loads(output)
+    assert {v["gate"] for v in payload["violations"]} == {
+        "_test_gate_one",
+        "_test_gate_two",
+    }
+
+
+def test_step_gate_error_becomes_violation(tmp_path, monkeypatch):
+    """refs #8224 AC-5: build failures become host_gate_error and later gates still run."""
+    calls: list[str] = []
+
+    monkeypatch.setitem(
+        gates_mod.GATE_REGISTRY,
+        "_test_bad_build",
+        _exploding_build_gate(),
+    )
+    monkeypatch.setitem(
+        gates_mod.GATE_REGISTRY,
+        "_test_after",
+        _issue_gate_factory("_test_after", on_check=lambda gid, *_a: calls.append(gid)),
+    )
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "steps": {"s1": {"requires": ["_test_bad_build", "_test_after"]}},
+        },
+    )
+    output, rc = run_preflight_direct(
+        ["--step", "s1", "--body-file", _body_file(tmp_path)]
+    )
+    assert rc == 1
+    payload = json.loads(output)
+    errors = [v for v in payload["violations"] if v["rule_id"] == "step_verify.host_gate_error"]
+    assert len(errors) == 1
+    assert errors[0]["gate"] == "_test_bad_build"
+    assert calls == ["_test_after"]
+
+
+def test_step_and_gate_together_is_usage_error(tmp_path):
+    """refs #8224 AC-6: --gate and --step together exit 2 with empty stdout."""
+    body_path = _body_file(tmp_path)
+    with patch("sys.stdout", new_callable=StringIO) as mock_stdout:
+        with redirect_stderr(StringIO()):
+            rc = _run_gate_preflight(
+                ["--gate", "cp1", "--step", "p1", "--body-file", body_path]
+            )
+    assert rc == 2
+    assert mock_stdout.getvalue() == ""
+
+
+def test_neither_step_nor_gate_is_usage_error(tmp_path):
+    """refs #8224 AC-7: missing --gate/--step exits 2 with empty stdout."""
+    body_path = _body_file(tmp_path)
+    with patch("sys.stdout", new_callable=StringIO) as mock_stdout:
+        with redirect_stderr(StringIO()):
+            rc = _run_gate_preflight(["--body-file", body_path])
+    assert rc == 2
+    assert mock_stdout.getvalue() == ""
+
+
+def test_unknown_step_is_usage_error(tmp_path, monkeypatch, capsys):
+    """refs #8224 AC-8: unknown step id is INVALID_VALUE on stderr."""
+    _write_config(tmp_path, monkeypatch, {"repo": "example/app", "steps": {}})
+    with patch("sys.stdout", new_callable=StringIO):
+        rc = _run_gate_preflight(
+            ["--step", "missing_step", "--body-file", _body_file(tmp_path)]
+        )
+    assert rc == 2
+    assert "error[INVALID_VALUE]" in capsys.readouterr().err
+
+
+def test_step_with_empty_requires(tmp_path, monkeypatch):
+    """refs #8224 AC-9: empty requires yields empty violations and skipped."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "steps": {"empty_step": {"requires": []}},
+        },
+    )
+    output, rc = run_preflight_direct(
+        ["--step", "empty_step", "--body-file", _body_file(tmp_path)]
+    )
+    assert rc == 0
+    assert json.loads(output) == {
+        "step": "empty_step",
+        "violations": [],
+        "skipped": [],
+    }
+
+
+def test_gate_output_unchanged(tmp_path, monkeypatch):
+    """refs #8224 AC-10: --gate JSON array output and exit 0 unchanged for fail violations."""
+    class FailingRule:
+        def check(self, body: str, labels: list[str]) -> list[Violation]:
+            return [
+                Violation(
+                    rule_id="_test_rule.fail",
+                    severity="fail",
+                    message="nope",
+                    location=None,
+                    auto_fixable=False,
+                    fix_hint=None,
+                )
+            ]
+
+    GATE_REGISTRY["_test_fail_rule"] = FailingRule
+    try:
+        body_path = _body_file(tmp_path)
+        output, rc = run_preflight_direct(
+            ["--gate", "_test_fail_rule", "--body-file", body_path]
+        )
+        assert rc == 0
+        result = json.loads(output)
+        assert isinstance(result, list)
+        assert len(result) == 1
+        assert "gate" not in result[0]
+        assert result[0]["severity"] == "fail"
+    finally:
+        GATE_REGISTRY.pop("_test_fail_rule", None)
