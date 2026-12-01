@@ -9,7 +9,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 import yaml
 
@@ -24,10 +24,12 @@ _OUTPUT_TAIL = 2000
 _PYTEST_TIMEOUT_ENV = "ISSUESMITH_PYTEST_TIMEOUT_SEC"
 _PYTEST_TIMEOUT_DEFAULT_SEC = 1500.0
 
-_TOP_KEYS = frozenset({"lint", "test", "setup"})
+_TOP_KEYS = frozenset({"lint", "test", "setup", "version"})
 _LINT_KEYS = frozenset({"command", "fix_command"})
 _TEST_KEYS = frozenset({"command", "report", "report_path"})
 _SETUP_KEYS = frozenset({"command", "inputs", "path"})
+_VERSION_KEYS = frozenset({"policy", "bump_command"})
+_VERSION_POLICIES = frozenset({"none", "pyproject", "command"})
 
 
 class TargetChecksError(IssuesmithError, ValueError):
@@ -63,10 +65,17 @@ class SetupChecks:
 
 
 @dataclass(frozen=True)
+class VersionChecks:
+    policy: Literal["none", "pyproject", "command"]
+    bump_command: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class TargetChecks:
     lint: LintChecks
     test: TestChecks
     setup: SetupChecks = SetupChecks((), (), ())
+    version: VersionChecks | None = None
 
 
 def _checks_file(worktree: Path) -> Path:
@@ -186,6 +195,43 @@ def _parse_relative_path_list(raw: Any, *, field: str) -> tuple[str, ...]:
         return ()
     paths = _string_list(raw, field=field)
     return tuple(_parse_relative_path(p, field=f"{field}[{i}]") for i, p in enumerate(paths))
+
+
+def _parse_version(raw: Any) -> VersionChecks | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: version must be a mapping",
+            hint="version: {policy: none}",
+        )
+    _reject_unknown_keys(raw, _VERSION_KEYS, "version")
+    if "policy" not in raw:
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: version.policy is required",
+            hint="version: {policy: none | pyproject | command}",
+        )
+    policy_raw = raw["policy"]
+    if not isinstance(policy_raw, str):
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: version.policy must be a string",
+            hint="version: {policy: none | pyproject | command}",
+        )
+    policy = policy_raw.strip()
+    if policy not in _VERSION_POLICIES:
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: version.policy must be one of "
+            f"{sorted(_VERSION_POLICIES)}, got {policy_raw!r}",
+            hint="version: {policy: none | pyproject | command}",
+        )
+    bump_command = _string_list(raw.get("bump_command"), field="version.bump_command")
+    if policy == "command" and not bump_command:
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: version.bump_command is required "
+            "when version.policy is 'command'",
+            hint='version: {policy: command, bump_command: [sh, -c, "true"]}',
+        )
+    return VersionChecks(policy=policy, bump_command=bump_command)  # type: ignore[misc]
 
 
 def _parse_setup(raw: Any) -> SetupChecks:
@@ -356,6 +402,7 @@ def load_target_checks(worktree: Path) -> TargetChecks | None:
         lint=_parse_lint(data.get("lint")),
         test=_parse_test(data.get("test")),
         setup=_parse_setup(data.get("setup")),
+        version=_parse_version(data.get("version")),
     )
 
 
@@ -385,6 +432,7 @@ __all__ = [
     "LintChecks",
     "SetupChecks",
     "TestChecks",
+    "VersionChecks",
     "TargetChecks",
     "TargetChecksError",
     "TargetSetupError",

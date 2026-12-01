@@ -9,14 +9,25 @@ from typing import Literal
 
 from issuesmith.bump_commits import BUMP_SUBJECT_PREFIX, is_bump_only_pyproject_change
 from issuesmith.config import get_config
+from issuesmith.target_checks import TargetChecks, VersionChecks, load_target_checks
 
 ResolvedPolicy = Literal["none", "pyproject", "command"]
 
 _PYPROJECT_BUMP_PATHS = frozenset({"pyproject.toml", "CHANGELOG.md"})
 
 
+def _declared_version(worktree: Path) -> VersionChecks | None:
+    declared: TargetChecks | None = load_target_checks(worktree)
+    if declared is None:
+        return None
+    return declared.version
+
+
 def resolve_policy(worktree: Path) -> ResolvedPolicy:
     """Resolve ``version.policy`` for *worktree* (``auto`` → ``pyproject`` or ``none``)."""
+    version = _declared_version(worktree)
+    if version is not None:
+        return version.policy
     raw = get_config().version.policy
     if raw == "auto":
         if (Path(worktree) / "pyproject.toml").is_file():
@@ -71,7 +82,12 @@ def run_bump(worktree: Path, base_ref: str) -> subprocess.CompletedProcess[str]:
             text=True,
         )
 
-    command = get_config().version.bump_command
+    declared = _declared_version(worktree)
+    command = (
+        declared.bump_command
+        if declared is not None
+        else get_config().version.bump_command
+    )
     proc = subprocess.run(
         list(command),
         cwd=worktree,
