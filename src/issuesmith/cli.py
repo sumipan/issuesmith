@@ -11,8 +11,34 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Sequence
 
-from issuesmith.cli_errors import ContractParser, fail
+from issuesmith.cli_errors import ERROR_EXIT, ContractParser, fail
 from issuesmith.errors import IssuesmithError
+
+if "READ_ONLY" not in ERROR_EXIT:
+    ERROR_EXIT["READ_ONLY"] = 1
+
+_READ_ONLY_COMMANDS = frozenset(
+    {"deps", "tier", "gate-preflight", "doctor", "metrics", "comments"}
+)
+_READ_ONLY_SUBCOMMANDS: dict[str, frozenset[str]] = {
+    "andon": frozenset({"list", "show"}),
+    "queue": frozenset({"status"}),
+    "config": frozenset({"show", "schema"}),
+    "milestone": frozenset({"status"}),
+}
+_READ_ONLY_GH = frozenset(
+    {
+        ("issue", "view"),
+        ("issue", "list"),
+        ("pr", "view"),
+        ("pr", "diff"),
+        ("pr", "list"),
+        ("pr", "checks"),
+    }
+)
+_READ_ONLY_HELP_COMMANDS = frozenset(
+    {"deps", "andon", "labels", "doctor", "milestone", "config", "lanes"}
+)
 
 _ANDON_USAGE = """\
 usage: issuesmith andon <subcommand> ...
@@ -1079,6 +1105,22 @@ def _cmd_lanes(argv: list[str]) -> int:
     return fail("UNKNOWN_COMMAND", f"unknown lanes subcommand: {args.subcmd}")
 
 
+def _read_only_allowed(args: list[str]) -> bool:
+    if not args:
+        return False
+    cmd = args[0]
+    if len(args) >= 2 and args[1] in {"-h", "--help"}:
+        return cmd in _READ_ONLY_HELP_COMMANDS
+    if cmd in _READ_ONLY_COMMANDS:
+        return True
+    if cmd == "gh":
+        return len(args) >= 3 and (args[1], args[2]) in _READ_ONLY_GH
+    allowed = _READ_ONLY_SUBCOMMANDS.get(cmd)
+    if allowed is not None:
+        return len(args) >= 2 and args[1] in allowed
+    return False
+
+
 _HANDLERS = {
     "context": _run_context,
     "gate": _cmd_gate,
@@ -1123,6 +1165,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         command_hint = ", ".join(sorted(_HANDLERS))
         raise SystemExit(
             fail("UNKNOWN_COMMAND", f"unknown command: {cmd}", f"commands: {command_hint}")
+        )
+    read_only = os.environ.get("ISSUESMITH_READ_ONLY", "").strip()
+    if read_only and not _read_only_allowed(args):
+        fragment = " ".join(args[:2]) if len(args) >= 2 else cmd
+        raise SystemExit(
+            fail(
+                "READ_ONLY",
+                f"{fragment} is not allowed in read-only mode",
+                "this process was started read-only (ISSUESMITH_READ_ONLY); "
+                "report the finding instead of running it",
+            )
         )
     try:
         rc = handler(rest)
