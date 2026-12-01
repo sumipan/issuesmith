@@ -178,9 +178,17 @@ def test_parse_failed_ids_space_in_param_is_single_id() -> None:
 
 
 def test_worktree_gates_tests_passes_base_branch(tmp_path: Path) -> None:
-    """WORKTREE_GATES['tests'](path, [], 'develop') returns TestsGate with _base='develop'."""
+    """WORKTREE_GATES['tests'] passes base_branch to CommandTestsGate when declared."""
+    from issuesmith.gates.command import CommandTestsGate
+
+    checks_dir = tmp_path / ".issuesmith"
+    checks_dir.mkdir()
+    (checks_dir / "checks.yaml").write_text(
+        yaml.safe_dump({"test": {"command": ["true"]}}),
+        encoding="utf-8",
+    )
     gate = WORKTREE_GATES["tests"](tmp_path, [], "develop")
-    assert isinstance(gate, TestsGate)
+    assert isinstance(gate, CommandTestsGate)
     assert gate._base == "develop"
 
 

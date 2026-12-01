@@ -5,6 +5,7 @@ gate-exception→broken / preexisting-non-blocking.
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import types
@@ -336,7 +337,10 @@ class TestDispatchGateBuildError:
 
 class TestDerivedAllowPaths:
     def test_derived_kept_after_repair_and_allowed_by_pr_scope(self, tmp_path):
+        from dataclasses import replace
+
         from issuesmith.config import StepConfig
+        from issuesmith.gates import GATE_REGISTRY, GateBuildContext
         from issuesmith.gates.worktree import TestsGate
         from issuesmith.ops.dispatch import run_requires_loop
 
@@ -375,7 +379,18 @@ class TestDerivedAllowPaths:
             "worktree_path": str(tmp_path),
             "allow_paths": "- src/pkg/mod.py",
         }
+        def _tests_registry_build(ctx: GateBuildContext) -> TestsGate:
+            assert ctx.worktree_path is not None
+            return TestsGate(
+                ctx.worktree_path,
+                allow_paths=list(ctx.allow_paths),
+                base_branch=ctx.base_branch,
+            )
+
+        tests_entry = replace(GATE_REGISTRY["tests"], build=_tests_registry_build)
+
         with (
+            patch.dict(GATE_REGISTRY, {"tests": tests_entry}),
             patch.object(TestsGate, "check", fake_tests_check),
             patch("issuesmith.gates.worktree.changed_files", side_effect=fake_changed),
             patch("issuesmith.gates.worktree.check_derived_test_guard", return_value=[]),
@@ -450,26 +465,26 @@ class TestWorktreePathResolution:
     def test_relative_worktree_path_resolved_against_config_root(
         self, tmp_path, monkeypatch,
     ):
+        import yaml
+
         from issuesmith.config import get_config
-        from issuesmith.gates.worktree import TestsGate
+        from issuesmith.gates.command import CommandTestsGate
         from issuesmith.ops.dispatch import _build_requires_gates
 
         config_root = get_config().root
         rel = Path(f".pytest-dispatch-wt-{uuid.uuid4().hex[:8]}")
         wt_abs = (config_root / rel).resolve()
         wt_abs.mkdir(parents=True)
+        checks_dir = wt_abs / ".issuesmith"
+        checks_dir.mkdir()
+        (checks_dir / "checks.yaml").write_text(
+            yaml.safe_dump({"test": {"command": ["true"]}}),
+            encoding="utf-8",
+        )
         elsewhere = tmp_path / "elsewhere"
         elsewhere.mkdir()
         assert elsewhere.resolve() != config_root.resolve()
         monkeypatch.chdir(elsewhere)
-
-        recorded: list[tuple[Path, list[str]]] = []
-
-        def fake_pytest(root: Path, args: list[str], **_kwargs) -> tuple[int, str]:
-            recorded.append((Path(root), list(args)))
-            return 0, "1 passed\n"
-
-        monkeypatch.setattr("issuesmith.gates.worktree._run_pytest", fake_pytest)
         try:
             gates = _build_requires_gates(
                 ("tests",),
@@ -480,27 +495,24 @@ class TestWorktreePathResolution:
                 },
             )
             gate = gates["tests"]
-            assert isinstance(gate, TestsGate)
+            assert isinstance(gate, CommandTestsGate)
             assert gate._root == wt_abs
-            gate._run("mapped", ["tests"])
         finally:
-            wt_abs.rmdir()
-
-        assert len(recorded) == 1
-        assert recorded[0][0] == wt_abs
+            shutil.rmtree(wt_abs)
 
     def test_absolute_worktree_path_passed_through_to_pytest(self, tmp_path, monkeypatch):
-        from issuesmith.gates.worktree import TestsGate
+        import yaml
+
+        from issuesmith.gates.command import CommandTestsGate
         from issuesmith.ops.dispatch import _build_requires_gates
 
         wt_abs = tmp_path.resolve()
-        recorded: list[tuple[Path, list[str]]] = []
-
-        def fake_pytest(root: Path, args: list[str], **_kwargs) -> tuple[int, str]:
-            recorded.append((Path(root), list(args)))
-            return 0, "1 passed\n"
-
-        monkeypatch.setattr("issuesmith.gates.worktree._run_pytest", fake_pytest)
+        checks_dir = wt_abs / ".issuesmith"
+        checks_dir.mkdir()
+        (checks_dir / "checks.yaml").write_text(
+            yaml.safe_dump({"test": {"command": ["true"]}}),
+            encoding="utf-8",
+        )
         gates = _build_requires_gates(
             ("tests",),
             {
@@ -510,10 +522,8 @@ class TestWorktreePathResolution:
             },
         )
         gate = gates["tests"]
-        assert isinstance(gate, TestsGate)
+        assert isinstance(gate, CommandTestsGate)
         assert gate._root == wt_abs
-        gate._run("mapped", ["tests"])
-        assert recorded[0][0] == wt_abs
 
 
 class TestReviewEngineErrorAndon:

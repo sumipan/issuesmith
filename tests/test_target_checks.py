@@ -10,10 +10,11 @@ import yaml
 
 from issuesmith.config import reset_config_cache
 from issuesmith.gates import GateBuildError
-from issuesmith.gates.command import CommandLintGate
-from issuesmith.gates.worktree import WORKTREE_GATES, LintGate, TestsGate
+from issuesmith.gates.command import CommandLintGate, CommandTestsGate
+from issuesmith.gates.worktree import WORKTREE_GATES
 from issuesmith.target_checks import (
     CHECKS_RELPATH,
+    SkippedGate,
     TargetChecksError,
     load_target_checks,
 )
@@ -134,17 +135,50 @@ def test_empty_declaration_skips_lint_and_tests(
     assert "[tests] skipped (reason=target_declares_none)" in err
 
 
-def test_no_declaration_falls_back_to_host_default(
+def test_no_declaration_skips_lint_and_tests(
+    declared_worktree: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Refs #8350 AC1 — no declaration and no host commands skip lint and tests."""
+    (declared_worktree / "src").mkdir()
+    (declared_worktree / "src" / "sample.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (declared_worktree / "tests").mkdir()
+    (declared_worktree / "tests" / "test_sample.py").write_text(
+        "from src import sample\n\n\ndef test_value():\n    assert sample.VALUE == 1\n",
+        encoding="utf-8",
+    )
+    _load_config(tmp_path, monkeypatch, {})
+    lint_gate = WORKTREE_GATES["lint"](declared_worktree, [], "main")
+    tests_gate = WORKTREE_GATES["tests"](declared_worktree, [], "main")
+    assert isinstance(lint_gate, SkippedGate)
+    assert isinstance(tests_gate, SkippedGate)
+    assert lint_gate.check("", []) == []
+    assert tests_gate.check("", []) == []
+    err = capsys.readouterr().err
+    assert "[lint] skipped (reason=no_declaration)" in err
+    assert "[tests] skipped (reason=no_declaration)" in err
+
+
+def test_no_declaration_uses_host_commands(
     declared_worktree: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #8228 — without checks.yaml, empty host commands use LintGate / TestsGate."""
-    _load_config(tmp_path, monkeypatch, {})
+    """Refs #8350 AC2 — without checks.yaml, host lint/tests commands win."""
+    _load_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "lint": {"command": ["sh", "-c", "exit 0"]},
+            "tests": {"command": ["sh", "-c", "exit 0"]},
+        },
+    )
     lint_gate = WORKTREE_GATES["lint"](declared_worktree, [], "main")
     tests_gate = WORKTREE_GATES["tests"](declared_worktree, [], "main")
-    assert isinstance(lint_gate, LintGate)
-    assert isinstance(tests_gate, TestsGate)
+    assert isinstance(lint_gate, CommandLintGate)
+    assert isinstance(tests_gate, CommandTestsGate)
 
 
 def test_invalid_declaration_raises_config_error(declared_worktree: Path) -> None:
