@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.235.2 - 2026-12-01
+
+### Fixed
+
+- observe: keep dag_terminated visible when handler DAGs mask failure
+
 ## 0.235.1 - 2026-12-01
 
 ### Added
