@@ -88,3 +88,25 @@ def test_dag_terminated_suppressed_by_pipeline_andon_strips_running_label(store,
     labels = client.issue_get(number).get('labels') or []
     label_names = [lbl.get('name') if isinstance(lbl, dict) else lbl for lbl in labels]
     assert f'{ns}:develop-running' not in label_names
+
+
+def test_dag_terminated_not_auto_resolved_while_pipeline_andon_open(store, client, monkeypatch):
+    """Open dag_terminated must not auto-close while a pipeline andon is open (#8403)."""
+    number = client.issue_create('keep observe andon', 'body')
+    dag_id = f'observe:{number}:dag_terminated:{number}:develop:cp1:0'
+    execute(_dag_terminated_actions(number), store, sinks=[], client=client)
+    assert any(a.id == dag_id for a in list_open(client))
+
+    pipeline = Andon(
+        id=f'issuesmith:{number}:cp2:0',
+        kind='blocked',
+        issue=number,
+        step='cp2',
+        summary='cp2 failed',
+    )
+    raise_andon(client, pipeline)
+    _patch_dag_state(monkeypatch, number, 'running')
+    execute(_dag_terminated_actions(number), store, sinks=[], client=client)
+    execute(_dag_terminated_actions(number), store, sinks=[], client=client)
+    assert any(a.id == dag_id for a in list_open(client))
+    assert dag_id in (store._load_state_unlocked().get('observe_andons') or [])

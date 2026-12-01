@@ -65,6 +65,8 @@ def load_dag_states(
         key = str(row.get("idempotency_key", ""))
         if not key.startswith(workflow_prefix):
             continue
+        if not _is_pipeline_dag_key(key):
+            continue
         uuid = row.get("uuid")
         if not isinstance(uuid, str) or not uuid:
             continue
@@ -90,6 +92,14 @@ def _issue_from_key(key: str) -> int | None:
     if len(parts) >= 3 and parts[2].isdigit():
         return int(parts[2])
     return None
+
+
+def _is_pipeline_dag_key(key: str) -> bool:
+    """Return False for handler DAG keys with an empty phase segment (e.g. ``issuesmith::8373:1``)."""
+    parts = key.split(":")
+    if len(parts) >= 2 and parts[1] == "":
+        return False
+    return True
 
 
 def _step_name_from_row(row: dict) -> str:

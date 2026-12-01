@@ -47,3 +47,18 @@ def test_p2_done_deferred_reads_as_failed(dirs):
     states = load_dag_states(exec_path, done_dir, running_dir)
     assert states[101].status == 'failed'
     assert states[101].failed_step == 'p2'
+
+
+def test_handler_dag_with_empty_phase_does_not_replace_pipeline_dag(dirs):
+    """Handler DAG rows (empty phase segment) must not replace the pipeline DAG (#8403)."""
+    exec_path, done_dir, running_dir = dirs
+    p2_with_name = {**_DAG_A_P2, 'annotations': {'step_name': 'p2'}}
+    handler = {'uuid': 'h1', 'idempotency_key': 'issuesmith::101:1', 'depends': []}
+    _write_exec(exec_path, [_DAG_A_P1, p2_with_name, handler])
+    _write_done(done_dir, 'p1', '0')
+    _write_done(done_dir, 'p2', '1')
+    _write_running(running_dir, 'h1')
+    states = load_dag_states(exec_path, done_dir, running_dir)
+    assert states[101].status == 'failed'
+    assert states[101].key == 'issuesmith:impl:101'
+    assert states[101].failed_step == 'p2'

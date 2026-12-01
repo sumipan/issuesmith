@@ -583,9 +583,15 @@ def execute(
 
     andon_actions = [a for a in actions if isinstance(a, AndonAction)]
     sync_andon_actions = _andon_actions_for_sync(andon_actions, client)
-    new_ids, resolved_ids = store.sync_observe_andons(
-        {a.andon_id for a in sync_andon_actions}
-    )
+    sync_ids = {a.andon_id for a in sync_andon_actions}
+    suppressed_dag_ids = {
+        a.andon_id
+        for a in andon_actions
+        if a.andon_id not in sync_ids and a.key.startswith("dag_terminated:")
+    }
+    new_ids, resolved_ids = store.sync_observe_andons(sync_ids)
+    suppressed_resolved = resolved_ids & suppressed_dag_ids
+    resolved_ids -= suppressed_dag_ids
 
     if resolved_ids and client is not None:
         # dag_terminated andons auto-resolve only when the event clears AND the latest DAG
@@ -643,6 +649,9 @@ def execute(
             except Exception:
                 logger.exception("answer_if_open failed for %s", resolved_id)
         store.retain_observe_andons(deferred)
+    # dag_terminated andons dropped only because a pipeline andon is open stay known
+    # (not auto-resolved) even when they are the only resolved ids this tick.
+    store.retain_observe_andons(suppressed_resolved)
 
     for action in actions:
         if isinstance(action, HaltAction):
