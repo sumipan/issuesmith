@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.236.0 - 2026-12-01
+
+### Added
+
+- gates: restore derived allow_paths on CommandTestsGate (#8434)
+
 ## 0.235.2 - 2026-12-01
 
 ### Fixed
