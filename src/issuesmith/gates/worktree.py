@@ -1730,13 +1730,14 @@ def _build_lint(worktree_path: Path, allow_paths: list[str], base_branch: str) -
 
         return SkippedGate("lint")
     from issuesmith.config import get_config
+    from issuesmith.target_checks import SkippedGate
 
     lint = get_config().lint
     if lint.command:
         from issuesmith.gates.command import CommandLintGate
 
         return CommandLintGate(worktree_path, lint.command, lint.fix_command)
-    return LintGate(worktree_path, allow_paths, base_branch)
+    return SkippedGate("lint", reason="no_declaration")
 
 
 def _build_tests(worktree_path: Path, allow_paths: list[str], base_branch: str) -> TestsGate:
@@ -1757,6 +1758,7 @@ def _build_tests(worktree_path: Path, allow_paths: list[str], base_branch: str) 
 
         return SkippedGate("tests")
     from issuesmith.config import get_config
+    from issuesmith.target_checks import SkippedGate
 
     tests = get_config().tests
     if tests.command:
@@ -1770,7 +1772,7 @@ def _build_tests(worktree_path: Path, allow_paths: list[str], base_branch: str) 
             report_path=tests.report_path,
             flaky_reruns=tests.flaky_reruns,
         )
-    return TestsGate(worktree_path, base_branch=base_branch, allow_paths=allow_paths)
+    return SkippedGate("tests", reason="no_declaration")
 
 
 def _build_external_leak(

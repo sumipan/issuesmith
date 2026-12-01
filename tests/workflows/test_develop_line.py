@@ -296,6 +296,23 @@ def _make_host_repo(tmp_path: Path, slug: str) -> Path:
         encoding="utf-8",
     )
     (seed / ".gitignore").write_text("__pycache__/\n*.py[cod]\n", encoding="utf-8")
+    checks_dir = seed / ".issuesmith"
+    checks_dir.mkdir()
+    (checks_dir / "checks.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "lint": {
+                    "command": ["ruff", "check", "src", "tests"],
+                    "fix_command": ["ruff", "check", "--fix", "src", "tests"],
+                },
+                "test": {
+                    "command": [sys.executable, "-m", "pytest", "-q", "tests"],
+                },
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
     (seed / "jobs").mkdir()
     (seed / "logs").mkdir()
     extract_line("develop", seed)
