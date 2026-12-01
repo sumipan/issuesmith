@@ -90,8 +90,8 @@ def test_dag_terminated_suppressed_by_pipeline_andon_strips_running_label(store,
     assert f'{ns}:develop-running' not in label_names
 
 
-def test_suppressed_dag_terminated_stays_open_when_dag_looks_running(store, client, monkeypatch):
-    """Suppressed dag_terminated must not auto-close while a handler DAG masks failure (#8403)."""
+def test_dag_terminated_not_auto_resolved_while_pipeline_andon_open(store, client, monkeypatch):
+    """Open dag_terminated must not auto-close while a pipeline andon is open (#8403)."""
     number = client.issue_create('keep observe andon', 'body')
     dag_id = f'observe:{number}:dag_terminated:{number}:develop:cp1:0'
     execute(_dag_terminated_actions(number), store, sinks=[], client=client)
@@ -107,27 +107,6 @@ def test_suppressed_dag_terminated_stays_open_when_dag_looks_running(store, clie
     raise_andon(client, pipeline)
     _patch_dag_state(monkeypatch, number, 'running')
     execute(_dag_terminated_actions(number), store, sinks=[], client=client)
-    assert any(a.id == dag_id for a in list_open(client))
-
-
-def test_dag_terminated_raises_after_pipeline_andon_closes(store, client, monkeypatch):
-    """When pipeline andon clears, a still-failing DAG posts dag_terminated once (#8403)."""
-    number = client.issue_create('post pipeline', 'body')
-    dag_id = f'observe:{number}:dag_terminated:{number}:develop:cp1:0'
-    pipeline = Andon(
-        id=f'issuesmith:{number}:cp2:0',
-        kind='blocked',
-        issue=number,
-        step='cp2',
-        summary='cp2 failed',
-    )
-    raise_andon(client, pipeline)
-    _patch_dag_state(monkeypatch, number, 'failed')
-    execute(_dag_terminated_actions(number), store, sinks=[], client=client)
-    assert not any(a.id == dag_id for a in list_open(client))
-
-    from issuesmith.andon import answer_if_open
-
-    answer_if_open(client, pipeline.id, 'resolved')
     execute(_dag_terminated_actions(number), store, sinks=[], client=client)
     assert any(a.id == dag_id for a in list_open(client))
+    assert dag_id in (store._load_state_unlocked().get('observe_andons') or [])

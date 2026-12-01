@@ -648,7 +648,10 @@ def execute(
                 answer_if_open(client, resolved_id, "auto-resolved: condition cleared")
             except Exception:
                 logger.exception("answer_if_open failed for %s", resolved_id)
-        store.retain_observe_andons(deferred | suppressed_resolved)
+        store.retain_observe_andons(deferred)
+    # dag_terminated andons dropped only because a pipeline andon is open stay known
+    # (not auto-resolved) even when they are the only resolved ids this tick.
+    store.retain_observe_andons(suppressed_resolved)
 
     for action in actions:
         if isinstance(action, HaltAction):
