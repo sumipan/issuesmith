@@ -11,13 +11,17 @@ import posixpath
 import re
 import subprocess
 from pathlib import Path
-from typing import Literal, Sequence
+from typing import TYPE_CHECKING, Literal, Sequence
 
 from issuesmith.bump_commits import BumpCommitsError, bump_versions_in_range, strip_bump_version_lines
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
 from issuesmith.gates.base import ContractInput
 from issuesmith.worktree import fetch_base_gate_result
+
+if TYPE_CHECKING:
+    from issuesmith.gates.command import CommandLintGate, CommandTestsGate
+    from issuesmith.target_checks import SkippedGate
 
 _CHANGED_FILES_EXCLUDE_PREFIXES: tuple[str, ...] = ("jobs/", "logs/", ".pipeline-state/")
 
@@ -786,7 +790,9 @@ def _load_declared_checks(worktree_path: Path):
         raise GateBuildError(str(exc), hint=exc.hint) from exc
 
 
-def _build_lint(worktree_path: Path, allow_paths: list[str], base_branch: str):
+def _build_lint(
+    worktree_path: Path, allow_paths: list[str], base_branch: str
+) -> CommandLintGate | SkippedGate:
     declared = _load_declared_checks(worktree_path)
     if declared is not None:
         if declared.lint.command:
@@ -803,7 +809,9 @@ def _build_lint(worktree_path: Path, allow_paths: list[str], base_branch: str):
     return SkippedGate("lint", reason="no_declaration")
 
 
-def _build_tests(worktree_path: Path, allow_paths: list[str], base_branch: str):
+def _build_tests(
+    worktree_path: Path, allow_paths: list[str], base_branch: str
+) -> CommandTestsGate | SkippedGate:
     declared = _load_declared_checks(worktree_path)
     if declared is not None:
         if declared.test.command:
