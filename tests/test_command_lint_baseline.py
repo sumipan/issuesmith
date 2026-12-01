@@ -140,12 +140,12 @@ def test_sarif_baseline_filters_preexisting_violation(
     assert gate.check("", []) == []
 
 
-def test_sarif_baseline_reports_branch_only_violation(
+def test_sarif_new_result_reports_only_new_one(
     sarif_repo: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #8435 AC-3 — only branch-new SARIF results become lint violations."""
+    """Refs #8435 AC-2 — only branch-new SARIF results appear in the failure message."""
     _origin, clone = sarif_repo
     mod = clone / "pkg/mod.py"
     mod.write_text("import os\n" + mod.read_text(encoding="utf-8"), encoding="utf-8")
@@ -157,10 +157,15 @@ def test_sarif_baseline_reports_branch_only_violation(
     gate = WORKTREE_GATES["lint"](clone, [], "main")
     violations = gate.check("", [])
     assert len(violations) == 1
-    assert violations[0].rule_id == "lint.R2"
+    assert violations[0].rule_id == "lint.command_failure"
+    msg = violations[0].message
+    assert "pkg/mod.py" in msg
+    assert "R2" in msg
+    assert "os unused" in msg
+    assert "json unused" not in msg
 
 
-def test_sarif_baseline_ignores_violation_when_lines_shift(
+def test_sarif_preexisting_results_pass_even_when_lines_shift(
     sarif_repo: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -178,12 +183,12 @@ def test_sarif_baseline_ignores_violation_when_lines_shift(
     assert gate.check("", []) == []
 
 
-def test_sarif_uri_normalization_matches_across_roots(
+def test_sarif_absolute_file_uris_compare_across_worktrees(
     sarif_repo: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #8435 AC-5 — file:// SARIF URIs normalize to worktree-relative paths."""
+    """Refs #8435 AC-3 — file:// SARIF URIs normalize to worktree-relative paths."""
     _origin, clone = sarif_repo
     tools = _install_sarif_writer(tmp_path)
     _load_config(tmp_path, monkeypatch)
@@ -192,12 +197,12 @@ def test_sarif_uri_normalization_matches_across_roots(
     assert gate.check("", []) == []
 
 
-def test_sarif_marks_baseline_unavailable_on_worktree_failure(
+def test_sarif_baseline_unavailable_fails_closed(
     sarif_repo: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #8435 AC-6 — when baseline cannot run, violations note baseline unavailable."""
+    """Refs #8435 AC-4 — when baseline cannot run, violations note baseline unavailable."""
     _origin, clone = sarif_repo
     mod = clone / "pkg/mod.py"
     mod.write_text("import os\n" + mod.read_text(encoding="utf-8"), encoding="utf-8")
@@ -206,8 +211,40 @@ def test_sarif_marks_baseline_unavailable_on_worktree_failure(
     _write_checks(clone, _checks_with_sarif([str(tools / "sarif.sh")]))
     gate = WORKTREE_GATES["lint"](clone, [], "no-such-remote-branch")
     violations = gate.check("", [])
-    assert violations
-    assert all("baseline unavailable" in v.message for v in violations)
+    assert len(violations) == 1
+    assert violations[0].rule_id == "lint.command_failure"
+    assert "baseline unavailable" in violations[0].message
+
+
+def test_sarif_unreadable_report_falls_back_to_exit_code(
+    sarif_repo: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8435 AC-5 — missing or invalid SARIF falls back to command output tail."""
+    _origin, clone = sarif_repo
+    marker = "sarif-report-unavailable-marker"
+    broken = tmp_path / "broken-sarif.sh"
+    broken.write_text(
+        textwrap.dedent(
+            f"""\
+            #!/bin/sh
+            mkdir -p reports
+            echo {marker}
+            echo not-json > reports/out.sarif
+            exit 2
+            """
+        ),
+        encoding="utf-8",
+    )
+    broken.chmod(0o755)
+    _load_config(tmp_path, monkeypatch)
+    _write_checks(clone, _checks_with_sarif([str(broken)]))
+    gate = WORKTREE_GATES["lint"](clone, [], "main")
+    violations = gate.check("", [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "lint.command_failure"
+    assert marker in violations[0].message
 
 
 def test_lint_without_report_still_uses_exit_code(
