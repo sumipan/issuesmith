@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.235.0 - 2026-12-01
+
+### Added
+
+- gates: drop host lint/tests and Python-default worktree gates (#8372)
+
 ## 0.234.0 - 2026-12-01
 
 ### Added
