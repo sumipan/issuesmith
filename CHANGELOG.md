@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.232.4 - 2026-12-01
+
+### Fixed
+
+- gates: skip default lint/tests without declaration (#8350)
+
 ## 0.232.3 - 2026-11-29
 
 ### Added
