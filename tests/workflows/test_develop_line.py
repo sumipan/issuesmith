@@ -377,8 +377,18 @@ def _make_command_gate_host(tmp_path: Path, slug: str) -> Path:
     data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     data["repo"] = slug
     data["supported_repos"] = [slug]
-    data["lint"] = {"command": ["./tools/lint.sh"]}
-    data["tests"] = {"command": ["./tools/test.sh"], "flaky_reruns": 0}
+    checks_dir = seed / ".issuesmith"
+    checks_dir.mkdir(exist_ok=True)
+    (checks_dir / "checks.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "lint": {"command": ["./tools/lint.sh"]},
+                "test": {"command": ["./tools/test.sh"]},
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
     for role in ("implementation", "review"):
         eng = data.get("engines", {}).get(role)
         if isinstance(eng, dict):

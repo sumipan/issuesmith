@@ -11,7 +11,6 @@ import sys
 import types
 import uuid
 from contextlib import contextmanager
-from dataclasses import asdict
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -336,82 +335,6 @@ class TestDispatchGateBuildError:
 
 
 class TestDerivedAllowPaths:
-    def test_derived_kept_after_repair_and_allowed_by_pr_scope(self, tmp_path):
-        from dataclasses import replace
-
-        from issuesmith.config import StepConfig
-        from issuesmith.gates import GATE_REGISTRY, GateBuildContext
-        from issuesmith.gates.worktree import TestsGate
-        from issuesmith.ops.dispatch import run_requires_loop
-
-        state = {"repaired": False, "calls": 0}
-
-        def fake_tests_check(self, body, labels):
-            state["calls"] += 1
-            if state["repaired"]:
-                self.derived_allow_paths = []
-                return []
-            self.derived_allow_paths = ["tests/test_uses_mod.py"]
-            return [_v(rule_id="tests.pytest_failure")]
-
-        def fake_changed(root, base):
-            if state["repaired"]:
-                return ["src/pkg/mod.py", "tests/test_uses_mod.py"]
-            return ["src/pkg/mod.py"]
-
-        repair_contexts: list[dict] = []
-        repair = RepairStepBoundary()
-
-        def _on_repair_run(ctx):
-            repair_contexts.append(asdict(ctx))
-            state["repaired"] = True
-
-        repair.on_run = _on_repair_run
-
-        cfg = StepConfig(
-            module="", requires=("tests", "pr_scope"), input_kind="worktree",
-            requires_declared=True,
-        )
-        context = {
-            "issue_number": "42",
-            "workflow_name": "issuesmith",
-            "base_branch": "main",
-            "worktree_path": str(tmp_path),
-            "allow_paths": "- src/pkg/mod.py",
-        }
-        def _tests_registry_build(ctx: GateBuildContext) -> TestsGate:
-            assert ctx.worktree_path is not None
-            return TestsGate(
-                ctx.worktree_path,
-                allow_paths=list(ctx.allow_paths),
-                base_branch=ctx.base_branch,
-            )
-
-        tests_entry = replace(GATE_REGISTRY["tests"], build=_tests_registry_build)
-
-        with (
-            patch.dict(GATE_REGISTRY, {"tests": tests_entry}),
-            patch.object(TestsGate, "check", fake_tests_check),
-            patch("issuesmith.gates.worktree.changed_files", side_effect=fake_changed),
-            patch("issuesmith.gates.worktree.check_derived_test_guard", return_value=[]),
-            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
-            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
-            stand_in_repair_step(repair),
-            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
-        ):
-            forge = _RecordingForge()
-            mock_forge.return_value = forge
-            rc = run_requires_loop(cfg, "p1", context)
-
-        assert rc is None
-        assert _raised_andons(forge) == []
-        assert state["calls"] == 2
-        assert context["derived_allow_paths"] == "tests/test_uses_mod.py"
-        assert repair_contexts[0]["derived_allow_paths"] == "tests/test_uses_mod.py"
-        # frozen order: allow_paths itself is not rewritten
-        assert context["allow_paths"] == "- src/pkg/mod.py"
-
-
     def _repair_text(self, context: dict) -> str:
         from issuesmith.ops.dispatch import _run_repair_step
 

@@ -50,7 +50,6 @@ from issuesmith.gate_registry import Violation
 from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.target_checks import TargetChecksError, TargetSetupError, ensure_setup
 from issuesmith.template_ids import template_identifiers
-from issuesmith.worktree_python import WorktreePythonError, python_bin_for
 
 
 def _active_config_path() -> Path | None:
@@ -1237,12 +1236,8 @@ def _execute(
     if working_directory is not None:
         try:
             setup_dirs = ensure_setup(working_directory)
-            python_bin = python_bin_for(working_directory)
-            dirs: list[Path] = list(setup_dirs)
-            if python_bin is not None:
-                dirs.append(python_bin)
-            engine_bin_dirs = tuple(dirs)
-        except (WorktreePythonError, TargetSetupError, TargetChecksError) as exc:
+            engine_bin_dirs = tuple(setup_dirs)
+        except (TargetSetupError, TargetChecksError) as exc:
             return _EngineProcess(
                 args=[],
                 returncode=1,

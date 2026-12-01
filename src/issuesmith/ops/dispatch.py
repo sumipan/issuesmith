@@ -413,18 +413,6 @@ def _abs_under_config(path: Path) -> Path:
     return get_config().root / path
 
 
-def _merge_derived_allow_paths(context: dict[str, str], gates: dict[str, object]) -> None:
-    """Union TestsGate.derived_allow_paths into context in place (kept for the generation)."""
-    from issuesmith.gates.worktree import TestsGate
-
-    merged = set(_derived_allow_paths(context))
-    for gate in gates.values():
-        if isinstance(gate, TestsGate):
-            merged.update(gate.derived_allow_paths)
-    if merged:
-        context["derived_allow_paths"] = "\n".join(sorted(merged))
-
-
 def _build_requires_gates(
     requires: tuple[str, ...],
     context: dict[str, str],
@@ -1002,9 +990,6 @@ def run_requires_loop(
     result = evaluate_requires(
         gates, body, labels, preexisting_rule_ids=preexisting_ids
     )
-    # Shared with recursive calls and engine._run_guarded_with_requires (#3756).
-    _merge_derived_allow_paths(context, gates)
-
     issue_num = int(eval_context.get("issue_number") or "0")
     workflow = _workflow_name(eval_context)
 

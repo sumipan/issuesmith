@@ -62,24 +62,6 @@ def test_fix_rebase_conflict_aborts_and_raises(tmp_path: Path):
     assert _calls(run)[-1] == ["git", "rebase", "--abort"]
 
 
-def test_run_pytest_timeout_returns_124(tmp_path: Path):
-    def _timeout(*args, **kwargs):
-        raise subprocess.TimeoutExpired(cmd="pytest", timeout=kwargs.get("timeout"), output=b"collected 10 items\n")
-
-    with patch.object(wt.subprocess, "run", side_effect=_timeout):
-        rc, out = wt._run_pytest(tmp_path, ["tests"], timeout=1.0)
-    assert rc == 124
-    assert out.startswith("pytest timed out after 1 s")
-    assert "collected 10 items" in out
-
-
-def test_pytest_timeout_env_override(monkeypatch):
-    monkeypatch.setenv(wt._PYTEST_TIMEOUT_ENV, "42")
-    assert wt._pytest_timeout_sec() == 42.0
-    monkeypatch.setenv(wt._PYTEST_TIMEOUT_ENV, "not-a-number")
-    assert wt._pytest_timeout_sec() == wt._PYTEST_TIMEOUT_DEFAULT_SEC
-
-
 def _make_bump_behind_base_repo(tmp_path: Path) -> Path:
     origin = tmp_path / "origin.git"
     subprocess.run(

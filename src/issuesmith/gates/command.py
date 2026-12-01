@@ -29,7 +29,7 @@ class CommandStartError(IssuesmithError, RuntimeError):
     def __init__(self, message: str, *, hint: str | None = None) -> None:
         super().__init__(
             message,
-            hint=hint or "check PATH, python_bin_command, and the command argv",
+            hint=hint or "check PATH and the command argv",
         )
 
 
@@ -44,25 +44,13 @@ def run_command(
     python_root: Path | None = None,
 ) -> tuple[int, str]:
     """Run ``argv`` with cwd=root; return (exit code, combined stdout+stderr)."""
-    from issuesmith.config import get_config
-    from issuesmith.worktree_python import WorktreePythonError, python_bin_for
-
     env = dict(os.environ)
     env.pop("ISSUESMITH_CONFIG", None)
     resolve_root = python_root if python_root is not None else root
     from issuesmith.target_checks import ensure_setup
 
     setup_dirs = ensure_setup(resolve_root)
-    try:
-        python_bin = python_bin_for(resolve_root)
-    except WorktreePythonError as exc:
-        cmd_hint = " ".join(get_config().tests.python_bin_command)
-        raise CommandStartError(
-            f"{cmd_hint or 'python_bin_command'}: {exc}"
-        ) from exc
     path_prefixes = [str(d) for d in setup_dirs]
-    if python_bin is not None:
-        path_prefixes.append(str(python_bin))
     if path_prefixes:
         env["PATH"] = os.pathsep.join(path_prefixes) + os.pathsep + env.get("PATH", "")
     limit = _command_timeout_sec()
@@ -85,7 +73,7 @@ def run_command(
     except OSError as exc:
         raise CommandStartError(
             f"command could not be started: {argv!r}: {exc}",
-            hint="check PATH, python_bin_command, and the command argv",
+            hint="check PATH and the command argv",
         ) from exc
     output = (proc.stdout or "") + (proc.stderr or "")
     return proc.returncode, output
@@ -282,15 +270,12 @@ class CommandTestsGate:
         command: Sequence[str],
         report: str = "",
         report_path: str = "",
-        flaky_reruns: int = 0,
     ) -> None:
         self._root = worktree_path
         self._base = base_branch
         self._command = tuple(command)
         self._report = (report or "").strip()
         self._report_path = (report_path or "").strip()
-        self._flaky_reruns = flaky_reruns
-        self.derived_allow_paths: list[str] = []
 
     def _run_cmd(self) -> tuple[int, str]:
         if self._report == "junit" and self._report_path:
@@ -298,7 +283,6 @@ class CommandTestsGate:
         return run_command(self._root, self._command)
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
-        self.derived_allow_paths = []
         rc, output = self._run_cmd()
         try:
             if self._report == "junit" and self._report_path:
@@ -371,27 +355,7 @@ class CommandTestsGate:
             else:
                 new_ids.append(test_id)
 
-        reruns = self._flaky_reruns
-        flaky_ids: list[str] = []
-        if reruns > 0 and new_ids:
-            confirmed = set(new_ids)
-            for _ in range(reruns):
-                if not confirmed:
-                    break
-                rc2, out2 = self._run_cmd()
-                if rc2 == 0:
-                    confirmed = set()
-                    break
-                report2 = self._root / self._report_path
-                rerun_ids = read_junit_failed_ids(report2)
-                if rc2 in _INTERRUPTED_RC or rc2 == 124 or rerun_ids is None:
-                    break
-                rerun_failed = {_func_id(i) for i in rerun_ids}
-                confirmed = {i for i in confirmed if _func_id(i) in rerun_failed}
-            flaky_ids = [i for i in new_ids if i not in confirmed]
-            new_ids = [i for i in new_ids if i in confirmed]
-
-        if not new_ids and not flaky_ids:
+        if not new_ids:
             return []
 
         fix_hint = "Fix failing tests before proceeding"
@@ -402,17 +366,6 @@ class CommandTestsGate:
             )
 
         violations: list[Violation] = []
-        for test_id in flaky_ids:
-            violations.append(Violation(
-                rule_id="tests.flaky",
-                severity="warn",
-                message=(
-                    f"{test_id} (flaky: passed in at least one of {reruns} reruns)"
-                ),
-                location=test_id,
-                auto_fixable=False,
-                fix_hint=None,
-            ))
         for test_id in new_ids:
             message = test_id
             if baseline_unavailable:

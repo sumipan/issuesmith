@@ -22,7 +22,6 @@ from issuesmith.pr_scope import DerivedAllowPathsError, derived_allow_paths_from
 from issuesmith.queue_store import QueueBlock, QueueStore, QueueValidationError
 from issuesmith.verbs.acceptance import AcceptanceError, check_acceptance
 from issuesmith.verbs.children import ChildPlanError, plan_children
-from issuesmith.worktree_python import WorktreePythonError, python_bin_for
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,7 +38,6 @@ _STDILIB_BASE: dict[str, type[BaseException]] = {
     "BumpCommitsError": RuntimeError,
     "GateMaterializationError": RuntimeError,
     "GrepError": RuntimeError,
-    "WorktreePythonError": RuntimeError,
     "MainHealthError": RuntimeError,
     "MergeStateTimeoutError": Exception,
 }
@@ -57,7 +55,6 @@ _ERROR_CODES = {
     "BumpCommitsError": "FAILED",
     "GateMaterializationError": "FAILED",
     "GrepError": "FAILED",
-    "WorktreePythonError": "FAILED",
     "MainHealthError": "FAILED",
     "MergeStateTimeoutError": "FAILED",
 }
@@ -81,7 +78,6 @@ def test_public_error_classes_preserve_contract(name: str) -> None:
         "BumpCommitsError": BumpCommitsError,
         "GateMaterializationError": GateMaterializationError,
         "GrepError": GrepError,
-        "WorktreePythonError": WorktreePythonError,
         "MainHealthError": MainHealthError,
         "MergeStateTimeoutError": MergeStateTimeoutError,
     }[name]
@@ -103,7 +99,6 @@ def test_public_error_classes_preserve_contract(name: str) -> None:
         BumpCommitsError("bad bump state"),
         GateMaterializationError("bad gate worktree"),
         GrepError("bad grep"),
-        WorktreePythonError("bad python command"),
         MainHealthError("bad main health state"),
     ],
 )
@@ -235,26 +230,6 @@ def test_grep_error_hint() -> None:
             {"pattern": "[", "paths": ["."]},
             ref="not-a-valid-ref",
         )
-    assert exc.value.hint
-
-
-def test_worktree_python_error_hint(tmp_path, monkeypatch) -> None:
-    import yaml
-
-    cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump(
-            {
-                "repo": "example/app",
-                "tests": {"python_bin_command": ["/no/such/python-bin-cmd", "x"]},
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-    with pytest.raises(WorktreePythonError) as exc:
-        python_bin_for(tmp_path)
     assert exc.value.hint
 
 

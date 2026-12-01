@@ -380,103 +380,42 @@ def test_main_health_halt_on_red_non_bool_raises(tmp_path, monkeypatch, bad):
         load_config()
 
 
-@pytest.mark.parametrize(
-    "bad_command",
-    [
-        "python",
-        {},
-        [],
-        [""],
-    ],
-)
-def test_tests_python_command_invalid_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_command: object,
-) -> None:
-    """Ref: sumipan/nexus#7273 AC4 — invalid ``tests.python_command`` raises ConfigError."""
-    cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump({"repo": "example/repo", "tests": {"python_command": bad_command}}),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-    with pytest.raises(ConfigError, match="tests.python_command"):
-        load_config()
-
-
-def test_tests_python_command_relative_head_resolves_against_config_root(
+def test_tests_section_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Ref: sumipan/nexus#7273 AC5 — relative launcher paths resolve from config dir."""
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    (scripts / "py").write_text("#!/bin/sh\n", encoding="utf-8")
+    """Refs #8372 — host ``tests:`` section is no longer valid configuration."""
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
         yaml.safe_dump({
             "repo": "example/repo",
-            "tests": {"python_command": ["scripts/py", "-X"]},
+            "tests": {"python_bin_command": ["python3"]},
         }),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
-    cfg = load_config(cfg_path)
-    assert cfg.tests.python_command[0] == str((tmp_path / "scripts/py").resolve())
-    assert cfg.tests.python_command[1:] == ("-X",)
-
-    cfg_path.write_text(
-        yaml.safe_dump({
-            "repo": "example/repo",
-            "tests": {"python_command": ["python3"]},
-        }),
-        encoding="utf-8",
-    )
-    reset_config_cache()
-    cfg = load_config(cfg_path)
-    assert cfg.tests.python_command == ("python3",)
+    with pytest.raises(ConfigError) as exc_info:
+        load_config(cfg_path)
+    assert exc_info.value.code == "CONFIG_UNKNOWN_KEY"
 
 
-def test_tests_python_command_and_bin_command_mutually_exclusive(
+def test_lint_section_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #7402 AC15 — both launcher keys cannot appear together."""
+    """Refs #8372 — host ``lint:`` section is no longer valid configuration."""
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
         yaml.safe_dump({
             "repo": "example/repo",
-            "tests": {
-                "python_command": ["python3"],
-                "python_bin_command": ["scripts/bin"],
-            },
+            "lint": {"command": ["ruff", "check"]},
         }),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
-    with pytest.raises(ConfigError, match="mutually exclusive"):
-        load_config()
-
-
-def test_tests_python_bin_command_relative_resolves_against_root(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Refs #7402 AC16 — relative python_bin_command paths resolve from config root."""
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    (scripts / "bin-of").write_text("#!/bin/sh\n", encoding="utf-8")
-    cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump({
-            "repo": "example/repo",
-            "tests": {"python_bin_command": ["scripts/bin-of"]},
-        }),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-    cfg = load_config(cfg_path)
-    assert cfg.tests.python_bin_command[0] == str((tmp_path / "scripts/bin-of").resolve())
+    with pytest.raises(ConfigError) as exc_info:
+        load_config(cfg_path)
+    assert exc_info.value.code == "CONFIG_UNKNOWN_KEY"
 
 
 def test_target_remotes_rejects_unsupported_repo(
@@ -501,15 +440,7 @@ def test_target_remotes_rejects_unsupported_repo(
 @pytest.mark.parametrize(
     "fragment,match",
     [
-        ({"tests": {"report": "junit"}}, "set together"),
-        ({"tests": {"report": "xunit", "report_path": "r.xml", "command": ["t"]}}, "junit"),
-        ({"tests": {"command": []}}, "non-empty"),
-        (
-            {"tests": {"report": "junit", "report_path": "r.xml"}},
-            "tests.command",
-        ),
-        ({"lint": {"bogus": 1}}, r"lint\.bogus"),
-        ({"lint": {"fix_command": ["f"]}}, "lint.command"),
+        ({"derived_allow": {"bogus": 1}}, r"derived_allow\.bogus"),
     ],
 )
 def test_command_gate_config_rejects_invalid_values(
@@ -518,7 +449,7 @@ def test_command_gate_config_rejects_invalid_values(
     fragment: dict,
     match: str,
 ) -> None:
-    """Refs sumipan/issuesmith#7788 AC7 — command gate config validation."""
+    """Refs sumipan/issuesmith#7788 AC7 — derived_allow config validation."""
     cfg_path = tmp_path / "issuesmith.yaml"
     data = {
         "repo": "example/repo",
@@ -542,7 +473,7 @@ def test_command_gate_config_rejects_invalid_values(
 def test_tests_rejects_legacy_marker_config_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #7793 AC4 — removed tests marker config key is rejected as unknown."""
+    """Refs #8372 — legacy ``tests:`` section is rejected as unknown top-level key."""
     removed_key = "readme_" + "contract_marker"
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
@@ -562,8 +493,9 @@ def test_tests_rejects_legacy_marker_config_key(
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
-    with pytest.raises(ConfigError, match=removed_key):
+    with pytest.raises(ConfigError) as exc_info:
         load_config(cfg_path)
+    assert exc_info.value.code == "CONFIG_UNKNOWN_KEY"
 
 
 def test_version_policy_defaults_to_auto(tmp_path, monkeypatch):

@@ -116,23 +116,6 @@ def test_execute_llm_result_timeout_records_metrics(execute_mocks, monkeypatch):
     assert recorded["failure_class"] == FailureClass.TIMEOUT.value
 
 
-def test_execute_python_bin_failure_sets_engine_environment_error(
-    execute_mocks, monkeypatch, tmp_path: Path,
-):
-    """Ref: sumipan/nexus#8074 AC7 — venv resolution failure classifies before LLM call."""
-    from issuesmith.worktree_python import WorktreePythonError
-
-    def _raise_bin(_cwd: object) -> None:
-        raise WorktreePythonError("venv missing")
-
-    monkeypatch.setattr("issuesmith.engine.python_bin_for", _raise_bin)
-    proc = _execute("implementation", "prompt", cwd=tmp_path)
-
-    assert proc.returncode == 1
-    assert proc.failure_class == FailureClass.ENGINE_ENVIRONMENT_ERROR.value
-    assert "venv missing" in proc.stderr
-
-
 def test_execute_setup_failure_sets_engine_environment_error(
     execute_mocks, monkeypatch, tmp_path: Path,
 ):
