@@ -15,6 +15,8 @@ _ASSERT_LINE = (
     .read_text(encoding="utf-8")
     .rstrip("\n")
 )
+
+
 def _git(root: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=str(root), capture_output=True, check=True)
 
