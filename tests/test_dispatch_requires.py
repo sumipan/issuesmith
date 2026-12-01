@@ -336,7 +336,7 @@ class TestDispatchGateBuildError:
 
 
 class TestDerivedAllowPaths:
-    def test_derived_kept_after_repair_and_allowed_by_pr_scope(self, tmp_path):
+    def test_command_tests_gate_derived_reaches_context_and_repair(self, tmp_path):
         from dataclasses import asdict
 
         from issuesmith.config import StepConfig

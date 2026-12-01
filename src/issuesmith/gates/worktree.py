@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 import fnmatch
-import os
 import posixpath
 import re
 import subprocess
@@ -372,128 +371,6 @@ def derive_static_test_allow_paths(
         if any(k in text for k in substr_keys) or any(r.search(text) for r in word_res):
             derived.append(path)
     return derived
-
-
-def derive_test_allow_paths(
-    root: Path,
-    base_branch: str,
-    failed_ids: list[str],
-    changed: list[str],
-    allow_paths: list[str],
-) -> list[str]:
-    """Return test files repair may edit beyond allow_paths (#3756)."""
-    candidates: set[str] = set()
-    for test_id in failed_ids:
-        path = test_id.split("::")[0]
-        if not path.startswith(_DERIVED_TESTS_PREFIX):
-            continue
-        if any(fnmatch.fnmatch(path, pat) for pat in allow_paths):
-            continue
-        candidates.add(path)
-    if not candidates:
-        return []
-    return derive_static_test_allow_paths(
-        root, base_branch, sorted(candidates), changed, allow_paths
-    )
-
-
-def derive_ledger_allow_paths(
-    root: Path,
-    base_branch: str,
-    failed_ids: list[str],
-    allow_paths: list[str],
-    ledger_globs: Sequence[str],
-) -> list[str]:
-    """Return ratchet ledgers repair may shrink beyond allow_paths (#4791)."""
-    if not ledger_globs:
-        return []
-    dirs = {
-        str(Path(test_id.split("::")[0]).parent).replace(os.sep, "/")
-        for test_id in failed_ids
-    }
-    derived: set[str] = set()
-    for d in sorted(dirs):
-        prefix = "" if d in ("", ".") else f"{d}/"
-        proc = subprocess.run(
-            ["git", "ls-tree", "--name-only", f"origin/{base_branch}", "--", prefix or "."],
-            capture_output=True, text=True, check=False, cwd=str(root),
-        )
-        if proc.returncode != 0:
-            continue
-        for path in proc.stdout.splitlines():
-            if not path.startswith(prefix) or "/" in path[len(prefix):]:
-                continue
-            if not any(fnmatch.fnmatch(path, pat) for pat in ledger_globs):
-                continue
-            if any(fnmatch.fnmatch(path, pat) for pat in allow_paths):
-                continue
-            derived.add(path)
-    return sorted(derived)
-
-
-def _path_from_pathlib_div(node: ast.AST) -> str | None:
-    """Join string constants on the right spine of a ``Path / \"a\" / \"b\"`` chain."""
-    if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
-        return None
-    parts: list[str] = []
-    current: ast.AST = node
-    while isinstance(current, ast.BinOp) and isinstance(current.op, ast.Div):
-        right = current.right
-        if isinstance(right, ast.Constant) and isinstance(right.value, str):
-            parts.insert(0, right.value)
-        else:
-            break
-        current = current.left
-    if not parts:
-        return None
-    return "/".join(parts)
-
-
-def _doc_path_candidates_in_tree(tree: ast.AST) -> set[str]:
-    candidates: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            candidates.add(node.value)
-        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            joined = _path_from_pathlib_div(node)
-            if joined:
-                candidates.add(joined)
-    return candidates
-
-
-def derive_doc_allow_paths(
-    root: Path,
-    base_branch: str,
-    failed_ids: list[str],
-    allow_paths: list[str],
-) -> list[str]:
-    """Return ``.md`` docs repair may edit when failing tests name them (#7125)."""
-    derived: set[str] = set()
-    parsed_files: set[str] = set()
-    for test_id in failed_ids:
-        path = test_id.split("::")[0]
-        if not path.startswith(_DERIVED_TESTS_PREFIX):
-            continue
-        if path in parsed_files:
-            continue
-        parsed_files.add(path)
-        if not _exists_on_base(root, base_branch, path):
-            continue
-        try:
-            tree = ast.parse((root / path).read_text(encoding="utf-8"))
-        except (OSError, SyntaxError, ValueError):
-            continue
-        for cand in _doc_path_candidates_in_tree(tree):
-            if not cand.endswith(".md"):
-                continue
-            if cand.startswith("/") or ".." in cand.split("/"):
-                continue
-            if not _exists_on_base(root, base_branch, cand):
-                continue
-            if any(fnmatch.fnmatch(cand, pat) for pat in allow_paths):
-                continue
-            derived.add(cand)
-    return sorted(derived)
 
 
 def derive_static_ledger_allow_paths(
@@ -981,9 +858,6 @@ __all__ = [
     "changed_files",
     "untracked_files",
     "count_commits_excluding_wip",
-    "derive_test_allow_paths",
-    "derive_ledger_allow_paths",
-    "derive_doc_allow_paths",
     "derive_static_test_allow_paths",
     "derive_static_ledger_allow_paths",
     "check_derived_test_guard",
