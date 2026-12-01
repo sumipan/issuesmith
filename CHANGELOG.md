@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.233.0 - 2026-12-01
+
+### Added
+
+- target: honor version policy from checks.yaml declaration
+
 ## 0.232.4 - 2026-12-01
 
 ### Fixed

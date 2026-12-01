@@ -218,3 +218,22 @@ def test_invalid_setup_declaration_raises_config_error(
     with pytest.raises(TargetChecksError) as exc_info:
         load_target_checks(declared_worktree)
     assert exc_info.value.code == "CONFIG_ERROR"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"version": {"policy": "auto"}},
+        {"version": {"policy": "command", "bump_command": []}},
+        {"version": {"policy": "none", "foo": 1}},
+    ],
+)
+def test_invalid_version_declaration_raises(
+    declared_worktree: Path,
+    payload: dict,
+) -> None:
+    """Refs #8369 AC4 — invalid version shapes raise CONFIG_ERROR."""
+    _write_checks(declared_worktree, payload)
+    with pytest.raises(TargetChecksError) as exc_info:
+        load_target_checks(declared_worktree)
+    assert exc_info.value.code == "CONFIG_ERROR"

@@ -11,7 +11,8 @@ import yaml
 from issuesmith.bump_commits import BUMP_SUBJECT_PREFIX
 from issuesmith.config import reset_config_cache
 from issuesmith.ops.publish import _maybe_bump_version, _run_version_bump
-from issuesmith.version_policy import resolve_policy
+from issuesmith.target_checks import CHECKS_RELPATH
+from issuesmith.version_policy import resolve_policy, run_bump
 
 _CHANGELOG = "# Changelog\n\n## [Unreleased]\n\n"
 
@@ -99,6 +100,65 @@ def test_pyproject_bump_without_host_script(
         repo, "log", "--format=%s", "origin/main..HEAD",
     ).stdout.splitlines()
     assert any(s.startswith(BUMP_SUBJECT_PREFIX) for s in subjects)
+
+
+def _write_checks(worktree: Path, data: dict) -> None:
+    path = worktree / CHECKS_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_declared_none_overrides_auto_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8369 AC1 — declared none wins over host auto even with pyproject."""
+    repo = _init_repo(tmp_path)
+    _load_version_config(tmp_path, monkeypatch, {"policy": "auto"})
+    _write_checks(repo, {"version": {"policy": "none"}})
+    assert resolve_policy(repo) == "none"
+
+
+def test_declaration_without_version_uses_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8369 AC2 — lint-only declaration falls back to host auto → pyproject."""
+    repo = _init_repo(tmp_path)
+    _load_version_config(tmp_path, monkeypatch, {"policy": "auto"})
+    _write_checks(repo, {"lint": {"command": []}})
+    assert resolve_policy(repo) == "pyproject"
+
+
+def test_declared_bump_command_overrides_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8369 AC3 — command bump runs declared bump_command, not host config."""
+    repo = _init_repo(tmp_path)
+    _load_version_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "policy": "command",
+            "bump_command": ["sh", "-c", "exit 1"],
+        },
+    )
+    _write_checks(
+        repo,
+        {
+            "version": {
+                "policy": "command",
+                "bump_command": [
+                    "sh",
+                    "-c",
+                    "echo declared > bumped.txt",
+                ],
+            },
+        },
+    )
+    marker = repo / "bumped.txt"
+    result = run_bump(repo, "origin/main")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert marker.is_file()
+    assert marker.read_text(encoding="utf-8").strip() == "declared"
 
 
 def test_pr_scope_accepts_command_bump_only_file(
