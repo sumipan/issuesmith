@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence, TypeVar
+from urllib.parse import unquote
 
 from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
+
+T = TypeVar("T")
 
 _OUTPUT_TAIL = 2000
 _PYTEST_TIMEOUT_ENV = "ISSUESMITH_PYTEST_TIMEOUT_SEC"
@@ -193,13 +198,14 @@ def _baseline_ref(root: Path, base_branch: str) -> str:
     return remote
 
 
-def _baseline_junit_failed(
+def _run_on_baseline(
     root: Path,
     base_branch: str,
     command: Sequence[str],
     report_path: str,
-) -> set[str] | None:
-    """Return func-level IDs failing on the baseline ref, or None when unavailable."""
+    worker: Callable[[Path], T | None],
+) -> T | None:
+    """Run ``command`` on a detached baseline worktree; pass its root to ``worker``."""
     tmp = tempfile.mkdtemp(dir=str(root.parent))
     baseline_ref = _baseline_ref(root, base_branch)
     try:
@@ -219,11 +225,7 @@ def _baseline_junit_failed(
             return None
         if rc in _INTERRUPTED_RC:
             return None
-        report = wt / report_path
-        ids = read_junit_failed_ids(report)
-        if ids is None:
-            return None
-        return {_func_id(i) for i in ids}
+        return worker(wt)
     except Exception:
         return None
     finally:
@@ -240,6 +242,113 @@ def _baseline_junit_failed(
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _baseline_junit_failed(
+    root: Path,
+    base_branch: str,
+    command: Sequence[str],
+    report_path: str,
+) -> set[str] | None:
+    """Return func-level IDs failing on the baseline ref, or None when unavailable."""
+
+    def worker(wt: Path) -> set[str] | None:
+        report = wt / report_path
+        ids = read_junit_failed_ids(report)
+        if ids is None:
+            return None
+        return {_func_id(i) for i in ids}
+
+    return _run_on_baseline(root, base_branch, command, report_path, worker)
+
+
+def _sarif_normalize_uri(uri: str, root: Path) -> str:
+    raw = uri.strip()
+    if not raw.startswith("file://"):
+        return raw
+    path = Path(unquote(raw[7:]))
+    try:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+    except (ValueError, OSError):
+        return raw
+
+
+def _parse_sarif_results(
+    path: Path,
+    root: Path,
+) -> tuple[Counter[tuple[str, str, str]], dict[tuple[str, str, str], int]] | None:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    runs = data.get("runs")
+    if not isinstance(runs, list):
+        return None
+    counts: Counter[tuple[str, str, str]] = Counter()
+    start_lines: dict[tuple[str, str, str], int] = {}
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        results = run.get("results")
+        if not isinstance(results, list):
+            continue
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            # Keep results lacking ruleId / location (empty key parts) so they
+            # still count as violations instead of being silently dropped.
+            rule_id = str(item.get("ruleId") or "").strip()
+            locs = item.get("locations")
+            loc0 = locs[0] if isinstance(locs, list) and locs else None
+            phys = loc0.get("physicalLocation") if isinstance(loc0, dict) else None
+            if not isinstance(phys, dict):
+                phys = {}
+            art = phys.get("artifactLocation")
+            uri = str(art.get("uri") or "").strip() if isinstance(art, dict) else ""
+            if uri:
+                uri = _sarif_normalize_uri(uri, root)
+            region = phys.get("region")
+            start_line = 1
+            if isinstance(region, dict):
+                try:
+                    start_line = int(region.get("startLine") or 1)
+                except (TypeError, ValueError):
+                    start_line = 1
+            msg_obj = item.get("message")
+            message = ""
+            if isinstance(msg_obj, dict):
+                message = str(msg_obj.get("text") or "").strip()
+            key = (rule_id, uri, message)
+            counts[key] += 1
+            start_lines.setdefault(key, start_line)
+    return counts, start_lines
+
+
+def read_sarif_results(path: Path, root: Path) -> Counter[tuple[str, str, str]] | None:
+    """Parse SARIF at ``path``; multiset of (ruleId, uri, message.text) keys."""
+    parsed = _parse_sarif_results(path, root)
+    if parsed is None:
+        return None
+    return parsed[0]
+
+
+def _baseline_sarif_results(
+    root: Path,
+    base_branch: str,
+    command: Sequence[str],
+    report_path: str,
+) -> Counter[tuple[str, str, str]] | None:
+
+    def worker(wt: Path) -> Counter[tuple[str, str, str]] | None:
+        return read_sarif_results(wt / report_path, wt)
+
+    return _run_on_baseline(root, base_branch, command, report_path, worker)
+
+
 class CommandLintGate:
     """Run a configured lint command; optional fix_command for auto-fix."""
 
@@ -248,12 +357,24 @@ class CommandLintGate:
         worktree_path: Path,
         command: Sequence[str],
         fix_command: Sequence[str] = (),
+        *,
+        base_branch: str = "main",
+        report: str = "",
+        report_path: str = "",
     ) -> None:
         self._root = worktree_path
         self._command = tuple(command)
         self._fix_command = tuple(fix_command)
+        self._base = base_branch
+        self._report = (report or "").strip()
+        self._report_path = (report_path or "").strip()
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
+        if self._report == "sarif" and self._report_path:
+            return self._check_sarif()
+        return self._check_exit_code()
+
+    def _check_exit_code(self) -> list[Violation]:
         rc, output = run_command(self._root, self._command)
         if rc == 0:
             return []
@@ -271,6 +392,71 @@ class CommandLintGate:
             rule_id="lint.command_failure",
             severity="fail",
             message=_tail(output),
+            location=None,
+            auto_fixable=auto_fixable,
+            fix_hint="Re-run lint fix command" if auto_fixable else None,
+        )]
+
+    def _check_sarif(self) -> list[Violation]:
+        _prepare_report(self._root, self._report_path)
+        try:
+            rc, output = run_command(self._root, self._command)
+            return self._judge_sarif(rc, output)
+        finally:
+            _finalize_report(self._root, self._report_path)
+
+    def _judge_sarif(self, rc: int, output: str) -> list[Violation]:
+        if rc == 0:
+            return []
+        if rc == 124:
+            return [Violation(
+                rule_id="lint.command_timeout",
+                severity="fail",
+                message=_tail(output),
+                location=None,
+                auto_fixable=False,
+                fix_hint=None,
+            )]
+        report = self._root / self._report_path
+        parsed = _parse_sarif_results(report, self._root)
+        if parsed is None or not parsed[0]:
+            auto_fixable = bool(self._fix_command)
+            return [Violation(
+                rule_id="lint.command_failure",
+                severity="fail",
+                message=_tail(output),
+                location=None,
+                auto_fixable=auto_fixable,
+                fix_hint="Re-run lint fix command" if auto_fixable else None,
+            )]
+        head, start_lines = parsed
+        baseline = _baseline_sarif_results(
+            self._root,
+            self._base,
+            self._command,
+            self._report_path,
+        )
+        baseline_unavailable = baseline is None
+        if baseline_unavailable:
+            new = head
+        else:
+            new = head - baseline
+        if not new:
+            return []
+
+        lines_out: list[str] = []
+        for rule_id, uri, text in sorted(new):
+            line = start_lines.get((rule_id, uri, text), 1)
+            entry = f"{uri}:{line}: {rule_id} {text}"
+            lines_out.extend([entry] * new[(rule_id, uri, text)])
+        message = "\n".join(lines_out)
+        if baseline_unavailable:
+            message += "\nbaseline unavailable"
+        auto_fixable = bool(self._fix_command)
+        return [Violation(
+            rule_id="lint.command_failure",
+            severity="fail",
+            message=message,
             location=None,
             auto_fixable=auto_fixable,
             fix_hint="Re-run lint fix command" if auto_fixable else None,

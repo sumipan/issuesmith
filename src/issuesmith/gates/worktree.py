@@ -800,7 +800,12 @@ def _build_lint(
             from issuesmith.gates.command import CommandLintGate
 
             return CommandLintGate(
-                worktree_path, declared.lint.command, declared.lint.fix_command
+                worktree_path,
+                declared.lint.command,
+                declared.lint.fix_command,
+                base_branch=base_branch,
+                report=declared.lint.report,
+                report_path=declared.lint.report_path,
             )
         from issuesmith.target_checks import SkippedGate
 

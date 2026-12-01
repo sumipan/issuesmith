@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -213,6 +214,101 @@ def test_invalid_version_declaration_raises(
     payload: dict,
 ) -> None:
     """Refs #8369 AC4 — invalid version shapes raise CONFIG_ERROR."""
+    _write_checks(declared_worktree, payload)
+    with pytest.raises(TargetChecksError) as exc_info:
+        load_target_checks(declared_worktree)
+    assert exc_info.value.code == "CONFIG_ERROR"
+
+
+def test_declared_lint_sarif_builds_gate_with_report(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8435 AC-6 — declared SARIF lint passes when only base-preexisting results."""
+    origin = tmp_path / "origin"
+    clone = tmp_path / "clone"
+    origin.mkdir()
+    subprocess.run(["git", "init", "-b", "main", str(origin)], check=True, capture_output=True)
+    _git(origin, "config", "user.email", "t@example.com")
+    _git(origin, "config", "user.name", "T")
+    (origin / "README.md").write_text("init\n", encoding="utf-8")
+    base_pkg = origin / "pkg"
+    base_pkg.mkdir()
+    (base_pkg / "mod.py").write_text("import json\n", encoding="utf-8")
+    _git(origin, "add", "README.md", "pkg/mod.py")
+    _git(origin, "commit", "-m", "base")
+    subprocess.run(["git", "clone", str(origin), str(clone)], check=True, capture_output=True)
+    _git(clone, "config", "user.email", "t@example.com")
+    _git(clone, "config", "user.name", "T")
+    _git(clone, "remote", "set-url", "origin", str(origin))
+    _git(clone, "fetch", "origin")
+    bindir = tmp_path / "tools"
+    bindir.mkdir()
+    sarif = bindir / "sarif.sh"
+    sarif.write_text(
+        textwrap.dedent(
+            """\
+            #!/bin/sh
+            mkdir -p reports
+            python3 - "$PWD" <<'PY'
+            import json, sys
+            from pathlib import Path
+            root = Path(sys.argv[1])
+            rel = "pkg/mod.py"
+            uri = (root / rel).resolve().as_uri()
+            doc = {
+                "version": "2.1.0",
+                "runs": [{
+                    "results": [{
+                        "ruleId": "R1",
+                        "message": {"text": "json unused"},
+                        "locations": [{
+                            "physicalLocation": {
+                                "artifactLocation": {"uri": uri},
+                                "region": {"startLine": 1},
+                            },
+                        }],
+                    }],
+                }],
+            }
+            Path("reports/lint.sarif").write_text(json.dumps(doc), encoding="utf-8")
+            PY
+            exit 1
+            """
+        ),
+        encoding="utf-8",
+    )
+    sarif.chmod(0o755)
+    _load_config(tmp_path, monkeypatch, {"lint": {"command": ["/bin/sh", "-c", "exit 0"]}})
+    _write_checks(
+        clone,
+        {
+            "lint": {
+                "command": [str(sarif)],
+                "report": "sarif",
+                "report_path": "reports/lint.sarif",
+            },
+        },
+    )
+    gate = WORKTREE_GATES["lint"](clone, [], "main")
+    assert isinstance(gate, CommandLintGate)
+    assert gate.check("", []) == []
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"lint": {"command": ["sh"], "report": "junit", "report_path": "x.sarif"}},
+        {"lint": {"command": ["sh"], "report": "sarif"}},
+        {"lint": {"command": ["sh"], "report_path": "reports/lint.sarif"}},
+        {"lint": {"command": ["sh"], "report": "sarif", "report_path": "../lint.sarif"}},
+    ],
+)
+def test_invalid_lint_report_declaration_raises(
+    declared_worktree: Path,
+    payload: dict,
+) -> None:
+    """Refs #8435 AC-7 — invalid lint report pairs raise CONFIG_ERROR."""
     _write_checks(declared_worktree, payload)
     with pytest.raises(TargetChecksError) as exc_info:
         load_target_checks(declared_worktree)
