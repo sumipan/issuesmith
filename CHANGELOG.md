@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.237.0 - 2026-12-01
+
+### Added
+
+- gates: add SARIF baseline filtering to CommandLintGate (#8435)
+
 ## 0.236.0 - 2026-12-01
 
 ### Added
