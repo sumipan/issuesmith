@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.234.0 - 2026-12-01
+
+### Added
+
+- design_lint: remove test-style gates from publish and design lint
+
 ## 0.233.0 - 2026-12-01
 
 ### Added

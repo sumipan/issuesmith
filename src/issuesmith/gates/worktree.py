@@ -23,10 +23,7 @@ from typing import Literal, Sequence
 
 from issuesmith.bump_commits import BumpCommitsError, bump_versions_in_range, strip_bump_version_lines
 from issuesmith.gate_registry import Violation
-from issuesmith.gate_rules.design_lint_rules import (
-    check_test_version_exact_assert,
-    check_version_line_in_diff,
-)
+from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
 from issuesmith.gates.base import ContractInput
 from issuesmith.worktree import fetch_base_gate_result
 
@@ -1694,7 +1691,7 @@ class PublishDiffGate:
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
         diff = _branch_diff_for_publish_checks(self._root, self._base)
-        return check_version_line_in_diff(diff) + check_test_version_exact_assert(diff)
+        return check_version_line_in_diff(diff)
 
     def fix(self, inp: ContractInput) -> ContractInput:
         return inp

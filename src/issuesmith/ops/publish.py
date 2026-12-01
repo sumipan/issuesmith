@@ -23,10 +23,7 @@ from issuesmith.bump_commits import (
     strip_bump_version_lines as _strip_bump_version_lines,
 )
 from issuesmith.config import get_config
-from issuesmith.gate_rules.design_lint_rules import (
-    check_test_version_exact_assert,
-    check_version_line_in_diff,
-)
+from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
 from issuesmith.scope_gate import parse_allow_paths_from_ctx
 
 RUNTIME_LOG_EXCLUDES: tuple[str, ...] = (
@@ -275,7 +272,7 @@ def _maybe_bump_version(
 
 
 def _check_commit_diff_gates(worktree: Path, base_branch: str) -> PublishResult | None:
-    """Check version lines / exact-match test asserts after commit, before bump (#3065).
+    """Check pyproject version-line changes after commit, before bump (#3065).
 
     Uses a three-dot diff (from the merge-base). A two-dot diff would show a reverse
     version diff just because base moved ahead, a false positive (#3221).
@@ -283,7 +280,7 @@ def _check_commit_diff_gates(worktree: Path, base_branch: str) -> PublishResult 
     bump_versions = _bump_versions_in_range(worktree, base_branch)
     diff = _run_git(worktree, "diff", f"origin/{base_branch}...HEAD").stdout
     diff = _strip_bump_version_lines(diff, bump_versions)
-    violations = check_version_line_in_diff(diff) + check_test_version_exact_assert(diff)
+    violations = check_version_line_in_diff(diff)
     if not violations:
         return None
     msgs = "\n".join(f"[{v.rule_id}] {v.fix_hint or v.message}" for v in violations)

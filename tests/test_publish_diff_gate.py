@@ -15,7 +15,6 @@ _ASSERT_LINE = (
     .read_text(encoding="utf-8")
     .rstrip("\n")
 )
-_RULE_ID = "design_lint.test_version_exact_assert"
 
 
 def _git(root: Path, *args: str) -> None:
@@ -77,8 +76,8 @@ def _gate(repo: Path):
     return GATE_REGISTRY["publish_diff"].build(ctx)
 
 
-def test_check_reports_exact_version_assert_committed_on_branch(repo: Path) -> None:
-    """Committed tests/test_x.py with an exact version assert is reported on check."""
+def test_check_allows_exact_version_assert_under_tests(repo: Path) -> None:
+    """Issue #8370: exact version asserts under tests/ are no longer gated."""
     _write(
         repo,
         "tests/test_x.py",
@@ -86,26 +85,7 @@ def test_check_reports_exact_version_assert_committed_on_branch(repo: Path) -> N
     )
     _commit_all(repo, "add test with exact version assert")
 
-    violations = _gate(repo).check("", [])
-
-    assert len(violations) == 1
-    assert violations[0].rule_id == _RULE_ID
-    assert violations[0].location == "tests/test_x.py"
-
-
-def test_check_reports_exact_version_assert_in_untracked_test_file(repo: Path) -> None:
-    """An untracked tests/test_y.py with the assert is reported without a commit."""
-    _write(
-        repo,
-        "tests/test_y.py",
-        f"def test_y():\n{_ASSERT_LINE}\n",
-    )
-
-    violations = _gate(repo).check("", [])
-
-    assert len(violations) == 1
-    assert violations[0].rule_id == _RULE_ID
-    assert violations[0].location == "tests/test_y.py"
+    assert _gate(repo).check("", []) == []
 
 
 def test_check_ignores_version_line_of_bump_commit(repo: Path) -> None:
