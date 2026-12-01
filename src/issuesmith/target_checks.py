@@ -25,8 +25,10 @@ _PYTEST_TIMEOUT_ENV = "ISSUESMITH_PYTEST_TIMEOUT_SEC"
 _PYTEST_TIMEOUT_DEFAULT_SEC = 1500.0
 
 _TOP_KEYS = frozenset({"lint", "test", "setup", "version"})
-_LINT_KEYS = frozenset({"command", "fix_command"})
+_LINT_KEYS = frozenset({"command", "fix_command", "report", "report_path"})
 _TEST_KEYS = frozenset({"command", "report", "report_path"})
+_REPORT_JUNIT = frozenset({"junit"})
+_REPORT_SARIF = frozenset({"sarif"})
 _SETUP_KEYS = frozenset({"command", "inputs", "path"})
 _VERSION_KEYS = frozenset({"policy", "bump_command"})
 _VERSION_POLICIES = frozenset({"none", "pyproject", "command"})
@@ -48,6 +50,8 @@ class TargetChecksError(IssuesmithError, ValueError):
 class LintChecks:
     command: tuple[str, ...]
     fix_command: tuple[str, ...]
+    report: str = ""
+    report_path: str = ""
 
 
 @dataclass(frozen=True)
@@ -114,6 +118,53 @@ def _string_list(raw: Any, *, field: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _parse_report_fields(
+    raw: Mapping[str, Any],
+    *,
+    section: str,
+    allowed_reports: frozenset[str],
+) -> tuple[str, str]:
+    report = ""
+    if "report" in raw:
+        rep = raw["report"]
+        if not isinstance(rep, str):
+            raise TargetChecksError(
+                f"{CHECKS_RELPATH.as_posix()}: {section}.report must be a string",
+                hint=f'{section}.report must be "" or one of: '
+                f"{', '.join(sorted(allowed_reports))}",
+            )
+        report = rep.strip()
+        if report and report not in allowed_reports:
+            raise TargetChecksError(
+                f"{CHECKS_RELPATH.as_posix()}: {section}.report must be "
+                f"{sorted(allowed_reports)!r} when set",
+                hint=f'use report: {next(iter(allowed_reports))} or omit report',
+            )
+    report_path = ""
+    if "report_path" in raw:
+        rp = raw["report_path"]
+        if not isinstance(rp, str) or not rp.strip():
+            raise TargetChecksError(
+                f"{CHECKS_RELPATH.as_posix()}: {section}.report_path "
+                "must be a non-empty string",
+                hint="set report_path to a relative path when report is set",
+            )
+        report_path = rp.strip()
+        if Path(report_path).is_absolute() or ".." in Path(report_path).parts:
+            raise TargetChecksError(
+                f"{CHECKS_RELPATH.as_posix()}: {section}.report_path "
+                "must be a relative path",
+                hint="use a path relative to the worktree root without '..'",
+            )
+    if bool(report) != bool(report_path):
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: {section}.report and "
+            f"{section}.report_path must be set together",
+            hint=f'set both report and report_path under {section}',
+        )
+    return report, report_path
+
+
 def _parse_lint(raw: Any) -> LintChecks:
     if raw is None:
         return LintChecks(command=(), fix_command=())
@@ -125,7 +176,15 @@ def _parse_lint(raw: Any) -> LintChecks:
     _reject_unknown_keys(raw, _LINT_KEYS, "lint")
     command = _string_list(raw.get("command"), field="lint.command")
     fix_command = _string_list(raw.get("fix_command"), field="lint.fix_command")
-    return LintChecks(command=command, fix_command=fix_command)
+    report, report_path = _parse_report_fields(
+        raw, section="lint", allowed_reports=_REPORT_SARIF,
+    )
+    return LintChecks(
+        command=command,
+        fix_command=fix_command,
+        report=report,
+        report_path=report_path,
+    )
 
 
 def _parse_test(raw: Any) -> TestChecks:
@@ -138,40 +197,9 @@ def _parse_test(raw: Any) -> TestChecks:
         )
     _reject_unknown_keys(raw, _TEST_KEYS, "test")
     command = _string_list(raw.get("command"), field="test.command")
-    report = ""
-    if "report" in raw:
-        rep = raw["report"]
-        if not isinstance(rep, str):
-            raise TargetChecksError(
-                f"{CHECKS_RELPATH.as_posix()}: test.report must be a string",
-                hint='test.report must be "" or "junit"',
-            )
-        report = rep.strip()
-        if report and report != "junit":
-            raise TargetChecksError(
-                f"{CHECKS_RELPATH.as_posix()}: test.report must be 'junit' when set",
-                hint='use report: junit or omit report',
-            )
-    report_path = ""
-    if "report_path" in raw:
-        rp = raw["report_path"]
-        if not isinstance(rp, str) or not rp.strip():
-            raise TargetChecksError(
-                f"{CHECKS_RELPATH.as_posix()}: test.report_path must be a non-empty string",
-                hint="set test.report_path to a relative path when report is junit",
-            )
-        report_path = rp.strip()
-        if Path(report_path).is_absolute() or ".." in Path(report_path).parts:
-            raise TargetChecksError(
-                f"{CHECKS_RELPATH.as_posix()}: test.report_path must be a relative path",
-                hint="use a path relative to the worktree root without '..'",
-            )
-    if bool(report) != bool(report_path):
-        raise TargetChecksError(
-            f"{CHECKS_RELPATH.as_posix()}: test.report and test.report_path "
-            "must be set together",
-            hint='set both report: junit and report_path: build/junit.xml',
-        )
+    report, report_path = _parse_report_fields(
+        raw, section="test", allowed_reports=_REPORT_JUNIT,
+    )
     return TestChecks(command=command, report=report, report_path=report_path)
 
 

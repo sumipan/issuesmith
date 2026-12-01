@@ -217,3 +217,41 @@ def test_invalid_version_declaration_raises(
     with pytest.raises(TargetChecksError) as exc_info:
         load_target_checks(declared_worktree)
     assert exc_info.value.code == "CONFIG_ERROR"
+
+
+def test_lint_sarif_report_wires_into_command_gate(
+    declared_worktree: Path,
+) -> None:
+    """Refs #8435 AC-1 — lint sarif report settings reach CommandLintGate."""
+    _write_checks(
+        declared_worktree,
+        {
+            "lint": {
+                "command": ["sh", "-c", "exit 0"],
+                "report": "sarif",
+                "report_path": "reports/lint.sarif",
+            },
+        },
+    )
+    gate = WORKTREE_GATES["lint"](declared_worktree, [], "main")
+    assert gate._report == "sarif"
+    assert gate._report_path == "reports/lint.sarif"
+    assert gate._base == "main"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"lint": {"command": ["sh"], "report": "junit", "report_path": "x.sarif"}},
+        {"lint": {"command": ["sh"], "report": "sarif"}},
+    ],
+)
+def test_invalid_lint_report_declaration_raises(
+    declared_worktree: Path,
+    payload: dict,
+) -> None:
+    """Refs #8435 — invalid lint report pairs raise CONFIG_ERROR."""
+    _write_checks(declared_worktree, payload)
+    with pytest.raises(TargetChecksError) as exc_info:
+        load_target_checks(declared_worktree)
+    assert exc_info.value.code == "CONFIG_ERROR"
