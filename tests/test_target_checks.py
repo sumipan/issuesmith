@@ -224,7 +224,7 @@ def test_declared_lint_sarif_builds_gate_with_report(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #8435 AC-1 — declared SARIF lint passes when only base-preexisting results."""
+    """Refs #8435 AC-6 — declared SARIF lint passes when only base-preexisting results."""
     origin = tmp_path / "origin"
     clone = tmp_path / "clone"
     origin.mkdir()
@@ -308,7 +308,7 @@ def test_invalid_lint_report_declaration_raises(
     declared_worktree: Path,
     payload: dict,
 ) -> None:
-    """Refs #8435 — invalid lint report pairs raise CONFIG_ERROR."""
+    """Refs #8435 AC-7 — invalid lint report pairs raise CONFIG_ERROR."""
     _write_checks(declared_worktree, payload)
     with pytest.raises(TargetChecksError) as exc_info:
         load_target_checks(declared_worktree)

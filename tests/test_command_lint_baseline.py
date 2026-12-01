@@ -131,7 +131,7 @@ def test_sarif_baseline_filters_preexisting_violation(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #8435 AC-2 — SARIF lint skips violations already on the base ref."""
+    """Refs #8435 AC-1 — SARIF lint skips violations already on the base ref."""
     _origin, clone = sarif_repo
     tools = _install_sarif_writer(tmp_path)
     _load_config(tmp_path, monkeypatch)
@@ -170,7 +170,7 @@ def test_sarif_preexisting_results_pass_even_when_lines_shift(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #8435 AC-4 — line moves do not re-report base-keyed SARIF violations."""
+    """Refs #8435 AC-1 — line moves do not re-report base-keyed SARIF violations."""
     _origin, clone = sarif_repo
     mod = clone / "pkg/mod.py"
     mod.write_text("# header\n" + mod.read_text(encoding="utf-8"), encoding="utf-8")
@@ -252,7 +252,7 @@ def test_lint_without_report_still_uses_exit_code(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #8435 AC-7 — lint without report keeps lint.command_failure on nonzero exit."""
+    """Refs #8435 — lint without report keeps lint.command_failure on nonzero exit."""
     _origin, clone = sarif_repo
     fail = tmp_path / "fail.sh"
     fail.write_text("#!/bin/sh\necho broken\nexit 1\n", encoding="utf-8")

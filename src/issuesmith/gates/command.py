@@ -299,25 +299,18 @@ def _parse_sarif_results(
         for item in results:
             if not isinstance(item, dict):
                 continue
+            # Keep results lacking ruleId / location (empty key parts) so they
+            # still count as violations instead of being silently dropped.
             rule_id = str(item.get("ruleId") or "").strip()
-            if not rule_id:
-                continue
             locs = item.get("locations")
-            if not isinstance(locs, list) or not locs:
-                continue
-            loc0 = locs[0]
-            if not isinstance(loc0, dict):
-                continue
-            phys = loc0.get("physicalLocation")
+            loc0 = locs[0] if isinstance(locs, list) and locs else None
+            phys = loc0.get("physicalLocation") if isinstance(loc0, dict) else None
             if not isinstance(phys, dict):
-                continue
+                phys = {}
             art = phys.get("artifactLocation")
-            if not isinstance(art, dict):
-                continue
-            uri = str(art.get("uri") or "").strip()
-            if not uri:
-                continue
-            uri = _sarif_normalize_uri(uri, root)
+            uri = str(art.get("uri") or "").strip() if isinstance(art, dict) else ""
+            if uri:
+                uri = _sarif_normalize_uri(uri, root)
             region = phys.get("region")
             start_line = 1
             if isinstance(region, dict):
