@@ -1,4 +1,4 @@
-"""Command-driven lint/tests gates (refs sumipan/issuesmith#7788)."""
+"""Command-driven lint/tests gates via target declaration (refs #8228, #8372)."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ import yaml
 from issuesmith.config import reset_config_cache
 from issuesmith.gates.command import CommandLintGate, CommandStartError
 from issuesmith.gates.worktree import WORKTREE_GATES
+from issuesmith.target_checks import CHECKS_RELPATH
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -48,49 +49,27 @@ def _install_script(tmp_path: Path, name: str, body: str) -> Path:
     return bindir
 
 
-def _load_config(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    extra: dict,
-    *,
-    path_prefix: Path | None = None,
-) -> None:
-    base = {
-        "repo": "example/repo",
-        "phases": [
-            {
-                "name": "develop",
-                "role": "implementation",
-                "entry_step": "prepare",
-                "handler": "develop",
-            }
-        ],
-    }
-    base.update(extra)
+def _write_checks(worktree: Path, data: dict) -> None:
+    path = worktree / CHECKS_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _load_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(yaml.safe_dump(base), encoding="utf-8")
+    cfg_path.write_text(
+        yaml.safe_dump({"repo": "example/repo"}),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    if path_prefix is not None:
-        monkeypatch.setenv(
-            "PATH",
-            f"{path_prefix}{os.pathsep}{os.environ.get('PATH', '')}",
-        )
     reset_config_cache()
 
 
-def _decoy_executables(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    bindir = tmp_path / "decoys"
-    bindir.mkdir(exist_ok=True)
-    for name in ("ruff", "python", "python3"):
-        marker = bindir / f"{name}_touched"
-        script = bindir / name
-        script.write_text(
-            f"#!/bin/sh\n: >{marker}\nexit 0\n",
-            encoding="utf-8",
-        )
-        script.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
-    return bindir
+def _prefix_path(bindir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "PATH",
+        f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+    )
 
 
 @pytest.fixture()
@@ -98,69 +77,45 @@ def command_repo(tmp_path: Path) -> tuple[Path, Path]:
     return _setup_repo(tmp_path)
 
 
-def test_lint_command_runs_instead_of_ruff(
+def test_declared_lint_command_failure(
     command_repo: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #7788 AC1 — lint.command replaces ruff."""
+    """Declared lint command runs instead of built-in ruff."""
     _origin, clone = command_repo
-    decoys = _decoy_executables(tmp_path, monkeypatch)
     tools = _install_script(
         tmp_path,
         "lint.sh",
         """\
         #!/bin/sh
-        if [ "$1" = "fail" ]; then
-          echo lint failed
-          exit 1
-        fi
-        exit 0
+        echo lint failed
+        exit 1
         """,
     )
-    _load_config(
-        tmp_path,
-        monkeypatch,
-        {"lint": {"command": [str(tools / "lint.sh"), "fail"]}},
-        path_prefix=tools,
-    )
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    _write_checks(clone, {"lint": {"command": [str(tools / "lint.sh")]}})
     gate = WORKTREE_GATES["lint"](clone, [], "main")
     violations = gate.check("", [])
     assert len(violations) == 1
     assert violations[0].rule_id == "lint.command_failure"
     assert "lint failed" in violations[0].message
-    assert not (decoys / "ruff_touched").exists()
 
 
-def test_tests_command_runs_instead_of_pytest(
+def test_declared_test_command_failure_is_violation(
     command_repo: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #7788 AC2 — tests.command replaces pytest."""
+    """Refs #8372 AC5 — declared test command failure is tests.command_failure."""
     _origin, clone = command_repo
-    decoys = _decoy_executables(tmp_path, monkeypatch)
-    tools = _install_script(
-        tmp_path,
-        "test.sh",
-        """\
-        #!/bin/sh
-        echo tests failed
-        exit 1
-        """,
-    )
-    _load_config(
-        tmp_path,
-        monkeypatch,
-        {"tests": {"command": [str(tools / "test.sh")], "flaky_reruns": 0}},
-        path_prefix=tools,
-    )
+    _load_config(tmp_path, monkeypatch)
+    _write_checks(clone, {"test": {"command": ["sh", "-c", "exit 1"]}})
     gate = WORKTREE_GATES["tests"](clone, [], "main")
     violations = gate.check("", [])
     assert len(violations) == 1
     assert violations[0].rule_id == "tests.command_failure"
-    assert not (decoys / "python_touched").exists()
-    assert not (decoys / "python3_touched").exists()
 
 
 def test_junit_report_ignores_failures_preexisting_on_base(
@@ -168,7 +123,7 @@ def test_junit_report_ignores_failures_preexisting_on_base(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #7788 AC3 — JUnit baseline filters preexisting failures."""
+    """JUnit baseline filters preexisting failures on declared test command."""
     origin, clone = command_repo
     tools = _install_script(
         tmp_path,
@@ -195,18 +150,17 @@ def test_junit_report_ignores_failures_preexisting_on_base(
         exit 1
         """,
     )
-    _load_config(
-        tmp_path,
-        monkeypatch,
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    _write_checks(
+        clone,
         {
-            "tests": {
+            "test": {
                 "command": [str(tools / "junit.sh")],
                 "report": "junit",
                 "report_path": "reports/junit.xml",
-                "flaky_reruns": 0,
-            }
+            },
         },
-        path_prefix=tools,
     )
     _git(origin, "checkout", "main")
     _git(clone, "fetch", "origin")
@@ -222,69 +176,12 @@ def test_junit_report_ignores_failures_preexisting_on_base(
     assert failures[0].location == "S::T2"
 
 
-def test_junit_report_marks_rerun_pass_as_flaky(
-    command_repo: tuple[Path, Path],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Refs #7788 AC4 — flaky tests warn without blocking failures."""
-    _origin, clone = command_repo
-    tools = _install_script(
-        tmp_path,
-        "flaky.sh",
-        """\
-        #!/bin/sh
-        mkdir -p reports
-        if [ ! -f .flaky_head ]; then
-          exit 0
-        fi
-        n=0
-        if [ -f .flaky_run ]; then
-          n=$(cat .flaky_run)
-        fi
-        echo $((n + 1)) > .flaky_run
-        if [ "$n" -eq 0 ]; then
-          cat > reports/junit.xml <<'EOF'
-        <?xml version="1.0"?>
-        <testsuites><testsuite>
-        <testcase classname="S" name="T2"><failure/></testcase>
-        </testsuite></testsuites>
-        EOF
-          exit 1
-        fi
-        exit 0
-        """,
-    )
-    (clone / ".flaky_head").write_text("1\n", encoding="utf-8")
-    _git(clone, "add", ".flaky_head")
-    _git(clone, "commit", "-m", "flaky head marker")
-    _load_config(
-        tmp_path,
-        monkeypatch,
-        {
-            "tests": {
-                "command": [str(tools / "flaky.sh")],
-                "report": "junit",
-                "report_path": "reports/junit.xml",
-                "flaky_reruns": 1,
-            }
-        },
-        path_prefix=tools,
-    )
-    gate = WORKTREE_GATES["tests"](clone, [], "main")
-    violations = gate.check("", [])
-    flaky = [v for v in violations if v.rule_id == "tests.flaky"]
-    assert len(flaky) == 1
-    assert flaky[0].severity == "warn"
-    assert not [v for v in violations if v.severity == "fail"]
-
-
 def test_lint_fix_command_runs_once_then_check_passes(
     command_repo: tuple[Path, Path],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #7788 AC5 — lint fix_command auto-fixes once."""
+    """Declared lint fix_command auto-fixes once."""
     _origin, clone = command_repo
     tools = _install_script(
         tmp_path,
@@ -307,16 +204,16 @@ def test_lint_fix_command_runs_once_then_check_passes(
         exit 0
         """,
     )
-    _load_config(
-        tmp_path,
-        monkeypatch,
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    _write_checks(
+        clone,
         {
             "lint": {
                 "command": [str(tools / "lint.sh")],
                 "fix_command": [str(tools / "lint-fix.sh")],
-            }
+            },
         },
-        path_prefix=tools,
     )
     from issuesmith.gates.base import ContractInput
 
@@ -334,23 +231,16 @@ def test_missing_executable_raises_command_start_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refs #7788 AC6 — missing command raises CommandStartError."""
+    """Missing command raises CommandStartError."""
     _origin, clone = command_repo
     missing = tmp_path / "no-such-lint-tool"
-    _load_config(
-        tmp_path,
-        monkeypatch,
-        {"lint": {"command": [str(missing)]}},
-    )
+    _load_config(tmp_path, monkeypatch)
+    _write_checks(clone, {"lint": {"command": [str(missing)]}})
     gate = WORKTREE_GATES["lint"](clone, [], "main")
     with pytest.raises(CommandStartError):
         gate.check("", [])
 
-    _load_config(
-        tmp_path,
-        monkeypatch,
-        {"tests": {"command": [str(missing)], "flaky_reruns": 0}},
-    )
+    _write_checks(clone, {"test": {"command": [str(missing)]}})
     gate2 = WORKTREE_GATES["tests"](clone, [], "main")
     with pytest.raises(CommandStartError):
         gate2.check("", [])
@@ -363,11 +253,7 @@ def test_lint_command_success_returns_empty(
 ) -> None:
     _origin, clone = command_repo
     tools = _install_script(tmp_path, "ok.sh", "#!/bin/sh\nexit 0\n")
-    _load_config(
-        tmp_path,
-        monkeypatch,
-        {"lint": {"command": [str(tools / "ok.sh")]}},
-        path_prefix=tools,
-    )
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
     gate = CommandLintGate(clone, [str(tools / "ok.sh")])
     assert gate.check("", []) == []

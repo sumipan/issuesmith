@@ -102,7 +102,6 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "label_namespace",
     "label_write_guard",
     "language_pack",
-    "lint",
     _MERGE_YAML_KEY,
     "metrics",
     "milestone_chain",
@@ -121,7 +120,6 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "target_remotes",
     "terminal_labels",
     "terminal_without_merge",
-    "tests",
     "timezone",
     "version",
 })
@@ -196,15 +194,6 @@ _TIER_KEYS = frozenset({"kind", "light_max_diff_lines"})
 _METRICS_KEYS = frozenset({"cause_targets", "done_step", "repair_templates"})
 _MERGE_KEYS = frozenset({"rebump_max", "state_wait_attempts", "state_wait_seconds"})
 _VERSION_KEYS = frozenset({"bump_command", "policy"})
-_LINT_KEYS = frozenset({"command", "fix_command"})
-_TESTS_KEYS = frozenset({
-    "command",
-    "flaky_reruns",
-    "python_bin_command",
-    "python_command",
-    "report",
-    "report_path",
-})
 _DERIVED_ALLOW_KEYS = frozenset({"enabled", "ledger_globs"})
 
 _CONFIG_ENV = "ISSUESMITH_CONFIG"
@@ -494,26 +483,6 @@ class VersionConfig:
 
 
 @dataclass(frozen=True)
-class LintConfig:
-    """Lint gate options (``issuesmith.yaml`` ``lint:`` section)."""
-
-    command: tuple[str, ...] = ()
-    fix_command: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class TestsConfig:
-    """Pytest gate options (``issuesmith.yaml`` ``tests:`` section)."""
-
-    flaky_reruns: int = 2
-    python_command: tuple[str, ...] = ("python",)
-    python_bin_command: tuple[str, ...] = ()
-    command: tuple[str, ...] = ()
-    report: str = ""
-    report_path: str = ""
-
-
-@dataclass(frozen=True)
 class DerivedAllowConfig:
     """Derived allow_paths for newly failing tests in the requires loop (#3756).
 
@@ -587,8 +556,6 @@ class IssuesmithConfig:
     scope_gate: ScopeGateConfig = field(default_factory=ScopeGateConfig)
     scope_coupling: ScopeCouplingConfig = field(default_factory=ScopeCouplingConfig)
     scope_size: ScopeSizeConfig = field(default_factory=ScopeSizeConfig)
-    tests: TestsConfig = field(default_factory=TestsConfig)
-    lint: LintConfig = field(default_factory=LintConfig)
     version: VersionConfig = field(default_factory=VersionConfig)
     merge: MergeConfig = field(default_factory=MergeConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
@@ -1635,34 +1602,6 @@ def _build_metrics(raw: Mapping[str, Any] | None) -> MetricsConfig:
     )
 
 
-def _parse_tests_python_command(raw: Any, root: Path) -> tuple[str, ...]:
-    if not isinstance(raw, list) or not raw:
-        raise ConfigError("tests.python_command must be a non-empty list of strings")
-    out: list[str] = []
-    for item in raw:
-        if not isinstance(item, str) or not item:
-            raise ConfigError("tests.python_command must be a non-empty list of strings")
-        out.append(item)
-    head = out[0]
-    if "/" in head and not Path(head).is_absolute():
-        out[0] = str(_abs(root, head))
-    return tuple(out)
-
-
-def _parse_tests_python_bin_command(raw: Any, root: Path) -> tuple[str, ...]:
-    if not isinstance(raw, list) or not raw:
-        raise ConfigError("tests.python_bin_command must be a non-empty list of strings")
-    out: list[str] = []
-    for item in raw:
-        if not isinstance(item, str) or not item:
-            raise ConfigError("tests.python_bin_command must be a non-empty list of strings")
-        out.append(item)
-    head = out[0]
-    if "/" in head and not Path(head).is_absolute():
-        out[0] = str(_abs(root, head))
-    return tuple(out)
-
-
 def _parse_command_tuple(raw: Any, *, field: str) -> tuple[str, ...]:
     if not isinstance(raw, list) or not raw:
         raise ConfigError(f"{field} must be a non-empty list of strings")
@@ -1737,75 +1676,6 @@ def _build_version(raw: Mapping[str, Any] | None) -> VersionConfig:
         )
     policy_lit: Literal["auto", "none", "pyproject", "command"] = policy  # type: ignore[assignment]
     return VersionConfig(policy=policy_lit, bump_command=bump_command)
-
-
-def _build_lint(raw: Mapping[str, Any] | None) -> LintConfig:
-    defaults = LintConfig()
-    if raw:
-        _reject_unknown_keys(raw, _LINT_KEYS, "lint")
-    if not raw:
-        return defaults
-    command = defaults.command
-    if "command" in raw:
-        command = _parse_command_tuple(raw["command"], field="lint.command")
-    fix_command = defaults.fix_command
-    if "fix_command" in raw:
-        fix_command = _parse_command_tuple(raw["fix_command"], field="lint.fix_command")
-    if fix_command and not command:
-        raise ConfigError("lint.fix_command requires lint.command")
-    return LintConfig(command=command, fix_command=fix_command)
-
-
-def _build_tests(raw: Mapping[str, Any] | None, root: Path) -> TestsConfig:
-    defaults = TestsConfig()
-    if raw:
-        _reject_unknown_keys(raw, _TESTS_KEYS, "tests")
-    if not raw:
-        return defaults
-    if "python_command" in raw and "python_bin_command" in raw:
-        raise ConfigError(
-            "tests.python_command and tests.python_bin_command are mutually exclusive"
-        )
-    reruns_raw = raw.get("flaky_reruns", defaults.flaky_reruns)
-    if isinstance(reruns_raw, bool) or not isinstance(reruns_raw, int) or reruns_raw < 0:
-        raise ConfigError("tests.flaky_reruns must be an integer >= 0")
-    python_command = defaults.python_command
-    if "python_command" in raw:
-        python_command = _parse_tests_python_command(raw["python_command"], root)
-    python_bin_command = defaults.python_bin_command
-    if "python_bin_command" in raw:
-        python_bin_command = _parse_tests_python_bin_command(raw["python_bin_command"], root)
-    command = defaults.command
-    if "command" in raw:
-        command = _parse_command_tuple(raw["command"], field="tests.command")
-    report = defaults.report
-    if "report" in raw:
-        if not isinstance(raw["report"], str) or not str(raw["report"]).strip():
-            raise ConfigError("tests.report must be a non-empty string")
-        report = str(raw["report"]).strip()
-    report_path = defaults.report_path
-    if "report_path" in raw:
-        if not isinstance(raw["report_path"], str) or not str(raw["report_path"]).strip():
-            raise ConfigError("tests.report_path must be a non-empty string")
-        report_path = str(raw["report_path"]).strip()
-    if report and report != "junit":
-        raise ConfigError("tests.report must be 'junit'")
-    if bool(report) != bool(report_path):
-        raise ConfigError("tests.report and tests.report_path must be set together")
-    if report and not command:
-        raise ConfigError("tests.report requires tests.command")
-    if report_path and Path(report_path).is_absolute():
-        raise ConfigError("tests.report_path must be a relative path")
-    if report_path and (".." in Path(report_path).parts):
-        raise ConfigError("tests.report_path must not contain '..'")
-    return TestsConfig(
-        flaky_reruns=reruns_raw,
-        python_command=python_command,
-        python_bin_command=python_bin_command,
-        command=command,
-        report=report,
-        report_path=report_path,
-    )
 
 
 def _build_derived_allow(raw: Mapping[str, Any] | None) -> DerivedAllowConfig:
@@ -2176,8 +2046,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     scope_size_raw = (
         data.get("scope_size") if isinstance(data.get("scope_size"), dict) else None
     )
-    tests_raw = data.get("tests") if isinstance(data.get("tests"), dict) else None
-    lint_raw = data.get("lint") if isinstance(data.get("lint"), dict) else None
     version_raw = data.get("version") if isinstance(data.get("version"), dict) else None
     merge_raw = (
         data.get(_MERGE_YAML_KEY)
@@ -2223,8 +2091,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         scope_gate=_build_scope_gate(scope_gate_raw),
         scope_coupling=_build_scope_coupling(scope_coupling_raw),
         scope_size=_build_scope_size(scope_size_raw, language),
-        tests=_build_tests(tests_raw, root.resolve()),
-        lint=_build_lint(lint_raw),
         version=_build_version(version_raw),
         merge=_build_merge(merge_raw),
         metrics=_build_metrics(metrics_raw),

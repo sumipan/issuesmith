@@ -147,18 +147,6 @@
     "language_pack": {
       "type": "string"
     },
-    "lint": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "command": {
-          "description": "issuesmith.yaml key 'command'."
-        },
-        "fix_command": {
-          "description": "issuesmith.yaml key 'fix_command'."
-        }
-      }
-    },
     "merge": {
       "type": "object",
       "additionalProperties": false,
@@ -539,30 +527,6 @@
       "type": "array",
       "items": {
         "type": "string"
-      }
-    },
-    "tests": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "command": {
-          "description": "issuesmith.yaml key 'command'."
-        },
-        "flaky_reruns": {
-          "description": "issuesmith.yaml key 'flaky_reruns'."
-        },
-        "python_bin_command": {
-          "description": "issuesmith.yaml key 'python_bin_command'."
-        },
-        "python_command": {
-          "description": "issuesmith.yaml key 'python_command'."
-        },
-        "report": {
-          "description": "issuesmith.yaml key 'report'."
-        },
-        "report_path": {
-          "description": "issuesmith.yaml key 'report_path'."
-        }
       }
     },
     "timezone": {

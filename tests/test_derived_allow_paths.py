@@ -1,8 +1,4 @@
-"""Tests for derived allow_paths of newly failing tests (#3756).
-
-Fixtures use real git repos under tmp_path (``origin`` is a bare repo).
-Only the TestsGate case runs pytest (condition B); others pass failed_ids directly.
-"""
+"""Tests for static derived allow_paths and derived-test guard (#3756, #5884)."""
 from __future__ import annotations
 
 import subprocess
@@ -13,11 +9,7 @@ import yaml
 
 from issuesmith.config import reset_config_cache
 from issuesmith.gates.pr_scope import PrScopeGate
-from issuesmith.gates.worktree import (
-    TestsGate,
-    check_derived_test_guard,
-    derive_test_allow_paths,
-)
+from issuesmith.gates.worktree import check_derived_test_guard
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -124,48 +116,6 @@ def _derived_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 
-def test_already_allowed_test_not_derived(mod_repo: Path) -> None:
-    derived = derive_test_allow_paths(
-        mod_repo, "main",
-        ["tests/test_uses_mod.py::test_total"],
-        ["src/pkg/mod.py"],
-        ["src/pkg/mod.py", "tests/test_*.py"],
-    )
-    assert derived == []
-
-
-def test_non_tests_file_not_derived(tmp_path: Path) -> None:
-    clone = _make_repo(tmp_path, {
-        "src/pkg/__init__.py": "",
-        "src/pkg/mod.py": _MOD_BASE,
-        "checks/test_uses_mod.py": _TEST_USES_MOD,
-    })
-    _write(clone, {"src/pkg/mod.py": _MOD_CHANGED})
-    _commit_all(clone)
-    derived = derive_test_allow_paths(
-        clone, "main",
-        ["checks/test_uses_mod.py::test_total"],
-        ["src/pkg/mod.py"],
-        ["src/pkg/mod.py"],
-    )
-    assert derived == []
-
-
-
-
-def test_baseline_unavailable_yields_empty(
-    mod_repo: Path, monkeypatch: pytest.MonkeyPatch, _derived_config
-) -> None:
-    _derived_config(None)
-    import issuesmith.gates.worktree as wt
-
-    monkeypatch.setattr(wt, "_baseline_failed_func_ids", lambda *a, **k: None)
-    gate = TestsGate(mod_repo, allow_paths=["src/pkg/mod.py"])
-    violations = gate.check("", [])
-    assert violations  # still blocking
-    assert gate.derived_allow_paths == []
-
-
 # ---------------------------------------------------------------------------
 # AC-3: PrScopeGate honours derived_allow_paths
 # ---------------------------------------------------------------------------
@@ -259,20 +209,6 @@ def test_added_xfail_call_is_skipped(guard_repo: Path) -> None:
 def test_syntax_error_is_weakened(guard_repo: Path) -> None:
     violations = _guard(guard_repo, "def test_a(:\n")
     assert [v.rule_id for v in violations] == ["derived_allow.test_weakened"]
-
-
-# ---------------------------------------------------------------------------
-# AC-6: derived_allow.enabled: false restores legacy behaviour
-# ---------------------------------------------------------------------------
-
-
-def test_disabled_yields_no_derived(mod_repo: Path, _derived_config) -> None:
-    _derived_config(False)
-    gate = TestsGate(mod_repo, allow_paths=["src/pkg/mod.py"])
-    violations = gate.check("", [])
-    assert violations
-    assert gate.derived_allow_paths == []
-    assert "derived_allow:" not in (violations[0].fix_hint or "")
 
 
 def test_disabled_pr_scope_ignores_derived(mod_repo: Path, _derived_config) -> None:

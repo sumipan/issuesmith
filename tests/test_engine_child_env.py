@@ -85,63 +85,10 @@ def test_child_inherits_host_config_not_worktree_local(
     os.environ.pop("ISSUESMITH_CONFIG", None)
 
 
-def test_child_path_prefixed_with_python_bin(
+def test_child_path_unchanged_without_declaration(
     exe_mocks, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
-    """Refs #7402 AC10 — PATH starts with python_bin_command output."""
-    host_root = tmp_path / "host"
-    host_root.mkdir()
-    worktree = tmp_path / "wt"
-    worktree.mkdir()
-    venv_bin = tmp_path / "venv" / "bin"
-    venv_bin.mkdir(parents=True)
-    (venv_bin / "python").write_text("#!/bin/sh\necho py\n", encoding="utf-8")
-    (venv_bin / "python").chmod(0o755)
-    script = host_root / "bin-of"
-    script.write_text(
-        '#!/bin/sh\nlast="$1"; shift; while [ $# -gt 0 ]; do last="$1"; shift; done; '
-        f'printf "%s\\n" "{venv_bin}"\n',
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
-    cfg = host_root / "issuesmith.yaml"
-    cfg.write_text(
-        yaml.safe_dump({
-            "repo": "org/r",
-            "tests": {"python_bin_command": [str(script)]},
-        }),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg))
-    reset_config_cache()
-    captured: list[str] = []
-
-    def _record(*_a, **_k):
-        captured.append(os.environ.get("PATH", ""))
-        return LLMResult(
-            stdout="",
-            stderr="",
-            body="",
-            usage=None,
-            returncode=0,
-            failure_class=None,
-            engine_used="claude",
-            model_used="m",
-            attempts=1,
-            quota_reported=False,
-            additional_tags={},
-        )
-
-    monkeypatch.setattr("issuesmith.engine.call", MagicMock(side_effect=_record))
-    _execute("implementation", "p", cwd=str(worktree))
-    assert captured[0].split(os.pathsep)[0] == str(venv_bin.resolve())
-    reset_config_cache()
-
-
-def test_child_path_unchanged_without_python_bin_command(
-    exe_mocks, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-) -> None:
-    """Refs #7402 AC11 — default PATH when python_bin_command is unset."""
+    """Refs #8372 AC6 — child PATH matches parent when target has no declaration."""
     worktree = tmp_path / "wt"
     worktree.mkdir()
     prior = os.environ.get("PATH", "")

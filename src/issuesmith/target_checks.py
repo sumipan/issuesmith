@@ -409,12 +409,9 @@ def load_target_checks(worktree: Path) -> TargetChecks | None:
 class SkippedGate:
     """Lint/tests gate that skips when the target declares an empty command."""
 
-    derived_allow_paths: list[str]
-
     def __init__(self, gate_id: str, reason: str = "target_declares_none") -> None:
         self._gate_id = gate_id
         self._reason = reason
-        self.derived_allow_paths = []
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
         print(

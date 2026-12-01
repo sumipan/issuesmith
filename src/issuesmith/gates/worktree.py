@@ -1,23 +1,15 @@
-"""Worktree gates: lint, tests, external_leak, base_freshness (#3626), importer_import (#5013), publish_diff (#7031).
+"""Worktree gates: external_leak, base_freshness (#3626), publish_diff (#7031).
 
-Each gate checks the worktree filesystem state and, where possible, applies a
-deterministic fix (narrowing-only: ruff --fix, git ff). fix() never widens
-allow_paths or adds new scope.
+Lint and tests gates are built from the target repo declaration (``.issuesmith/checks.yaml``)
+or skipped when absent (#8350, #8372).
 """
 from __future__ import annotations
 
 import ast
 import fnmatch
-import json
-import os
 import posixpath
 import re
-import shutil
 import subprocess
-import sys
-import tempfile
-import time
-from collections import Counter
 from pathlib import Path
 from typing import Literal, Sequence
 
@@ -28,127 +20,6 @@ from issuesmith.gates.base import ContractInput
 from issuesmith.worktree import fetch_base_gate_result
 
 _CHANGED_FILES_EXCLUDE_PREFIXES: tuple[str, ...] = ("jobs/", "logs/", ".pipeline-state/")
-
-_LINT_NO_AUTOFIX_RULES: frozenset[str] = frozenset({"F401", "F811", "F841"})
-_LINT_NO_AUTOFIX_HINT = (
-    " (Not auto-fixed. For re-exports imported by other modules, add to __all__ "
-    "or append # noqa: {code} at line end; remove only if truly unused.)"
-)
-
-
-def _lint_auto_fixable(e: dict) -> bool:
-    code = e.get("code", "")
-    if code in _LINT_NO_AUTOFIX_RULES:
-        return False
-    fix = e.get("fix")
-    if not fix:
-        return False
-    return fix.get("applicability") == "safe"
-
-
-def _lint_violation_message(e: dict) -> str:
-    base = f"{e.get('filename', '')}:{e.get('row', '')}: {e.get('message', '')}"
-    code = e.get("code", "")
-    if code in _LINT_NO_AUTOFIX_RULES:
-        return base + _LINT_NO_AUTOFIX_HINT.format(code=code)
-    return base
-
-
-def _lint_fix_hint(e: dict, auto_fixable: bool) -> str | None:
-    if auto_fixable:
-        return "ruff check --fix"
-    code = e.get("code", "")
-    if code in _LINT_NO_AUTOFIX_RULES:
-        return _LINT_NO_AUTOFIX_HINT.format(code=code)
-    return None
-
-
-def _lint_error_key(e: dict, lines: list[str]) -> tuple[str, str]:
-    """Stable ruff violation key: rule code plus stripped source line (not row number)."""
-    code = str(e.get("code", ""))
-    loc = e.get("location")
-    row = int(loc.get("row", 0)) if isinstance(loc, dict) else 0
-    if row < 1 or row > len(lines):
-        return code, ""
-    return code, lines[row - 1].strip()
-
-
-def _lint_baseline_keys(root: Path, ref: str, rel_path: str) -> Counter[tuple[str, str]]:
-    """Ruff violations on ``git show <ref>:<rel_path>`` using the worktree ruff config."""
-    proc = subprocess.run(
-        ["git", "show", f"{ref}:{rel_path}"],
-        capture_output=True, text=True, check=False, cwd=str(root),
-    )
-    if proc.returncode != 0:
-        return Counter()
-    content = proc.stdout
-    lines = content.splitlines()
-    ruff = subprocess.run(
-        [
-            "ruff", "check", "--output-format=json",
-            "--stdin-filename", rel_path, "-",
-        ],
-        input=content, capture_output=True, text=True, check=False, cwd=str(root),
-    )
-    try:
-        errors = json.loads(ruff.stdout or "[]")
-    except Exception:
-        return Counter()
-    if not isinstance(errors, list):
-        return Counter()
-    keys: list[tuple[str, str]] = []
-    for e in errors:
-        if isinstance(e, dict):
-            keys.append(_lint_error_key(e, lines))
-    return Counter(keys)
-
-
-def _error_rel_path(root: Path, filename: str) -> str:
-    try:
-        return Path(filename).resolve().relative_to(root.resolve()).as_posix()
-    except (ValueError, OSError):
-        return filename
-
-
-def _lint_errors_minus_baseline(
-    root: Path,
-    base_branch: str,
-    errors: list[dict],
-) -> list[dict]:
-    """Drop ruff errors that already exist on the baseline ref for the same file content key."""
-    if not errors:
-        return []
-    baseline_ref = _baseline_ref(root, base_branch)
-    by_file: dict[str, list[dict]] = {}
-    for e in errors:
-        rel = _error_rel_path(root, str(e.get("filename", "")))
-        by_file.setdefault(rel, []).append(e)
-
-    remaining: list[dict] = []
-    for rel, file_errors in by_file.items():
-        baseline = _lint_baseline_keys(root, baseline_ref, rel)
-        if not baseline:
-            remaining.extend(file_errors)
-            continue
-        try:
-            wt_lines = (root / rel).read_text(encoding="utf-8").splitlines()
-        except OSError:
-            wt_lines = []
-        counts = Counter(baseline)
-        for e in sorted(
-            file_errors,
-            key=lambda item: (
-                (item.get("location") or {}).get("row", 0)
-                if isinstance(item.get("location"), dict)
-                else 0
-            ),
-        ):
-            key = _lint_error_key(e, wt_lines)
-            if counts[key] > 0:
-                counts[key] -= 1
-                continue
-            remaining.append(e)
-    return remaining
 
 
 def changed_files(worktree_path: Path, base_branch: str) -> list[str]:
@@ -216,83 +87,6 @@ def untracked_files(worktree_path: Path) -> set[str]:
         if fname:
             found.add(fname)
     return found
-
-
-class LintGate:
-    """Run ruff check on changed .py files in the worktree; fix via ruff --fix."""
-
-    def __init__(
-        self, worktree_path: Path, allow_paths: list[str], base_branch: str = "main"
-    ) -> None:
-        self._root = worktree_path
-        self._paths = allow_paths
-        self._base_branch = base_branch
-
-    def _targets(self) -> list[str]:
-        """Return .py files from changed_files (not allow_paths globs)."""
-        try:
-            files = changed_files(self._root, self._base_branch)
-        except Exception:
-            files = [p for p in self._paths if (self._root / p).exists()]
-        return [str(self._root / f) for f in files if f.endswith(".py")]
-
-    def check(self, body: str, labels: list[str]) -> list[Violation]:
-        targets = self._targets()
-        if not targets:
-            return []
-        proc = subprocess.run(
-            ["ruff", "check", "--output-format=json", *targets],
-            capture_output=True, text=True, check=False,
-        )
-        if proc.returncode == 0:
-            return []
-        try:
-            errors = json.loads(proc.stdout or "[]")
-        except Exception:
-            errors = []
-        if not errors:
-            return [Violation(
-                rule_id="lint.ruff_error",
-                severity="fail",
-                message=(proc.stderr or "ruff check failed").strip()[:400],
-                location=None,
-                auto_fixable=True,
-                fix_hint="ruff check --fix",
-            )]
-        errors = _lint_errors_minus_baseline(self._root, self._base_branch, errors)
-        if not errors:
-            return []
-        violations: list[Violation] = []
-        for e in errors:
-            auto_fixable = _lint_auto_fixable(e)
-            violations.append(Violation(
-                rule_id=f"lint.{e.get('code', 'unknown')}",
-                severity="fail",
-                message=_lint_violation_message(e),
-                location=e.get("filename"),
-                auto_fixable=auto_fixable,
-                fix_hint=_lint_fix_hint(e, auto_fixable),
-            ))
-        return violations
-
-    def fix(self, inp: ContractInput) -> ContractInput:
-        targets = self._targets()
-        if targets:
-            subprocess.run(
-                [
-                    "ruff", "check", "--fix",
-                    "--unfixable", ",".join(sorted(_LINT_NO_AUTOFIX_RULES)),
-                    *targets,
-                ],
-                capture_output=True, check=False,
-            )
-        return inp
-
-
-_PYTEST_TIMEOUT_ENV = "ISSUESMITH_PYTEST_TIMEOUT_SEC"
-_PYTEST_TIMEOUT_DEFAULT_SEC = 1500.0
-
-
 def count_commits_excluding_wip(worktree: Path, rev_range: str) -> int:
     """Count commits in ``rev_range``, excluding wip preservation commits."""
     proc = subprocess.run(
@@ -318,117 +112,6 @@ def count_commits_excluding_wip(worktree: Path, rev_range: str) -> int:
         return 0
 
 
-def _pytest_timeout_sec() -> float:
-    raw = (os.environ.get(_PYTEST_TIMEOUT_ENV) or "").strip()
-    try:
-        return float(raw) if raw else _PYTEST_TIMEOUT_DEFAULT_SEC
-    except ValueError:
-        return _PYTEST_TIMEOUT_DEFAULT_SEC
-
-
-def _run_pytest_impl(
-    root: Path,
-    args: list[str],
-    *,
-    timeout: float | None = None,
-    python_root: Path | None = None,
-) -> tuple[int, str]:
-    """Run pytest with `-q -rfE --tb=no` in `root`; prepend `root/src` to PYTHONPATH if present.
-
-    A run that exceeds ``timeout`` (default ``ISSUESMITH_PYTEST_TIMEOUT_SEC`` or 1500 s)
-    returns exit code 124 with a one-line message instead of hanging until the
-    outer task timeout kills the whole step.
-    """
-    env = dict(os.environ)
-    env.pop("ISSUESMITH_CONFIG", None)
-    src = root / "src"
-    if src.is_dir():
-        existing = env.get("PYTHONPATH", "")
-        env["PYTHONPATH"] = (str(src) + ":" + existing) if existing else str(src)
-    from issuesmith.config import get_config
-    from issuesmith.worktree_python import WorktreePythonError, python_bin_for
-
-    resolve_root = python_root if python_root is not None else root
-    try:
-        python_bin = python_bin_for(resolve_root)
-    except WorktreePythonError as exc:
-        cmd_hint = " ".join(get_config().tests.python_bin_command)
-        return 127, f"{cmd_hint or 'python_bin_command'}: {exc}"
-    if python_bin is not None:
-        python_command = (str(python_bin / "python"),)
-        prefix = str(python_bin)
-        env["PATH"] = prefix + os.pathsep + env.get("PATH", "")
-    else:
-        python_command = get_config().tests.python_command
-    cmd = [
-        *python_command,
-        "-m",
-        "pytest",
-        "-q",
-        "-rfE",
-        "--tb=no",
-        "-p",
-        "no:cacheprovider",
-        *args,
-    ]
-    limit = timeout if timeout is not None else _pytest_timeout_sec()
-    try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True, text=True, check=False,
-            cwd=str(root), env=env, timeout=limit,
-        )
-    except subprocess.TimeoutExpired as exc:
-        partial = ((exc.stdout or b"") if isinstance(exc.stdout, bytes) else (exc.stdout or "").encode())
-        tail = partial.decode(errors="replace")[-2000:]
-        return 124, f"pytest timed out after {limit:.0f} s\n{tail}"
-    except OSError as exc:
-        return (
-            127,
-            f"tests.python_command could not be started: {' '.join(python_command)}: {exc}",
-        )
-    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
-
-
-def _run_pytest(
-    root: Path,
-    args: list[str],
-    *,
-    timeout: float | None = None,
-    python_root: Path | None = None,
-) -> tuple[int, str]:
-    return _run_pytest_impl(root, args, timeout=timeout, python_root=python_root)
-
-
-def _run_pytest_rerun(
-    root: Path,
-    args: list[str],
-    *,
-    python_root: Path | None = None,
-) -> tuple[int, str]:
-    """Re-run a subset of tests for flaky detection (bypasses ``_run_pytest`` spies)."""
-    return _run_pytest_impl(root, args, python_root=python_root)
-
-
-def _parse_failed_ids(output: str) -> list[str]:
-    """Extract unique test IDs from `FAILED`/`ERROR` lines; preserves spaces in parametrize IDs."""
-    seen: set[str] = set()
-    ids: list[str] = []
-    for line in output.splitlines():
-        if line.startswith("FAILED ") or line.startswith("ERROR "):
-            rest = line.split(" ", 1)[1]
-            test_id = rest.split(" - ")[0]
-            if test_id not in seen:
-                seen.add(test_id)
-                ids.append(test_id)
-    return ids
-
-
-def _func_id(test_id: str) -> str:
-    """Strip trailing `[...]` parameters; baseline comparison is function-level."""
-    return re.sub(r"\[.*\]$", "", test_id)
-
-
 def _baseline_ref(root: Path, base_branch: str) -> str:
     """Return merge-base of HEAD and origin/<base>, or origin/<base> when unavailable."""
     remote = f"origin/{base_branch}"
@@ -444,56 +127,6 @@ def _baseline_ref(root: Path, base_branch: str) -> str:
     except Exception:
         pass
     return remote
-
-
-def _baseline_failed_func_ids(
-    root: Path, base_branch: str, ids: list[str]
-) -> set[str] | None:
-    """Return func-level IDs that also fail on the baseline ref, or None if unavailable."""
-    tmp = tempfile.mkdtemp(dir=str(root.parent))
-    baseline_ref = _baseline_ref(root, base_branch)
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(root), "worktree", "add", "--detach", tmp, baseline_ref],
-            capture_output=True, text=True, check=False,
-        )
-        if result.returncode != 0:
-            return None
-
-        # Only run IDs whose file exists in baseline; convert to function-level IDs.
-        baseline_func_ids: list[str] = []
-        seen: set[str] = set()
-        for test_id in ids:
-            file_path = test_id.split("::")[0]
-            if (Path(tmp) / file_path).exists():
-                fid = _func_id(test_id)
-                if fid not in seen:
-                    seen.add(fid)
-                    baseline_func_ids.append(fid)
-
-        if not baseline_func_ids:
-            return set()
-
-        rc, output = _run_pytest_impl(
-            Path(tmp), baseline_func_ids, python_root=root
-        )
-        if rc >= 2:
-            return None
-
-        return {_func_id(i) for i in _parse_failed_ids(output)}
-    except Exception:
-        return None
-    finally:
-        subprocess.run(
-            ["git", "-C", str(root), "worktree", "remove", "--force", tmp],
-            capture_output=True, check=False,
-        )
-        subprocess.run(
-            ["git", "-C", str(root), "worktree", "prune"],
-            capture_output=True, check=False,
-        )
-        shutil.rmtree(tmp, ignore_errors=True)
-
 
 _DERIVED_TESTS_PREFIX = "tests/"
 _DIFF_DEF_RE = re.compile(r"^[+-]\s*(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
@@ -735,141 +368,6 @@ def derive_static_test_allow_paths(
             derived.append(path)
     return derived
 
-
-def derive_test_allow_paths(
-    root: Path,
-    base_branch: str,
-    failed_ids: list[str],
-    changed: list[str],
-    allow_paths: list[str],
-) -> list[str]:
-    """Return test files repair may edit beyond allow_paths (#3756).
-
-    A file qualifies when (A) it is under ``tests/``, (B) it has a newly failing ID in
-    ``failed_ids`` and exists on ``origin/<base_branch>``, and (C) its text references
-    one of the keys derived from ``changed``. Files already matching allow_paths are
-    excluded. Result is sorted and de-duplicated.
-    """
-    candidates: set[str] = set()
-    for test_id in failed_ids:
-        path = test_id.split("::")[0]
-        if not path.startswith(_DERIVED_TESTS_PREFIX):
-            continue
-        if any(fnmatch.fnmatch(path, pat) for pat in allow_paths):
-            continue
-        candidates.add(path)
-    if not candidates:
-        return []
-    return derive_static_test_allow_paths(
-        root, base_branch, sorted(candidates), changed, allow_paths
-    )
-
-
-def derive_ledger_allow_paths(
-    root: Path,
-    base_branch: str,
-    failed_ids: list[str],
-    allow_paths: list[str],
-    ledger_globs: Sequence[str],
-) -> list[str]:
-    """Return ratchet ledgers repair may shrink beyond allow_paths (#4791).
-
-    A file qualifies when it sits directly in the directory of a newly failing test in
-    ``failed_ids``, exists on ``origin/<base_branch>`` and matches one of
-    ``ledger_globs``. Condition (C) of ``derive_test_allow_paths`` does not apply.
-    Files already matching allow_paths are excluded. Result is sorted and de-duplicated.
-    """
-    if not ledger_globs:
-        return []
-    dirs = {
-        str(Path(test_id.split("::")[0]).parent).replace(os.sep, "/")
-        for test_id in failed_ids
-    }
-    derived: set[str] = set()
-    for d in sorted(dirs):
-        prefix = "" if d in ("", ".") else f"{d}/"
-        proc = subprocess.run(
-            ["git", "ls-tree", "--name-only", f"origin/{base_branch}", "--", prefix or "."],
-            capture_output=True, text=True, check=False, cwd=str(root),
-        )
-        if proc.returncode != 0:
-            continue
-        for path in proc.stdout.splitlines():
-            if not path.startswith(prefix) or "/" in path[len(prefix):]:
-                continue
-            if not any(fnmatch.fnmatch(path, pat) for pat in ledger_globs):
-                continue
-            if any(fnmatch.fnmatch(path, pat) for pat in allow_paths):
-                continue
-            derived.add(path)
-    return sorted(derived)
-
-
-def _path_from_pathlib_div(node: ast.AST) -> str | None:
-    """Join string constants on the right spine of a ``Path / \"a\" / \"b\"`` chain."""
-    if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
-        return None
-    parts: list[str] = []
-    current: ast.AST = node
-    while isinstance(current, ast.BinOp) and isinstance(current.op, ast.Div):
-        right = current.right
-        if isinstance(right, ast.Constant) and isinstance(right.value, str):
-            parts.insert(0, right.value)
-        else:
-            break
-        current = current.left
-    if not parts:
-        return None
-    return "/".join(parts)
-
-
-def _doc_path_candidates_in_tree(tree: ast.AST) -> set[str]:
-    candidates: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            candidates.add(node.value)
-        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            joined = _path_from_pathlib_div(node)
-            if joined:
-                candidates.add(joined)
-    return candidates
-
-
-def derive_doc_allow_paths(
-    root: Path,
-    base_branch: str,
-    failed_ids: list[str],
-    allow_paths: list[str],
-) -> list[str]:
-    """Return ``.md`` docs repair may edit when failing tests name them explicitly (#7125)."""
-    derived: set[str] = set()
-    parsed_files: set[str] = set()
-    for test_id in failed_ids:
-        path = test_id.split("::")[0]
-        if not path.startswith(_DERIVED_TESTS_PREFIX):
-            continue
-        if path in parsed_files:
-            continue
-        parsed_files.add(path)
-        if not _exists_on_base(root, base_branch, path):
-            continue
-        try:
-            tree = ast.parse((root / path).read_text(encoding="utf-8"))
-        except (OSError, SyntaxError, ValueError):
-            continue
-        for cand in _doc_path_candidates_in_tree(tree):
-            if not cand.endswith(".md"):
-                continue
-            if cand.startswith("/") or ".." in cand.split("/"):
-                continue
-            if not _exists_on_base(root, base_branch, cand):
-                continue
-            if any(fnmatch.fnmatch(cand, pat) for pat in allow_paths):
-                continue
-            derived.add(cand)
-    return sorted(derived)
-
-
 def derive_static_ledger_allow_paths(
     root: Path,
     base_branch: str,
@@ -894,70 +392,6 @@ def derive_static_ledger_allow_paths(
             continue
         derived.add(path)
     return sorted(derived)
-
-
-def _mapped_test_paths(root: Path, changed: list[str]) -> list[str]:
-    """Return existing test files that map to changed sources (tests/**/test_<stem>*.py).
-
-    Changed files under tests/ are not mapped on their own: a failure there may sit next
-    to preexisting failures, and only the full run reports those (non-blocking) and every
-    new failure. They are still picked up when a changed source maps to them.
-    """
-    mapped: set[str] = set()
-    for path in changed:
-        p = Path(path)
-        if p.suffix != ".py" or path.startswith("tests/"):
-            continue
-        for hit in root.glob(f"tests/**/test_{p.stem}*.py"):
-            mapped.add(hit.relative_to(root).as_posix())
-    return sorted(m for m in mapped if (root / m).is_file())
-
-
-# rc of a pytest killed by SIGTERM/SIGKILL: negative from subprocess, 128+N via a shell.
-_INTERRUPTED_RC: frozenset[int] = frozenset({143, 137, -15, -9})
-_PYTEST_ENVIRONMENT_RC = 127
-_PYTEST_TIMEOUT_RC = 124
-_NO_TESTS_RC = 5
-_SUMMARY_RE = re.compile(r"\bin \d+(?:\.\d+)?s\b")
-
-
-def _log_run(mode: str, rc: int, elapsed: float) -> None:
-    print(f"[tests] {mode}: rc={rc} elapsed={elapsed:.2f}s", file=sys.stderr)
-
-
-def _log_durations(output: str) -> None:
-    """Echo the `slowest` section and the final summary line of pytest output to stderr."""
-    lines = output.splitlines()
-    section: list[str] = []
-    for i, line in enumerate(lines):
-        if "slowest" in line and line.startswith("="):
-            section.append(line)
-            for rest in lines[i + 1:]:
-                if rest.startswith("="):
-                    break
-                section.append(rest)
-            break
-    summary = next((ln for ln in reversed(lines) if _SUMMARY_RE.search(ln)), None)
-    if summary is not None:
-        section.append(summary)
-    if section:
-        print("\n".join(section), file=sys.stderr)
-
-
-def _interrupted(rc: int) -> Violation:
-    return Violation(
-        rule_id="tests.interrupted",
-        severity="fail",
-        message=(
-            f"pytest interrupted by external signal (rc={rc}, SIGTERM/SIGKILL);"
-            " not a test failure"
-        ),
-        location=None,
-        auto_fixable=False,
-        fix_hint="Rerun only; do not modify code",
-    )
-
-
 _SKIP_NAMES: frozenset[str] = frozenset({"skip", "skipif", "xfail", "skipTest"})
 
 
@@ -1081,232 +515,6 @@ def check_derived_test_guard(
                 fix_hint="Do not skip or xfail tests to make them pass",
             ))
     return violations
-
-
-class TestsGate:
-    """Run pytest in the worktree with baseline comparison against `origin/<base_branch>`.
-
-    - Runs tests mapped from changed files first (all mapped failures in one run); new failures there skip the full run.
-    - Runs all tests (no -x) with `--durations` and collects all failure IDs.
-    - rc from SIGTERM/SIGKILL → `tests.interrupted` (rerun only, no code change).
-    - Failures that also fail on `origin/<base_branch>` are non-blocking (preexisting).
-    - rc=2 (collection error) or rc=1 with no parseable IDs → fail-safe blocking violation.
-
-    Assumes this gate runs outside a pytest session (dispatch process), not inside the host
-    pytest harness, so tests/harness/pollution.py will not see worktree diffs from here.
-    """
-
-    def __init__(
-        self,
-        worktree_path: Path,
-        test_paths: list[str] | None = None,
-        base_branch: str = "main",
-        allow_paths: list[str] | None = None,
-    ) -> None:
-        self._root = worktree_path
-        self._test_paths = test_paths or ["tests"]
-        self._base = base_branch
-        self._allow_paths = list(allow_paths or [])
-        # Side product of check() (#3756): tests allowed for repair beyond allow_paths.
-        self.derived_allow_paths: list[str] = []
-
-    def _derive(self, new_ids: list[str]) -> list[str]:
-        """Compute derived allow_paths for newly failing tests (empty when disabled)."""
-        from issuesmith.config import get_config
-
-        derived_allow = get_config().derived_allow
-        if not new_ids or not derived_allow.enabled:
-            return []
-        changed = changed_files(self._root, self._base)
-        tests = derive_test_allow_paths(
-            self._root, self._base, new_ids, changed, self._allow_paths
-        )
-        ledgers = derive_ledger_allow_paths(
-            self._root, self._base, new_ids, self._allow_paths, derived_allow.ledger_globs
-        )
-        docs = derive_doc_allow_paths(
-            self._root, self._base, new_ids, self._allow_paths
-        )
-        return sorted(set(tests) | set(ledgers) | set(docs))
-
-    def _new_ids(self, ids: list[str]) -> list[str] | None:
-        """Return IDs that do not fail on base, or None when the baseline is unavailable."""
-        baseline_failed = _baseline_failed_func_ids(self._root, self._base, ids)
-        if baseline_failed is None:
-            return None
-        return [i for i in ids if _func_id(i) not in baseline_failed]
-
-    def _run(self, mode: str, args: list[str]) -> tuple[int, str]:
-        started = time.monotonic()
-        rc, output = _run_pytest(self._root, args)
-        _log_run(mode, rc, time.monotonic() - started)
-        return rc, output
-
-    def check(self, body: str, labels: list[str]) -> list[Violation]:
-        self.derived_allow_paths = []
-        try:
-            changed = changed_files(self._root, self._base)
-        except Exception:
-            changed = []
-        mapped = _mapped_test_paths(self._root, changed)
-        if mapped:
-            rc, output = self._run("mapped", mapped)
-            # rc=5: nothing collected (helper-only file, all deselected); the full run decides.
-            if rc not in (0, _NO_TESTS_RC):
-                violations = self._judge(rc, output)
-                if any(v.severity == "fail" for v in violations):
-                    return violations
-
-        targets = [str(self._root / p) for p in self._test_paths]
-        rc, output = self._run("full", [*targets, "--durations=20", "--durations-min=1.0"])
-        _log_durations(output)
-        return self._judge(rc, output)
-
-    def _judge(self, rc: int, output: str) -> list[Violation]:
-        """Turn a pytest result into violations; [] when all failures are preexisting."""
-        if rc == 0:
-            return []
-
-        if rc in _INTERRUPTED_RC:
-            return [_interrupted(rc)]
-
-        if rc == _PYTEST_ENVIRONMENT_RC:
-            return [Violation(
-                rule_id="tests.environment",
-                severity="fail",
-                message=output[-500:],
-                location=None,
-                auto_fixable=False,
-                fix_hint=None,
-            )]
-
-        if rc == _PYTEST_TIMEOUT_RC:
-            return [Violation(
-                rule_id="tests.timeout",
-                severity="fail",
-                message=output[-500:],
-                location=None,
-                auto_fixable=False,
-                fix_hint=None,
-            )]
-
-        if rc not in (0, 1):
-            # Collection errors stay blocking, but newly broken files still get derived.
-            collect_ids = _parse_failed_ids(output)
-            if collect_ids:
-                new_collect_ids = self._new_ids(collect_ids)
-                if new_collect_ids:
-                    self.derived_allow_paths = self._derive(new_collect_ids)
-            return [Violation(
-                rule_id="tests.collection_error",
-                severity="fail",
-                message=output[-500:],
-                location=None,
-                auto_fixable=False,
-                fix_hint=None,
-            )]
-
-        ids = _parse_failed_ids(output)
-        if not ids:
-            return [Violation(
-                rule_id="tests.collection_error",
-                severity="fail",
-                message=output[-500:],
-                location=None,
-                auto_fixable=False,
-                fix_hint=None,
-            )]
-
-        baseline_failed = _baseline_failed_func_ids(self._root, self._base, ids)
-        baseline_unavailable = baseline_failed is None
-
-        new_ids: list[str] = []
-        preexisting_ids: list[str] = []
-        for test_id in ids:
-            if not baseline_unavailable and _func_id(test_id) in baseline_failed:  # type: ignore[operator]
-                preexisting_ids.append(test_id)
-            else:
-                new_ids.append(test_id)
-
-        from issuesmith.config import get_config
-
-        cfg = get_config()
-
-        if not new_ids:
-            return []
-
-        reruns = cfg.tests.flaky_reruns
-        flaky_ids: list[str] = []
-        if reruns > 0 and new_ids:
-            confirmed_failing = set(new_ids)
-            for _ in range(reruns):
-                if not confirmed_failing:
-                    break
-                rc2, out2 = _run_pytest_rerun(self._root, list(confirmed_failing))
-                if rc2 == 0:
-                    confirmed_failing = set()
-                    break
-                rerun_failed = set(_parse_failed_ids(out2))
-                if rc2 != 1 or not rerun_failed:
-                    # Timeout / collection error / unparsable output: inconclusive, keep blocking.
-                    break
-                confirmed_failing &= rerun_failed
-            flaky_ids = [i for i in new_ids if i not in confirmed_failing]
-            new_ids = [i for i in new_ids if i in confirmed_failing]
-
-        if not new_ids and not flaky_ids:
-            return []
-
-        if not baseline_unavailable and new_ids:
-            self.derived_allow_paths = self._derive(new_ids)
-        derived = set(self.derived_allow_paths)
-
-        fix_hint = "Fix failing tests before proceeding"
-        if preexisting_ids:
-            fix_hint += (
-                f"; preexisting on origin/{self._base} (non-blocking):"
-                f" {', '.join(preexisting_ids)}"
-            )
-
-        violations: list[Violation] = []
-        for test_id in flaky_ids:
-            violations.append(Violation(
-                rule_id="tests.flaky",
-                severity="warn",
-                message=(
-                    f"{test_id} (flaky: passed in at least one of {reruns} reruns)"
-                ),
-                location=test_id.split("::")[0] if "::" in test_id else None,
-                auto_fixable=False,
-                fix_hint=None,
-            ))
-        for test_id in new_ids:
-            location = test_id.split("::")[0] if "::" in test_id else None
-            message = test_id
-            for line in output.splitlines():
-                if _parse_failed_ids(line) == [test_id]:
-                    message = line
-                    break
-            if baseline_unavailable:
-                message += " baseline unavailable"
-            hint = fix_hint
-            if location in derived:
-                hint += f"; derived_allow: {location}"
-            violations.append(Violation(
-                rule_id="tests.pytest_failure",
-                severity="fail",
-                message=message,
-                location=location,
-                auto_fixable=False,
-                fix_hint=hint,
-            ))
-
-        return violations
-
-    def fix(self, inp: ContractInput) -> ContractInput:
-        return inp  # no deterministic fix for test failures
-
-
 # CJK detection used by repository tests. Ranges are built from code points so
 # this module itself stays ASCII.
 _CJK_RANGE_RE = re.compile(
@@ -1503,143 +711,6 @@ class BaseFreshnessGate:
         )
 
 
-_IMPORTER_IMPORT_TIMEOUT_SEC = 60
-_IMPORTER_IMPORT_ERRORS: tuple[str, ...] = ("ImportError", "ModuleNotFoundError", "AttributeError")
-_IMPORTER_IMPORT_FIX_HINT = (
-    "Update the importer to the new public names; "
-    "widen allow_paths if the importer is outside them"
-)
-
-
-def _dotted_module_name(path: str) -> str | None:
-    """`src/a/b.py` → `a.b`; `tools/x/y.py` → `tools.x.y`; `pkg/__init__.py` → `pkg`; else None."""
-    src = _src_module_name(path)
-    if src is not None:
-        return src
-    if not path.endswith(".py"):
-        return None
-    parts = path[:-len(".py")].split("/")
-    if parts[-1] == "__init__":
-        parts = parts[:-1]
-    return ".".join(parts) or None
-
-
-def _changed_modules(root: Path, base_branch: str) -> list[str]:
-    """Dotted names of .py files modified/deleted/renamed vs origin/<base> (outside tests/).
-
-    Renames contribute the old path so importers of the old name are still checked.
-    """
-    proc = subprocess.run(
-        ["git", "diff", "--name-status", f"origin/{base_branch}...HEAD"],
-        capture_output=True, text=True, check=False, cwd=str(root),
-    )
-    if proc.returncode != 0:
-        return []
-    modules: set[str] = set()
-    for line in proc.stdout.splitlines():
-        fields = line.split("\t")
-        if len(fields) < 2 or fields[0][:1] not in ("M", "D", "R"):
-            continue
-        path = fields[1]
-        if path.startswith("tests/"):
-            continue
-        module = _dotted_module_name(path)
-        if module:
-            modules.add(module)
-    return sorted(modules)
-
-
-def _module_paths(module: str) -> list[str]:
-    base = module.replace(".", "/")
-    return [f"{base}.py", f"{base}/__init__.py", f"src/{base}.py", f"src/{base}/__init__.py"]
-
-
-def _importer_modules(root: Path, module: str) -> list[str]:
-    """Root-relative .py paths (outside tests/) that `import <module>` / `from <module> import`.
-
-    Reads the working tree (no rev), so uncommitted repair edits are reflected. The module's
-    own file is included while it still exists.
-    """
-    mod = re.escape(module)
-    pattern = rf"^[[:space:]]*(from {mod} import|import {mod}([[:space:]]|$|\.|,))"
-    proc = subprocess.run(
-        ["git", "grep", "-l", "-E", pattern, "--", "*.py", ":!tests/**"],
-        capture_output=True, text=True, check=False, cwd=str(root),
-    )
-    paths = {p.strip() for p in proc.stdout.splitlines() if p.strip()} if proc.returncode == 0 else set()
-    paths.update(p for p in _module_paths(module) if (root / p).is_file())
-    return sorted(paths)
-
-
-def _last_line(text: str) -> str:
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    return lines[-1] if lines else ""
-
-
-class ImporterImportGate:
-    """Import every importer of a changed/deleted module bare (no test stubs) (#5013).
-
-    Catches removed public names whose importers sit outside the diff: full pytest can
-    pass while tests stub the missing name into the module at import time.
-    """
-
-    def __init__(self, worktree_path: Path, base_branch: str) -> None:
-        self._root = worktree_path
-        self._base = base_branch
-
-    def _env(self) -> dict[str, str]:
-        paths = [str(self._root)]
-        if (self._root / "src").is_dir():
-            paths.append(str(self._root / "src"))
-        return {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
-
-    def check(self, body: str, labels: list[str]) -> list[Violation]:
-        modules = _changed_modules(self._root, self._base)
-        if not modules:
-            return []
-        importers: set[str] = set()
-        for module in modules:
-            importers.update(_importer_modules(self._root, module))
-        env = self._env()
-        violations: list[Violation] = []
-        for path in sorted(importers):
-            importer = _dotted_module_name(path)
-            if importer is None:
-                continue
-            try:
-                proc = subprocess.run(
-                    [
-                        sys.executable, "-c",
-                        "import importlib, sys; importlib.import_module(sys.argv[1])",
-                        importer,
-                    ],
-                    cwd=str(self._root), env=env,
-                    capture_output=True, text=True, timeout=_IMPORTER_IMPORT_TIMEOUT_SEC,
-                )
-            except subprocess.TimeoutExpired:
-                print(f"importer_import: timeout {importer}", file=sys.stderr)
-                continue
-            if proc.returncode == 0:
-                continue
-            stderr = proc.stderr or ""
-            tail = _last_line(stderr)
-            if not any(name in stderr for name in _IMPORTER_IMPORT_ERRORS):
-                print(f"importer_import: skipped {importer}: {tail}", file=sys.stderr)
-                continue
-            violations.append(Violation(
-                rule_id="importer_import.import_error",
-                severity="fail",
-                message=tail,
-                location=path,
-                auto_fixable=False,
-                fix_hint=_IMPORTER_IMPORT_FIX_HINT,
-            ))
-        return sorted(violations, key=lambda v: v.location or "")
-
-    def fix(self, inp: ContractInput) -> ContractInput:
-        return inp  # no deterministic fix: the repair LLM edits the importer
-
-
 def _branch_diff_for_publish_checks(worktree_path: Path, base_branch: str) -> str:
     """Unified diff from merge-base to the working tree, including untracked files."""
     baseline = _baseline_ref(worktree_path, base_branch)
@@ -1703,6 +774,7 @@ def _build_publish_diff(
     return PublishDiffGate(worktree_path, base_branch)
 
 
+
 def _load_declared_checks(worktree_path: Path):
     from issuesmith.target_checks import TargetChecksError, load_target_checks
 
@@ -1714,7 +786,7 @@ def _load_declared_checks(worktree_path: Path):
         raise GateBuildError(str(exc), hint=exc.hint) from exc
 
 
-def _build_lint(worktree_path: Path, allow_paths: list[str], base_branch: str) -> LintGate:
+def _build_lint(worktree_path: Path, allow_paths: list[str], base_branch: str):
     declared = _load_declared_checks(worktree_path)
     if declared is not None:
         if declared.lint.command:
@@ -1726,18 +798,12 @@ def _build_lint(worktree_path: Path, allow_paths: list[str], base_branch: str) -
         from issuesmith.target_checks import SkippedGate
 
         return SkippedGate("lint")
-    from issuesmith.config import get_config
     from issuesmith.target_checks import SkippedGate
 
-    lint = get_config().lint
-    if lint.command:
-        from issuesmith.gates.command import CommandLintGate
-
-        return CommandLintGate(worktree_path, lint.command, lint.fix_command)
     return SkippedGate("lint", reason="no_declaration")
 
 
-def _build_tests(worktree_path: Path, allow_paths: list[str], base_branch: str) -> TestsGate:
+def _build_tests(worktree_path: Path, allow_paths: list[str], base_branch: str):
     declared = _load_declared_checks(worktree_path)
     if declared is not None:
         if declared.test.command:
@@ -1749,26 +815,12 @@ def _build_tests(worktree_path: Path, allow_paths: list[str], base_branch: str) 
                 declared.test.command,
                 report=declared.test.report,
                 report_path=declared.test.report_path,
-                flaky_reruns=0,
             )
         from issuesmith.target_checks import SkippedGate
 
         return SkippedGate("tests")
-    from issuesmith.config import get_config
     from issuesmith.target_checks import SkippedGate
 
-    tests = get_config().tests
-    if tests.command:
-        from issuesmith.gates.command import CommandTestsGate
-
-        return CommandTestsGate(
-            worktree_path,
-            base_branch,
-            tests.command,
-            report=tests.report,
-            report_path=tests.report_path,
-            flaky_reruns=tests.flaky_reruns,
-        )
     return SkippedGate("tests", reason="no_declaration")
 
 
@@ -1784,44 +836,26 @@ def _build_base_freshness(
     return BaseFreshnessGate(worktree_path, base_branch)
 
 
-def _build_importer_import(
-    worktree_path: Path, allow_paths: list[str], base_branch: str
-) -> ImporterImportGate:
-    return ImporterImportGate(worktree_path, base_branch)
-
-
-# Maps gate id → factory(worktree_path, allow_paths, base_branch).
-# Replaces WORKTREE_GATE_IDS: all worktree gates are discoverable and buildable from here.
 WORKTREE_GATES: dict[str, object] = {
     "lint": _build_lint,
     "tests": _build_tests,
     "external_leak": _build_external_leak,
     "base_freshness": _build_base_freshness,
-    "importer_import": _build_importer_import,
     "publish_diff": _build_publish_diff,
 }
 
 __all__ = [
     "changed_files",
     "untracked_files",
+    "count_commits_excluding_wip",
     "derive_static_test_allow_paths",
     "derive_static_ledger_allow_paths",
-    "derive_test_allow_paths",
-    "derive_ledger_allow_paths",
-    "derive_doc_allow_paths",
     "check_derived_test_guard",
-    "LintGate",
-    "TestsGate",
     "ExternalLeakGate",
     "line_has_cjk",
     "external_target_state",
     "is_external_target",
     "BaseFreshnessGate",
-    "ImporterImportGate",
     "PublishDiffGate",
     "WORKTREE_GATES",
-    "_run_pytest",
-    "_parse_failed_ids",
-    "_func_id",
-    "_baseline_failed_func_ids",
 ]

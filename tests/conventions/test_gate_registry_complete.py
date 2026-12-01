@@ -48,3 +48,12 @@ def test_all_worktree_gate_classes_in_registry() -> None:
 @pytest.mark.parametrize("gate_id", ["deps", "scope", "pr_scope", "ac_complete"])
 def test_core_gate_ids_present(gate_id: str) -> None:
     assert gate_id in GATE_REGISTRY, f"core gate {gate_id!r} missing from GATE_REGISTRY"
+
+
+def test_importer_import_gate_removed() -> None:
+    """Refs #8372 — importer_import worktree gate removed with Python-default cleanup."""
+    from issuesmith.config import ConfigError
+    from issuesmith.gates import resolve_gate
+
+    with pytest.raises(ConfigError, match="importer_import"):
+        resolve_gate("importer_import")
