@@ -384,6 +384,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             ["DIAGNOSIS_DONE"],
             "DIAGNOSIS_FAILED",
             cwd=worktree,
+            extra_env={"ISSUESMITH_READ_ONLY": "1"},
         )
     except Exception as exc:
         try:

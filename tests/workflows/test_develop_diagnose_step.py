@@ -117,6 +117,8 @@ def _write_config(
         success_statuses: list[str],
         failure_status: str,
         cwd: str | None = None,
+        *,
+        extra_env: dict[str, str] | None = None,
     ) -> tuple[int, str]:
         from issuesmith.engine import _render_template
 
@@ -494,3 +496,37 @@ def test_on_proposal_hook_error_still_persists_proposal(tmp_path, monkeypatch):
     assert records[0]["notes"]["diagnosis"] == "edit_issue"
     reset_config_cache()
     sys.path.remove(str(tmp_path))
+
+
+def test_diagnose_runs_llm_read_only(tmp_path, monkeypatch) -> None:
+    """Refs #8402 AC8."""
+    captured: list[dict[str, str] | None] = []
+
+    def _shell_guarded(
+        role: str,
+        template_path: str,
+        variables: list[str],
+        success_statuses: list[str],
+        failure_status: str,
+        cwd: str | None = None,
+        *,
+        extra_env: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
+        captured.append(extra_env)
+        return (0, "PIPELINE_STATUS: DIAGNOSIS_DONE\n")
+
+    template = _shell_template()
+    _write_config(tmp_path, monkeypatch, template_body=template)
+    monkeypatch.setattr(develop_diagnose, "run_guarded_output", _shell_guarded)
+    from ghdag.forge import get_forge
+
+    client = get_forge()
+    metrics = tmp_path / "m.jsonl"
+    number = client.issue_create("body", "body")
+    andon = _raise_blocked(client, number, metrics)
+    from issuesmith.andon import note
+
+    note(client, andon.id, "diagnosis_requested", andon.id)
+    develop_diagnose.run(_ctx(tmp_path, number), StepConfig(template="diagnose.md"))
+    assert captured == [{"ISSUESMITH_READ_ONLY": "1"}]
+    reset_config_cache()

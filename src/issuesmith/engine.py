@@ -126,6 +126,26 @@ def _without_env(names: Iterable[str]) -> Iterator[None]:
             os.environ[name] = value
 
 
+@contextmanager
+def _with_env(values: Mapping[str, str] | None) -> Iterator[None]:
+    """Temporarily set env vars; restore prior values on exit."""
+    if not values:
+        yield
+        return
+    saved: dict[str, str | None] = {}
+    for key, value in values.items():
+        saved[key] = os.environ.get(key)
+        os.environ[key] = value
+    try:
+        yield
+    finally:
+        for key, prior in saved.items():
+            if prior is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = prior
+
+
 class _EngineSignaled(Exception):
     def __init__(self, signum: int) -> None:
         self.signum = signum
@@ -1791,6 +1811,7 @@ def _run_guarded_order(
     cwd: str | None = None,
     tier: str | None = None,
     out: TextIO | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
     """Run an order and verify its marker. Returns (returncode, stdout).
 
@@ -1835,13 +1856,14 @@ def _run_guarded_order(
                 *variables,
                 f"issue_body_file={issue_body_path}",
             ]
-        proc = _execute(
-            role,
-            _render_template(template_path, variables_for_render),
-            cwd=cwd,
-            template=Path(template_path).name,
-            tier=tier,
-        )
+        with _with_env(extra_env):
+            proc = _execute(
+                role,
+                _render_template(template_path, variables_for_render),
+                cwd=cwd,
+                template=Path(template_path).name,
+                tier=tier,
+            )
         _maybe_raise_guarded_transient(
             proc, role=role, tier=tier, template_path=template_path
         )
@@ -1863,16 +1885,17 @@ def _run_guarded_order(
         )
         _mirror_stdout_tail("reply-retry", proc.stdout)
         sys.stderr.write(proc.stderr or "")
-        proc = _execute(
-            role,
-            _render_reply_retry_order(
-                proc.stdout, violation, success_statuses, failure_status
-            ),
-            cwd=cwd,
-            template=Path(template_path).name,
-            tier=tier,
-            engine=getattr(proc, "engine_used", None),
-        )
+        with _with_env(extra_env):
+            proc = _execute(
+                role,
+                _render_reply_retry_order(
+                    proc.stdout, violation, success_statuses, failure_status
+                ),
+                cwd=cwd,
+                template=Path(template_path).name,
+                tier=tier,
+                engine=getattr(proc, "engine_used", None),
+            )
         _maybe_raise_guarded_transient(
             proc, role=role, tier=tier, template_path=template_path
         )
@@ -1925,6 +1948,7 @@ def run_guarded_output(
     failure_status: str,
     cwd: str | None = None,
     tier: str | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
     """Like run_guarded but writes LLM output and failure markers only to stderr."""
     return _run_guarded_order(
@@ -1936,6 +1960,7 @@ def run_guarded_output(
         cwd=cwd,
         tier=tier,
         out=sys.stderr,
+        extra_env=extra_env,
     )
 
 

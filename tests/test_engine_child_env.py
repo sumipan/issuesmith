@@ -113,3 +113,42 @@ def test_child_path_unchanged_without_declaration(
     monkeypatch.setattr("issuesmith.engine.call", MagicMock(side_effect=_record))
     _execute("implementation", "p", cwd=str(worktree))
     assert captured[0] == prior
+
+
+def test_run_guarded_output_extra_env_visible_during_execute_and_restored(
+    exe_mocks, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """Refs #8402 AC7 — extra_env applies only for _execute and is restored."""
+    monkeypatch.delenv("ISSUESMITH_READ_ONLY", raising=False)
+    monkeypatch.setattr(
+        "issuesmith.engine._maybe_raise_guarded_transient", lambda *_a, **_k: None
+    )
+    seen: list[str | None] = []
+    ok_stdout = "```ghdag\nstatus: ok\ncode: DIAG_OK\n```\n"
+
+    def _fake_execute(_role, _content, **_kwargs):
+        seen.append(os.environ.get("ISSUESMITH_READ_ONLY"))
+        proc = MagicMock()
+        proc.returncode = 0
+        proc.stdout = ok_stdout
+        proc.stderr = ""
+        proc.engine_used = "claude"
+        proc.failure_class = None
+        return proc
+
+    monkeypatch.setattr("issuesmith.engine._execute", _fake_execute)
+    template = tmp_path / "order.md"
+    template.write_text("ok", encoding="utf-8")
+    from issuesmith.engine import run_guarded_output
+
+    rc, _stdout = run_guarded_output(
+        "design",
+        str(template),
+        [],
+        ["DIAG_OK"],
+        "DIAG_FAIL",
+        extra_env={"ISSUESMITH_READ_ONLY": "1"},
+    )
+    assert rc == 0
+    assert seen == ["1"]
+    assert "ISSUESMITH_READ_ONLY" not in os.environ
