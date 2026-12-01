@@ -372,6 +372,7 @@ def derive_static_test_allow_paths(
             derived.append(path)
     return derived
 
+
 def derive_static_ledger_allow_paths(
     root: Path,
     base_branch: str,
@@ -823,6 +824,7 @@ def _build_tests(
                 declared.test.command,
                 report=declared.test.report,
                 report_path=declared.test.report_path,
+                allow_paths=allow_paths,
             )
         from issuesmith.target_checks import SkippedGate
 

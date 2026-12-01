@@ -79,8 +79,8 @@ def run_command(
     return proc.returncode, output
 
 
-def read_junit_failed_ids(path: Path) -> list[str] | None:
-    """Parse JUnit XML at ``path``; return failing test IDs or None when unreadable."""
+def _junit_failed_testcases(path: Path) -> list[tuple[str, str | None]] | None:
+    """Parse JUnit XML; return failing (test_id, file attribute) or None when unreadable."""
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError:
@@ -90,7 +90,7 @@ def read_junit_failed_ids(path: Path) -> list[str] | None:
     except ET.ParseError:
         return None
     seen: set[str] = set()
-    ids: list[str] = []
+    rows: list[tuple[str, str | None]] = []
     for elem in root.iter("testcase"):
         if elem.find("failure") is None and elem.find("error") is None:
             continue
@@ -99,10 +99,32 @@ def read_junit_failed_ids(path: Path) -> list[str] | None:
             continue
         classname = (elem.get("classname") or "").strip()
         test_id = f"{classname}::{name}" if classname else name
-        if test_id not in seen:
-            seen.add(test_id)
-            ids.append(test_id)
-    return ids
+        if test_id in seen:
+            continue
+        seen.add(test_id)
+        file_attr = (elem.get("file") or "").strip() or None
+        rows.append((test_id, file_attr))
+    return rows
+
+
+def read_junit_failed_ids(path: Path) -> list[str] | None:
+    """Parse JUnit XML at ``path``; return failing test IDs or None when unreadable."""
+    rows = _junit_failed_testcases(path)
+    if rows is None:
+        return None
+    return [test_id for test_id, _ in rows]
+
+
+def read_junit_failed_files(path: Path) -> dict[str, str] | None:
+    """Map failing test IDs to non-empty JUnit ``file`` attributes, or None when unreadable."""
+    rows = _junit_failed_testcases(path)
+    if rows is None:
+        return None
+    return {
+        test_id: file_attr
+        for test_id, file_attr in rows
+        if file_attr
+    }
 
 
 def _command_timeout_sec() -> float:
@@ -270,12 +292,74 @@ class CommandTestsGate:
         command: Sequence[str],
         report: str = "",
         report_path: str = "",
+        allow_paths: Sequence[str] = (),
     ) -> None:
         self._root = worktree_path
         self._base = base_branch
         self._command = tuple(command)
         self._report = (report or "").strip()
         self._report_path = (report_path or "").strip()
+        self._allow_paths = list(allow_paths)
+        # Side product of check() (#3756): tests allowed for repair beyond allow_paths.
+        self.derived_allow_paths: list[str] = []
+
+    def _derive(self, new_ids: list[str]) -> list[str]:
+        from issuesmith.config import get_config
+        from issuesmith.gates import worktree as _wt
+
+        derived_allow = get_config().derived_allow
+        if not new_ids or not derived_allow.enabled:
+            return []
+        report = self._root / self._report_path
+        id_to_file = read_junit_failed_files(report) or {}
+        files = sorted({id_to_file[tid] for tid in new_ids if tid in id_to_file})
+        try:
+            changed = _wt.changed_files(self._root, self._base)
+        except Exception:
+            changed = []
+        tests = _wt.derive_static_test_allow_paths(
+            self._root, self._base, files, changed, self._allow_paths
+        )
+        ledger_candidates: list[str] = []
+        dirs_seen: set[str] = set()
+        for rel in files:
+            parent = str(Path(rel).parent).replace("\\", "/")
+            if parent in dirs_seen:
+                continue
+            dirs_seen.add(parent)
+            prefix = "" if parent in ("", ".") else f"{parent}/"
+            proc = subprocess.run(
+                [
+                    "git",
+                    "ls-tree",
+                    "--name-only",
+                    f"origin/{self._base}",
+                    "--",
+                    prefix or ".",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(self._root),
+            )
+            if proc.returncode != 0:
+                continue
+            plen = len(prefix)
+            for path in proc.stdout.splitlines():
+                path = path.strip()
+                if not path or not path.startswith(prefix):
+                    continue
+                if "/" in path[plen:]:
+                    continue
+                ledger_candidates.append(path)
+        ledgers = _wt.derive_static_ledger_allow_paths(
+            self._root,
+            self._base,
+            ledger_candidates,
+            self._allow_paths,
+            derived_allow.ledger_globs,
+        )
+        return sorted(set(tests) | set(ledgers))
 
     def _run_cmd(self) -> tuple[int, str]:
         if self._report == "junit" and self._report_path:
@@ -283,6 +367,7 @@ class CommandTestsGate:
         return run_command(self._root, self._command)
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
+        self.derived_allow_paths = []
         rc, output = self._run_cmd()
         try:
             if self._report == "junit" and self._report_path:
@@ -357,6 +442,8 @@ class CommandTestsGate:
 
         if not new_ids:
             return []
+
+        self.derived_allow_paths = self._derive(new_ids)
 
         fix_hint = "Fix failing tests before proceeding"
         if preexisting_ids:
