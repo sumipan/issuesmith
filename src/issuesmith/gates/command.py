@@ -270,12 +270,38 @@ class CommandTestsGate:
         command: Sequence[str],
         report: str = "",
         report_path: str = "",
+        allow_paths: Sequence[str] | None = None,
     ) -> None:
         self._root = worktree_path
         self._base = base_branch
         self._command = tuple(command)
         self._report = (report or "").strip()
         self._report_path = (report_path or "").strip()
+        self._allow_paths = list(allow_paths or [])
+        # Side product of check() (#3756): tests allowed for repair beyond allow_paths.
+        self.derived_allow_paths: list[str] = []
+
+    def _derive(self, new_ids: list[str]) -> list[str]:
+        from issuesmith.config import get_config
+        from issuesmith.gates import worktree as _wt
+
+        derived_allow = get_config().derived_allow
+        if not new_ids or not derived_allow.enabled:
+            return []
+        try:
+            changed = _wt.changed_files(self._root, self._base)
+        except Exception:
+            changed = []
+        tests = _wt.derive_test_allow_paths(
+            self._root, self._base, new_ids, changed, self._allow_paths
+        )
+        ledgers = _wt.derive_ledger_allow_paths(
+            self._root, self._base, new_ids, self._allow_paths, derived_allow.ledger_globs
+        )
+        docs = _wt.derive_doc_allow_paths(
+            self._root, self._base, new_ids, self._allow_paths
+        )
+        return sorted(set(tests) | set(ledgers) | set(docs))
 
     def _run_cmd(self) -> tuple[int, str]:
         if self._report == "junit" and self._report_path:
@@ -283,6 +309,7 @@ class CommandTestsGate:
         return run_command(self._root, self._command)
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
+        self.derived_allow_paths = []
         rc, output = self._run_cmd()
         try:
             if self._report == "junit" and self._report_path:
@@ -358,6 +385,10 @@ class CommandTestsGate:
         if not new_ids:
             return []
 
+        if not baseline_unavailable:
+            self.derived_allow_paths = self._derive(new_ids)
+        derived = set(self.derived_allow_paths)
+
         fix_hint = "Fix failing tests before proceeding"
         if preexisting_ids:
             fix_hint += (
@@ -370,13 +401,17 @@ class CommandTestsGate:
             message = test_id
             if baseline_unavailable:
                 message += " baseline unavailable"
+            hint = fix_hint
+            file_loc = test_id.split("::")[0] if "::" in test_id else None
+            if file_loc in derived:
+                hint += f"; derived_allow: {file_loc}"
             violations.append(Violation(
                 rule_id="tests.junit_failure",
                 severity="fail",
                 message=message,
                 location=test_id,
                 auto_fixable=False,
-                fix_hint=fix_hint,
+                fix_hint=hint,
             ))
         return violations
 
