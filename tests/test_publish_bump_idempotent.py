@@ -10,6 +10,17 @@ from issuesmith.ops.publish import (
     publish,
 )
 
+_ASSERT_LINE = (
+    (
+        Path(__file__).resolve().parent
+        / "fixtures"
+        / "version_exact_assert"
+        / "version_assert_line.txt"
+    )
+    .read_text(encoding="utf-8")
+    .rstrip("\n")
+)
+
 _BUMP_ONLY_DIFF = """\
 diff --git a/pyproject.toml b/pyproject.toml
 index 1111111..2222222 100644
@@ -81,6 +92,25 @@ def test_diff_gate_passes_when_bump_at_head_using_cumulative_diff():
         ["chore: bump version to 0.79.0 (Y: B1)", "fix: allow Write"],
         {"origin/main...HEAD": cumulative},
     )
+    with patch("issuesmith.bump_commits._run_git", side_effect=router), patch(
+        "issuesmith.ops.publish._run_git", side_effect=router
+    ):
+        assert _check_commit_diff_gates(Path("/tmp/wt"), "main") is None
+
+
+def test_diff_gate_allows_exact_version_assert_under_tests():
+    """Issue #8370: publish diff gate no longer flags exact version asserts in tests/."""
+    file_text = f"def test_x():\n{_ASSERT_LINE}\n"
+    added = "\n".join("+" + line for line in file_text.splitlines())
+    diff = (
+        "diff --git a/tests/test_x.py b/tests/test_x.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/tests/test_x.py\n"
+        "+++ b/tests/test_x.py\n"
+        "@@ -0,0 +1,2 @@\n"
+        f"{added}\n"
+    )
+    router = _git_router(["feat: add test"], {"origin/main...HEAD": diff})
     with patch("issuesmith.bump_commits._run_git", side_effect=router), patch(
         "issuesmith.ops.publish._run_git", side_effect=router
     ):
