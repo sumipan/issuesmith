@@ -265,14 +265,15 @@ def test_dispatch_sets_caller_step_env_for_python_steps(monkeypatch) -> None:
     assert os.environ.get(CALLER_STEP_ENV_VAR) is None
 
 
-def test_gate_design_lint_issue_form_routes_to_entry(monkeypatch) -> None:
-    calls: list[list[str]] = []
-    import issuesmith.cli as cli_mod
-    import issuesmith.design_lint_entry as entry
+def test_gate_command_is_unknown(capsys) -> None:
+    """Refs #8483 — the legacy `gate` top-level command is no longer registered."""
+    from issuesmith import cli
 
-    monkeypatch.setattr(entry, "main", lambda: calls.append(list(sys.argv)))
-    assert cli_mod._cmd_gate(["design_lint", "99"]) == 0
-    assert calls and calls[0][-1] == "99"
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["gate", "design_lint", "1"])
+    assert exc_info.value.code == 2
+    err = capsys.readouterr().err
+    assert err.splitlines()[0].startswith("error[UNKNOWN_COMMAND]:")
 
 
 def test_main_formats_issuesmith_error_for_text(monkeypatch, capsys) -> None:

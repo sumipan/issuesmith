@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from ghdag.dag import parse_reply_block
 
-from issuesmith.contract import Andon, StepResult, Verdict
+from issuesmith.contract import Andon, StepResult, StepVerdict
 from issuesmith.engine import RetryReason, RetrySignal
 from issuesmith.ops.dispatch import map_step_result
 
@@ -102,7 +102,7 @@ class TestAndonMapping:
 
 class TestIrreversibleGateMapping:
     def test_irreversible_with_failed_verdict_returns_andon(self):
-        verdicts = [Verdict(passed=False, reason="milestone mismatch")]
+        verdicts = [StepVerdict(passed=False, reason="milestone mismatch")]
         with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, \
              patch("issuesmith.ops.dispatch._raise_andon") as mock_raise:
             mock_forge.return_value = MagicMock()
@@ -118,7 +118,7 @@ class TestIrreversibleGateMapping:
         assert full_andon.kind == "broken"
 
     def test_irreversible_with_all_passing_verdicts_proceeds(self, capsys):
-        verdicts = [Verdict(passed=True), Verdict(passed=True)]
+        verdicts = [StepVerdict(passed=True), StepVerdict(passed=True)]
         with patch("issuesmith.ops.dispatch.get_forge"):
             rc = map_step_result(
                 StepResult(status="done", markers=["MERGE_DONE"], irreversible=True),
