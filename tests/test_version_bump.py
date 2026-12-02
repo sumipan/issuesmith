@@ -218,7 +218,7 @@ def test_additions_are_z(tmp_path: Path, change: str):
     _commit(
         repo,
         "src/pkg/exports.py",
-        '__all__ = ["api"]\n\ndef api():\n    pass\n',
+        '__all__ = ["api"]\n\ndef api():\n    pass\n\ndef listed():\n    pass\n',
         "feat: exports",
     )
     _commit(
@@ -232,6 +232,7 @@ def test_additions_are_z(tmp_path: Path, change: str):
         body = (
             '__all__ = ["api", "extra"]\n\n'
             "def api():\n    pass\n\n"
+            "def listed():\n    pass\n\n"
             "def extra():\n    pass\n"
         )
         _commit(repo, "src/pkg/exports.py", body, "feat: extra export")
@@ -239,11 +240,12 @@ def test_additions_are_z(tmp_path: Path, change: str):
         body = (
             '__all__ = ["api", "Extra"]\n\n'
             "def api():\n    pass\n\n"
+            "def listed():\n    pass\n\n"
             "class Extra:\n    pass\n"
         )
         _commit(repo, "src/pkg/exports.py", body, "feat: extra export")
     elif change == "add_all_name":
-        body = '__all__ = ["api", "extra"]\n\ndef api():\n    pass\n\ndef extra():\n    pass\n'
+        body = '__all__ = ["api", "listed"]\n\ndef api():\n    pass\n\ndef listed():\n    pass\n'
         _commit(repo, "src/pkg/exports.py", body, "feat: list extra")
     else:
         body = (
