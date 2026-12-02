@@ -550,7 +550,7 @@ def test_check_ok_reply_block_with_problems_returns_reply_block_invalid(
 
 def test_bundled_review_prompt_fail_example_has_problems() -> None:
     """Refs #8200 AC5 — bundled review.md fail example is a reply block with problems."""
-    from ghdag.core import reply_block
+    from ghdag.dag import parse_reply_block
 
     import issuesmith.gates.review as review_mod
 
@@ -563,7 +563,7 @@ def test_bundled_review_prompt_fail_example_has_problems() -> None:
     fail_idx = text.find("status: failed")
     assert fail_idx != -1
     fence = text.rfind("```ghdag", 0, fail_idx)
-    block = reply_block.parse_reply_block(text[fence:])
+    block = parse_reply_block(text[fence:])
     assert block is not None
     assert block.status == "failed"
     assert len(block.problems) >= 1

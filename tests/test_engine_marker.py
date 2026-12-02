@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 
 import pytest
-from ghdag.core import reply_block
+from ghdag.dag import parse_reply_block
 
 from issuesmith.engine import _has_inline_marker, emit_pipeline_reply, extract_status_values
 
@@ -92,7 +92,7 @@ def test_emit_pipeline_reply_after_unterminated_output_is_parsed():
     buf = io.StringIO()
     buf.write("```ghdag\nstatus: ok\ncode: CP2_PASS\n```")
     emit_pipeline_reply("CP2_DONE", sink=buf, outcome="ok")
-    parsed = reply_block.parse_reply_block(buf.getvalue())
+    parsed = parse_reply_block(buf.getvalue())
     assert parsed is not None
     assert parsed.status == "ok"
     assert parsed.code == "CP2_DONE"

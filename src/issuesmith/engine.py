@@ -34,7 +34,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, TextIO
 
-from ghdag.core import reply_block, vocabulary
+from ghdag.dag import (
+    PIPELINE_REPLY_BLOCK_FAILED,
+    PIPELINE_WAIT_QUOTA,
+    REPLY_BLOCK_INFO,
+    ReplyBlockError,
+    find_reply_block,
+    parse_reply_block,
+)
 from ghdag.forge import get_forge
 from ghdag.llm import DANGEROUS_FULL_ACCESS, Permission, call
 from ghdag.metrics import FailureClass, MetricsRecorder, TaskMetrics
@@ -1628,7 +1635,7 @@ def _status_value_from_reply_block(block: object) -> str | None:
     if status == "rejected":
         return None
     if status == "wait_quota":
-        return vocabulary.PIPELINE_WAIT_QUOTA
+        return PIPELINE_WAIT_QUOTA
     code = block.code or "REPLY"  # type: ignore[attr-defined]
     if code.endswith("_FAILED"):
         return code
@@ -1645,7 +1652,7 @@ def write_reply_block(
 ) -> None:
     """Write one top-level ghdag reply block to *sink* (stdout by default)."""
     out = sink if sink is not None else sys.stdout
-    lines: list[str] = [f"```{vocabulary.REPLY_BLOCK_INFO}"]
+    lines: list[str] = [f"```{REPLY_BLOCK_INFO}"]
     if outcome == "ok":
         if not code:
             raise ValueError("write_reply_block outcome ok requires code")
@@ -1716,12 +1723,12 @@ def _extract_legacy_status_values(stdout: str) -> list[str]:
 
 def extract_status_values(stdout: str) -> list[str]:
     """Return pipeline status values: reply block first, else legacy standalone lines."""
-    if reply_block.find_reply_block(stdout) is None:
+    if find_reply_block(stdout) is None:
         return _extract_legacy_status_values(stdout)
     try:
-        block = reply_block.parse_reply_block(stdout)
-    except reply_block.ReplyBlockError:
-        return [vocabulary.PIPELINE_REPLY_BLOCK_FAILED]
+        block = parse_reply_block(stdout)
+    except ReplyBlockError:
+        return [PIPELINE_REPLY_BLOCK_FAILED]
     if block is None:
         return _extract_legacy_status_values(stdout)
     value = _status_value_from_reply_block(block)
@@ -1759,7 +1766,7 @@ def _reply_contract_violation(
     success_statuses: list[str],
 ) -> str | None:
     """Return a one-line violation summary when reply shape is malformed, else None."""
-    if len(statuses) == 1 and statuses[0] != vocabulary.PIPELINE_REPLY_BLOCK_FAILED:
+    if len(statuses) == 1 and statuses[0] != PIPELINE_REPLY_BLOCK_FAILED:
         return None
     if len(statuses) == 1:
         detail = "reply block could not be parsed"
@@ -1778,7 +1785,7 @@ def _render_reply_retry_order(
 ) -> str:
     """Build the one-shot reorder prompt for a malformed reply block (#8302)."""
     tail = previous_stdout[-_REPLY_RETRY_TAIL_CHARS:]
-    fence = vocabulary.REPLY_BLOCK_INFO
+    fence = REPLY_BLOCK_INFO
     failure_code = _failure_code_for_reply_block(failure_status)
     success_list = ", ".join(success_statuses)
     return (
