@@ -114,14 +114,15 @@ class AcContractGate:
                     hits = grep_matches(self._worktree_path, normalized)
                 except GrepError as exc:
                     err = f"git grep failed: {exc}"
-            if err is not None:
+            if err is not None or normalized is None:
                 # Fail closed: an entry that cannot be evaluated must not pass.
+                detail = err or "invalid grep entry"
                 violations.append(
                     Violation(
                         rule_id="ac_contract.greps_must_be_empty",
                         severity="fail",
                         message=(
-                            f"Acceptance contract greps_must_be_empty[{i}]: {err}"
+                            f"Acceptance contract greps_must_be_empty[{i}]: {detail}"
                         ),
                         location=f"greps_must_be_empty[{i}]",
                         auto_fixable=False,

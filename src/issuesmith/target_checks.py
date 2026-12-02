@@ -31,7 +31,11 @@ _REPORT_JUNIT = frozenset({"junit"})
 _REPORT_SARIF = frozenset({"sarif"})
 _SETUP_KEYS = frozenset({"command", "inputs", "path"})
 _VERSION_KEYS = frozenset({"policy", "bump_command"})
-_VERSION_POLICIES = frozenset({"none", "pyproject", "command"})
+_VERSION_POLICIES: dict[str, Literal["none", "pyproject", "command"]] = {
+    "none": "none",
+    "pyproject": "pyproject",
+    "command": "command",
+}
 
 
 class TargetChecksError(IssuesmithError, ValueError):
@@ -245,8 +249,8 @@ def _parse_version(raw: Any) -> VersionChecks | None:
             f"{CHECKS_RELPATH.as_posix()}: version.policy must be a string",
             hint="version: {policy: none | pyproject | command}",
         )
-    policy = policy_raw.strip()
-    if policy not in _VERSION_POLICIES:
+    policy = _VERSION_POLICIES.get(policy_raw.strip())
+    if policy is None:
         raise TargetChecksError(
             f"{CHECKS_RELPATH.as_posix()}: version.policy must be one of "
             f"{sorted(_VERSION_POLICIES)}, got {policy_raw!r}",
@@ -259,7 +263,7 @@ def _parse_version(raw: Any) -> VersionChecks | None:
             "when version.policy is 'command'",
             hint='version: {policy: command, bump_command: [sh, -c, "true"]}',
         )
-    return VersionChecks(policy=policy, bump_command=bump_command)  # type: ignore[misc]
+    return VersionChecks(policy=policy, bump_command=bump_command)
 
 
 def _parse_setup(raw: Any) -> SetupChecks:

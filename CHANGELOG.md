@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.242.5 - 2026-12-02
+
+### Fixed
+
+- typing: resolve mypy errors and gate lint with mypy
+
 ## 0.242.4 - 2026-12-02
 
 ### Fixed

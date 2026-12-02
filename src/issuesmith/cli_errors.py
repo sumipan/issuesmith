@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from typing import Any
+from typing import Any, NoReturn
 
 ERROR_EXIT: dict[str, int] = {
     "UNKNOWN_COMMAND": 2,
@@ -73,7 +73,7 @@ class ContractParser(argparse.ArgumentParser):
         action = super().add_subparsers(*args, **kwargs)
         return action
 
-    def error(self, message: str) -> None:  # noqa: ARG002 — argparse API
+    def error(self, message: str) -> NoReturn:  # noqa: ARG002 — argparse API
         code = _classify_error(message, frozenset(self._subcommand_dests))
         rc = fail(code, message, self.format_usage())
         raise SystemExit(rc)

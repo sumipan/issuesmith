@@ -881,7 +881,7 @@ def _maybe_rerun_after_head_move(
     auto_fix_round: int,
     _total_repair_count: int | None,
     _initial_blocking_count: int | None,
-) -> int | bool:
+) -> int | bool | None:
     """Re-run requires with recheck when HEAD moved mid-pass without recheck in the set."""
     if origin != "requires" or not step_cfg.recheck or not context.get("worktree_path"):
         return False
@@ -948,13 +948,6 @@ def run_requires_loop(
     )
     if not gate_ids:
         return None
-
-    _pass_kw = {
-        "repair_count": repair_count,
-        "auto_fix_round": auto_fix_round,
-        "_total_repair_count": _total_repair_count,
-        "_initial_blocking_count": _initial_blocking_count,
-    }
 
     # Always fetch fresh issue body (not from context cache)
     body = _fetch_fresh_issue_body(context)
@@ -1039,11 +1032,16 @@ def run_requires_loop(
         )
         _safe_record_metrics("requires_check", step_id, issue_num, origin=origin)
         rerun = _maybe_rerun_after_head_move(
-            step_cfg, step_id, context,
+            step_cfg,
+            step_id,
+            context,
             origin=origin,
             initial_head=_initial_head,
             included_recheck=_included_recheck,
-            **_pass_kw,
+            repair_count=repair_count,
+            auto_fix_round=auto_fix_round,
+            _total_repair_count=_total_repair_count,
+            _initial_blocking_count=_initial_blocking_count,
         )
         if rerun is not False:
             return rerun
@@ -1082,11 +1080,16 @@ def run_requires_loop(
         )
         _safe_record_metrics("requires_check", step_id, issue_num, origin=origin)
         rerun = _maybe_rerun_after_head_move(
-            step_cfg, step_id, context,
+            step_cfg,
+            step_id,
+            context,
             origin=origin,
             initial_head=_initial_head,
             included_recheck=_included_recheck,
-            **_pass_kw,
+            repair_count=repair_count,
+            auto_fix_round=auto_fix_round,
+            _total_repair_count=_total_repair_count,
+            _initial_blocking_count=_initial_blocking_count,
         )
         if rerun is not False:
             return rerun
@@ -1117,11 +1120,16 @@ def run_requires_loop(
             )
             _safe_record_metrics("requires_check", step_id, issue_num, origin=origin)
             rerun = _maybe_rerun_after_head_move(
-                step_cfg, step_id, context,
+                step_cfg,
+                step_id,
+                context,
                 origin=origin,
                 initial_head=_initial_head,
                 included_recheck=_included_recheck,
-                **_pass_kw,
+                repair_count=repair_count,
+                auto_fix_round=auto_fix_round,
+                _total_repair_count=_total_repair_count,
+                _initial_blocking_count=_initial_blocking_count,
             )
             if rerun is not False:
                 return rerun
