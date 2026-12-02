@@ -531,8 +531,12 @@ def _validate_state(data: Any) -> dict[str, dict[str, Any]]:
         raise ValueError("engine state must be a mapping")
 
     normalized: dict[str, dict[str, Any]] = {}
+    defaults = _default_state()
     for role, allowed_engines in ROLE_ENGINES.items():
-        value = data.get(role)
+        if role not in data:
+            normalized[role] = dict(defaults[role])
+            continue
+        value = data[role]
         if not isinstance(value, dict):
             raise ValueError(f"missing role configuration: {role}")
         engine = value.get("engine")
