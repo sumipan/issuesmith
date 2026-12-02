@@ -25,7 +25,7 @@ _ALLOWED_REPO_NAMES = frozenset(
 )
 
 _REPO_REF = re.compile(r"sumipan/([A-Za-z0-9_-]+)")
-_TRACKING_REF = re.compile(r"sumipan/nexus#\d+")
+_TRACKING_REF = re.compile(r"sumipan/nexus#\d+(?![A-Za-z0-9_/#-])")
 
 
 def consumer_repo_names(source: str) -> list[int]:
@@ -78,6 +78,8 @@ def test_no_consumer_repo_names_in_tree(path: Path) -> None:
     [
         ("sumipan/consumer", [1]),
         ("sumipan/nexus/pulls", [1]),
+        ("sumipan/nexus#12suffix", [1]),
+        ("sumipan/nexus#12/pulls", [1]),
         ("# Refs sumipan/nexus#12", []),
         ("sumipan/issuesmith", []),
         ("sumipan/ghdag.git", []),
