@@ -41,40 +41,26 @@ _DECLINED_HINT = (
 _ATOMIC_HINT = (
     "If the change must land as one PR, add `split: atomic` to the leading yaml block instead."
 )
+_EXCLUDE_PREFIXES: tuple[str, ...] = (
+    "tests/",
+    "docs/",
+    "README.md",
+    "CHANGELOG.md",
+    "pyproject.toml",
+)
+_MAX_SLICES = 3
 
 # (repo, path, change type, change content) of one parent change-table row.
 _Row = tuple[str, str, str, str]
 
 
-def atomic_phrase(body: str, cfg: ScopeSizeConfig | None = None) -> str | None:
-    """First configured phrase found in the design section, or ``None``."""
-    scope_cfg = cfg or get_config().scope_size
-    if not scope_cfg.atomic_phrases:
-        return None
-    from issuesmith.body_editor import get_section
-
-    design = get_section(body, get_config().sections["design"])
-    if not design:
-        return None
-    for phrase in scope_cfg.atomic_phrases:
-        if phrase in design:
-            return phrase
-    return None
-
-
 def is_atomic(body: str, cfg: ScopeSizeConfig | None = None) -> bool:
-    """True for ``split: atomic`` or a design-section ``atomic_phrases`` match."""
+    """True when the Issue YAML declares ``split: atomic``."""
     try:
         metadata = parse_issue_metadata(body)
     except (ValueError, yaml.YAMLError):
         metadata = {}
-    if metadata.get("split") == "atomic":
-        return True
-    phrase = atomic_phrase(body, cfg)
-    if phrase is not None:
-        logger.info("scope_size: design declares atomic (%r); not promoting", phrase)
-        return True
-    return False
+    return metadata.get("split") == "atomic"
 
 
 def _sub_header_prefix() -> str:
@@ -179,7 +165,7 @@ def _counted_rows(body: str, cfg: ScopeSizeConfig) -> list[tuple[str, str]]:
         if (repo, path) in seen:
             continue
         seen.add((repo, path))
-        if path.startswith(cfg.exclude_prefixes):
+        if path.startswith(_EXCLUDE_PREFIXES):
             continue
         rows.append((path, _normalize_kind(change_type, cfg)))
     return rows
@@ -201,7 +187,7 @@ def _fix_hint(body: str, cfg: ScopeSizeConfig) -> str:
     if promotion_declined(body, cfg):
         target_repo, concerns, deps = _split_plan(body, cfg)
         lines = [
-            _DECLINED_HINT.format(n=len(concerns), max=cfg.max_slices),
+            _DECLINED_HINT.format(n=len(concerns), max=_MAX_SLICES),
             _ATOMIC_HINT,
             f"That helper adds `## {sections['milestone']}` > `### {sections['sub_plan']}`, "
             f"`#### {_sub_header_prefix()}N: <title>` blocks under `## {sections['design']}` with "
@@ -242,7 +228,7 @@ def _is_test_row(path: str) -> bool:
 def _is_reference_row(path: str, cfg: ScopeSizeConfig) -> bool:
     if _is_test_row(path):
         return False
-    for prefix in cfg.exclude_prefixes:
+    for prefix in _EXCLUDE_PREFIXES:
         if path.startswith(prefix):
             return True
     if "/" not in path:
@@ -444,11 +430,11 @@ def _rows_by_slice(body: str, cfg: ScopeSizeConfig) -> dict[str, list[_Row]]:
 
 
 def promotion_declined(body: str, cfg: ScopeSizeConfig | None = None) -> bool:
-    """True when auto-promotion would yield zero slices or exceed ``cfg.max_slices``."""
+    """True when auto-promotion would yield zero slices or exceed the slice cap."""
     cfg = cfg or get_config().scope_size
     _, concerns, _ = _split_plan(body, cfg)
     n = len(concerns)
-    return n == 0 or n > cfg.max_slices
+    return n == 0 or n > _MAX_SLICES
 
 
 def _build_sub_block(
@@ -750,8 +736,6 @@ class ScopeSizeRules:
         if _MILESTONE_LABEL in labels:
             return []
         cfg = get_config().scope_size
-        if not cfg.enabled:
-            return []
         if is_atomic(body, cfg):
             return []
         if not extract_change_table_rows(body):
@@ -788,7 +772,7 @@ class ScopeSizeRules:
                     f"concerns={len(measure.concerns)}/{cfg.max_concerns} ({dirs})",
                 )
             )
-        if not cfg.delete_with_new and {"delete", "new"} <= measure.kinds:
+        if {"delete", "new"} <= measure.kinds:
             deleted = ", ".join(p for p, k in rows if k == "delete")
             created = ", ".join(p for p, k in rows if k == "new")
             violations.append(

@@ -494,7 +494,7 @@ class CommandTestsGate:
         from issuesmith.gates import worktree as _wt
 
         derived_allow = get_config().derived_allow
-        if not new_ids or not derived_allow.enabled:
+        if not new_ids:
             return []
         report = self._root / self._report_path
         id_to_file = read_junit_failed_files(report) or {}

@@ -24,7 +24,7 @@ from ghdag.metrics import FailureClass
 
 from issuesmith.andon import list_open
 from issuesmith.bump_commits import BUMP_SUBJECT_PREFIX
-from issuesmith.config import MergeConfig, RepairConfig, ReviewConfig, StepConfig, get_config, reset_config_cache
+from issuesmith.config import RepairConfig, ReviewConfig, StepConfig, get_config, reset_config_cache
 from issuesmith.contract import StepContext
 from issuesmith.language import EN
 from issuesmith.lines import LINES, extract_line
@@ -3449,12 +3449,9 @@ def test_merge_step_andons_after_rebump_limit(tmp_path: Path, monkeypatch: pytes
 
     worktree = tmp_path / "wt"
     worktree.mkdir()
-    cfg = get_config()
-    monkeypatch.setattr(
-        develop_merge,
-        "get_config",
-        lambda: replace(cfg, merge=MergeConfig(state_wait_attempts=5, state_wait_seconds=0, rebump_max=2)),
-    )
+    monkeypatch.setattr(develop_merge, "_STATE_WAIT_ATTEMPTS", 5)
+    monkeypatch.setattr(develop_merge, "_STATE_WAIT_SECONDS", 0)
+    monkeypatch.setattr(develop_merge, "_REBUMP_MAX", 2)
     rebump_calls: list[int] = []
     monkeypatch.setattr(
         develop_merge,

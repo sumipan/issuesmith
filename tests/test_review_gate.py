@@ -429,7 +429,7 @@ def test_check_without_pr_diff_tier_preserves_review_tier(
     tier_cfg: TierConfig | None,
     review_tier: str | None,
 ) -> None:
-    """Refs sumipan/nexus#7400 AC2 — fixed review.tier when step tier is not pr_diff."""
+    """Refs sumipan/nexus#8461 — non-pr_diff step tier passes None to the review engine."""
     review = ReviewConfig(
         role="review",
         template="cp2.md",
@@ -443,16 +443,7 @@ def test_check_without_pr_diff_tier_preserves_review_tier(
         return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
     ) as mock_run:
         assert gate.check("", []) == []
-    assert mock_run.call_args.kwargs["tier"] == review_tier
-
-
-def test_review_gate_doc_states_tier_priority() -> None:
-    """Refs sumipan/nexus#7400 AC6 — review gate doc states pr_diff and tier priority."""
-    import issuesmith.gates.review as review_mod
-
-    doc = review_mod.__doc__ or ""
-    assert "pr_diff" in doc
-    assert "review.tier" in doc
+    assert mock_run.call_args.kwargs["tier"] is None
 
 
 def test_check_fail_maps_reply_block_problems_to_review_violations(

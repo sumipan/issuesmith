@@ -95,32 +95,31 @@ class PrScopeGate:
             violations.append(v)
 
         derived: set[str] = set()
-        if derived_allow.enabled:
-            derived.update(self._derived_allow_paths)
-            test_candidates = [
-                f for f in out_of_scope
-                if f.startswith("tests/") and f not in derived
-            ]
-            if test_candidates:
-                derived.update(
-                    _worktree.derive_static_test_allow_paths(
-                        self._worktree_path,
-                        self._base_branch,
-                        test_candidates,
-                        in_scope,
-                        self._allow_paths,
-                    )
+        derived.update(self._derived_allow_paths)
+        test_candidates = [
+            f for f in out_of_scope
+            if f.startswith("tests/") and f not in derived
+        ]
+        if test_candidates:
+            derived.update(
+                _worktree.derive_static_test_allow_paths(
+                    self._worktree_path,
+                    self._base_branch,
+                    test_candidates,
+                    in_scope,
+                    self._allow_paths,
                 )
-            if out_of_scope:
-                derived.update(
-                    _worktree.derive_static_ledger_allow_paths(
-                        self._worktree_path,
-                        self._base_branch,
-                        out_of_scope,
-                        self._allow_paths,
-                        derived_allow.ledger_globs,
-                    )
+            )
+        if out_of_scope:
+            derived.update(
+                _worktree.derive_static_ledger_allow_paths(
+                    self._worktree_path,
+                    self._base_branch,
+                    out_of_scope,
+                    self._allow_paths,
+                    derived_allow.ledger_globs,
                 )
+            )
 
         guarded: list[str] = []
         for f in out_of_scope:
@@ -128,7 +127,7 @@ class PrScopeGate:
                 guarded.append(f)
                 continue
             message = f"{f}: outside allow_paths"
-            if derived_allow.enabled and f.startswith("tests/"):
+            if f.startswith("tests/"):
                 if not _worktree._exists_on_base(
                     self._worktree_path, self._base_branch, f
                 ):

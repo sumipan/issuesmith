@@ -211,16 +211,6 @@ def test_syntax_error_is_weakened(guard_repo: Path) -> None:
     assert [v.rule_id for v in violations] == ["derived_allow.test_weakened"]
 
 
-def test_disabled_pr_scope_ignores_derived(mod_repo: Path, _derived_config) -> None:
-    _derived_config(False)
-    _write(mod_repo, {"tests/test_uses_mod.py": _TEST_USES_MOD.replace("== 3", "== 4")})
-    gate = PrScopeGate(
-        mod_repo, ["src/pkg/mod.py"], "main",
-        derived_allow_paths=["tests/test_uses_mod.py"],
-    )
-    assert [v.rule_id for v in gate.check("", [])] == ["pr_scope.out_of_allow"]
-
-
 # ---------------------------------------------------------------------------
 # Engine: derived_allow_paths: is on a standalone line after repair (#4159)
 # ---------------------------------------------------------------------------
