@@ -412,8 +412,8 @@ class StepContext:
     target_clone_path: str
     source: str
     workflow_name: str
-    m1_result_filename: str
-    m1r_result_filename: str
+    m1_result_filename: str = ""
+    m1r_result_filename: str = ""
     # context_hook / workflow vars (defaults keep m2_finalize callers compatible)
     worktree_path: str = ""
     target_worktree_path: str = ""
