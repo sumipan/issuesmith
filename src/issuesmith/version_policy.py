@@ -37,7 +37,7 @@ def resolve_policy(worktree: Path) -> ResolvedPolicy:
         return "none"
     if raw == "pyproject":
         return "pyproject"
-    return "command"
+    return "none"
 
 
 def _run_git(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -83,11 +83,9 @@ def run_bump(worktree: Path, base_ref: str) -> subprocess.CompletedProcess[str]:
         )
 
     declared = _declared_version(worktree)
-    command = (
-        declared.bump_command
-        if declared is not None
-        else get_config().version.bump_command
-    )
+    if declared is None or declared.policy != "command":
+        return subprocess.CompletedProcess([], 1, "", "no declared command bump")
+    command = declared.bump_command
     proc = subprocess.run(
         list(command),
         cwd=worktree,

@@ -106,14 +106,11 @@ def _longest_prefix_cause(rule_id: str, table: list[tuple[str, str]]) -> str | N
     return best_cause
 
 
-def _cause_table() -> list[tuple[str, str]]:
-    from issuesmith.config import get_config
+_AUTO_RERUN_MAX = 1
 
-    cfg = get_config().andon
-    rows = list(_BUILTIN_RULE_PREFIX_CAUSES)
-    for prefix, cause in cfg.causes.items():
-        rows.append((str(prefix), str(cause)))
-    return rows
+
+def _cause_table() -> list[tuple[str, str]]:
+    return list(_BUILTIN_RULE_PREFIX_CAUSES)
 
 
 def _rule_id_cause(rule_id: str) -> str | None:
@@ -220,9 +217,7 @@ def _parse_action_string(action: str, andon: Andon) -> dict[str, Any]:
 
 
 def answer_actions(andon: Andon, *, prior_reruns: int = 0) -> list[dict[str, Any]]:
-    from issuesmith.config import get_config
-
-    auto_max = get_config().andon.auto_rerun_max
+    auto_max = _AUTO_RERUN_MAX
     step_s = failed_step(andon)
     cause = classify_cause(andon)
     actions: list[dict[str, Any]] = []
@@ -942,18 +937,15 @@ def _andon_matches_rule(andon: Andon, rule: Any) -> bool:
     match = rule.match
     if not match:
         return False
-    for key, expected in match.items():
-        if key == "step":
-            if andon.step != str(expected):
-                return False
-        elif key == "kind":
-            if andon.kind != str(expected):
-                return False
-        elif key == "rule_id":
-            prefix = str(expected)
-            rid = andon.rule_id
-            if rid != prefix and not rid.startswith(prefix + "."):
-                return False
+    if "rule_id" in match:
+        prefix = str(match["rule_id"])
+        rid = andon.rule_id
+        if rid != prefix and not rid.startswith(prefix + "."):
+            return False
+    if "step" in match and andon.step != str(match["step"]):
+        return False
+    if "kind" in match and andon.kind != str(match["kind"]):
+        return False
     return True
 
 

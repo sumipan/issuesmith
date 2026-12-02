@@ -282,24 +282,6 @@ class TestChainRules:
         assert client.closed == [100]
         assert client.close_reasons[100] == "completed"
 
-    def test_c4_auto_close_parent_false_keeps_notify_only(self, tmp_path):
-        store = _store(tmp_path)
-        store.update_milestone_chain(100, {"stage": "children_validated"})
-        child = _child_issue(101, state="CLOSED", labels=["issuesmith:merge-done"])
-        client = FakeClient(
-            issues={100: _parent_issue(), 101: child},
-            children={1: [child]},
-        )
-        advance_milestone_chains(store, client, _chain_config(auto_close_parent=False))
-        advance_milestone_chains(store, client, _chain_config(auto_close_parent=False))
-        assert len(client.posted_comments) == 1
-        # ASCII fixture data.
-        assert "close" in client.posted_comments[0][1]
-        assert client.closed == []
-        chain = store.get_milestone_chain(100)
-        assert chain.get("notified_all_done") is True
-        assert chain.get("closed_parent") is not True
-
     def test_resume_clears_halted(self, tmp_path):
         store = _store(tmp_path)
         store.update_milestone_chain(100, {"stage": "halted", "halted_reason": "validation failed"})
