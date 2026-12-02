@@ -3,14 +3,14 @@ label_namespace: issuesmith
 timezone: Asia/Tokyo
 # The config default for supported_repos is empty, so the list is explicit (#3081).
 supported_repos:
-  - sumipan/nexus
-  - sumipan/mltgnt
-  - sumipan/mltgnt-vscode-extension
+  - example/host
+  - example/repo-a
+  - example/repo-b
   - sumipan/ghdag
-  - sumipan/slack-project
-  - sumipan/diary
-  - sumipan/nexus-companion
-  - sumipan/okr-core
+  - example/repo-c
+  - example/repo-d
+  - example/repo-e
+  - example/repo-f
   - sumipan/issuesmith
 concurrency:
   default: 1

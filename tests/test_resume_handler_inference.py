@@ -19,7 +19,7 @@ _WORKFLOW = "issuesmith"
 _CHAIN = ["p0", "p1", "p2", "p3", "cp2", "m1", "m2"]
 
 _MINIMAL_CONFIG = {
-    "repo": "sumipan/nexus",
+    "repo": "example/host",
     "phases": [
         {"name": "draft", "role": "design", "entry_step": "b1", "handler": "brushup"},
     ],

@@ -24,7 +24,7 @@ def _sub_block(
     title: str,
     path: str,
     *,
-    repo: str = "sumipan/nexus",
+    repo: str = "example/host",
     change_type: str = "Add",
     ac_items: list[str] | None = None,
 ) -> str:
@@ -54,7 +54,7 @@ def _sub_block(
 def _valid_body(*, sub2_path: str = "tools/foo/b.py") -> str:
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - tools/foo/**
@@ -76,8 +76,8 @@ allow_paths:
 ## Changed Files
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | Add | add a |
-| `sumipan/nexus` | `{sub2_path}` | Add | add b |
+| `example/host` | `tools/foo/a.py` | Add | add a |
+| `example/host` | `{sub2_path}` | Add | add b |
 
 ## Acceptance Criteria
 
@@ -93,7 +93,7 @@ paths_must_exist:
 # ASCII fixture data.
 MILESTONE30_DRIFT_BODY = f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - docs/MLTGNT-ROADMAP.md
@@ -122,7 +122,7 @@ allow_paths:
 **Changed Files**:
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/mltgnt` | `src/mltgnt/skill/runner.py` | Modify | c623B_c308A_c5024_Change |
+| `example/repo-a` | `src/mltgnt/skill/runner.py` | Modify | c623B_c308A_c5024_Change |
 
 **Acceptance Criteria**:
 - [ ] runner.run c304C SkillRunResult c3092_c8FD4_c3059
@@ -144,7 +144,7 @@ MILESTONE30_DRIFT_BODY += f"""\
 ## Changed Files
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `docs/MLTGNT-ROADMAP.md` | Modify | c72B6_c614B_c66F4_c65B0 |
+| `example/host` | `docs/MLTGNT-ROADMAP.md` | Modify | c72B6_c614B_c66F4_c65B0 |
 
 ## Impact Survey
 
@@ -237,13 +237,13 @@ def _two_repo_body(*, with_parent_changed_files: bool) -> str:
 ## Changed Files
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | Add | add a |
+| `example/host` | `tools/foo/a.py` | Add | add a |
 | `sumipan/ghdag` | `src/ghdag/b.py` | Add | add b |
 
 """ if with_parent_changed_files else ""
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - tools/foo/a.py
@@ -282,18 +282,18 @@ def test_allowed_repos_unions_every_metadata_block():
     from issuesmith.gate_rules.milestone_subdesign_rules import _allowed_repos
 
     body = _two_repo_body(with_parent_changed_files=True)
-    assert _allowed_repos(body) == {"sumipan/nexus", "sumipan/ghdag"}
+    assert _allowed_repos(body) == {"example/host", "sumipan/ghdag"}
 
 
 def test_allowed_repos_adds_host_repo_from_companion_paths():
     from issuesmith.gate_rules.milestone_subdesign_rules import _allowed_repos
 
     body = (
-        "```yaml\ntarget_repo: sumipan/nexus\n```\n\n"
+        "```yaml\ntarget_repo: example/host\n```\n\n"
         "```yaml\ntarget_repo: sumipan/ghdag\nhost_allow_paths:\n  - notes/a.md\n```\n"
     )
     assert _allowed_repos(body) == {
-        "sumipan/nexus",
+        "example/host",
         "sumipan/ghdag",
         get_config().repo,
     }
@@ -424,7 +424,7 @@ def _milestone_body(
     plan_rows: list[str] = []
     for num, (policy, rows) in enumerate(subs, start=1):
         table = "\n".join(
-            f"| `sumipan/nexus` | `{path}` | {change_type} | Description |"
+            f"| `example/host` | `{path}` | {change_type} | Description |"
             for path, change_type in rows
         )
         blocks.append(f"""\
@@ -446,7 +446,7 @@ def _milestone_body(
     allow = "\n".join(f"  - {p}" for p in allow_paths)
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
 {allow}

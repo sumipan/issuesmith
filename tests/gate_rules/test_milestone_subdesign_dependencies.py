@@ -46,7 +46,7 @@ def test_no_false_missing_dependency(case):
         sub2 = _dep_sub(2, [("src/issuesmith/ops/dispatch.py", "modify", "route")])
     elif case == "other_repo":
         sub2 = _dep_sub(2, [("src/x/dispatch.py", "modify", "use projection.py")],
-                        policy="read `projection.py`", repo="sumipan/nexus")
+                        policy="read `projection.py`", repo="example/host")
     elif case == "stem_partial":
         sub2 = _dep_sub(2, [("src/issuesmith/ops/dispatch.py", "modify", "project projections")],
                         policy="projection_store and myprojection")

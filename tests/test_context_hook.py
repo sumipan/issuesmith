@@ -73,47 +73,45 @@ def test_invalid_format_raises_value_error():
         build_context(999, body=body)
 
 
-# --- regression: mltgnt still works as before ---
+# --- regression: supported synthetic target repos ---
 
-def test_mltgnt_still_works():
-    body = _body(target_repo="sumipan/mltgnt")
+def test_repo_a_cross_repo_context():
+    body = _body(target_repo="example/repo-a")
     ctx = build_context(1, body=body)
     assert ctx["is_cross_repo"] == "true"
-    assert ctx["repo_name"] == "mltgnt"
-    assert ctx["target_clone_path"] == ".claude/external/mltgnt"
+    assert ctx["repo_name"] == "repo-a"
+    assert ctx["target_clone_path"] == ".claude/external/repo-a"
 
 
-def test_mltgnt_vscode_extension_still_works():
-    body = _body(target_repo="sumipan/mltgnt-vscode-extension")
+def test_repo_b_cross_repo_context():
+    body = _body(target_repo="example/repo-b")
     ctx = build_context(2, body=body)
     assert ctx["is_cross_repo"] == "true"
-    assert ctx["repo_name"] == "mltgnt-vscode-extension"
+    assert ctx["repo_name"] == "repo-b"
 
 
-def test_slack_project_supported():
-    body = _body(target_repo="sumipan/slack-project")
+def test_repo_c_cross_repo_context():
+    body = _body(target_repo="example/repo-c")
     ctx = build_context(3, body=body)
     assert ctx["is_cross_repo"] == "true"
-    assert ctx["repo_name"] == "slack-project"
-    assert ctx["target_clone_path"] == ".claude/external/slack-project"
+    assert ctx["repo_name"] == "repo-c"
+    assert ctx["target_clone_path"] == ".claude/external/repo-c"
 
 
-def test_okr_core_supported():
-    body = _body(target_repo="sumipan/okr-core")
+def test_repo_f_cross_repo_context():
+    body = _body(target_repo="example/repo-f")
     ctx = build_context(6, body=body)
     assert ctx["is_cross_repo"] == "true"
-    assert ctx["repo_name"] == "okr-core"
-    assert ctx["target_clone_path"] == ".claude/external/okr-core"
+    assert ctx["repo_name"] == "repo-f"
+    assert ctx["target_clone_path"] == ".claude/external/repo-f"
 
 
-
-
-def test_diary_static_docs_supported():
-    body = _body(target_repo="sumipan/diary")
+def test_repo_d_cross_repo_context():
+    body = _body(target_repo="example/repo-d")
     ctx = build_context(4, body=body)
     assert ctx["is_cross_repo"] == "true"
-    assert ctx["repo_name"] == "diary"
-    assert ctx["target_clone_path"] == ".claude/external/diary"
+    assert ctx["repo_name"] == "repo-d"
+    assert ctx["target_clone_path"] == ".claude/external/repo-d"
 
 
 
@@ -319,7 +317,7 @@ def test_validate_valid_cross_repo():
 def test_validate_valid_nexus():
     """Valid (nexus) → no violations"""
     violations = validate_issue_metadata(
-        {"target_repo": "sumipan/nexus", "allow_paths": ["tools/**"]}
+        {"target_repo": "example/host", "allow_paths": ["tools/**"]}
     )
     assert violations == []
 
@@ -354,7 +352,7 @@ def test_issue_repo_defaults_to_configured_repo():
 
 _TWO_REPO_BODY = textwrap.dedent("""\
     ```yaml
-    target_repo: sumipan/nexus
+    target_repo: example/host
     base_branch: main
     allow_paths:
       - tools/foo/**
@@ -376,7 +374,7 @@ def test_parse_issue_metadata_blocks_returns_every_block():
     from issuesmith.context_hook import parse_issue_metadata_blocks
 
     blocks = parse_issue_metadata_blocks(_TWO_REPO_BODY)
-    assert [b["target_repo"] for b in blocks] == ["sumipan/nexus", "sumipan/ghdag"]
+    assert [b["target_repo"] for b in blocks] == ["example/host", "sumipan/ghdag"]
     assert blocks[1]["allow_paths"] == ["src/ghdag/**"]
 
 
@@ -384,13 +382,13 @@ def test_parse_issue_metadata_blocks_skips_non_dict_and_invalid_blocks():
     from issuesmith.context_hook import parse_issue_metadata_blocks
 
     body = (
-        "```yaml\ntarget_repo: sumipan/nexus\n```\n\n"
+        "```yaml\ntarget_repo: example/host\n```\n\n"
         "```yaml\n- a\n- b\n```\n\n"
         "```yaml\n\n```\n\n"
         "```yaml\nkey: [unclosed\n```\n\n"
         "```python\nx = {'target_repo': 'sumipan/ghdag'}\n```\n"
     )
-    assert parse_issue_metadata_blocks(body) == [{"target_repo": "sumipan/nexus"}]
+    assert parse_issue_metadata_blocks(body) == [{"target_repo": "example/host"}]
 
 
 def test_parse_issue_metadata_blocks_empty_body():
@@ -403,7 +401,7 @@ def test_parse_issue_metadata_blocks_empty_body():
 def test_parse_issue_metadata_unchanged_reads_first_block_only():
     from issuesmith.context_hook import parse_issue_metadata
 
-    assert parse_issue_metadata(_TWO_REPO_BODY)["target_repo"] == "sumipan/nexus"
+    assert parse_issue_metadata(_TWO_REPO_BODY)["target_repo"] == "example/host"
 
 
 

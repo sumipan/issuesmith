@@ -20,7 +20,7 @@ def _pin_gate_config(tmp_path, monkeypatch):
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "repo": "sumipan/nexus",
+                "repo": "example/host",
                 "pin_packages": list(_PIN_PACKAGES),
             }
         ),
@@ -38,7 +38,7 @@ def _check(body: str, labels: list[str]):
 
 _FEATURE_BODY_PIN = """\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - pyproject.toml
@@ -53,7 +53,7 @@ Bump the issuesmith pin to issuesmith v0.133.1 in pyproject.toml.
 
 _REQUIRES_PINS_BODY = """\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - src/foo.py
@@ -90,7 +90,7 @@ def test_requires_pins_key_fails_with_dependency_hint():
 def test_requires_pins_empty_still_fails_with_bump_label():
     body = """\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 requires_pins: {}
 ```
 
@@ -120,13 +120,13 @@ def test_in_feature_issue_fix_hint_points_to_dependency_issue():
 def test_self_package_from_target_repo():
     assert _self_package({"target_repo": "sumipan/ghdag"}) == "ghdag"
     assert _self_package({"target_repo": "sumipan/issuesmith"}) == "issuesmith"
-    assert _self_package({"target_repo": "sumipan/nexus"}) is None
+    assert _self_package({"target_repo": "example/host"}) is None
     assert _self_package({}) is None
 
 
 _PIN_ONLY_5581_BODY = f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - pyproject.toml
@@ -141,8 +141,8 @@ Bump the ghdag pin to ghdag v0.104.5 in pyproject.toml.
 
 | {lt.REPOSITORY} | {lt.FILE_PATH} | {lt.CHANGE_TYPE} | {lt.DESCRIPTION} |
 |---|---|---|---|
-| `sumipan/nexus` | `pyproject.toml` | modify | raise ghdag pin |
-| `sumipan/nexus` | `tests/conventions/test_required_upstream_apis_exist.py` | modify | assert pin |
+| `example/host` | `pyproject.toml` | modify | raise ghdag pin |
+| `example/host` | `tests/conventions/test_required_upstream_apis_exist.py` | modify | assert pin |
 """
 
 
@@ -229,13 +229,13 @@ def test_pin_packages_list_is_watched(tmp_path, monkeypatch):
         tmp_path,
         monkeypatch,
         {
-            "repo": "sumipan/nexus",
+            "repo": "example/host",
             "pin_packages": ["ghdag"],
         },
     )
     body = """\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - pyproject.toml

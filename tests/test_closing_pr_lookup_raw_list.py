@@ -73,6 +73,6 @@ def test_head_match_only_when_issue_repo_given() -> None:
     matched = _find_open_prs_closing_issue(
         client,  # type: ignore[arg-type]
         42,
-        issue_repo="sumipan/nexus",
+        issue_repo="example/host",
     )
     assert [pr["number"] for pr in matched] == [1]

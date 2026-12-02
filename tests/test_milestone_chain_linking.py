@@ -153,7 +153,7 @@ class TestSub1PublicApi:
             + f"\n## Milestone\n\n### Sub-issue Plan\n"
             f"| # | {TITLE} | {TARGET_REPOSITORY} | {CONTENT} | {DEPENDENCY} |\n"
             "|---|--------|----------------|------|------|\n"
-            f"| 1 | child | `sumipan/nexus` | scope | {NONE} |\n"
+            f"| 1 | child | `example/host` | scope | {NONE} |\n"
         )
         section = plan_section(body)
         assert section is not None
@@ -168,10 +168,10 @@ class TestSub1PublicApi:
             + f"\n## Milestone\n\n### Sub-issue Plan\n"
             f"| # | {TITLE} | {TARGET_REPOSITORY} | {CONTENT} | {DEPENDENCY} |\n"
             "|---|--------|----------------|------|------|\n"
-            f"| 1. | child | `sumipan/nexus` | scope | {NONE} |\n"
+            f"| 1. | child | `example/host` | scope | {NONE} |\n"
         )
         with pytest.raises(SplitPlanError) as exc:
-            parse_split_plan(body, parent_target_repo="sumipan/nexus")
+            parse_split_plan(body, parent_target_repo="example/host")
         assert exc.value.violations
         assert exc.value.violations[0].startswith("split plan row 1:")
 
@@ -185,7 +185,7 @@ class TestSub1PublicApi:
             "| 1 |\n"
         )
         with pytest.raises(SplitPlanError) as exc:
-            parse_split_plan(body, parent_target_repo="sumipan/nexus")
+            parse_split_plan(body, parent_target_repo="example/host")
         assert exc.value.violations[0].startswith("split plan row 1:")
 
     def test_parse_split_plan_skips_blank_row(self):
@@ -196,10 +196,10 @@ class TestSub1PublicApi:
             f"| # | {TITLE} | {TARGET_REPOSITORY} | {CONTENT} | {DEPENDENCY} |\n"
             "|---|--------|----------------|------|------|\n"
             "|   |   |   |   |   |\n"
-            f"| 1 | first | `sumipan/nexus` | scope a | {NONE} |\n"
-            f"| 2 | second | `sumipan/nexus` | scope b | {NONE} |\n"
+            f"| 1 | first | `example/host` | scope a | {NONE} |\n"
+            f"| 2 | second | `example/host` | scope b | {NONE} |\n"
         )
-        rows, has_repo = parse_split_plan(body, parent_target_repo="sumipan/nexus")
+        rows, has_repo = parse_split_plan(body, parent_target_repo="example/host")
         assert has_repo is True
         assert [r.row_num for r in rows] == [1, 2]
 
@@ -209,9 +209,9 @@ class TestSub1PublicApi:
             + f"\n## Milestone\n\n### Sub-issue Plan\n"
             f"| # | {TITLE} | {TARGET_REPOSITORY} | {CONTENT} | {DEPENDENCY} |\n"
             "|---|--------|----------------|------|------|\n"
-            f"| 1 | child | `sumipan/nexus` | scope | {NONE} |\n"
+            f"| 1 | child | `example/host` | scope | {NONE} |\n"
         )
-        row = PlanRow(row_num=1, title="child", repo="sumipan/nexus", scope="scope", dep_raw=NONE)
+        row = PlanRow(row_num=1, title="child", repo="example/host", scope="scope", dep_raw=NONE)
         paths = allow_paths_for_row(parent_body, row)
         child = build_child_body(
             parent_body=parent_body,
@@ -222,7 +222,7 @@ class TestSub1PublicApi:
             parent_labels=["scope:milestone"],
             allow_paths=paths,
         )
-        assert "target_repo: sumipan/nexus" in child
+        assert "target_repo: example/host" in child
         assert "#100" in child
         assert child.count("##") >= 3
 

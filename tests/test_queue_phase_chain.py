@@ -57,7 +57,7 @@ def test_unknown_pins_landed_predicate_is_config_error(tmp_path, monkeypatch):
     ]
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
-        yaml.safe_dump({"repo": "sumipan/nexus", "phases": phases}),
+        yaml.safe_dump({"repo": "example/host", "phases": phases}),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
@@ -69,10 +69,10 @@ def test_unknown_pins_landed_predicate_is_config_error(tmp_path, monkeypatch):
 def issuesmith_config(tmp_path, monkeypatch):
     cfg_path = tmp_path / "issuesmith.yaml"
     payload = {
-        "repo": "sumipan/nexus",
+        "repo": "example/host",
         "label_namespace": "issuesmith",
         "timezone": "Asia/Tokyo",
-        "supported_repos": ["sumipan/nexus", "sumipan/issuesmith"],
+        "supported_repos": ["example/host", "sumipan/issuesmith"],
         "phases": _CHAIN_PHASES,
         "terminal_labels": ["issuesmith:merge-done", "bump:done"],
         "terminal_without_merge": [
@@ -205,7 +205,7 @@ class _FailOnceClient(_Client):
 def _chain_issue_body() -> str:
     return (
         "```yaml\n"
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         '  - "src/**"\n'
@@ -386,11 +386,11 @@ def _target_body(target_repo: str, *, allow_paths: bool = True) -> str:
 def pass_through_config(tmp_path, monkeypatch):
     cfg_path = tmp_path / "issuesmith.yaml"
     payload = {
-        "repo": "sumipan/nexus",
+        "repo": "example/host",
         "label_namespace": "issuesmith",
         "timezone": "Asia/Tokyo",
         "supported_repos": [
-            "sumipan/nexus",
+            "example/host",
             "sumipan/issuesmith",
             _LIB_A,
             _HOST_X,

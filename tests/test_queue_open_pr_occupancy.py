@@ -93,7 +93,7 @@ class TestOpenPrOccupancy:
             "number": 100,
             "state": "CLOSED",
             "labels": [],
-            "body": _yaml_body("sumipan/nexus", ["tools/x.py"]),
+            "body": _yaml_body("example/host", ["tools/x.py"]),
         }
         snap = _snap([])
         assert _open_pr_occupancy(client, snap) == []
@@ -104,7 +104,7 @@ class TestStatusWaitLine:
             {
                 "issue": 100,
                 "phase": "develop",
-                "target_repo": "sumipan/nexus",
+                "target_repo": "example/host",
                 "allow_paths": ["tools/x.py"],
                 "occupancy_source": "open_pr",
                 "open_pr_number": 55,

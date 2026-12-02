@@ -12,7 +12,7 @@ NONE = EN.no_deps_word
 
 def _body_with_deps(*, table_row: str) -> str:
     return (
-        "```yaml\ntarget_repo: sumipan/nexus\nallow_paths:\n  - \"src/**\"\n```\n\n"
+        "```yaml\ntarget_repo: example/host\nallow_paths:\n  - \"src/**\"\n```\n\n"
         f"## {DEPS_HEADING}\n\n"
         f"{DEPS_TABLE_HEADER}\n"
         "|---|---|---|\n"
@@ -45,5 +45,5 @@ def test_v6_dep_section_missing_issue_ref() -> None:
 
 
 def test_v6_skipped_when_no_resolved_dep() -> None:
-    body = "```yaml\ntarget_repo: sumipan/nexus\n```\n"
+    body = "```yaml\ntarget_repo: example/host\n```\n"
     assert check_v6_dependency_refs(body, NONE) == []

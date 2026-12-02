@@ -66,10 +66,10 @@ def _write_explicit_engine_state(path: Path, role: str, engine: str) -> None:
 def route_queue_config(tmp_path, monkeypatch):
     cfg_path = tmp_path / "issuesmith.yaml"
     payload = {
-        "repo": "sumipan/nexus",
+        "repo": "example/host",
         "label_namespace": "issuesmith",
         "timezone": "Asia/Tokyo",
-        "supported_repos": ["sumipan/nexus"],
+        "supported_repos": ["example/host"],
         "terminal_labels": ["issuesmith:merge-done"],
         "phases": [
             {

@@ -1,4 +1,4 @@
-"""Inline code spans in markdown table rows (#6247, sumipan/nexus)."""
+"""Inline code spans in markdown table rows (sumipan/nexus#6247)."""
 
 from __future__ import annotations
 

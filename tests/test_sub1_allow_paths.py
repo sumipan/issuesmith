@@ -1,6 +1,6 @@
 """tests/test_sub1_allow_paths.py — SUB1 never inherits the parent's allow_paths (#3487 AC-4).
 
-Mirrors nexus #3441: a parent Issue (target_repo: sumipan/nexus) wrote its
+Mirrors nexus #3441: a parent Issue (target_repo: example/host) wrote its
 sub-design change table with the bold label the B1 gate requires
 (``**changed_files**:``). SUB1 looked for an H2 heading, found nothing, and
 copied the parent's ``scripts/** tools/** tests/**`` into every child —
@@ -40,7 +40,7 @@ _PARENT_ALLOW_PATHS = ["scripts/**", "tools/**", "tests/**"]
 
 
 def _parent_body_bold_label_table() -> str:
-    """A parent Issue (target_repo: sumipan/nexus) whose SUB1 change table uses
+    """A parent Issue (target_repo: example/host) whose SUB1 change table uses
     the bold-label form (``**{CHANGED_FILES}**:``), not an H2 heading — the
     #3441 shape that made SUB1's old H2-only lookup silently fail over to the
     parent's allow_paths."""
@@ -50,7 +50,7 @@ def _parent_body_bold_label_table() -> str:
     allow_lines = "\n".join(f'  - "{p}"' for p in _PARENT_ALLOW_PATHS)
     return (
         "```yaml\n"
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         f"{allow_lines}\n"
@@ -78,7 +78,7 @@ def test_path_env_prefix_excludes_notes_root_paths(tmp_path, monkeypatch) -> Non
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "repo": "sumipan/nexus",
+                "repo": "example/host",
                 "path_env_prefixes": ["${NOTES_ROOT}"],
             }
         ),

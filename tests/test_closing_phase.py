@@ -43,7 +43,7 @@ def test_closing_phase_nexus_is_merge(tmp_path, monkeypatch) -> None:
         tmp_path,
         monkeypatch,
         {
-            "repo": "sumipan/nexus",
+            "repo": "example/host",
             "phases": NEXUS_DECLARATION_PHASES,
             "terminal_labels": ["issuesmith:merge-done", "bump:done"],
         },

@@ -16,7 +16,7 @@ pytestmark = pytest.mark.usefixtures("nexus_config")
 
 _EMPTY_ALLOW_PATHS_BODY = (
     "```yaml\n"
-    "target_repo: sumipan/nexus\n"
+    "target_repo: example/host\n"
     "base_branch: main\n"
     "allow_paths: []\n"
     "```\n"

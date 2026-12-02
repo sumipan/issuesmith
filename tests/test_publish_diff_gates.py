@@ -93,7 +93,7 @@ def test_publish_stops_on_rebase_conflict_before_gates():
             base_branch="main",
             worktree=Path("/tmp/fake-wt"),
             repo="sumipan/issuesmith",
-            issue_repo="sumipan/nexus",
+            issue_repo="example/host",
         )
     commit.assert_called_once()
     rebase.assert_called_once_with(Path("/tmp/fake-wt"), "main", None)
@@ -121,7 +121,7 @@ def test_publish_stops_on_gate_failure_before_bump():
             base_branch="main",
             worktree=Path("/tmp/fake-wt"),
             repo="sumipan/issuesmith",
-            issue_repo="sumipan/nexus",
+            issue_repo="example/host",
         )
     commit.assert_called_once()
     rebase.assert_called_once()

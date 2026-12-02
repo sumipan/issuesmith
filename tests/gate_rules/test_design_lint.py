@@ -33,7 +33,7 @@ def test_user_confirm_returns_violation():
 
 _VALID_YAML_HEAD = (
     '```yaml\n'
-    'target_repo: sumipan/nexus\n'
+    'target_repo: example/host\n'
     'base_branch: main\n'
     'allow_paths:\n'
     '  - "**"\n'

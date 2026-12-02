@@ -51,7 +51,7 @@ def _stopped_dispatch_setup(tmp_path, monkeypatch, issuesmith_config, candidate_
 
     candidate_body = (
         "```yaml\n"
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         f'  - "{candidate_paths}"\n'
@@ -64,7 +64,7 @@ def _stopped_dispatch_setup(tmp_path, monkeypatch, issuesmith_config, candidate_
         role="implementation",
         phase="develop",
         allow_paths=("tools/held/**",),
-        target_repo="sumipan/nexus",
+        target_repo="example/host",
     )
     store.drop_stopped_issue(300, "stopped: andon wf:300:p1:0")
     store.enqueue(
@@ -101,7 +101,7 @@ def test_stopped_issue_frees_claude_slot_for_dispatch(tmp_path, monkeypatch, iss
 def _body(paths: str) -> str:
     return (
         "```yaml\n"
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         f'  - "{paths}"\n'

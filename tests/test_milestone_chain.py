@@ -22,7 +22,7 @@ NONE = EN.no_deps_word
 # ASCII fixture data.
 _PARENT_BODY = f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - src/foo/**
@@ -31,13 +31,13 @@ allow_paths:
 ## Changed Files
 | {REPOSITORY} | {FILE_PATH} | {CHANGE_TYPE} | {DESCRIPTION} |
 |---|---|---|---|
-| `sumipan/nexus` | `src/foo/a.py` | {ADD} | add |
+| `example/host` | `src/foo/a.py` | {ADD} | add |
 """
 
 # ASCII fixture data.
 _CHILD_BODY = f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - src/foo/**
@@ -46,7 +46,7 @@ allow_paths:
 ## Changed Files
 | {REPOSITORY} | {FILE_PATH} | {CHANGE_TYPE} | {DESCRIPTION} |
 |---|---|---|---|
-| `sumipan/nexus` | `src/foo/a.py` | {ADD} | add |
+| `example/host` | `src/foo/a.py` | {ADD} | add |
 """
 
 
@@ -217,7 +217,7 @@ class TestValidateChildren:
             "milestone": {"number": 1},
             "labels": [],
         }
-        bad_body = _CHILD_BODY.replace("sumipan/nexus", "sumipan/other")
+        bad_body = _CHILD_BODY.replace("example/host", "sumipan/other")
         child = {
             "number": 101,
             "body": bad_body,
@@ -229,7 +229,7 @@ class TestValidateChildren:
         assert result.passed is False
         failure = result.results[0].failures[0]
         assert "V1" in failure
-        assert "sumipan/nexus" in failure
+        assert "example/host" in failure
         assert "sumipan/other" in failure
 
 

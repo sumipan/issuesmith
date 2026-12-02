@@ -43,7 +43,7 @@ def _change_table(rows: list[tuple[str, str]]) -> str:
 def _parent_with_plan(
     *,
     plan_rows: list[tuple[str, str]],
-    parent_repo: str = "sumipan/nexus",
+    parent_repo: str = "example/host",
     with_repo_column: bool = True,
 ) -> str:
     # ASCII fixture data.
@@ -147,8 +147,8 @@ class TestValidateChildrenMultiRepo:
         parent = {
             "number": 100,
             "body": _parent_with_plan(
-                plan_rows=[("child one", "sumipan/nexus-companion")],
-                parent_repo="sumipan/nexus",
+                plan_rows=[("child one", "example/repo-e")],
+                parent_repo="example/host",
                 with_repo_column=False,
             ),
             "milestone": {"number": 1},
@@ -157,16 +157,16 @@ class TestValidateChildrenMultiRepo:
         matching = _child(
             number=101,
             title="child one",
-            target_repo="sumipan/nexus",
+            target_repo="example/host",
             allow_paths=["src/**"],
-            change_rows=[("sumipan/nexus", "src/a.py")],
+            change_rows=[("example/host", "src/a.py")],
         )
         mismatch = _child(
             number=102,
             title="child one",
-            target_repo="sumipan/nexus-companion",
+            target_repo="example/repo-e",
             allow_paths=["companion/**"],
-            change_rows=[("sumipan/nexus-companion", "companion/b.py")],
+            change_rows=[("example/repo-e", "companion/b.py")],
         )
         client = FakeClient(issues={101: matching, 102: mismatch})
         assert validate_children(parent, [matching], client=client).passed is True
@@ -179,7 +179,7 @@ class TestValidateChildrenMultiRepo:
         parent = {
             "number": 100,
             "body": _parent_with_plan(
-                plan_rows=[("companion work", "sumipan/nexus-companion")]
+                plan_rows=[("companion work", "example/repo-e")]
             ),
             "milestone": {"number": 1},
             "labels": [],
@@ -187,11 +187,11 @@ class TestValidateChildrenMultiRepo:
         child = _child(
             number=101,
             title="companion work",
-            target_repo="sumipan/nexus-companion",
+            target_repo="example/repo-e",
             allow_paths=["companion/other/**"],
             change_rows=[
-                ("sumipan/nexus", "src/ignored.py"),
-                ("sumipan/nexus-companion", "companion/b.py"),
+                ("example/host", "src/ignored.py"),
+                ("example/repo-e", "companion/b.py"),
             ],
         )
         client = FakeClient(issues={101: child})

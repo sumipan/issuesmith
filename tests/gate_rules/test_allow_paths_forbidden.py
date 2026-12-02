@@ -8,7 +8,7 @@ from issuesmith.gate_rules.allow_paths_forbidden import AllowPathsForbiddenRules
 
 
 def _body(*, allow_paths: list[str] | None = None, host_allow_paths: list[str] | None = None, extra_yaml: str = "") -> str:
-    lines = ["```yaml", "target_repo: sumipan/nexus", "base_branch: main"]
+    lines = ["```yaml", "target_repo: example/host", "base_branch: main"]
     if allow_paths is not None:
         lines.append("allow_paths:")
         for p in allow_paths:

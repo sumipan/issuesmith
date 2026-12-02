@@ -11,7 +11,7 @@ from issuesmith.config import ConfigError, load_config, reset_config_cache
 from issuesmith.errors import IssuesmithError
 
 # repo is required (#3081).
-_LEGACY_REPO = "sumipan/nexus"
+_LEGACY_REPO = "example/host"
 
 
 @pytest.fixture(autouse=True)

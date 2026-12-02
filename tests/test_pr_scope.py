@@ -1,7 +1,7 @@
 """Unit tests for issuesmith.pr_scope (#3178 / #4273).
 
 PR file fixtures use the shape of ``GitHubClient.pr_get()["files"]``
-captured 2026-09-13 from ``pr_get(3109, repo="sumipan/nexus")``
+captured 2026-09-13 from ``pr_get(3109, repo="example/host")``
 (CLAUDE.md §10 / AGENTS.md §16):
 
   keys per file: additions, blob_url, changes, contents_url, deletions,
@@ -149,15 +149,15 @@ def test_pr_diff_lines_success_uses_real_list_and_pr_get() -> None:
     client = MagicMock()
     client.api_request.return_value = json.loads(PR_LIST_SUCCESS_JSON)
     client.pr_get.return_value = json.loads(PR_GET_IN_SCOPE_JSON)
-    lines = pr_diff_lines(client, "sumipan/nexus", "feat/issue-3172-32b12432-diary")
+    lines = pr_diff_lines(client, "example/host", "feat/issue-3172-32b12432-diary")
     assert lines == 5
-    client.pr_get.assert_called_once_with(3180, repo="sumipan/nexus")
+    client.pr_get.assert_called_once_with(3180, repo="example/host")
 
 
 def test_pr_diff_lines_absent_uses_empty_list() -> None:
     client = MagicMock()
     client.api_request.return_value = []
-    lines = pr_diff_lines(client, "sumipan/nexus", "feat/nonexistent")
+    lines = pr_diff_lines(client, "example/host", "feat/nonexistent")
     assert lines == 9999
     client.pr_get.assert_not_called()
 
@@ -166,7 +166,7 @@ def test_find_pr_for_branch_matches_head_ref_not_first_listed() -> None:
     client = MagicMock()
     client.api_request.return_value = json.loads(PR_LIST_OWNERLESS_ALL_OPEN_JSON)
     client.pr_get.return_value = {"number": 3214, "additions": 1, "deletions": 0}
-    number, detail = find_pr_for_branch(client, "sumipan/nexus", _BRANCH_3169)
+    number, detail = find_pr_for_branch(client, "example/host", _BRANCH_3169)
     assert number == 3214
     assert detail is not None
 
@@ -178,7 +178,7 @@ def test_find_pr_for_branch_body_refs_fallback() -> None:
         [{"number": 4001, "body": "Refs #3162\n", "head": {"ref": "other-branch"}}],
     ]
     number, _detail = find_pr_for_branch(
-        client, "sumipan/nexus", "feat/missing", issue_number=3162
+        client, "example/host", "feat/missing", issue_number=3162
     )
     assert number == 4001
 
@@ -191,7 +191,7 @@ def test_find_pr_for_branch_issue_body_link_fallback() -> None:
     issue_body = "See PR #4002 for the implementation."
     number, _detail = find_pr_for_branch(
         client,
-        "sumipan/nexus",
+        "example/host",
         "feat/missing",
         issue_body=issue_body,
     )

@@ -176,7 +176,7 @@ def test_rerun_publish_rebumps_from_new_base_version(tmp_path: Path) -> None:
             base_branch="main",
             worktree=wt,
             repo="sumipan/issuesmith",
-            issue_repo="sumipan/nexus",
+            issue_repo="example/host",
         )
     assert result.status == "OK", result.stderr
     version_line = _read(wt, "pyproject.toml")

@@ -61,7 +61,7 @@ def _cross_repo_body(target: str = "sumipan/issuesmith") -> str:
 
 
 def _nexus_config():
-    return replace(get_config(), repo="sumipan/nexus")
+    return replace(get_config(), repo="example/host")
 
 
 def test_open_head_match_cross_repo(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -94,7 +94,7 @@ def test_open_qualified_ref_cross_repo(monkeypatch: pytest.MonkeyPatch) -> None:
     forge = _RawForge(
         {
             "open": [
-                {"number": 272, "title": "impl", "body": "Refs sumipan/nexus#5780\n"},
+                {"number": 272, "title": "impl", "body": "Refs example/host#5780\n"},
             ],
             "closed": [],
         }

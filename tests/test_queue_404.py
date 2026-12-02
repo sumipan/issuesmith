@@ -12,7 +12,7 @@ from issuesmith.queue_store import QueueStore
 _NOW = datetime(2026, 9, 4, 12, 0, tzinfo=ZoneInfo("Asia/Tokyo")).isoformat()
 _VALID_BODY = (
     "```yaml\n"
-    "target_repo: sumipan/nexus\n"
+    "target_repo: example/host\n"
     "base_branch: main\n"
     "allow_paths:\n"
     '  - "tools/**"\n'

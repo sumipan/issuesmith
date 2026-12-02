@@ -27,7 +27,7 @@ class FakeClient:
                 "state": "OPEN",
                 "title": "milestone parent",
                 "body": """```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - src/**
@@ -40,7 +40,7 @@ allow_paths:
                 "state": "OPEN",
                 "title": "child one",
                 "body": """```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - src/**
@@ -53,7 +53,7 @@ allow_paths:
                 "state": "OPEN",
                 "title": "child two",
                 "body": """```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - src/**

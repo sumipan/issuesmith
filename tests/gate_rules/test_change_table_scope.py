@@ -54,7 +54,7 @@ def _body(
 def _config(tmp_path, monkeypatch):
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
-        yaml.safe_dump({"repo": "sumipan/nexus", "scope_gate": {"enabled": False}}),
+        yaml.safe_dump({"repo": "example/host", "scope_gate": {"enabled": False}}),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
@@ -78,7 +78,7 @@ def test_host_row_uses_host_allow_paths():
     )
     body = _body(
         yaml_part,
-        "| `sumipan/nexus` | `workflows/issuesmith.yml` | modify | cfg |\n",
+        "| `example/host` | `workflows/issuesmith.yml` | modify | cfg |\n",
     )
     assert _check(body) == []
 
@@ -87,7 +87,7 @@ def test_host_row_missing_host_key_fails():
     yaml_part = _yaml_block(allow_paths=["src/foo.py"])
     body = _body(
         yaml_part,
-        "| `sumipan/nexus` | `workflows/issuesmith.yml` | modify | cfg |\n",
+        "| `example/host` | `workflows/issuesmith.yml` | modify | cfg |\n",
     )
     violations = _check(body)
     assert len(violations) == 1

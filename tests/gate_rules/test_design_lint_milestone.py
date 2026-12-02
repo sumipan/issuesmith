@@ -34,7 +34,7 @@ paths_must_exist:
 **Changed Files**:
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | {ADD} | add
+| `example/host` | `tools/foo/a.py` | {ADD} | add
 
 **Acceptance Criteria**:
 {yaml_block}- [ ] Sub{num} alpha c9805_c76EE_c30C6_c30B9_c30C8
@@ -55,7 +55,7 @@ def _milestone_body(*, parent_ac: list[str] | None = None, sub_extra: str = "") 
     parent_ac_lines = "\n".join(f"- [ ] {item}" for item in parent_ac)
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - tools/foo/**
@@ -75,7 +75,7 @@ allow_paths:
 ## Changed Files
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | {ADD} | add
+| `example/host` | `tools/foo/a.py` | {ADD} | add
 
 ## Acceptance Criteria
 
@@ -218,7 +218,7 @@ def _milestone_body_without_sub_blocks(*, parent_ac: list[str] | None = None) ->
     parent_ac_lines = "\n".join(f"- [ ] {item}" for item in parent_ac)
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - tools/foo/**
@@ -236,7 +236,7 @@ allow_paths:
 ## Changed Files
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | Add | add
+| `example/host` | `tools/foo/a.py` | Add | add
 
 ## Acceptance Criteria
 

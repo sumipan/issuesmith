@@ -21,7 +21,7 @@ def _store(tmp_path):
 
 _VALID_BODY = """\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - src/**

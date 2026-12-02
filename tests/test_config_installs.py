@@ -21,7 +21,7 @@ def test_legacy_installs_is_ignored_and_pin_packages_defaults_empty(tmp_path, mo
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "repo": "sumipan/nexus",
+                "repo": "example/host",
                 "installs": {
                     "issuesmith": "/var/tmp/issuesmith",
                     "ghdag": "@env",
@@ -34,7 +34,7 @@ def test_legacy_installs_is_ignored_and_pin_packages_defaults_empty(tmp_path, mo
     with pytest.raises(ConfigError, match=r"issuesmith\.yaml\.installs"):
         load_config()
 
-    cfg_path.write_text(yaml.safe_dump({"repo": "sumipan/nexus"}), encoding="utf-8")
+    cfg_path.write_text(yaml.safe_dump({"repo": "example/host"}), encoding="utf-8")
     reset_config_cache()
     cfg = load_config()
     assert cfg.pin_packages == ()
@@ -54,7 +54,7 @@ def test_pin_packages_rejects_invalid_shape(
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
         yaml.safe_dump(
-            {"repo": "sumipan/nexus", "pin_packages": pin_packages},
+            {"repo": "example/host", "pin_packages": pin_packages},
         ),
         encoding="utf-8",
     )
