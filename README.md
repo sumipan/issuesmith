@@ -520,7 +520,6 @@ A file that is not found is treated as empty, which fails validation because `re
 | `engines.<role>` | see below | Per role (`design`, `implementation`): `heavy`, optional `light`, `timeout_sec` |
 | `concurrency` | `default: 1` | `default`, `per_engine`, `max_dispatch_per_tick` (`1`: requests started per queue tick; each engine still stops at its `per_engine` limit) |
 | `milestone_chain` | `enabled: false` | `enabled`, `child_priority` (`normal`), `auto_develop` (`true`) |
-| `triage` | `enabled: true` | Queue LLM triage: `engine` (`claude`), `model` (`claude-sonnet-4-6`), `timeout` (`60`), `body_chars` (`500`), `circuit_breaker_threshold` (`3`), `circuit_breaker_reset_seconds` (`1800`) |
 | `steps.<id>` | `p1` with `andon_when` | Per-step settings (see below) |
 | `label_write_guard` | `warn` | `warn` or `enforce`: warn about or block label writes from steps |
 | `forbidden_pr_paths` | `jobs/**`, `logs/**`, `.sessions/**`, `*.jsonl`, `*.pid`, `*.lock` | Paths a PR may not touch |
@@ -530,24 +529,18 @@ A file that is not found is treated as empty, which fails validation because `re
 | `scope_gate` | `enabled: true` | P0 allow_paths size: `max_files` (`80`), `max_lines` (`20000`), `hard_max_files` (`200`) |
 | `scope_coupling` | `enabled: true` | `search_dirs` (`[tests, src]`) |
 | `scope_size` | (unset) | B1 Issue size: `max_files` (`8`), `max_concerns` (`4`) |
-| `tests` | `flaky_reruns: 2`, `python_command: [python]` | Reruns of newly failing tests (`0` turns flaky detection off); `python_command` is the argv prefix used to launch pytest (baseline and flaky reruns too); `python_bin_command` resolves a worktree interpreter when the host and target repos differ; `command` (`[]`) replaces pytest with a repository command (exit code 0 passes); `report: junit` with `report_path` (relative to the worktree) reads failing test IDs from JUnit XML for baseline and flaky comparison |
 | `version` | `policy: auto` | Publish bump policy: `auto`, `none`, or `pyproject` |
 | `path_env_prefixes` | `[]` | Extra directory prefixes prepended to `PATH` when resolving launcher commands relative to the config file |
 | `target_remotes` | `{}` | Map `supported_repos` entries to non-GitHub clone URLs (also used for merge-without-pr targets) |
-| `lint` | `command: []`, `fix_command: []` | `command` replaces ruff with a repository command (exit code 0 passes); `fix_command` (requires `command`) runs once as the auto-fix |
 | `metrics` | `done_step: m2` | Rework metrics: `done_step`, `repair_templates`, `cause_targets` |
 | `derived_allow` | `ledger_globs: [tests/conventions/known_*.txt]` | Let repair (and impl ahead of repair) edit tests outside allow_paths when they reference in-scope changes, or shrink matching ledgers; newly failing tests still extend the set via TestsGate, including repository `.md` files those tests name in source (`[]` turns ledger derivation off) |
-| `external_leak` | `cjk_free_external_targets: false` | Fail added CJK lines on branches whose `target_repo` is not `repo` |
 | `observe` | see below | Observe thresholds and `main_health` |
 | `api_brake` | `enabled: false` | GitHub API brake: `min_remaining` (`800`) |
-| `andon.auto_answer` | `[]` | Auto-answer rules: `name` (unique), `match` (non-empty; keys `step`, `kind`, `rule_id`), `action`, `max_per_issue` (`1`) |
+| `andon.auto_answer` | `[]` | Auto-answer rules: `name` (unique), `match` (non-empty; key `rule_id`), `action`, `max_per_issue` (`1`) |
 | `language_pack` | (unset: `EN`) | Path to a language pack YAML (see [Language packs](#language-packs)) |
-| `installs` | `{}` | Package name to install directory, or `"@env"` to use the version installed in this process (`importlib.metadata`); used by `pins_landed` for line-environment versions |
-| `pin_packages` | `installs` keys | Package names the `pin_bump` gate watches for pin changes in feature Issues; omit to copy `installs` keys, or set `[]` to watch none |
+| `pin_packages` | `[]` | Package names the `pin_bump` gate watches for pin changes in feature Issues; empty watches none |
 
-`tests`, `metrics`, `derived_allow`, `external_leak`, `steps.*.repair` and `steps.*.review` reject unknown keys. `scope_coupling.ignore_symbols` is no longer supported and raises `ConfigError`.
-
-When the host environment that runs the pipeline differs from the target repository’s runtime dependencies, set `tests.python_command` to a launcher that selects the right interpreter for the worktree (pytest’s cwd). Relative launcher paths that contain `/` resolve against the directory of `issuesmith.yaml`; bare names are looked up on `PATH`. If the configured launcher cannot be started, the `tests` gate fails with `tests.collection_error` and names the command.
+`metrics`, `derived_allow`, `steps.*.repair` and `steps.*.review` reject unknown keys. `scope_coupling.ignore_symbols` is no longer supported and raises `ConfigError`.
 
 #### `engines.<role>` fields
 
@@ -578,7 +571,6 @@ When the host environment that runs the pipeline differs from the target reposit
 | `module` | `""` | Python module implementing the step; empty means an LLM step run through `engine run-guarded` |
 | `template` | (unset) | Template path for LLM steps |
 | `requires` | `[]` | Gate ids (or `module.path:attr`) evaluated after the step |
-| `requires_declared` | `false` | When true, `requires` must list every gate referenced by the step template (undeclared gates fail at dispatch) |
 | `recheck` | `[]` | Gate ids to re-run after repair before accepting the step result |
 | `input_kind` | `issue` | `issue`, `worktree` or `artifact` |
 | `accepts` | `[]` | Accepted artifact kinds |
@@ -587,11 +579,11 @@ When the host environment that runs the pipeline differs from the target reposit
 | `repair.push` | `false` | Push the branch after a repair |
 | `tier` | (unset) | Tier selection for `issuesmith tier <id>`: `kind: design_doc` (issue body) or `pr_diff` (`light_max_diff_lines`, default `200`). For the `review` gate, `pr_diff` selects the engine tier from PR diff lines and unchecked AC count; otherwise the gate uses the step’s default engine tier |
 | `verify` | (unset) | When set to `design_doc`, `issuesmith verify <id>` runs the design-doc gate bundle (`VERIFY_RECOVERY:` markers) |
-| `review` | (unset) | Required when `requires` or `accepts` lists `review`: `role`, `template`, `success_status`, `failure_status` (required), `problems_heading` (`Problems:`), `optional_variables` (template variables that may be omitted) |
+| `review` | (unset) | Required when `requires` or `accepts` lists `review`: `role`, `template`, `success_status`, `failure_status` (required), `optional_variables` (template variables that may be omitted) |
 
 #### `paths` keys
 
-Relative to the config file directory: `queue` `jobs/issuesmith-queue.jsonl`, `queue_state` `logs/issuesmith-queue-state.json`, `queue_lock` `logs/issuesmith-queue.lock`, `triage_log` `jobs/issuesmith-triage.jsonl`, `seed` `configs/night-queue.yaml`, `night_state` `logs/night-queue-state.json`, `exec_jsonl` `jobs/exec.jsonl`, `done_dir` `jobs/done`, `quota_state` `jobs/quota-gate.json`, `metrics` `jobs/metrics.jsonl`, `worktrees_dir` `.claude/worktrees`, `external_dir` `.claude/external`, `workflow` `workflows/issuesmith.yml`, `template_dir` `workflows/issuesmith`, `engine_state` `.pipeline-state/issuesmith-engine.yml`, `lanes` (unset; the ledger read by the `lanes` command), `concurrency` (unset; a file whose `default` / `per_engine` / `max_dispatch_per_tick` override the `concurrency` section, per engine for `per_engine`; a missing file is ignored).
+Relative to the config file directory: `queue` `jobs/issuesmith-queue.jsonl`, `queue_state` `logs/issuesmith-queue-state.json`, `queue_lock` `logs/issuesmith-queue.lock`, `seed` `configs/night-queue.yaml`, `night_state` `logs/night-queue-state.json`, `exec_jsonl` `jobs/exec.jsonl`, `done_dir` `jobs/done`, `quota_state` `jobs/quota-gate.json`, `metrics` `jobs/metrics.jsonl`, `worktrees_dir` `.claude/worktrees`, `external_dir` `.claude/external`, `workflow` `workflows/issuesmith.yml`, `template_dir` `workflows/issuesmith`, `engine_state` `.pipeline-state/issuesmith-engine.yml`, `lanes` (unset; the ledger read by the `lanes` command), `concurrency` (unset; a file whose `default` / `per_engine` / `max_dispatch_per_tick` override the `concurrency` section, per engine for `per_engine`; a missing file is ignored).
 
 #### `observe` keys
 
