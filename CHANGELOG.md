@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.242.3 - 2026-12-02
+
+### Fixed
+
+- queue: narrow priority_barrier to dispatchable high requests (#8507)
+
 ## 0.242.2 - 2026-12-02
 
 ### Fixed
