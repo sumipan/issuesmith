@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from ghdag.core import reply_block, vocabulary
+from ghdag.dag import REPLY_BLOCK_INFO, parse_reply_block
 
 from issuesmith.engine import _run_guarded_order, extract_status_values
 
@@ -192,6 +192,6 @@ def test_retry_writes_only_retry_stdout_to_sink() -> None:
     body = sink.getvalue()
     assert _MALFORMED_OK not in body
     assert extract_status_values(body) == ["REPAIR_DONE"]
-    block = reply_block.parse_reply_block(body)
+    block = parse_reply_block(body)
     assert block is not None and block.code == "REPAIR_DONE"
-    assert vocabulary.REPLY_BLOCK_INFO in body
+    assert REPLY_BLOCK_INFO in body
