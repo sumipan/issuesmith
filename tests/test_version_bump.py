@@ -1,4 +1,4 @@
-"""version_bump B1 detection: Conventional Commits only, bump commits excluded (#4508)."""
+"""version_bump bump decisions: breaking commits and export surface (#4508, #8479)."""
 from __future__ import annotations
 
 import subprocess
@@ -37,13 +37,32 @@ def _init_repo(tmp_path: Path) -> Path:
     _git(repo, "config", "user.email", "test@example.com")
     _git(repo, "config", "user.name", "test")
     _git(repo, "config", "commit.gpgsign", "false")
-    _commit(repo, "pyproject.toml", 'version = "0.1.0"\n', "chore: init")
+    _commit(
+        repo,
+        "pyproject.toml",
+        '[project]\nversion = "0.1.0"\n',
+        "chore: init",
+    )
     _commit(repo, "src/pkg/mod.py", "def api():\n    return 1\n", "feat: add api")
     return repo
 
 
 def _point_origin_main_at_head(repo: Path) -> None:
     _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+_MOD_WITH_EXPORTS = """\
+__all__ = ["api", "other"]
+
+def api(x=1):
+    return x
+
+def other():
+    return 0
+
+def _hidden():
+    return -1
+"""
 
 
 def test_bump_commit_subject_alone_is_not_b1(tmp_path: Path):
@@ -100,3 +119,214 @@ def test_run_bump_leaves_readme_untouched(tmp_path: Path, capsys):
     assert files == ["pyproject.toml"]
     out = capsys.readouterr().out
     assert not any("README" in line for line in out.splitlines()), out
+
+
+def test_removed_internal_def_is_z(tmp_path: Path):
+    repo = _init_repo(tmp_path)
+    _commit(repo, "src/pkg/mod.py", _MOD_WITH_EXPORTS, "feat: exports")
+    _point_origin_main_at_head(repo)
+    after = _MOD_WITH_EXPORTS.replace("def _hidden():\n    return -1\n", "")
+    _commit(repo, "src/pkg/mod.py", after, "refactor: drop helper")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert decision.bump_type == "Z", decision.reason
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "label"),
+    [
+        (
+            '__all__ = ["api"]\n\ndef api():\n    pass\n',
+            '__all__ = []\n\ndef api():\n    pass\n',
+            "one_line_all",
+        ),
+        (
+            "__all__ = [\n    \"api\",\n    \"other\",\n]\n\ndef api():\n    pass\n\ndef other():\n    pass\n",
+            "__all__ = [\n    \"api\",\n]\n\ndef api():\n    pass\n\ndef other():\n    pass\n",
+            "multiline_all",
+        ),
+        (
+            '__all__: list[str] = ["api"]\n\ndef api():\n    pass\n',
+            '__all__: list[str] = []\n\ndef api():\n    pass\n',
+            "annotated_all",
+        ),
+        (
+            '__all__ = ["api"]\n\ndef api():\n    pass\n',
+            None,
+            "file_deleted",
+        ),
+    ],
+    ids=lambda x: x if isinstance(x, str) else "deleted",
+)
+def test_removed_export_is_y(tmp_path: Path, before: str, after: str | None, label: str):
+    del label
+    repo = _init_repo(tmp_path)
+    _commit(repo, "src/pkg/exports.py", before, "feat: exports")
+    _point_origin_main_at_head(repo)
+    if after is None:
+        (repo / "src/pkg/exports.py").unlink()
+        _git(repo, "add", "src/pkg/exports.py")
+        _git(repo, "commit", "-q", "-m", "refactor: remove module")
+    else:
+        _commit(repo, "src/pkg/exports.py", after, "refactor: trim exports")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
+
+
+def test_add_and_remove_export_is_y(tmp_path: Path):
+    repo = _init_repo(tmp_path)
+    _commit(
+        repo,
+        "src/pkg/exports.py",
+        '__all__ = ["api"]\n\ndef api():\n    pass\n',
+        "feat: exports",
+    )
+    _point_origin_main_at_head(repo)
+    _commit(
+        repo,
+        "src/pkg/exports.py",
+        '__all__ = ["new_fn"]\n\ndef api():\n    pass\n\ndef new_fn():\n    pass\n',
+        "feat: swap export",
+    )
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "add_def",
+        "add_all_name",
+        "add_entry_point",
+    ],
+)
+def test_additions_are_z(tmp_path: Path, change: str):
+    repo = _init_repo(tmp_path)
+    _commit(
+        repo,
+        "src/pkg/exports.py",
+        '__all__ = ["api"]\n\ndef api():\n    pass\n',
+        "feat: exports",
+    )
+    _commit(
+        repo,
+        "pyproject.toml",
+        '[project]\nversion = "0.1.0"\n\n[project.scripts]\nold = "pkg:main"\n',
+        "chore: scripts",
+    )
+    _point_origin_main_at_head(repo)
+    if change == "add_def":
+        body = (
+            '__all__ = ["api", "extra"]\n\n'
+            "def api():\n    pass\n\n"
+            "def extra():\n    pass\n"
+        )
+        _commit(repo, "src/pkg/exports.py", body, "feat: extra export")
+    elif change == "add_all_name":
+        body = '__all__ = ["api", "extra"]\n\ndef api():\n    pass\n\ndef extra():\n    pass\n'
+        _commit(repo, "src/pkg/exports.py", body, "feat: list extra")
+    else:
+        body = (
+            '[project]\nversion = "0.1.0"\n\n'
+            '[project.scripts]\n'
+            'old = "pkg:main"\n'
+            'new = "pkg:other"\n'
+        )
+        _commit(repo, "pyproject.toml", body, "feat: new script")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert decision.bump_type == "Z", decision.reason
+
+
+@pytest.mark.parametrize(
+    ("before_sig", "after_sig", "expect_y"),
+    [
+        ("def api(a, b=1):", "def api(a, b=1, c=2):", False),
+        ("def api(a, *, b=1):", "def api(a, *, b=1, c=2):", False),
+        ("def api(a):", "def api(a, **kwargs):", False),
+        ("def api(a):", "def api(a, b):", True),
+        ("def api(a, b=1):", "def api(a, c=1, b=1):", True),
+        ("def api(a, b):", "def api(a):", True),
+        ("def api(a):", "def api(b):", True),
+        ("def api(a, b):", "def api(b, a):", True),
+        ("def api(a, b=1):", "def api(a, b):", True),
+    ],
+)
+def test_signature_compatibility(
+    tmp_path: Path, before_sig: str, after_sig: str, expect_y: bool
+):
+    repo = _init_repo(tmp_path)
+    before = f'__all__ = ["api"]\n\n{before_sig}\n    pass\n'
+    after = f'__all__ = ["api"]\n\n{after_sig}\n    pass\n'
+    _commit(repo, "src/pkg/sig.py", before, "feat: api")
+    _point_origin_main_at_head(repo)
+    _commit(repo, "src/pkg/sig.py", after, "refactor: api sig")
+
+    decision = decide_bump(repo, "origin/main")
+
+    if expect_y:
+        assert (decision.bump_type, decision.reason_code) == ("Y", "B3"), decision.reason
+    else:
+        assert decision.bump_type == "Z", decision.reason
+
+
+def test_unreadable_file_does_not_hide_removed_export(tmp_path: Path):
+    repo = _init_repo(tmp_path)
+    _commit(
+        repo,
+        "src/pkg/good.py",
+        '__all__ = ["api"]\n\ndef api():\n    pass\n',
+        "feat: good",
+    )
+    _commit(
+        repo,
+        "src/pkg/bad.py",
+        '__all__ = ["x"]\n\ndef x():\n    pass\n',
+        "feat: bad",
+    )
+    _point_origin_main_at_head(repo)
+    _commit(
+        repo,
+        "src/pkg/good.py",
+        '__all__ = []\n\ndef api():\n    pass\n',
+        "refactor: drop export",
+    )
+    _commit(
+        repo,
+        "src/pkg/bad.py",
+        "def oops(:\n    pass\n",
+        "refactor: break syntax",
+    )
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
+
+
+def test_entry_point_removed_and_breaking_subject_are_y(tmp_path: Path):
+    repo = _init_repo(tmp_path)
+    _commit(
+        repo,
+        "pyproject.toml",
+        '[project]\nversion = "0.1.0"\n\n[project.scripts]\nrun = "pkg:main"\n',
+        "chore: scripts",
+    )
+    _point_origin_main_at_head(repo)
+    body = '[project]\nversion = "0.1.0"\n\n[project.scripts]\n'
+    _commit(repo, "pyproject.toml", body, "refactor: drop script")
+    decision_b4 = decide_bump(repo, "origin/main")
+    assert (decision_b4.bump_type, decision_b4.reason_code) == ("Y", "B4"), decision_b4.reason
+
+    (tmp_path / "repo2").mkdir()
+    repo2 = _init_repo(tmp_path / "repo2")
+    _point_origin_main_at_head(repo2)
+    _commit(repo2, "src/pkg/mod.py", "def api():\n    return 3\n", "feat!: breaking")
+
+    decision_b1 = decide_bump(repo2, "origin/main")
+    assert (decision_b1.bump_type, decision_b1.reason_code) == ("Y", "B1")
