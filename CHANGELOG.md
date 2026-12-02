@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.241.3 - 2026-12-02
+
+### Added
+
+- version_bump: detect multiline __all__ gains and losses (#8469)
+
 ## 0.241.2 - 2026-12-02
 
 ### Changed
