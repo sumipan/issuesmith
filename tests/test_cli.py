@@ -162,8 +162,16 @@ def test_gen_live_unknown_subcommand_exits_nonzero(tmp_path: Path) -> None:
     """Refs #8460 AC3."""
     cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
     proc = _run_module("gen-live", extra_env=cfg_env, check=False)
-    assert proc.returncode != 0
-    assert "UNKNOWN_COMMAND" in proc.stderr
+    assert proc.returncode == 2
+    lines = [ln for ln in proc.stderr.splitlines() if ln.strip()]
+    assert lines[0] == "error[UNKNOWN_COMMAND]: unknown command: gen-live"
+
+
+def test_tier_command_still_registered() -> None:
+    """Refs #8460 AC4: host B1 still calls `issuesmith tier`."""
+    from issuesmith.cli import _HANDLERS
+
+    assert "tier" in _HANDLERS
 
 
 def test_gen_live_dispatch_module_removed() -> None:
