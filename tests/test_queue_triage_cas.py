@@ -19,7 +19,7 @@ _FIXED_NOW = datetime(2026, 9, 11, 6, 0, tzinfo=_JST)
 _NOW = _FIXED_NOW.isoformat()
 _VALID_BODY = (
     "```yaml\n"
-    "target_repo: sumipan/nexus\n"
+    "target_repo: example/host\n"
     "base_branch: main\n"
     "allow_paths:\n"
     '  - "src/**"\n'
@@ -47,8 +47,8 @@ def _write_minimal_config(tmp_path: Path, monkeypatch) -> None:
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "repo": "sumipan/nexus",
-                "supported_repos": ["sumipan/nexus"],
+                "repo": "example/host",
+                "supported_repos": ["example/host"],
                 "concurrency": {"default": 1},
             }
         ),

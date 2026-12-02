@@ -32,8 +32,8 @@ def _body(repo: str, *paths: str) -> str:
 _BODY_QUEUE = _body("sumipan/issuesmith", "tests/test_queue.py")
 _BODY_TESTS_GLOB = _body("sumipan/issuesmith", "tests/**")
 _BODY_SRC = _body("sumipan/issuesmith", "src/issuesmith/queue.py")
-_BODY_SECRETARY = _body("sumipan/nexus", "tools/secretary/**")
-_BODY_SKILLS = _body("sumipan/nexus", "skills/system-issuesmith/**")
+_BODY_SECRETARY = _body("example/host", "tools/secretary/**")
+_BODY_SKILLS = _body("example/host", "skills/system-issuesmith/**")
 
 
 @pytest.fixture(autouse=True)
@@ -47,10 +47,10 @@ def _clear_config_cache():
 def issuesmith_config(tmp_path, monkeypatch):
     cfg_path = tmp_path / "issuesmith.yaml"
     payload = {
-        "repo": "sumipan/nexus",
+        "repo": "example/host",
         "label_namespace": "issuesmith",
         "timezone": "Asia/Tokyo",
-        "supported_repos": ["sumipan/nexus", "sumipan/issuesmith"],
+        "supported_repos": ["example/host", "sumipan/issuesmith"],
         "paths": {
             "queue": "jobs/issuesmith-queue.jsonl",
             "queue_state": "logs/issuesmith-queue-state.json",
@@ -246,22 +246,22 @@ def test_allow_paths_conflict_ignores_draft_and_sub_runs():
     from issuesmith.queue import _allow_paths_conflict
 
     develop = {"issue": 1, "engine": "claude", "role": "implementation", "phase": "develop",
-               "target_repo": "sumipan/nexus", "allow_paths": ["docs/DRAFTS.md"]}
+               "target_repo": "example/host", "allow_paths": ["docs/DRAFTS.md"]}
     draft = {"issue": 2, "engine": "claude", "role": "design", "phase": "draft",
-             "target_repo": "sumipan/nexus", "allow_paths": ["docs/DRAFTS.md"]}
+             "target_repo": "example/host", "allow_paths": ["docs/DRAFTS.md"]}
     sub = {"issue": 3, "engine": "claude", "role": "implementation", "phase": "sub",
-           "target_repo": "sumipan/nexus", "allow_paths": ["docs/DRAFTS.md"]}
+           "target_repo": "example/host", "allow_paths": ["docs/DRAFTS.md"]}
     legacy_design = {"issue": 4, "engine": "claude", "role": "design",
-                     "target_repo": "sumipan/nexus", "allow_paths": ["docs/DRAFTS.md"]}
+                     "target_repo": "example/host", "allow_paths": ["docs/DRAFTS.md"]}
     paths = ("docs/DRAFTS.md",)
     # a draft / sub candidate never waits
-    assert _allow_paths_conflict("sumipan/nexus", paths, [develop], candidate_phase="draft") is None
-    assert _allow_paths_conflict("sumipan/nexus", paths, [develop], candidate_phase="sub") is None
+    assert _allow_paths_conflict("example/host", paths, [develop], candidate_phase="draft") is None
+    assert _allow_paths_conflict("example/host", paths, [develop], candidate_phase="sub") is None
     # a develop candidate only waits for runs that write files
-    assert _allow_paths_conflict("sumipan/nexus", paths, [draft, sub, legacy_design], candidate_phase="develop") is None
-    assert _allow_paths_conflict("sumipan/nexus", paths, [draft, develop], candidate_phase="develop") == 1
+    assert _allow_paths_conflict("example/host", paths, [draft, sub, legacy_design], candidate_phase="develop") is None
+    assert _allow_paths_conflict("example/host", paths, [draft, develop], candidate_phase="develop") == 1
     # without candidate_phase (legacy callers) behaviour is unchanged for develop-like entries
-    assert _allow_paths_conflict("sumipan/nexus", paths, [develop]) == 1
+    assert _allow_paths_conflict("example/host", paths, [develop]) == 1
 
 
 def test_allow_paths_conflict_different_repos():
@@ -272,7 +272,7 @@ def test_allow_paths_conflict_different_repos():
             "issue": 2976,
             "engine": "cursor",
             "role": "implementation",
-            "target_repo": "sumipan/nexus",
+            "target_repo": "example/host",
             "allow_paths": ["tools/secretary/**"],
         }
     ]
@@ -393,7 +393,7 @@ def test_draft_done_does_not_release_when_develop_ready(
     from issuesmith import queue as qmod
 
     store = _store(tmp_path)
-    store.add_in_flight(100, "claude", role="design", allow_paths=("src/**",), target_repo="sumipan/nexus")
+    store.add_in_flight(100, "claude", role="design", allow_paths=("src/**",), target_repo="example/host")
     store.enqueue(
         issue=200,
         phase="draft",
@@ -434,7 +434,7 @@ def test_status_shows_conflict_waiting(tmp_path, monkeypatch, issuesmith_config,
         role="implementation",
         phase="develop",
         allow_paths=("tools/secretary/**",),
-        target_repo="sumipan/nexus",
+        target_repo="example/host",
     )
     r = store.enqueue(
         issue=2976,
@@ -475,14 +475,14 @@ def test_sub_done_milestone_parent_releases_in_flight(tmp_path, monkeypatch, iss
     store = _store(tmp_path)
     store.add_in_flight(
         2934, "cursor", role="implementation",
-        allow_paths=("tools/mltgnt_bridge/progress.py",), target_repo="sumipan/nexus",
+        allow_paths=("tools/mltgnt_bridge/progress.py",), target_repo="example/host",
     )
     store.enqueue(
         issue=2999, phase="develop", source="milestone-chain", actor_kind="automation",
         priority="normal", requested_by=["chain"], requested_at=_NOW,
     )
     child_body = (
-        "```yaml\ntarget_repo: sumipan/nexus\nbase_branch: main\nallow_paths:\n"
+        "```yaml\ntarget_repo: example/host\nbase_branch: main\nallow_paths:\n"
         '  - "tools/mltgnt_bridge/progress.py"\n```\n'
     )
     client = _DispatchClient(

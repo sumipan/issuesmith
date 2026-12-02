@@ -23,8 +23,8 @@ def local_client(tmp_path, monkeypatch):
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "repo": "sumipan/nexus",
-                "supported_repos": [_REPO, "sumipan/nexus"],
+                "repo": "example/host",
+                "supported_repos": [_REPO, "example/host"],
             }
         ),
         encoding="utf-8",

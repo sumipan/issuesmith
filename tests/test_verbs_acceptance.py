@@ -138,7 +138,7 @@ def test_check_acceptance_matches_multi_root_gate(
         capture_output=True,
     )
 
-    repos = {"sumipan/nexus": nexus, "sumipan/issuesmith": target}
+    repos = {"example/host": nexus, "sumipan/issuesmith": target}
     verdict = vac.check_acceptance(
         _BODY_MULTI_CONTRACT,
         [],
@@ -148,9 +148,9 @@ def test_check_acceptance_matches_multi_root_gate(
     expected_raw = check_gate_multi_root(
         _BODY_MULTI_CONTRACT,
         [],
-        {"sumipan/nexus": nexus, "sumipan/issuesmith": target},
+        {"example/host": nexus, "sumipan/issuesmith": target},
         contracts={
-            "sumipan/nexus": {"paths_must_exist": ["only_in_nexus.md"]},
+            "example/host": {"paths_must_exist": ["only_in_nexus.md"]},
             "sumipan/issuesmith": {"paths_must_exist": ["only_in_target.py"]},
         },
     )
@@ -191,7 +191,7 @@ def test_review_tier_uses_fallback_when_pr_is_missing() -> None:
     body = f"## {ac_heading}\n- [x] done\n"
     facts = vac.review_tier(
         client,
-        "sumipan/nexus",
+        "example/host",
         "feat/none",
         issue_number=99,
         issue_body=body,
@@ -224,7 +224,7 @@ def test_review_tier_returns_pr_head_and_light_tier() -> None:
     body = f"## {ac_heading}\n- [x] ok\n"
     facts = vac.review_tier(
         client,
-        "sumipan/nexus",
+        "example/host",
         "feat/small",
         issue_number=None,
         issue_body=body,

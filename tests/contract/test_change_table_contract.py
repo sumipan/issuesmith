@@ -55,7 +55,7 @@ def _parent(sub_block_table: str, *, child_repo: str = "sumipan/issuesmith") -> 
     subs = get_config().sub_design_subsections  # (Scope, Design Policy, Changed Files, AC)
     allow = "\n".join(f'  - "{p}"' for p in _PARENT_ALLOW)
     return (
-        "```yaml\ntarget_repo: sumipan/nexus\nbase_branch: main\nallow_paths:\n"
+        "```yaml\ntarget_repo: example/host\nbase_branch: main\nallow_paths:\n"
         f"{allow}\n```\n\n"
         f"## {sec['design']}\n\nparent design\n\n"
         f"#### {SUB}1: core\n\n"

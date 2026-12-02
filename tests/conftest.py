@@ -79,16 +79,16 @@ NEXUS_DECLARATION_PHASES = [
 ]
 
 _NEXUS_CONFIG_PAYLOAD = {
-    "repo": "sumipan/nexus",
+    "repo": "example/host",
     "supported_repos": [
-        "sumipan/nexus",
-        "sumipan/mltgnt",
-        "sumipan/mltgnt-vscode-extension",
+        "example/host",
+        "example/repo-a",
+        "example/repo-b",
         "sumipan/ghdag",
-        "sumipan/slack-project",
-        "sumipan/diary",
-        "sumipan/nexus-companion",
-        "sumipan/okr-core",
+        "example/repo-c",
+        "example/repo-d",
+        "example/repo-e",
+        "example/repo-f",
         "sumipan/issuesmith",
     ],
     "phases": NEXUS_DECLARATION_PHASES,

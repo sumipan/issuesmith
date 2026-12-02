@@ -5,7 +5,7 @@ from issuesmith.gate_rules.design_lint_rules import DesignLintRules
 
 _VALID_YAML_HEAD = (
     "```yaml\n"
-    "target_repo: sumipan/nexus\n"
+    "target_repo: example/host\n"
     "base_branch: main\n"
     "allow_paths:\n"
     '  - "**"\n'
@@ -64,7 +64,7 @@ def test_scope_gate_over_hard_max_returns_violation():
     """AC-3: scope_gate.max_files above hard_max_files fails CP1 yaml contract."""
     body = (
         "```yaml\n"
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         "  - tests/**\n"
@@ -83,7 +83,7 @@ def test_scope_gate_over_hard_max_returns_violation():
 def test_scope_gate_within_hard_max_is_ok():
     body = (
         "```yaml\n"
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         "  - tests/**\n"

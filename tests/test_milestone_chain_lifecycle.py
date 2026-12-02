@@ -40,7 +40,7 @@ class TestIssue3130Fixes:
             + f"\n## Milestone\n\n### Sub-issue Plan\n"
             f"| # | {TITLE} | {TARGET_REPOSITORY} | {CONTENT} | {DEPENDENCY} |\n"
             "|---|--------|----------------|------|------|\n"
-            f"| 1 | expected title | `sumipan/nexus` | x | {NONE} |\n"
+            f"| 1 | expected title | `example/host` | x | {NONE} |\n"
         )
         parent = {
             "number": 100,
@@ -251,11 +251,11 @@ class TestConsolidation:
             + "\n## Milestone\n\n### Sub-issue Plan\n"
             f"| # | {TITLE} | {TARGET_REPOSITORY} | {CONTENT} | {DEPENDENCY} |\n"
             "|---|---|---|---|---|\n"
-            f"| 1 | sub one | `sumipan/nexus` | x | {NONE} |\n"
-            f"| 2 | sub two | `sumipan/nexus` | x | {NONE} |\n"
-            f"| 3 | sub three | `sumipan/nexus` | x | {NONE} |\n"
-            f"| 4 | sub four | `sumipan/nexus` | x | {NONE} |\n"
-            f"| 5 | sub five | `sumipan/nexus` | x | {NONE} |\n"
+            f"| 1 | sub one | `example/host` | x | {NONE} |\n"
+            f"| 2 | sub two | `example/host` | x | {NONE} |\n"
+            f"| 3 | sub three | `example/host` | x | {NONE} |\n"
+            f"| 4 | sub four | `example/host` | x | {NONE} |\n"
+            f"| 5 | sub five | `example/host` | x | {NONE} |\n"
         )
         kids = [
             _child_issue(

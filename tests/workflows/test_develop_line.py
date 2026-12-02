@@ -740,7 +740,7 @@ def cross_repo_same_target_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, 
 @pytest.fixture
 def cross_repo_other_target_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner_procs):
     """Issues on one slug; implementation targets another supported repo."""
-    host_slug = "example/issuesmith-host"
+    host_slug = "example/host-a"
     target_slug = "example/reference-host"
     forge_root, origin = _make_target_forge_root(tmp_path)
     host, external_dir, env, _ = _cross_repo_env(
@@ -2634,7 +2634,7 @@ def test_same_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> N
         capture_output=True,
     )
     issue = 7
-    pr_repo = "sumipan/nexus"
+    pr_repo = "example/host"
     issue_repo = pr_repo
     title, body = pr_title_and_body(issue, pr_repo, issue_repo)
     captured: dict[str, str] = {}
@@ -2709,7 +2709,7 @@ def test_cross_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> 
     )
     issue = 7
     pr_repo = "sumipan/issuesmith"
-    issue_repo = "sumipan/nexus"
+    issue_repo = "example/host"
     title, body = pr_title_and_body(issue, pr_repo, issue_repo)
     captured: dict[str, str] = {}
 

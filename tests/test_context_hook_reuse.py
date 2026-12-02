@@ -157,7 +157,7 @@ def test_reuse_source_unrecorded(
     body = (
         "```yaml\n"
         "target_repo: sumipan/issuesmith\n"
-        "issue_repo: sumipan/nexus\n"
+        "issue_repo: example/host\n"
         "base_branch: main\n"
         "```\n\n## Purpose\ntest"
     )

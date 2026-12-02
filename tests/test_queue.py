@@ -156,7 +156,7 @@ class TestSeedKey:
 
 _VALID_BODY = (
     "```yaml\n"
-    "target_repo: sumipan/nexus\n"
+    "target_repo: example/host\n"
     "base_branch: main\n"
     "allow_paths:\n"
     '  - "tools/**"\n'
@@ -480,10 +480,10 @@ _AFTER_FEATURE_PATTERNS = (
 def issuesmith_config(tmp_path, monkeypatch):
     cfg_path = tmp_path / "issuesmith.yaml"
     payload = {
-        "repo": "sumipan/nexus",
+        "repo": "example/host",
         "label_namespace": "issuesmith",
         "timezone": "Asia/Tokyo",
-        "supported_repos": ["sumipan/nexus", "sumipan/issuesmith"],
+        "supported_repos": ["example/host", "sumipan/issuesmith"],
         "paths": {
             "queue": "jobs/issuesmith-queue.jsonl",
             "queue_state": "logs/issuesmith-queue-state.json",

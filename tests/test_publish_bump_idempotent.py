@@ -131,7 +131,7 @@ def test_maybe_bump_version_skips_when_bump_commit_in_range(tmp_path: Path):
     router = _git_router(["chore: bump version to 0.79.0 (Y: B1)", "fix: x"], {})
     with patch("issuesmith.bump_commits._run_git", side_effect=router), \
          patch("issuesmith.ops.publish._run_version_bump") as run_bump:
-        assert _maybe_bump_version(tmp_path, "main", "sumipan/ghdag", "sumipan/nexus") is None
+        assert _maybe_bump_version(tmp_path, "main", "sumipan/ghdag", "example/host") is None
     run_bump.assert_not_called()
 
 
@@ -140,7 +140,7 @@ def test_maybe_bump_version_skips_when_bump_not_at_head(tmp_path: Path):
     router = _git_router(_BUMP_NOT_AT_HEAD_LOG, {})
     with patch("issuesmith.bump_commits._run_git", side_effect=router), \
          patch("issuesmith.ops.publish._run_version_bump") as run_bump:
-        assert _maybe_bump_version(tmp_path, "main", "sumipan/ghdag", "sumipan/nexus") is None
+        assert _maybe_bump_version(tmp_path, "main", "sumipan/ghdag", "example/host") is None
     run_bump.assert_not_called()
 
 
@@ -150,7 +150,7 @@ def test_maybe_bump_version_runs_when_no_bump_commit(tmp_path: Path):
     ok = MagicMock(returncode=0, stdout="", stderr="")
     with patch("issuesmith.bump_commits._run_git", side_effect=router), \
          patch("issuesmith.ops.publish._run_version_bump", return_value=ok) as run_bump:
-        assert _maybe_bump_version(tmp_path, "main", "sumipan/ghdag", "sumipan/nexus") is None
+        assert _maybe_bump_version(tmp_path, "main", "sumipan/ghdag", "example/host") is None
     run_bump.assert_called_once()
     # Compare against the fetched remote ref; local main may be stale (#4508).
     run_bump.assert_called_with(ANY, "origin/main")
@@ -242,7 +242,7 @@ def test_publish_reports_pr_list_failure_instead_of_crashing(tmp_path: Path):
          patch("issuesmith.ops.publish.get_forge", return_value=client):
         result = publish(
             issue_number=3572, branch="feat/issue-3572-b67bdaa4", base_branch="main",
-            worktree=tmp_path, repo="sumipan/ghdag", issue_repo="sumipan/nexus",
+            worktree=tmp_path, repo="sumipan/ghdag", issue_repo="example/host",
         )
     assert result.status == "PR_LIST_FAILED"
     assert "rate limit" in result.stderr

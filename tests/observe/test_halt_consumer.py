@@ -71,4 +71,4 @@ class TestHaltResolutionViaObserve:
         assert snap2.halt is True
         assert snap2.halt_scope == 'phase:develop'
         assert snap2.halt_event == 'systemic_step_failure'
-_VALID_BODY = '```yaml\ntarget_repo: sumipan/nexus\nbase_branch: main\nallow_paths:\n  - "src/**"\n```\n'
+_VALID_BODY = '```yaml\ntarget_repo: example/host\nbase_branch: main\nallow_paths:\n  - "src/**"\n```\n'

@@ -303,7 +303,7 @@ _QUEUED = 3700
 def _paths_body(path: str) -> str:
     return (
         "```yaml\n"
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         f'  - "{path}"\n'
@@ -330,7 +330,7 @@ def _tick_budget_setup(tmp_path, monkeypatch):
     for n in _IN_FLIGHT:
         store.add_in_flight(
             n, "codex", role="implementation",
-            allow_paths=(f"inflight/{n}/**",), target_repo="sumipan/nexus",
+            allow_paths=(f"inflight/{n}/**",), target_repo="example/host",
         )
     store.enqueue(
         issue=_QUEUED, phase="draft", source="skill", actor_kind="human",

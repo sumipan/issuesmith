@@ -233,7 +233,7 @@ def test_other_label_does_not_set_intentional_hold():
 
 def test_scope_milestone_with_cp1_must_fail_still_intentional_hold():
     """cp1_must_fail: true + scope:milestone still yields intentional_hold: True"""
-    body = "```yaml\ncp1_must_fail: true\ntarget_repo: sumipan/nexus\n```\n\n## Overview\ncontent\n"
+    body = "```yaml\ncp1_must_fail: true\ntarget_repo: example/host\n```\n\n## Overview\ncontent\n"
     result = check_gate(body, ["scope:milestone"])
     assert result["status"] == "FAIL"
     assert result["intentional_hold"] is True
@@ -246,7 +246,7 @@ def test_scope_milestone_with_cp1_must_fail_still_intentional_hold():
 # ASCII fixture data.
 _MIGRATION_COMPLETE_BODY = """\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - "tools/foo.py"

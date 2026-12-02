@@ -90,7 +90,7 @@ class TestQueueBlockMatching:
         assert {block.kind for block in matched} == {"global", "main_red", "repo_hold"}
 
         unmatched = qmod._blocks_for_request(
-            snap, phase="draft", target_repo="sumipan/nexus"
+            snap, phase="draft", target_repo="example/host"
         )
         assert [block.kind for block in unmatched] == ["global"]
 

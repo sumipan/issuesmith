@@ -108,7 +108,7 @@ def test_no_delete_row_returns_empty(repo):
 def test_delete_row_for_other_repo_is_ignored(repo):
     body = _body(["src/app.py"], rows=_MODIFY_ROW)
     rows = [
-        ("sumipan/nexus", "scripts/git-sync.py", "delete"),
+        ("example/host", "scripts/git-sync.py", "delete"),
         ("sumipan/issuesmith", "src/app.py", "update"),
     ]
     with mock.patch.object(scope_coupling, "extract_change_table_rows", return_value=rows):

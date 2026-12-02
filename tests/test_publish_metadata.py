@@ -4,37 +4,37 @@ from issuesmith.ops.publish import _build_pr_metadata
 
 
 def test_cross_repo_single_target_never_closes():
-    title, body = _build_pr_metadata(99, "sumipan/issuesmith", "sumipan/nexus", target_count=1)
-    assert "Refs sumipan/nexus#99" in body
+    title, body = _build_pr_metadata(99, "sumipan/issuesmith", "example/host", target_count=1)
+    assert "Refs example/host#99" in body
     assert "Closes" not in body
 
 
 def test_cross_repo_multi_target_never_closes():
-    title, body = _build_pr_metadata(42, "sumipan/issuesmith", "sumipan/nexus", target_count=2)
-    assert "Refs sumipan/nexus#42" in body
+    title, body = _build_pr_metadata(42, "sumipan/issuesmith", "example/host", target_count=2)
+    assert "Refs example/host#42" in body
     assert "Closes" not in body
 
 
 def test_same_repo_multi_target_never_closes():
-    title, body = _build_pr_metadata(42, "sumipan/nexus", "sumipan/nexus", target_count=2)
+    title, body = _build_pr_metadata(42, "example/host", "example/host", target_count=2)
     assert "Refs #42" in body
     assert "Closes" not in body
 
 
 def test_title_unaffected_by_target_count():
     """Title does not depend on target_count (only the body changes)."""
-    t1, _ = _build_pr_metadata(1, "sumipan/nexus", "sumipan/nexus", target_count=1)
-    t2, _ = _build_pr_metadata(1, "sumipan/nexus", "sumipan/nexus", target_count=5)
+    t1, _ = _build_pr_metadata(1, "example/host", "example/host", target_count=1)
+    t2, _ = _build_pr_metadata(1, "example/host", "example/host", target_count=5)
     assert t1 == t2
     assert t1.endswith("Issue #1")
 
 
 def test_title_and_body_come_from_language_pack():
-    title, body = _build_pr_metadata(7, "sumipan/nexus", "sumipan/nexus")
+    title, body = _build_pr_metadata(7, "example/host", "example/host")
     assert title == "Implement Issue #7"
     assert body == "Auto-generated from the P1/P2 result.\n\nRefs #7"
-    title, _ = _build_pr_metadata(7, "sumipan/issuesmith", "sumipan/nexus")
-    assert title == "Implement sumipan/nexus#7"
+    title, _ = _build_pr_metadata(7, "sumipan/issuesmith", "example/host")
+    assert title == "Implement example/host#7"
 
 
 def test_unrestricted_placeholder_disables_allow_paths_filter():

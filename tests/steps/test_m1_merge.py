@@ -3,16 +3,16 @@
 PR / GraphQL fixtures were captured 2026-09-11 from live GitHub via
 ``ForgePort.api_request`` / GraphQL (CLAUDE.md section 10):
 
-  api_request("repos/sumipan/nexus/pulls?head=sumipan%3Afeat%2Fissue-3173-eb3c5291-diary&state=open")
+  api_request("repos/example/host/pulls?head=example%3Afeat%2Fissue-3173-eb3c5291-diary&state=open")
   -> success list (number=3183, body contains Refs #3173)
 
-  api_request("repos/sumipan/nexus/pulls?head=nobody%3Afeat%2Fnonexistent-zzzz&state=open")
+  api_request("repos/example/host/pulls?head=nobody%3Afeat%2Fnonexistent-zzzz&state=open")
   -> []
 
-  api_request("repos/sumipan/nexus/pulls/3183")
+  api_request("repos/example/host/pulls/3183")
   -> merged=false, mergeable_state=unknown
 
-  api_request("repos/sumipan/nexus/pulls/3181")
+  api_request("repos/example/host/pulls/3181")
   -> merged=true, state=closed
 
   GraphQL pullRequest(number:3183) (retry until computed)
@@ -32,17 +32,17 @@ import pytest
 
 from issuesmith import merge as merge_api
 
-PR_LIST_SUCCESS_JSON = json.dumps([{'number': 3183, 'state': 'open', 'title': 'Implement: Issue #3173', 'body': 'Auto-generated from P1/P2 result.\n\nRefs #3173', 'draft': False, 'head': {'ref': 'feat/issue-3173-eb3c5291-diary', 'label': 'sumipan:feat/issue-3173-eb3c5291-diary'}}])
+PR_LIST_SUCCESS_JSON = json.dumps([{'number': 3183, 'state': 'open', 'title': 'Implement: Issue #3173', 'body': 'Auto-generated from P1/P2 result.\n\nRefs #3173', 'draft': False, 'head': {'ref': 'feat/issue-3173-eb3c5291-diary', 'label': 'example:feat/issue-3173-eb3c5291-diary'}}])
 PR_LIST_ABSENT_JSON = '[]'
-PR_DETAIL_OPEN_JSON = json.dumps({'number': 3183, 'state': 'open', 'merged': False, 'mergeable': None, 'mergeable_state': 'unknown', 'title': 'Implement: Issue #3173', 'draft': False, 'body': 'Auto-generated from P1/P2 result.\n\nRefs #3173', 'head': {'ref': 'feat/issue-3173-eb3c5291-diary', 'label': 'sumipan:feat/issue-3173-eb3c5291-diary'}})
-PR_DETAIL_MERGED_JSON = json.dumps({'number': 3181, 'state': 'closed', 'merged': True, 'mergeable': None, 'mergeable_state': 'unknown', 'title': 'Implement: Issue #3128', 'draft': False, 'body': 'Auto-generated from P1/P2 result.\n\nRefs #3128', 'head': {'ref': 'feat/issue-3128-52c4f66e', 'label': 'sumipan:feat/issue-3128-52c4f66e'}})
+PR_DETAIL_OPEN_JSON = json.dumps({'number': 3183, 'state': 'open', 'merged': False, 'mergeable': None, 'mergeable_state': 'unknown', 'title': 'Implement: Issue #3173', 'draft': False, 'body': 'Auto-generated from P1/P2 result.\n\nRefs #3173', 'head': {'ref': 'feat/issue-3173-eb3c5291-diary', 'label': 'example:feat/issue-3173-eb3c5291-diary'}})
+PR_DETAIL_MERGED_JSON = json.dumps({'number': 3181, 'state': 'closed', 'merged': True, 'mergeable': None, 'mergeable_state': 'unknown', 'title': 'Implement: Issue #3128', 'draft': False, 'body': 'Auto-generated from P1/P2 result.\n\nRefs #3128', 'head': {'ref': 'feat/issue-3128-52c4f66e', 'label': 'example:feat/issue-3128-52c4f66e'}})
 GQL_CLEAN_JSON = json.dumps({'data': {'repository': {'pullRequest': {'mergeStateStatus': 'CLEAN', 'mergeable': 'MERGEABLE', 'state': 'OPEN', 'headRefName': 'feat/issue-3173-eb3c5291-diary'}}}})
 GQL_BLOCKED_JSON = json.dumps({'data': {'repository': {'pullRequest': {'mergeStateStatus': 'BLOCKED', 'mergeable': 'MERGEABLE', 'state': 'OPEN', 'headRefName': 'feat/issue-3173-eb3c5291-diary'}}}})
 
 def test_find_pr_success_uses_real_list_string() -> None:
     client = MagicMock()
     client.api_request.return_value = json.loads(PR_LIST_SUCCESS_JSON)
-    result = merge_api.find_pr(client, 'sumipan/nexus', 'feat/issue-3173-eb3c5291-diary', 3173)
+    result = merge_api.find_pr(client, 'example/host', 'feat/issue-3173-eb3c5291-diary', 3173)
     assert result.number == 3183
     assert result.state == 'open'
     assert result.stage == 'branch'
@@ -51,7 +51,7 @@ def test_find_pr_success_uses_real_list_string() -> None:
 def test_find_pr_absent_uses_real_empty_list_string() -> None:
     client = MagicMock()
     client.api_request.return_value = json.loads(PR_LIST_ABSENT_JSON)
-    result = merge_api.find_pr(client, 'sumipan/nexus', 'feat/nonexistent-zzzz', 9999)
+    result = merge_api.find_pr(client, 'example/host', 'feat/nonexistent-zzzz', 9999)
     assert result.number is None
     assert result.state == ''
     assert result.stage == ''
@@ -61,14 +61,14 @@ def test_already_merged_true_uses_real_merged_field() -> None:
     assert detail['merged'] is True
     client = MagicMock()
     client.api_request.return_value = detail
-    assert merge_api.is_already_merged(client, 'sumipan/nexus', 3181) is True
+    assert merge_api.is_already_merged(client, 'example/host', 3181) is True
 
 def test_already_merged_false_uses_real_open_detail() -> None:
     detail = json.loads(PR_DETAIL_OPEN_JSON)
     assert detail['merged'] is False
     client = MagicMock()
     client.api_request.return_value = detail
-    assert merge_api.is_already_merged(client, 'sumipan/nexus', 3183) is False
+    assert merge_api.is_already_merged(client, 'example/host', 3183) is False
 
 def test_merge_state_blocked_parses_graphql_blocked_fixture() -> None:
     payload = json.loads(GQL_BLOCKED_JSON)
@@ -76,7 +76,7 @@ def test_merge_state_blocked_parses_graphql_blocked_fixture() -> None:
     assert pr['mergeStateStatus'] == 'BLOCKED'
     client = MagicMock()
     with patch.object(merge_api, 'graphql_merge_state', return_value=merge_api.MergeStateInfo.from_mapping(pr)):
-        got = merge_api.get_merge_state(client, 'sumipan/nexus', 3183)
+        got = merge_api.get_merge_state(client, 'example/host', 3183)
     assert got.merge_state_status == 'BLOCKED'
 
 def test_graphql_merge_state_uses_client_graphql_data() -> None:
@@ -84,12 +84,12 @@ def test_graphql_merge_state_uses_client_graphql_data() -> None:
     data = payload['data']
     client = MagicMock()
     client.graphql.return_value = data
-    got = merge_api.graphql_merge_state(client, 'sumipan/nexus', 3183)
+    got = merge_api.graphql_merge_state(client, 'example/host', 3183)
     assert got.merge_state_status == 'CLEAN'
     assert got.head_ref_name == 'feat/issue-3173-eb3c5291-diary'
     client.graphql.assert_called_once()
     _, variables = client.graphql.call_args.args
-    assert variables == {'owner': 'sumipan', 'name': 'nexus', 'number': 3183}
+    assert variables == {'owner': 'example', 'name': 'host', 'number': 3183}
     client.pr_get.assert_not_called()
 
 def test_graphql_merge_state_fallback_on_exception(capsys) -> None:
@@ -97,8 +97,8 @@ def test_graphql_merge_state_fallback_on_exception(capsys) -> None:
     client = MagicMock()
     client.graphql.side_effect = RuntimeError('network')
     client.pr_get.return_value = detail
-    merge_api.graphql_merge_state(client, 'sumipan/nexus', 3183)
-    client.pr_get.assert_called_once_with(3183, repo='sumipan/nexus')
+    merge_api.graphql_merge_state(client, 'example/host', 3183)
+    client.pr_get.assert_called_once_with(3183, repo='example/host')
     assert 'falling back to pr_get' in capsys.readouterr().err
 
 def test_graphql_merge_state_fallback_invalid_repo() -> None:
@@ -114,8 +114,8 @@ def test_graphql_merge_state_fallback_when_merge_state_missing() -> None:
     client = MagicMock()
     client.graphql.return_value = {'repository': {'pullRequest': {}}}
     client.pr_get.return_value = detail
-    merge_api.graphql_merge_state(client, 'sumipan/nexus', 3183)
-    client.pr_get.assert_called_once_with(3183, repo='sumipan/nexus')
+    merge_api.graphql_merge_state(client, 'example/host', 3183)
+    client.pr_get.assert_called_once_with(3183, repo='example/host')
 
 def test_wait_merge_state_retries_on_blocked() -> None:
     blocked = merge_api.MergeStateInfo.from_mapping(json.loads(GQL_BLOCKED_JSON)['data']['repository']['pullRequest'])
@@ -126,7 +126,7 @@ def test_wait_merge_state_retries_on_blocked() -> None:
     def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
     with patch.object(merge_api, 'get_merge_state', side_effect=[blocked, blocked, clean]):
-        got = merge_api.wait_merge_state(client, 'sumipan/nexus', 3183, timeout_seconds=120.0, poll_interval_seconds=1.0, sleep=fake_sleep)
+        got = merge_api.wait_merge_state(client, 'example/host', 3183, timeout_seconds=120.0, poll_interval_seconds=1.0, sleep=fake_sleep)
     assert got.merge_state_status == 'CLEAN'
     assert sleeps == [5.0, 10.0]
 
@@ -136,7 +136,7 @@ def test_wait_merge_state_timeout_includes_last_state_and_pr_number() -> None:
     with patch.object(merge_api, 'get_merge_state', return_value=blocked), patch.object(merge_api, 'time') as mock_time:
         mock_time.monotonic.side_effect = [0.0, 0.0, 10.0]
         with pytest.raises(merge_api.MergeStateTimeoutError) as exc_info:
-            merge_api.wait_merge_state(client, 'sumipan/nexus', 3183, timeout_seconds=5.0, poll_interval_seconds=1.0, blocked_backoff_seconds=(), sleep=lambda _s: None)
+            merge_api.wait_merge_state(client, 'example/host', 3183, timeout_seconds=5.0, poll_interval_seconds=1.0, blocked_backoff_seconds=(), sleep=lambda _s: None)
     err = exc_info.value
     assert err.pr_number == 3183
     assert err.last_state.merge_state_status == 'BLOCKED'
@@ -144,7 +144,7 @@ def test_wait_merge_state_timeout_includes_last_state_and_pr_number() -> None:
 def test_find_companion_pr_uses_branch_suffix() -> None:
     client = MagicMock()
     client.api_request.return_value = json.loads(PR_LIST_SUCCESS_JSON)
-    number = merge_api.find_companion_pr(client, 'sumipan/nexus', 'feat/issue-3173-eb3c5291', companion_suffix='-diary')
+    number = merge_api.find_companion_pr(client, 'example/host', 'feat/issue-3173-eb3c5291', companion_suffix='-diary')
     assert number == 3183
     assert 'head=' in client.api_request.call_args.args[0]
 
@@ -152,7 +152,7 @@ def test_check_companion_ready_requires_approval_and_ci() -> None:
     client = MagicMock()
     client.api_request.return_value = [{'state': 'APPROVED'}]
     client.pr_checks.return_value = [{'conclusion': 'success'}]
-    result = merge_api.check_companion_ready(client, 'sumipan/nexus', 3183)
+    result = merge_api.check_companion_ready(client, 'example/host', 3183)
     assert result.ready is True
     assert result.review_decision == 'APPROVED'
     assert result.ci_ok is True

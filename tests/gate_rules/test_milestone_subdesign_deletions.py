@@ -154,7 +154,7 @@ def _milestone_body_rows(
     plan_rows: list[str] = []
     for num, (policy, rows) in enumerate(subs, start=1):
         table = "\n".join(
-            f"| `sumipan/nexus` | `{path}` | {change_type} | {content} |"
+            f"| `example/host` | `{path}` | {change_type} | {content} |"
             for path, change_type, content in rows
         )
         blocks.append(f"""\
@@ -176,7 +176,7 @@ def _milestone_body_rows(
     allow = "\n".join(f"  - {p}" for p in allow_paths)
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
 {allow}
@@ -267,7 +267,7 @@ def _sub_with_structured_ac(
     paths_must_not_exist: list[str] | None = None,
 ) -> str:
     table = "\n".join(
-        f"| `sumipan/nexus` | `{path}` | {change_type} | {desc} |"
+        f"| `example/host` | `{path}` | {change_type} | {desc} |"
         for path, change_type, desc in rows
     )
     exist = paths_must_exist if paths_must_exist is not None else []
@@ -314,14 +314,14 @@ def _milestone_with_subs(
     cfg = get_config()
     plan_deps = plan_deps or [cfg.language.no_deps_word] * len(subs)
     plan_rows = "\n".join(
-        f"| {i + 1} | sub{i + 1} | sumipan/nexus | scope{i + 1} | {plan_deps[i]} |"
+        f"| {i + 1} | sub{i + 1} | example/host | scope{i + 1} | {plan_deps[i]} |"
         for i in range(len(subs))
     )
     parent_ac_block = parent_ac or "```yaml\npaths_must_exist: []\npaths_must_not_exist: []\n```"
     allow = "\n".join(f"  - {p}" for p in allow_paths)
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
 {allow}
@@ -353,7 +353,7 @@ def test_deleted_path_in_paths_must_exist_parent_table_only():
 **Changed Files**:
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/parent/old.py` | Delete | drop |
+| `example/host` | `tools/parent/old.py` | Delete | drop |
 """
     parent_ac = """```yaml
 paths_must_exist:

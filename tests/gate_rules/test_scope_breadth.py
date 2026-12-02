@@ -80,7 +80,7 @@ def _use_pack(tmp_path, monkeypatch, pack_path):
     from issuesmith.config import reset_config_cache
 
     cfg = tmp_path / "issuesmith.yaml"
-    cfg.write_text(f"repo: sumipan/nexus\nlanguage_pack: {pack_path}\n", encoding="utf-8")
+    cfg.write_text(f"repo: example/host\nlanguage_pack: {pack_path}\n", encoding="utf-8")
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg))
     reset_config_cache()
 

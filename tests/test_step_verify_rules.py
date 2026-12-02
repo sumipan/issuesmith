@@ -123,7 +123,7 @@ def test_5581_recovery_body_fails_change_table_scope(tmp_path, monkeypatch):
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "repo": "sumipan/nexus",
+                "repo": "example/host",
                 "scope_gate": {"enabled": False},
                 "pin_packages": ["issuesmith", "ghdag", "mltgnt"],
             }
@@ -135,12 +135,12 @@ def test_5581_recovery_body_fails_change_table_scope(tmp_path, monkeypatch):
     table = (
         f"| {lt.REPOSITORY} | {lt.FILE_PATH} | {lt.CHANGE_TYPE} | {lt.DESCRIPTION} |\n"
         "|---|---|---|---|\n"
-        "| `sumipan/nexus` | `pyproject.toml` | modify | raise ghdag pin |\n"
-        "| `sumipan/nexus` | `tests/conventions/test_required_upstream_apis_exist.py` | modify | assert pin |\n"
+        "| `example/host` | `pyproject.toml` | modify | raise ghdag pin |\n"
+        "| `example/host` | `tests/conventions/test_required_upstream_apis_exist.py` | modify | assert pin |\n"
     )
     recovery_body = f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - tests/conventions/test_required_upstream_apis_exist.py
@@ -297,11 +297,11 @@ def _oversized_body() -> str:
         ("src/c/f3.py", "Modify"),
     ]
     table = "\n".join(
-        f"| `sumipan/nexus` | `{path}` | {kind} | x |" for path, kind in rows
+        f"| `example/host` | `{path}` | {kind} | x |" for path, kind in rows
     )
     return (
         '```yaml\n'
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         "  - src/**\n"
@@ -333,7 +333,7 @@ def test_verify_b1_cli_applies_deterministic_recovery_by_default(
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "repo": "sumipan/nexus",
+                "repo": "example/host",
                 "scope_gate": {"enabled": False},
                 "steps": {"b1": {"verify": "design_doc"}},
             }
@@ -371,7 +371,7 @@ def test_deterministic_recovery_skips_normal_sized_issue(tmp_path, monkeypatch):
 
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
-        yaml.safe_dump({"repo": "sumipan/nexus", "scope_gate": {"enabled": False}}),
+        yaml.safe_dump({"repo": "example/host", "scope_gate": {"enabled": False}}),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))

@@ -21,7 +21,7 @@ _clear_config_cache = _base._clear_config_cache
 
 _DATA_FILE_BODY = (
     "```yaml\n"
-    "target_repo: sumipan/nexus\n"
+    "target_repo: example/host\n"
     "base_branch: main\n"
     "allow_paths:\n"
     "  - configs/vcs.yml\n"
@@ -30,8 +30,8 @@ _DATA_FILE_BODY = (
     "## Changed Files\n\n"
     "| Repo | File | Change |\n"
     "|---|---|---|\n"
-    "| sumipan/nexus | configs/vcs.yml | {change} |\n"
-    "| sumipan/nexus | scripts/check-vcs-ownership.py | modify |\n"
+    "| example/host | configs/vcs.yml | {change} |\n"
+    "| example/host | scripts/check-vcs-ownership.py | modify |\n"
 )
 
 

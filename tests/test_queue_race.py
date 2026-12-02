@@ -13,7 +13,7 @@ _FIXED_NOW = datetime(2026, 9, 10, 19, 5, tzinfo=ZoneInfo("Asia/Tokyo"))
 _NOW = _FIXED_NOW.isoformat()
 _VALID_BODY = (
     "```yaml\n"
-    "target_repo: sumipan/nexus\n"
+    "target_repo: example/host\n"
     "base_branch: main\n"
     "allow_paths:\n"
     '  - "tools/**"\n'
@@ -37,7 +37,7 @@ def _store(tmp_path: Path) -> QueueStore:
 
 _BODY_3039 = (
     "```yaml\n"
-    "target_repo: sumipan/nexus\n"
+    "target_repo: example/host\n"
     "base_branch: main\n"
     "allow_paths:\n"
     '  - "skills/**"\n'
@@ -144,10 +144,10 @@ def test_dispatch_recovers_before_orphan_gate(tmp_path, monkeypatch):
     cfg_path.write_text(
         yaml.safe_dump(
             {
-                "repo": "sumipan/nexus",
+                "repo": "example/host",
                 "label_namespace": "issuesmith",
                 "timezone": "Asia/Tokyo",
-                "supported_repos": ["sumipan/nexus"],
+                "supported_repos": ["example/host"],
                 "paths": {
                     "queue": "q.jsonl",
                     "queue_state": "s.json",
@@ -246,7 +246,7 @@ def test_dispatch_recovers_before_orphan_gate(tmp_path, monkeypatch):
 
     body_3046 = (
         "```yaml\n"
-        "target_repo: sumipan/nexus\n"
+        "target_repo: example/host\n"
         "base_branch: main\n"
         "allow_paths:\n"
         '  - "skills/**"\n'

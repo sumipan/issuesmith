@@ -4,7 +4,7 @@ import pytest
 
 from issuesmith.targets import targets_from_issue
 
-ISSUE_REPO = "sumipan/nexus"
+ISSUE_REPO = "example/host"
 
 
 def _ac_body(*, paths_must_exist=None, targets=None) -> str:

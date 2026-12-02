@@ -25,7 +25,7 @@ def _body_with_parent_section_after_last_sub() -> str:
     sub2 = _sub_block(2, "beta", "tools/foo/b.py")
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - tools/foo/**
@@ -39,8 +39,8 @@ allow_paths:
 ### {changed}
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | Add | a |
-| `sumipan/nexus` | `tools/foo/b.py` | Add | b |
+| `example/host` | `tools/foo/a.py` | Add | a |
+| `example/host` | `tools/foo/b.py` | Add | b |
 
 ## {sections["milestone"]}
 
@@ -53,8 +53,8 @@ allow_paths:
 ## {changed}
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | Add | a |
-| `sumipan/nexus` | `tools/foo/b.py` | Add | b |
+| `example/host` | `tools/foo/a.py` | Add | a |
+| `example/host` | `tools/foo/b.py` | Add | b |
 
 ## {sections["acceptance_criteria"]}
 
@@ -178,7 +178,7 @@ def test_main_prev_report_appends_oscillation(tmp_path, monkeypatch, capsys):
 def _minimal_milestone_with_sub(block: str) -> str:
     return f"""\
 ```yaml
-target_repo: sumipan/nexus
+target_repo: example/host
 base_branch: main
 allow_paths:
   - tools/foo/**
@@ -198,7 +198,7 @@ allow_paths:
 ## Changed Files
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | Add | add a |
+| `example/host` | `tools/foo/a.py` | Add | add a |
 
 ## Acceptance Criteria
 
@@ -225,7 +225,7 @@ def test_placeholder_design_detects_change_content_only():
 **{changed}**:
 | {_TABLE_HEADER} |
 |---|---|---|---|
-| `sumipan/nexus` | `tools/foo/a.py` | Add | {PLACEHOLDER_CHANGE_CONTENT} |
+| `example/host` | `tools/foo/a.py` | Add | {PLACEHOLDER_CHANGE_CONTENT} |
 
 **{ac}**:
 - [ ] First real acceptance criterion alpha
