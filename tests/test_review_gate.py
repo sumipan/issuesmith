@@ -423,21 +423,12 @@ def test_worktree_diff_lines_rejects_malformed_numstat(
     "tier_cfg",
     [None, TierConfig(kind="design_doc")],
 )
-@pytest.mark.parametrize("review_tier", [None, "light"])
 def test_check_without_pr_diff_tier_preserves_review_tier(
     tmp_path: Path,
     tier_cfg: TierConfig | None,
-    review_tier: str | None,
 ) -> None:
     """Refs sumipan/nexus#8461 — non-pr_diff step tier passes None to the review engine."""
-    review = ReviewConfig(
-        role="review",
-        template="cp2.md",
-        success_status="CP2_PASS",
-        failure_status="CP2_FAIL",
-        tier=review_tier,
-    )
-    gate = ReviewGate(review, "x", tmp_path, {}, tier_cfg=tier_cfg)
+    gate = ReviewGate(_review_cfg(), "x", tmp_path, {}, tier_cfg=tier_cfg)
     with patch(
         "issuesmith.engine.run_guarded_output",
         return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),

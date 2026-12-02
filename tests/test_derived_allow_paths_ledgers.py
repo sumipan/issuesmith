@@ -78,7 +78,6 @@ def forbidden_jsonl_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
         yaml.safe_dump({
             "repo": "example/repo",
             "forbidden_pr_paths": ["[!s]*.jsonl"],
-            "derived_allow": {"enabled": True},
         }),
         encoding="utf-8",
     )

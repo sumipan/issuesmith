@@ -63,7 +63,6 @@ def _chain_config(**kwargs):
         "enabled": True,
         "child_priority": "normal",
         "auto_develop": True,
-        "auto_close_parent": True,
     }
     defaults.update(kwargs)
     return MilestoneChainConfig(**defaults)
@@ -270,7 +269,7 @@ class TestChainRules:
 
 
     def test_auto_close_parent_closes_completed(self, tmp_path):
-        """Refs #7962 — auto_close_parent passes completed to issue_close."""
+        """Refs #7962 — completed children close the parent milestone."""
         store = _store(tmp_path)
         store.update_milestone_chain(100, {"stage": "children_validated"})
         child = _child_issue(101, state="CLOSED", labels=["issuesmith:merge-done"])
@@ -278,7 +277,7 @@ class TestChainRules:
             issues={100: _parent_issue(), 101: child},
             children={1: [child]},
         )
-        advance_milestone_chains(store, client, _chain_config(auto_close_parent=True))
+        advance_milestone_chains(store, client, _chain_config())
         assert client.closed == [100]
         assert client.close_reasons[100] == "completed"
 
