@@ -239,5 +239,3 @@ class TestCheckGateRepoRoot:
         result = check_gate(BODY_ONE_UNCHECKED, ["scope:migration"], repo_root=tmp_path)
         assert result["action"] == "migrate"
         assert result["contract_failures"] == []
-
-

@@ -129,5 +129,3 @@ def test_step_verify_reaches_the_same_result(tmp_path: Path) -> None:
     with _patch_cfg(tmp_path):
         violations = collect_violations(body, [])
     assert violations == []
-
-
