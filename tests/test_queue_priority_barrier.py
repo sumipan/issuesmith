@@ -1,4 +1,4 @@
-"""Priority barrier: low waits while any high request is active (#6254)."""
+"""Priority barrier: low waits only while a dispatchable high request is ahead (#8507)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from issuesmith.config import get_config
 from issuesmith.queue import plan
 from issuesmith.queue_store import QueueStore
 from tests.test_queue import _VALID_BODY, _ProdShapeClient
@@ -32,12 +33,16 @@ _BODY_WITH_OPEN_DEP = (
 )
 
 
-def _client_for_issues(*issue_numbers: int) -> _ProdShapeClient:
+def _client_for_issues(
+    *issue_numbers: int,
+    high_body: str | None = None,
+) -> _ProdShapeClient:
+    high_body = high_body if high_body is not None else _BODY_WITH_OPEN_DEP
     issues = {
         n: {
             "state": "OPEN",
             "title": "t",
-            "body": _BODY_WITH_OPEN_DEP if n == 100 else _VALID_BODY,
+            "body": high_body if n == 100 else _VALID_BODY,
             "labels": [],
         }
         for n in issue_numbers
@@ -47,7 +52,7 @@ def _client_for_issues(*issue_numbers: int) -> _ProdShapeClient:
             "number": n,
             "title": "t",
             "state": "open",
-            "body": _BODY_WITH_OPEN_DEP if n == 100 else _VALID_BODY,
+            "body": high_body if n == 100 else _VALID_BODY,
             "labels": [],
         }
         for n in issue_numbers
@@ -82,8 +87,10 @@ def _enqueue_high_low_with_open_body_dep(store: QueueStore) -> tuple[str, str]:
     return high.request_id, low.request_id
 
 
-def test_plan_low_waits_with_priority_barrier_while_high_waits(tmp_path, monkeypatch):
-    """#6254 / #7963: low waits with priority_barrier while high is blocked on precondition."""
+def test_issue_8507_low_dispatches_when_high_waits_on_precondition(
+    tmp_path, monkeypatch,
+):
+    """#8507 AC1: low may dispatch while high waits on precondition."""
     from issuesmith import queue as qmod
 
     store = _store(tmp_path)
@@ -97,6 +104,124 @@ def test_plan_low_waits_with_priority_barrier_while_high_waits(tmp_path, monkeyp
     assert high_entry.decision == "wait"
     assert high_entry.reason == "precondition"
     low_entry = by_id[low_rid]
+    assert low_entry.decision == "dispatch"
+    assert low_entry.reason == "ok"
+
+
+def test_low_waits_when_high_is_dispatchable(tmp_path, monkeypatch):
+    """#8507 AC2: low waits on priority_barrier while a dispatchable high exists."""
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    high_rid, low_rid = _enqueue_high_low_with_open_body_dep(store)
+    client = _client_for_issues(100, 200, high_body=_VALID_BODY)
+    _patch_gates(monkeypatch, qmod)
+
+    queue_plan = plan(store, client, now=_PLAN_NOW)
+    by_id = {e.request_id: e for e in queue_plan.entries}
+    low_entry = by_id[low_rid]
     assert low_entry.decision == "wait"
     assert low_entry.reason == "priority_barrier"
     assert low_entry.detail == "waiting high: #100"
+    high_entry = by_id[high_rid]
+    assert high_entry.decision == "dispatch"
+    assert high_entry.reason == "ok"
+
+
+def test_low_waits_when_high_waits_for_slot(tmp_path, monkeypatch):
+    """#8507 AC3: low waits when high is blocked on slot_full."""
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    high_rid, low_rid = _enqueue_high_low_with_open_body_dep(store)
+    client = _client_for_issues(100, 200, high_body=_VALID_BODY)
+    _patch_gates(monkeypatch, qmod)
+
+    engine = qmod._resolve_engine("draft")
+    limit = get_config().concurrency.limit(engine)
+    for i in range(limit):
+        store.add_in_flight(9000 + i, engine, role="design", phase="draft")
+
+    queue_plan = plan(store, client, now=_PLAN_NOW)
+    by_id = {e.request_id: e for e in queue_plan.entries}
+    high_entry = by_id[high_rid]
+    assert high_entry.decision == "wait"
+    assert high_entry.reason == "slot_full"
+    low_entry = by_id[low_rid]
+    assert low_entry.decision == "wait"
+    assert low_entry.reason == "priority_barrier"
+    assert low_entry.detail == "waiting high: #100"
+
+
+def test_low_dispatches_when_high_is_phase_blocked(tmp_path, monkeypatch):
+    """#8507 AC4: low draft may dispatch while high develop is phase-blocked."""
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    high = store.enqueue(
+        issue=100,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="high",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    store.set_halt(True, "x", scope="phase:develop", event="test")
+    low = store.enqueue(
+        issue=200,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="low",
+        requested_by=["bob"],
+        requested_at=_NOW,
+    )
+    client = _client_for_issues(100, 200, high_body=_VALID_BODY)
+    _patch_gates(monkeypatch, qmod)
+
+    queue_plan = plan(store, client, now=_PLAN_NOW)
+    by_id = {e.request_id: e for e in queue_plan.entries}
+    high_entry = by_id[high.request_id]
+    assert high_entry.decision == "wait"
+    assert high_entry.reason == "halt"
+    low_entry = by_id[low.request_id]
+    assert low_entry.decision == "dispatch"
+    assert low_entry.reason == "ok"
+
+
+def test_low_enqueued_before_high_still_waits(tmp_path, monkeypatch):
+    """#8507 AC5: active_order order does not bypass priority_barrier for low."""
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    low = store.enqueue(
+        issue=200,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="low",
+        requested_by=["bob"],
+        requested_at=_NOW,
+    )
+    high = store.enqueue(
+        issue=100,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="high",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    client = _client_for_issues(100, 200, high_body=_VALID_BODY)
+    _patch_gates(monkeypatch, qmod)
+
+    queue_plan = plan(store, client, now=_PLAN_NOW)
+    by_id = {e.request_id: e for e in queue_plan.entries}
+    low_entry = by_id[low.request_id]
+    assert low_entry.decision == "wait"
+    assert low_entry.reason == "priority_barrier"
+    assert low_entry.detail == "waiting high: #100"
+    high_entry = by_id[high.request_id]
+    assert high_entry.decision == "dispatch"
+    assert high_entry.reason == "ok"

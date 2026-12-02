@@ -206,6 +206,13 @@ PlanReason = Literal[
     "priority_barrier",
 ]
 
+_NON_BARRIER_REASONS: frozenset[PlanReason] = frozenset({
+    "halt",
+    "decision_pending",
+    "precondition",
+    "deletion_refs",
+})
+
 
 @dataclass(frozen=True)
 class PlanEntry:
@@ -1968,19 +1975,15 @@ def _plan_with_window(
     max_per_tick = 1 if _serial_concurrency() else concurrency.max_dispatch_per_tick
     dispatched_this_tick = 0
     entries: list[PlanEntry] = []
+    high_rids: set[str] = set()
 
-    high_issues: list[int] = []
-    seen_high: set[int] = set()
-    for rid in snap.active_order:
-        hres = store.effective_request(snap, rid)
-        if hres is None or hres.priority != "high":
-            continue
-        if hres.issue in seen_high:
-            continue
-        high_issues.append(hres.issue)
-        seen_high.add(hres.issue)
+    def _plan_order_is_low(rid: str) -> bool:
+        eff = store.effective_request(snap, rid)
+        return eff is not None and eff.priority == "low"
 
-    for rid in list(snap.active_order):
+    ordered_rids = sorted(list(snap.active_order), key=_plan_order_is_low)
+
+    for rid in ordered_rids:
         req = store.effective_request(snap, rid)
         if req is None:
             continue
@@ -1989,10 +1992,25 @@ def _plan_with_window(
         except Exception:
             engine = None
 
-        if req.priority == "low" and high_issues:
-            detail = "waiting high: " + ", ".join(f"#{n}" for n in high_issues)
-            entries.append(_plan_wait_entry(req, "priority_barrier", detail, engine))
-            continue
+        if req.priority == "high":
+            high_rids.add(req.request_id)
+
+        if req.priority == "low":
+            barrier_high: list[int] = []
+            seen_barrier_high: set[int] = set()
+            for prior in entries:
+                if prior.request_id not in high_rids:
+                    continue
+                if prior.reason in _NON_BARRIER_REASONS:
+                    continue
+                if prior.issue in seen_barrier_high:
+                    continue
+                barrier_high.append(prior.issue)
+                seen_barrier_high.add(prior.issue)
+            if barrier_high:
+                detail = "waiting high: " + ", ".join(f"#{n}" for n in barrier_high)
+                entries.append(_plan_wait_entry(req, "priority_barrier", detail, engine))
+                continue
 
         if not _source_in_window(
             req.source, req.actor_kind, now, start, end, extra_sources
