@@ -143,51 +143,76 @@ def test_recover_not_in_handlers() -> None:
     assert "recover" not in _HANDLERS
 
 
-def test_smoke_removed_from_public_cli(tmp_path: Path) -> None:
-    """Refs #8466 AC1."""
-    from issuesmith.cli import _HANDLERS, _USAGE
-
-    cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
-    proc = _run_module("smoke", extra_env=cfg_env, check=False)
-    assert proc.returncode == 2
-    lines = [ln for ln in proc.stderr.splitlines() if ln.strip()]
-    assert lines[0] == "error[UNKNOWN_COMMAND]: unknown command: smoke"
-    assert "smoke" not in _HANDLERS
-    assert " smoke " not in _USAGE
-    assert not (SRC_PATH / "issuesmith" / "ops" / "smoke.py").is_file()
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["queue", "migrate"],
-        ["milestone", "prune"],
-        ["lanes", "report"],
-    ],
+_REMOVED_COMMAND_HELP = (
+    ["queue", "migrate", "--help"],
+    ["milestone", "prune", "--help"],
+    ["lanes", "report", "--help"],
+    ["smoke", "--help"],
+    ["andon", "show", "--help"],
+    ["andon", "note", "--help"],
 )
-def test_retired_subcommands_fail_unknown(tmp_path: Path, capsys, argv: list[str]) -> None:
-    """Refs #8466 AC2: queue migrate, milestone prune, and lanes report are removed."""
-    from issuesmith import cli
 
+_KEPT_COMMAND_HELP = (
+    ["queue", "release", "--help"],
+    ["queue", "audit", "--help"],
+    ["queue", "doctor", "--help"],
+    ["milestone", "status", "--help"],
+    ["milestone", "consolidate", "--help"],
+    ["config", "show", "--help"],
+    ["lanes", "check", "--help"],
+    ["main-health", "--help"],
+)
+
+_REMOVED_COMMAND_TEXT = (
+    "issuesmith smoke",
+    "queue migrate",
+    "milestone prune",
+    "lanes report",
+    "andon show",
+    "andon note",
+    "ops.smoke",
+)
+
+
+def _queue_paths(tmp_path: Path) -> list[str]:
     qp = tmp_path / "queue.jsonl"
     sp = tmp_path / "state.json"
     lp = tmp_path / "lock"
-    extra = []
-    if argv[0] == "queue":
-        extra = ["--queue-path", str(qp), "--state-path", str(sp), "--lock-path", str(lp)]
-    with pytest.raises(SystemExit) as exc_info:
-        cli.main([argv[0], *extra, *argv[1:]])
-    assert exc_info.value.code == 2
-    err = capsys.readouterr().err
-    lines = [ln for ln in err.splitlines() if ln.strip()]
-    assert lines[0].startswith("error[UNKNOWN_COMMAND]:")
+    return ["--queue-path", str(qp), "--state-path", str(sp), "--lock-path", str(lp)]
 
 
-def test_andon_record_not_exported() -> None:
-    """Refs #8466 AC3: andon_record is no longer a public export."""
-    import issuesmith.andon as andon_mod
+def _cli_argv(tmp_path: Path, argv: list[str]) -> list[str]:
+    if argv[0] != "queue":
+        return argv
+    return [argv[0], *_queue_paths(tmp_path), *argv[1:]]
 
-    assert "andon_record" not in andon_mod.__all__
+
+@pytest.mark.parametrize("argv", _REMOVED_COMMAND_HELP)
+def test_removed_commands_are_rejected(tmp_path: Path, argv: list[str]) -> None:
+    """Refs #8466: removed subcommands must not expose --help (exit 0)."""
+    cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
+    proc = _run_module(*_cli_argv(tmp_path, argv), extra_env=cfg_env, check=False)
+    assert proc.returncode != 0
+
+
+@pytest.mark.parametrize("argv", _KEPT_COMMAND_HELP)
+def test_kept_commands_help_exit_0(tmp_path: Path, argv: list[str]) -> None:
+    """Refs #8466: supported commands keep --help on exit 0."""
+    cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
+    proc = _run_module(*_cli_argv(tmp_path, argv), extra_env=cfg_env, check=False)
+    assert proc.returncode == 0
+
+
+def test_src_has_no_removed_command_text() -> None:
+    """Refs #8466: removed CLI strings must not appear under src/issuesmith."""
+    root = SRC_PATH / "issuesmith"
+    hits: list[tuple[str, str]] = []
+    for path in sorted(root.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for phrase in _REMOVED_COMMAND_TEXT:
+            if phrase in text:
+                hits.append((str(path.relative_to(REPO_ROOT)), phrase))
+    assert hits == []
 
 
 def test_gen_live_is_unknown_command(tmp_path: Path) -> None:

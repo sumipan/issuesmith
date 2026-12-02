@@ -28,7 +28,6 @@ class Ledger:
     backlog: list[int] = field(default_factory=list)
     queued_stale_minutes: int = 30
     api_min_remaining: int = 800
-    report_every_minutes: int = 120
     report_since: str = ""
     high: set[int] = field(default_factory=set)
     high_labels: tuple[str, ...] = ()
@@ -157,7 +156,6 @@ def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
         backlog=[int(x) for x in (raw.get("backlog") or [])],
         queued_stale_minutes=int(raw.get("queued_stale_minutes", 30)),
         api_min_remaining=int(raw.get("api_min_remaining", default_api_min)),
-        report_every_minutes=int(raw.get("report_every_minutes", 120)),
         report_since=str(raw.get("report_since") or ""),
         high={int(x) for x in (raw.get("high") or [])},
         high_labels=tuple(str(x) for x in (raw.get("high_labels") or [])),

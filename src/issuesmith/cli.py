@@ -21,7 +21,7 @@ _READ_ONLY_COMMANDS = frozenset(
     {"deps", "tier", "gate-preflight", "doctor", "metrics", "comments"}
 )
 _READ_ONLY_SUBCOMMANDS: dict[str, frozenset[str]] = {
-    "andon": frozenset({"list", "show"}),
+    "andon": frozenset({"list"}),
     "queue": frozenset({"status"}),
     "config": frozenset({"show", "schema"}),
     "milestone": frozenset({"status"}),
@@ -45,9 +45,7 @@ usage: issuesmith andon <subcommand> ...
 
 subcommands:
   list [--all] [--json]    list open (unanswered) andons (--json: records with raised_at / notes)
-  show <andon-id>          show a specific andon by id
   answer <andon-id> <action> [--by human|agent]  post answer, remove label, call resume hook
-  note <andon-id> --key <key> --value <value>  record a note on an open andon (no label change)
   auto-answer [--apply] [--json]  plan (or apply) configured auto-answer rules
   diagnose [--apply] [--json]     plan (or apply) deterministic diagnosis bundling / triggers
 """
@@ -69,7 +67,7 @@ commands:
   lanes check [--apply] [--json] [--out PATH]
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   main-health  (run observe.main_health.command on the base branch, write state)
-  andon list | show | answer | note | auto-answer
+  andon list | answer | auto-answer | diagnose
 """
 
 def _parse_args(parser: ContractParser, argv: list[str]) -> argparse.Namespace | int:
@@ -395,17 +393,10 @@ def _andon_parser() -> ContractParser:
     p_list = sub.add_parser("list")
     p_list.add_argument("--all", action="store_true")
     p_list.add_argument("--json", action="store_true")
-    p_show = sub.add_parser("show")
-    p_show.add_argument("andon_id")
-    p_show.add_argument("--json", action="store_true")
     p_answer = sub.add_parser("answer")
     p_answer.add_argument("andon_id")
     p_answer.add_argument("action")
     p_answer.add_argument("--by", default="human", choices=["human", "agent"])
-    p_note = sub.add_parser("note")
-    p_note.add_argument("andon_id")
-    p_note.add_argument("--key", required=True)
-    p_note.add_argument("--value", required=True)
     p_auto = sub.add_parser("auto-answer")
     p_auto.add_argument("--apply", action="store_true")
     p_auto.add_argument("--json", action="store_true")
@@ -462,16 +453,14 @@ def _cmd_andon(argv: list[str]) -> int:
         apply_auto_answers,
         list_open,
         list_open_records,
-        note,
         plan_auto_answers,
-        to_comment,
     )
 
     if not argv:
         return fail(
             "MISSING_ARGUMENT",
             "subcommand required",
-            "subcommands: list, show, answer, note, auto-answer, diagnose",
+            "subcommands: list, answer, auto-answer, diagnose",
         )
     parser = _andon_parser()
     if argv[0] in {"-h", "--help"}:
@@ -501,21 +490,6 @@ def _cmd_andon(argv: list[str]) -> int:
             print("no open andons")
         for a in andons:
             print(f"{a.id}\t{a.kind}\tissue #{a.issue}\t{a.summary}")
-        return 0
-
-    if args.subcmd == "show":
-        if args.json:
-            records = list_open_records(client)
-            record = next((r for r in records if r.get("id") == args.andon_id), None)
-            if record is None:
-                return fail("NOT_FOUND", f"andon not found: {args.andon_id}")
-            print(json.dumps(record, ensure_ascii=False))
-            return 0
-        andons = list_open(client)
-        matched = [a for a in andons if a.id == args.andon_id]
-        if not matched:
-            return fail("NOT_FOUND", f"andon not found: {args.andon_id}")
-        print(to_comment(matched[0]))
         return 0
 
     if args.subcmd == "diagnose":
@@ -605,16 +579,6 @@ def _cmd_andon(argv: list[str]) -> int:
         except ValueError as exc:
             return fail("INVALID_VALUE", str(exc))
         print(f"answered {args.andon_id} with: {args.action}")
-        return 0
-
-    if args.subcmd == "note":
-        try:
-            note(client, args.andon_id, args.key, args.value)
-        except KeyError:
-            return fail("NOT_FOUND", f"andon not found: {args.andon_id}")
-        except ValueError as exc:
-            return fail("INVALID_VALUE", str(exc))
-        print(f"noted {args.andon_id}: {args.key}={args.value}")
         return 0
 
     return fail("UNKNOWN_COMMAND", f"unknown andon subcommand: {args.subcmd}")
