@@ -21,7 +21,7 @@ _READ_ONLY_COMMANDS = frozenset(
     {"deps", "tier", "gate-preflight", "doctor", "metrics", "comments"}
 )
 _READ_ONLY_SUBCOMMANDS: dict[str, frozenset[str]] = {
-    "andon": frozenset({"list", "show"}),
+    "andon": frozenset({"list"}),
     "queue": frozenset({"status"}),
     "config": frozenset({"show", "schema"}),
     "milestone": frozenset({"status"}),
@@ -45,9 +45,7 @@ usage: issuesmith andon <subcommand> ...
 
 subcommands:
   list [--all] [--json]    list open (unanswered) andons (--json: records with raised_at / notes)
-  show <andon-id>          show a specific andon by id
   answer <andon-id> <action> [--by human|agent]  post answer, remove label, call resume hook
-  note <andon-id> --key <key> --value <value>  record a note on an open andon (no label change)
   auto-answer [--apply] [--json]  plan (or apply) configured auto-answer rules
   diagnose [--apply] [--json]     plan (or apply) deterministic diagnosis bundling / triggers
 """
@@ -60,16 +58,16 @@ commands:
   gate|gate-preflight
   verify
   queue  deps  tier  comments  gh
-  engine  dispatch  publish  labels  doctor  smoke  version-bump
+  engine  dispatch  publish  labels  doctor  version-bump
   resume --from <step> | --phase <phase>
   convert-to-milestone
-  milestone  status / resume / prune / consolidate <child> --into <sibling>
+  milestone  status / resume / consolidate <child> --into <sibling>
   config show
   observe [--apply] [--json]
-  lanes check [--apply] [--json]  report [--json]
+  lanes check [--apply] [--json] [--out PATH]
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   main-health  (run observe.main_health.command on the base branch, write state)
-  andon list | show | answer | note | auto-answer
+  andon list | answer | auto-answer | diagnose
 """
 
 def _parse_args(parser: ContractParser, argv: list[str]) -> argparse.Namespace | int:
@@ -395,17 +393,10 @@ def _andon_parser() -> ContractParser:
     p_list = sub.add_parser("list")
     p_list.add_argument("--all", action="store_true")
     p_list.add_argument("--json", action="store_true")
-    p_show = sub.add_parser("show")
-    p_show.add_argument("andon_id")
-    p_show.add_argument("--json", action="store_true")
     p_answer = sub.add_parser("answer")
     p_answer.add_argument("andon_id")
     p_answer.add_argument("action")
     p_answer.add_argument("--by", default="human", choices=["human", "agent"])
-    p_note = sub.add_parser("note")
-    p_note.add_argument("andon_id")
-    p_note.add_argument("--key", required=True)
-    p_note.add_argument("--value", required=True)
     p_auto = sub.add_parser("auto-answer")
     p_auto.add_argument("--apply", action="store_true")
     p_auto.add_argument("--json", action="store_true")
@@ -458,21 +449,18 @@ def _active_issue_numbers(cfg: Any) -> set[int]:
 
 def _cmd_andon(argv: list[str]) -> int:
     from issuesmith.andon import (
-        andon_record,
         answer,
         apply_auto_answers,
         list_open,
         list_open_records,
-        note,
         plan_auto_answers,
-        to_comment,
     )
 
     if not argv:
         return fail(
             "MISSING_ARGUMENT",
             "subcommand required",
-            "subcommands: list, show, answer, note, auto-answer, diagnose",
+            "subcommands: list, answer, auto-answer, diagnose",
         )
     parser = _andon_parser()
     if argv[0] in {"-h", "--help"}:
@@ -502,20 +490,6 @@ def _cmd_andon(argv: list[str]) -> int:
             print("no open andons")
         for a in andons:
             print(f"{a.id}\t{a.kind}\tissue #{a.issue}\t{a.summary}")
-        return 0
-
-    if args.subcmd == "show":
-        if args.json:
-            record = andon_record(client, args.andon_id)
-            if record is None:
-                return fail("NOT_FOUND", f"andon not found: {args.andon_id}")
-            print(json.dumps(record, ensure_ascii=False))
-            return 0
-        andons = list_open(client)
-        matched = [a for a in andons if a.id == args.andon_id]
-        if not matched:
-            return fail("NOT_FOUND", f"andon not found: {args.andon_id}")
-        print(to_comment(matched[0]))
         return 0
 
     if args.subcmd == "diagnose":
@@ -607,16 +581,6 @@ def _cmd_andon(argv: list[str]) -> int:
         print(f"answered {args.andon_id} with: {args.action}")
         return 0
 
-    if args.subcmd == "note":
-        try:
-            note(client, args.andon_id, args.key, args.value)
-        except KeyError:
-            return fail("NOT_FOUND", f"andon not found: {args.andon_id}")
-        except ValueError as exc:
-            return fail("INVALID_VALUE", str(exc))
-        print(f"noted {args.andon_id}: {args.key}={args.value}")
-        return 0
-
     return fail("UNKNOWN_COMMAND", f"unknown andon subcommand: {args.subcmd}")
 
 
@@ -668,12 +632,6 @@ def _cmd_doctor(argv: list[str]) -> int:
         return parsed
     args = parsed
     return int(preflight_main(as_json=args.json))
-
-
-def _cmd_smoke(argv: list[str]) -> int:
-    from issuesmith.ops.smoke import main as smoke_main
-
-    return int(smoke_main(argv))
 
 
 def _cmd_version_bump(argv: list[str]) -> int:
@@ -748,8 +706,6 @@ def _milestone_parser() -> ContractParser:
     p_status.add_argument("--json", action="store_true")
     p_resume = sub.add_parser("resume")
     p_resume.add_argument("parent", type=int)
-    p_prune = sub.add_parser("prune")
-    p_prune.add_argument("--dry-run", action="store_true")
     p_cons = sub.add_parser("consolidate")
     p_cons.add_argument("child", type=int)
     p_cons.add_argument("--into", type=int, required=True, dest="into_sibling")
@@ -759,7 +715,6 @@ def _milestone_parser() -> ContractParser:
 def _cmd_milestone(argv: list[str]) -> int:
     from issuesmith.milestone import (
         milestone_consolidate,
-        milestone_prune,
         milestone_resume,
         milestone_status,
     )
@@ -768,7 +723,7 @@ def _cmd_milestone(argv: list[str]) -> int:
         return fail(
             "MISSING_ARGUMENT",
             "subcommand required",
-            "subcommands: status, resume, prune, consolidate",
+            "subcommands: status, resume, consolidate",
         )
     parser = _milestone_parser()
     if argv[0] in {"-h", "--help"}:
@@ -782,8 +737,6 @@ def _cmd_milestone(argv: list[str]) -> int:
         return milestone_status(args.parent, as_json=args.json)
     if args.cmd == "resume":
         return milestone_resume(args.parent)
-    if args.cmd == "prune":
-        return milestone_prune(dry_run=args.dry_run)
     if args.cmd == "consolidate":
         return milestone_consolidate(args.child, args.into_sibling)
     return fail("UNKNOWN_COMMAND", f"unknown milestone subcommand: {args.cmd}")
@@ -959,8 +912,6 @@ def _lanes_parser() -> ContractParser:
     p_check.add_argument("--apply", action="store_true")
     p_check.add_argument("--json", action="store_true")
     p_check.add_argument("--out", metavar="PATH")
-    p_report = sub.add_parser("report")
-    p_report.add_argument("--json", action="store_true")
     return parser
 
 
@@ -969,19 +920,13 @@ def _cmd_lanes(argv: list[str]) -> int:
 
     from ghdag.forge import get_forge
 
-    from issuesmith.andon import plan_auto_answers
     from issuesmith.config import ConfigError, get_config
     from issuesmith.lanes import (
         apply,
         check,
         check_to_dict,
-        count_merge_done_since,
         fetch_issue_views,
-        ledger_state_path,
         load_ledger,
-        load_report_state,
-        report,
-        resolve_report_since,
         save_report_state,
         select_workflow,
     )
@@ -993,7 +938,7 @@ def _cmd_lanes(argv: list[str]) -> int:
         return fail(
             "MISSING_ARGUMENT",
             "subcommand required",
-            "subcommands: check, report",
+            "subcommands: check",
         )
     parser = _lanes_parser()
     if argv[0] in {"-h", "--help"}:
@@ -1069,38 +1014,6 @@ def _cmd_lanes(argv: list[str]) -> int:
             print(f"escalation {entry['kind']}")
         return 0
 
-    if args.subcmd == "report":
-        from issuesmith.observe.dag_state import load_dag_states
-
-        dag_states = load_dag_states(
-            cfg.paths.exec_jsonl,
-            cfg.paths.done_dir,
-            cfg.paths.done_dir.parent / "running",
-        )
-        active_issues = {
-            issue
-            for issue, dag in dag_states.items()
-            if dag.status in ("running", "pending")
-        }
-        auto_plan = plan_auto_answers(
-            client, cfg.andon.auto_answer, active_issues=active_issues
-        )
-        since = resolve_report_since(ledger.report_since, now, cfg.timezone)
-        merged = count_merge_done_since(client, since, cfg) if since.strip() else None
-        state_path = ledger_state_path(ledger_path)
-        state = load_report_state(state_path)
-        payload, summary = report(lane_plan, auto_plan, merged, state, now, ledger)
-        if payload.get("report_due"):
-            state["last_report_at"] = now.isoformat()
-            state["enqueue"] = lane_plan.enqueue
-            state["escalations"] = payload["escalations"]
-            save_report_state(state_path, state)
-        if as_json:
-            print(json.dumps(payload, ensure_ascii=False))
-            return 0
-        print(summary)
-        return 0
-
     return fail("UNKNOWN_COMMAND", f"unknown lanes subcommand: {args.subcmd}")
 
 
@@ -1135,7 +1048,6 @@ _HANDLERS = {
     "publish": _cmd_publish,
     "labels": _cmd_labels,
     "doctor": _cmd_doctor,
-    "smoke": _cmd_smoke,
     "version-bump": _cmd_version_bump,
     "resume": _cmd_resume,
     "convert-to-milestone": _cmd_convert_to_milestone,

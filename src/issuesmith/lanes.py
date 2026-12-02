@@ -28,7 +28,6 @@ class Ledger:
     backlog: list[int] = field(default_factory=list)
     queued_stale_minutes: int = 30
     api_min_remaining: int = 800
-    report_every_minutes: int = 120
     report_since: str = ""
     high: set[int] = field(default_factory=set)
     high_labels: tuple[str, ...] = ()
@@ -157,7 +156,6 @@ def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
         backlog=[int(x) for x in (raw.get("backlog") or [])],
         queued_stale_minutes=int(raw.get("queued_stale_minutes", 30)),
         api_min_remaining=int(raw.get("api_min_remaining", default_api_min)),
-        report_every_minutes=int(raw.get("report_every_minutes", 120)),
         report_since=str(raw.get("report_since") or ""),
         high={int(x) for x in (raw.get("high") or [])},
         high_labels=tuple(str(x) for x in (raw.get("high_labels") or [])),
@@ -172,18 +170,6 @@ def resolve_report_since(report_since: str, now: datetime, timezone: str) -> str
     tz = ZoneInfo(timezone)
     midnight = now.astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
     return midnight.isoformat()
-
-
-def ledger_state_path(ledger_path: Path) -> Path:
-    return ledger_path.parent / f"{ledger_path.stem}.state.json"
-
-
-def load_report_state(path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError, TypeError):
-        return {}
 
 
 def save_report_state(path: Path, state: dict[str, Any]) -> None:
@@ -701,64 +687,3 @@ def check_to_dict(result: LaneCheck) -> dict[str, Any]:
         }
     )
     return payload
-
-
-def report(
-    plan: LanePlan,
-    auto_answer_plan: Any,
-    merged_count: int | None,
-    state: dict[str, Any],
-    now: datetime,
-    ledger: Ledger,
-) -> tuple[dict[str, Any], str]:
-    escalations = list(plan.escalations)
-    escalations.extend(getattr(auto_answer_plan, "escalations", []) or [])
-
-    prev_enqueue = state.get("enqueue")
-    prev_escalations = state.get("escalations")
-    changed = prev_enqueue != plan.enqueue or prev_escalations != escalations
-
-    quiet = plan.halt or any(w.get("reason") == "engine_paused" for w in plan.waits)
-
-    report_due = changed
-    last_raw = state.get("last_report_at")
-    if not report_due and last_raw:
-        try:
-            last = datetime.fromisoformat(str(last_raw))
-            if now - last >= timedelta(minutes=ledger.report_every_minutes):
-                report_due = not quiet
-        except ValueError:
-            report_due = not quiet
-
-    merge_done_since = merged_count if ledger.report_since.strip() else None
-
-    slot_parts: list[str] = []
-    for engine, slot in sorted(plan.slots.items()):
-        slot_parts.append(
-            f"{engine} {slot['in_flight']}/{slot['limit']} free {slot['free']}"
-        )
-    esc_n = len(escalations)
-    summary = (
-        f"slots {', '.join(slot_parts)}, {esc_n} escalations"
-        + (
-            f", done {merge_done_since} since {ledger.report_since}"
-            if merge_done_since is not None
-            else ""
-        )
-    )
-
-    auto_answers = getattr(auto_answer_plan, "answers", None) or []
-
-    payload: dict[str, Any] = {
-        "slots": plan.slots,
-        "escalations": escalations,
-        "merge_done_since": merge_done_since,
-        "report_due": report_due,
-        "enqueue": plan.enqueue,
-        "candidates": plan.candidates,
-        "waits": plan.waits,
-        "halt": plan.halt,
-        "quiet": quiet,
-        "auto_answers": auto_answers,
-    }
-    return payload, summary

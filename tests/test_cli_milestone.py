@@ -1,4 +1,4 @@
-"""CLI tests for milestone status / resume / prune."""
+"""CLI tests for milestone status / resume / consolidate."""
 
 from __future__ import annotations
 
@@ -153,32 +153,6 @@ def _cli_store(tmp_path):
         state_path=tmp_path / "state.json",
         lock_path=tmp_path / "lock",
     )
-
-
-def test_milestone_prune_applies(tmp_path, capsys, monkeypatch):
-    store = _cli_store(tmp_path)
-    store.update_milestone_chain(100, {"stage": "children_validated", "closed_parent": True})
-    store.update_milestone_chain(150, {"stage": "active"})
-    monkeypatch.setattr("issuesmith.milestone.QueueStore", lambda: store)
-    code = _cli_main(["prune"])
-    assert code == 0
-    out = capsys.readouterr().out
-    assert "pruned" in out
-    assert "#100" in out
-    assert "100" not in store.snapshot().milestone_chains
-    assert "150" in store.snapshot().milestone_chains
-
-
-def test_milestone_prune_empty(tmp_path, capsys, monkeypatch):
-    store = _cli_store(tmp_path)
-    store.update_milestone_chain(150, {"stage": "active"})
-    before = store.state_path.read_bytes()
-    monkeypatch.setattr("issuesmith.milestone.QueueStore", lambda: store)
-    code = _cli_main(["prune"])
-    assert code == 0
-    out = capsys.readouterr().out
-    assert "0" in out
-    assert store.state_path.read_bytes() == before
 
 
 class ConsolidateClient:

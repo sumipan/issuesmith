@@ -70,7 +70,6 @@ def test_engine_show_runs(tmp_path: Path) -> None:
         (["queue", "status", "--bogus"], "UNKNOWN_ARGUMENT"),
         (["engine", "show", "--bogus"], "UNKNOWN_ARGUMENT"),
         (["metrics", "rework", "--bogus"], "UNKNOWN_ARGUMENT"),
-        (["smoke", "--bogus"], "UNKNOWN_ARGUMENT"),
         (["publish"], "MISSING_ARGUMENT"),
         (["version-bump"], "MISSING_ARGUMENT"),
         (["queue", "nosuch"], "UNKNOWN_COMMAND"),
@@ -142,6 +141,78 @@ def test_recover_not_in_handlers() -> None:
     from issuesmith.cli import _HANDLERS
 
     assert "recover" not in _HANDLERS
+
+
+_REMOVED_COMMAND_HELP = (
+    ["queue", "migrate", "--help"],
+    ["milestone", "prune", "--help"],
+    ["lanes", "report", "--help"],
+    ["smoke", "--help"],
+    ["andon", "show", "--help"],
+    ["andon", "note", "--help"],
+)
+
+_KEPT_COMMAND_HELP = (
+    ["queue", "release", "--help"],
+    ["queue", "audit", "--help"],
+    ["queue", "doctor", "--help"],
+    ["milestone", "status", "--help"],
+    ["milestone", "consolidate", "--help"],
+    ["config", "show", "--help"],
+    ["lanes", "check", "--help"],
+    ["main-health", "--help"],
+)
+
+_REMOVED_COMMAND_TEXT = (
+    "issuesmith smoke",
+    "queue migrate",
+    "milestone prune",
+    "lanes report",
+    "andon show",
+    "andon note",
+    "ops.smoke",
+)
+
+
+def _queue_paths(tmp_path: Path) -> list[str]:
+    qp = tmp_path / "queue.jsonl"
+    sp = tmp_path / "state.json"
+    lp = tmp_path / "lock"
+    return ["--queue-path", str(qp), "--state-path", str(sp), "--lock-path", str(lp)]
+
+
+def _cli_argv(tmp_path: Path, argv: list[str]) -> list[str]:
+    if argv[0] != "queue":
+        return argv
+    return [argv[0], *_queue_paths(tmp_path), *argv[1:]]
+
+
+@pytest.mark.parametrize("argv", _REMOVED_COMMAND_HELP)
+def test_removed_commands_are_rejected(tmp_path: Path, argv: list[str]) -> None:
+    """Refs #8466: removed subcommands must not expose --help (exit 0)."""
+    cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
+    proc = _run_module(*_cli_argv(tmp_path, argv), extra_env=cfg_env, check=False)
+    assert proc.returncode != 0
+
+
+@pytest.mark.parametrize("argv", _KEPT_COMMAND_HELP)
+def test_kept_commands_help_exit_0(tmp_path: Path, argv: list[str]) -> None:
+    """Refs #8466: supported commands keep --help on exit 0."""
+    cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
+    proc = _run_module(*_cli_argv(tmp_path, argv), extra_env=cfg_env, check=False)
+    assert proc.returncode == 0
+
+
+def test_src_has_no_removed_command_text() -> None:
+    """Refs #8466: removed CLI strings must not appear under src/issuesmith."""
+    root = SRC_PATH / "issuesmith"
+    hits: list[tuple[str, str]] = []
+    for path in sorted(root.rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for phrase in _REMOVED_COMMAND_TEXT:
+            if phrase in text:
+                hits.append((str(path.relative_to(REPO_ROOT)), phrase))
+    assert hits == []
 
 
 def test_gen_live_is_unknown_command(tmp_path: Path) -> None:

@@ -794,24 +794,6 @@ def list_open_records(client: Any) -> list[dict[str, Any]]:
     return records
 
 
-def andon_record(client: Any, andon_id: str) -> dict[str, Any] | None:
-    """Return enriched JSON record for an open andon id."""
-    for issue in _iter_open_andon_issues(client):
-        comments = list(client.get_issue_comments(issue["number"]))
-        for entry in _fold_open_entries(comments):
-            if entry.andon.id == andon_id:
-                return {
-                    **_enrich_andon_record(
-                        entry.andon,
-                        comments,
-                        comment_index=entry.comment_index,
-                    ),
-                    "raised_at": entry.raised_at,
-                    "notes": dict(entry.notes),
-                }
-    return None
-
-
 def note(client: Any, andon_id: str, key: str, value: str) -> None:
     """Post a note comment (``key=value``) on the Issue of the open andon ``andon_id``.
 
@@ -1022,7 +1004,6 @@ __all__ = [
     "raise_andon",
     "list_open",
     "list_open_records",
-    "andon_record",
     "answer",
     "from_comment",
     "to_comment",

@@ -36,7 +36,6 @@ DEFAULT_QUEUE_PATH = _cfg.paths.queue
 DEFAULT_STATE_PATH = _cfg.paths.queue_state
 DEFAULT_LOCK_PATH = _cfg.paths.queue_lock
 DEFAULT_SEED_PATH = _cfg.paths.seed
-DEFAULT_NIGHT_STATE_PATH = _cfg.paths.night_state
 
 
 def __getattr__(name: str) -> Any:
