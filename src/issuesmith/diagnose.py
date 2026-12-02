@@ -17,6 +17,16 @@ from issuesmith.andon import diagnosis_signature, note
 from issuesmith.config import AndonDiagnoseConfig, IssuesmithConfig
 from issuesmith.errors import IssuesmithError
 
+DEFAULT_DIAGNOSES_LEDGER_REL = "jobs/issuesmith-diagnoses.jsonl"
+
+
+def diagnoses_ledger_path(root: Path) -> Path:
+    path = Path(DEFAULT_DIAGNOSES_LEDGER_REL)
+    if not path.is_absolute():
+        path = root / path
+    return path.resolve()
+
+
 _DIAGNOSIS_MARKER = re.compile(
     r"<!--\s*issuesmith-diagnosis:\s*([0-9a-f]{12})\s*-->", re.IGNORECASE
 )

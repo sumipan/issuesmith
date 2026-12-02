@@ -22,14 +22,8 @@
                 "type": "object",
                 "additionalProperties": false,
                 "properties": {
-                  "kind": {
-                    "description": "issuesmith.yaml key 'kind'."
-                  },
                   "rule_id": {
                     "description": "issuesmith.yaml key 'rule_id'."
-                  },
-                  "step": {
-                    "description": "issuesmith.yaml key 'step'."
                   }
                 }
               },
@@ -42,13 +36,6 @@
               }
             }
           }
-        },
-        "auto_rerun_max": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "causes": {
-          "type": "object"
         },
         "diagnose": {
           "type": "object"
@@ -80,9 +67,6 @@
         },
         "per_engine": {
           "description": "issuesmith.yaml key 'per_engine'."
-        },
-        "strict_order": {
-          "description": "issuesmith.yaml key 'strict_order'."
         }
       }
     },
@@ -90,9 +74,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": {
-          "description": "issuesmith.yaml key 'enabled'."
-        },
         "ledger_globs": {
           "description": "issuesmith.yaml key 'ledger_globs'."
         }
@@ -109,9 +90,6 @@
           },
           "light": {
             "type": "array"
-          },
-          "pause_ttl_sec": {
-            "type": "integer"
           },
           "timeout_sec": {
             "type": "integer"
@@ -147,21 +125,6 @@
     "language_pack": {
       "type": "string"
     },
-    "merge": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "rebump_max": {
-          "description": "issuesmith.yaml key 'rebump_max'."
-        },
-        "state_wait_attempts": {
-          "description": "issuesmith.yaml key 'state_wait_attempts'."
-        },
-        "state_wait_seconds": {
-          "description": "issuesmith.yaml key 'state_wait_seconds'."
-        }
-      }
-    },
     "metrics": {
       "type": "object",
       "additionalProperties": false,
@@ -181,9 +144,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "auto_close_parent": {
-          "description": "issuesmith.yaml key 'auto_close_parent'."
-        },
         "auto_develop": {
           "description": "issuesmith.yaml key 'auto_develop'."
         },
@@ -199,9 +159,6 @@
           "description": "issuesmith.yaml key 'enabled'."
         }
       }
-    },
-    "name": {
-      "type": "string"
     },
     "observe": {
       "type": "object",
@@ -246,13 +203,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "brake_state": {
-          "type": "string"
-        },
         "concurrency": {
-          "type": "string"
-        },
-        "diagnoses": {
           "type": "string"
         },
         "done_dir": {
@@ -362,9 +313,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "data_file_tests": {
-          "description": "issuesmith.yaml key 'data_file_tests'."
-        },
         "enabled": {
           "description": "issuesmith.yaml key 'enabled'."
         },
@@ -395,26 +343,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "atomic_phrases": {
-          "description": "issuesmith.yaml key 'atomic_phrases'."
-        },
-        "delete_with_new": {
-          "description": "issuesmith.yaml key 'delete_with_new'."
-        },
-        "enabled": {
-          "description": "issuesmith.yaml key 'enabled'."
-        },
-        "exclude_prefixes": {
-          "description": "issuesmith.yaml key 'exclude_prefixes'."
-        },
         "max_concerns": {
           "description": "issuesmith.yaml key 'max_concerns'."
         },
         "max_files": {
           "description": "issuesmith.yaml key 'max_files'."
-        },
-        "max_slices": {
-          "description": "issuesmith.yaml key 'max_slices'."
         }
       }
     },
@@ -478,9 +411,6 @@
               },
               "template": {
                 "description": "issuesmith.yaml key 'template'."
-              },
-              "tier": {
-                "description": "issuesmith.yaml key 'tier'."
               }
             }
           },
@@ -536,9 +466,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "bump_command": {
-          "description": "issuesmith.yaml key 'bump_command'."
-        },
         "policy": {
           "description": "issuesmith.yaml key 'policy'."
         }

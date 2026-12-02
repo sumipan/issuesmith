@@ -70,7 +70,6 @@ def _write_config(
         "paths": {
             "exec_jsonl": str(jobs / "exec.jsonl"),
             "done_dir": str(done),
-            "diagnoses": str(jobs / "issuesmith-diagnoses.jsonl"),
             "template_dir": str(templates),
             "workflow": str(tmp_path / "workflows" / "issuesmith.yml"),
             "quota_state": str(quota_path),

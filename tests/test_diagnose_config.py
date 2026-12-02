@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from issuesmith.config import ConfigError, get_config, load_config, reset_config_cache
+from issuesmith.diagnose import diagnoses_ledger_path
 
 
 def test_diagnose_config_defaults_paths_and_validation(tmp_path, monkeypatch):
@@ -25,7 +26,9 @@ def test_diagnose_config_defaults_paths_and_validation(tmp_path, monkeypatch):
     assert diagnose.reuse_days == 7
     assert diagnose.role == "design"
     assert diagnose.on_proposal is None
-    assert cfg.paths.diagnoses == (tmp_path / "jobs/issuesmith-diagnoses.jsonl").resolve()
+    assert diagnoses_ledger_path(cfg.root) == (
+        tmp_path / "jobs/issuesmith-diagnoses.jsonl"
+    ).resolve()
     reset_config_cache()
 
 

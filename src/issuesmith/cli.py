@@ -522,7 +522,12 @@ def _cmd_andon(argv: list[str]) -> int:
         from datetime import datetime, timezone
 
         from issuesmith.config import get_config
-        from issuesmith.diagnose import DiagnosePlan, apply_diagnose_plan, plan_diagnoses
+        from issuesmith.diagnose import (
+            DiagnosePlan,
+            apply_diagnose_plan,
+            diagnoses_ledger_path,
+            plan_diagnoses,
+        )
 
         cfg = get_config()
         settings = cfg.andon.diagnose
@@ -537,7 +542,7 @@ def _cmd_andon(argv: list[str]) -> int:
                 now=datetime.now(timezone.utc),
                 active_issues=active_issues,
                 settings=settings,
-                ledger_path=cfg.paths.diagnoses,
+                ledger_path=diagnoses_ledger_path(cfg.root),
             )
             if args.apply:
                 diagnose_plan = apply_diagnose_plan(

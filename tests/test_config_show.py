@@ -108,5 +108,115 @@ def test_config_schema_cli_missing_config_file(tmp_path, monkeypatch) -> None:
     assert payload.get("properties")
 
 
+_REMOVED_SCHEMA_KEYS: list[tuple[tuple[str, ...], str]] = [
+    (("properties",), "merge"),
+    (("properties",), "name"),
+    (("properties", "scope_size", "properties"), "enabled"),
+    (("properties", "scope_size", "properties"), "atomic_phrases"),
+    (("properties", "scope_size", "properties"), "delete_with_new"),
+    (("properties", "scope_size", "properties"), "exclude_prefixes"),
+    (("properties", "scope_size", "properties"), "max_slices"),
+    (("properties", "andon", "properties"), "causes"),
+    (("properties", "andon", "properties"), "auto_rerun_max"),
+    (("properties", "concurrency", "properties"), "strict_order"),
+    (("properties", "derived_allow", "properties"), "enabled"),
+    (
+        ("properties", "engines", "additionalProperties", "properties"),
+        "pause_ttl_sec",
+    ),
+    (
+        (
+            "properties",
+            "andon",
+            "properties",
+            "auto_answer",
+            "items",
+            "properties",
+            "match",
+            "properties",
+        ),
+        "kind",
+    ),
+    (
+        (
+            "properties",
+            "andon",
+            "properties",
+            "auto_answer",
+            "items",
+            "properties",
+            "match",
+            "properties",
+        ),
+        "step",
+    ),
+    (("properties", "milestone_chain", "properties"), "auto_close_parent"),
+    (("properties", "paths", "properties"), "brake_state"),
+    (("properties", "paths", "properties"), "diagnoses"),
+    (("properties", "scope_coupling", "properties"), "data_file_tests"),
+    (
+        (
+            "properties",
+            "steps",
+            "additionalProperties",
+            "properties",
+            "review",
+            "properties",
+        ),
+        "tier",
+    ),
+    (("properties", "version", "properties"), "bump_command"),
+]
+
+
+def _schema_section(schema: dict, path: tuple[str, ...]) -> dict:
+    node: object = schema
+    for key in path:
+        node = node[key]  # type: ignore[index]
+    assert isinstance(node, dict)
+    return node
+
+
+def test_removed_keys_absent_from_schema_and_show(tmp_path, monkeypatch, capsys) -> None:
+    """Refs #8473 — removed keys are absent from config schema and config show output."""
+    from issuesmith.schemas import load_schema
+
+    schema = load_schema("issuesmith-config")
+    for path, key in _REMOVED_SCHEMA_KEYS:
+        section = _schema_section(schema, path)
+        props = section.get("properties")
+        if isinstance(props, dict):
+            assert key not in props, f"schema still has {key!r} at {'.'.join(path)}"
+        elif path == ("properties",):
+            assert key not in section, f"schema top-level still has {key!r}"
+
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": list(_MINIMAL_PHASES),
+        },
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["config", "show"])
+    assert exc_info.value.code == 0
+    show = json.loads(capsys.readouterr().out)
+    for section, key in (
+        ("scope_size", "enabled"),
+        ("scope_size", "max_slices"),
+        ("version", "bump_command"),
+        ("derived_allow", "enabled"),
+        ("concurrency", "strict_order"),
+        ("andon", "causes"),
+        ("andon", "auto_rerun_max"),
+        ("milestone_chain", "auto_close_parent"),
+        ("scope_coupling", "data_file_tests"),
+        ("paths", "diagnoses"),
+    ):
+        assert key not in show.get(section, {}), f"config show has {section}.{key}"
+    assert "merge" not in show
+
+
 
 

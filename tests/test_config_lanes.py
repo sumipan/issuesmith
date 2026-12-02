@@ -26,7 +26,7 @@ def test_andon_auto_answer_loaded(tmp_path: Path, monkeypatch):
                     "auto_answer": [
                         {
                             "name": "cp2_review_fail",
-                            "match": {"step": "cp2", "kind": "decision"},
+                            "match": {"rule_id": "cp2.review"},
                             "action": "resume_from_p1",
                             "max_per_issue": 2,
                         }
@@ -41,7 +41,7 @@ def test_andon_auto_answer_loaded(tmp_path: Path, monkeypatch):
     assert len(cfg.andon.auto_answer) == 1
     rule = cfg.andon.auto_answer[0]
     assert rule.name == "cp2_review_fail"
-    assert rule.match["step"] == "cp2"
+    assert rule.match["rule_id"] == "cp2.review"
     assert rule.max_per_issue == 2
 
 
@@ -64,8 +64,8 @@ def test_duplicate_auto_answer_name_raises(tmp_path: Path):
                 "repo": "org/repo",
                 "andon": {
                     "auto_answer": [
-                        {"name": "x", "match": {"step": "a"}, "action": "resume"},
-                        {"name": "x", "match": {"step": "b"}, "action": "resume"},
+                        {"name": "x", "match": {"rule_id": "a"}, "action": "resume"},
+                        {"name": "x", "match": {"rule_id": "b"}, "action": "resume"},
                     ]
                 },
             }

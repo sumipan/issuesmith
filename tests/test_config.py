@@ -7,13 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from issuesmith.config import (
-    ConfigError,
-    MergeConfig,
-    ScopeSizeConfig,
-    load_config,
-    reset_config_cache,
-)
+from issuesmith.config import ConfigError, load_config, reset_config_cache
 from issuesmith.errors import IssuesmithError
 
 # repo is required (#3081).
@@ -79,26 +73,6 @@ def test_light_engine_not_in_heavy_rejected():
                 }
             }
         )
-
-
-def test_paths_brake_state_raises(tmp_path, monkeypatch):
-    """Refs sumipan/nexus#7158 — paths.brake_state raises ConfigError."""
-    cfg_dir = tmp_path / "instance"
-    cfg_dir.mkdir()
-    cfg_path = cfg_dir / "issuesmith.yaml"
-    payload = {
-        "repo": "example/other",
-        "paths": {
-            "quota_state": "jobs/quota-gate.json",
-            "brake_state": "jobs/issuesmith-brake.json",
-        },
-    }
-    cfg_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-
-    with pytest.raises(ConfigError, match="quota_state"):
-        load_config()
 
 
 def test_host_is_repo_checkout_rejects_non_bool(tmp_path, monkeypatch):
@@ -174,7 +148,7 @@ def test_derived_allow_unknown_key_raises(tmp_path, monkeypatch):
     cfg_path.write_text(
         yaml.safe_dump({
             "repo": "example/repo",
-            "derived_allow": {"enabled": True, "tests_glob": "tests/**"},
+            "derived_allow": {"ledger_globs": [], "tests_glob": "tests/**"},
         }),
         encoding="utf-8",
     )
@@ -198,23 +172,13 @@ def test_scope_size_overrides(tmp_path, monkeypatch):
         monkeypatch,
         {
             "scope_size": {
-                "enabled": False,
                 "max_files": 12,
                 "max_concerns": 3,
-                "max_slices": 5,
-                "delete_with_new": True,
-                "exclude_prefixes": ["tests/"],
             }
         },
     )
-    assert cfg.scope_size == ScopeSizeConfig(
-        enabled=False,
-        max_files=12,
-        max_concerns=3,
-        max_slices=5,
-        delete_with_new=True,
-        exclude_prefixes=("tests/",),
-    )
+    assert cfg.scope_size.max_files == 12
+    assert cfg.scope_size.max_concerns == 3
 
 
 @pytest.mark.parametrize(
@@ -225,31 +189,11 @@ def test_scope_size_overrides(tmp_path, monkeypatch):
         {"max_files": "8"},
         {"max_concerns": 1.5},
         {"max_files": True},
-        {"max_slices": 0},
-        {"max_slices": 1.5},
-        {"exclude_prefixes": "tests/"},
-        {"exclude_prefixes": ["tests/", 1]},
     ],
 )
 def test_scope_size_invalid_values_raise(tmp_path, monkeypatch, section):
     with pytest.raises(ConfigError, match="scope_size"):
         _load_with(tmp_path, monkeypatch, {"scope_size": section})
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [
-        {"atomic_phrases": "one"},
-        {"atomic_phrases": [""]},
-        {"atomic_phrases": ["   "]},
-        {"atomic_phrases": [1]},
-    ],
-)
-def test_scope_size_atomic_phrases_rejects_invalid(tmp_path, monkeypatch, bad):
-    from issuesmith.config import ConfigError
-
-    with pytest.raises(ConfigError, match="atomic_phrases"):
-        _load_with(tmp_path, monkeypatch, {"scope_size": bad})
 
 
 def _load_derived_allow(tmp_path, monkeypatch, derived_allow):
@@ -267,14 +211,11 @@ def test_derived_allow_ledger_globs_default(tmp_path, monkeypatch):
     """ledger_globs defaults to the conventions ratchet ledgers (#4791)."""
     cfg = _load_derived_allow(tmp_path, monkeypatch, None)
     assert cfg.ledger_globs == ("tests/conventions/known_*.txt",)
-    cfg = _load_derived_allow(tmp_path, monkeypatch, {"enabled": True})
-    assert cfg.ledger_globs == ("tests/conventions/known_*.txt",)
 
 
 def test_derived_allow_ledger_globs_loaded(tmp_path, monkeypatch):
     cfg = _load_derived_allow(tmp_path, monkeypatch, {"ledger_globs": ["a/known_*.txt"]})
     assert cfg.ledger_globs == ("a/known_*.txt",)
-    assert cfg.enabled is True
     cfg = _load_derived_allow(tmp_path, monkeypatch, {"ledger_globs": []})
     assert cfg.ledger_globs == ()
 
@@ -499,27 +440,13 @@ def test_tests_rejects_legacy_marker_config_key(
 
 
 def test_version_policy_defaults_to_auto(tmp_path, monkeypatch):
-    """Refs #7789 AC1 — omitted version section defaults to auto / empty bump_command."""
+    """Refs #7789 AC1 — omitted version section defaults to auto."""
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(yaml.safe_dump({"repo": "example/repo"}), encoding="utf-8")
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
     cfg = load_config()
     assert cfg.version.policy == "auto"
-    assert cfg.version.bump_command == ()
-
-
-def test_version_command_requires_bump_command(tmp_path, monkeypatch):
-    """Refs #7789 AC2 — command policy requires bump_command."""
-    cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump({"repo": "example/repo", "version": {"policy": "command"}}),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-    with pytest.raises(ConfigError, match="bump_command"):
-        load_config()
 
 
 @pytest.mark.parametrize(
@@ -536,55 +463,6 @@ def test_version_rejects_unknown_policy_and_keys(
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
         yaml.safe_dump({"repo": "example/repo", "version": version_raw}),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-    with pytest.raises(ConfigError, match=match):
-        load_config()
-
-
-def test_merge_config_defaults_and_values(tmp_path, monkeypatch):
-    """Refs #7797 AC10 — merge section defaults and explicit values load correctly."""
-    cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(yaml.safe_dump({"repo": "example/repo"}), encoding="utf-8")
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-    cfg = load_config()
-    assert cfg.merge == MergeConfig(5, 3.0, 3)
-
-    cfg_path.write_text(
-        yaml.safe_dump({
-            "repo": "example/repo",
-            "merge": {
-                "state_wait_attempts": 2,
-                "state_wait_seconds": 0,
-                "rebump_max": 0,
-            },
-        }),
-        encoding="utf-8",
-    )
-    reset_config_cache()
-    cfg = load_config()
-    assert cfg.merge == MergeConfig(2, 0.0, 0)
-
-
-@pytest.mark.parametrize(
-    "merge_raw,match",
-    [
-        ({"foo": 1}, r"merge\.foo"),
-        ({"state_wait_attempts": 0}, "state_wait_attempts"),
-        ({"state_wait_seconds": -1}, "state_wait_seconds"),
-        ({"rebump_max": True}, "rebump_max"),
-    ],
-)
-def test_merge_config_rejects_invalid_values(
-    tmp_path, monkeypatch, merge_raw, match,
-):
-    """Refs #7797 AC11 — invalid merge keys and values raise ConfigError."""
-    cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump({"repo": "example/repo", "merge": merge_raw}),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))

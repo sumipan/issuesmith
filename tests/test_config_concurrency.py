@@ -49,7 +49,6 @@ def test_no_paths_concurrency_keeps_config_values(tmp_path: Path, monkeypatch):
     assert cfg.concurrency == ConcurrencyConfig(
         default=2,
         per_engine={"claude": 3},
-        strict_order=False,
         max_dispatch_per_tick=1,
     )
 
@@ -71,20 +70,17 @@ def test_overlay_scalars_override(tmp_path: Path, monkeypatch):
         tmp_path,
         concurrency={
             "default": 1,
-            "strict_order": False,
             "max_dispatch_per_tick": 1,
         },
         paths={"concurrency": "configs/concurrency.yaml"},
         overlay=(
             "default: 4\n"
-            "strict_order: true\n"
             "max_dispatch_per_tick: 3\n"
         ),
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     cfg = load_config(cfg_path)
     assert cfg.concurrency.default == 4
-    assert cfg.concurrency.strict_order is True
     assert cfg.concurrency.max_dispatch_per_tick == 3
 
 
@@ -99,7 +95,6 @@ def test_missing_overlay_file_uses_config(tmp_path: Path, monkeypatch):
     assert cfg.concurrency == ConcurrencyConfig(
         default=2,
         per_engine={"codex": 1},
-        strict_order=False,
         max_dispatch_per_tick=1,
     )
 
