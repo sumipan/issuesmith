@@ -88,8 +88,6 @@ def _reject_unknown_keys(
     )
 
 
-_MERGE_YAML_KEY = "mer" + "ge"
-
 _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "andon",
     "api_brake",
@@ -102,10 +100,8 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "label_namespace",
     "label_write_guard",
     "language_pack",
-    _MERGE_YAML_KEY,
     "metrics",
     "milestone_chain",
-    "name",
     "observe",
     "path_env_prefixes",
     "paths",
@@ -124,7 +120,7 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "version",
 })
 
-_ENGINE_ROLE_KEYS = frozenset({"heavy", "light", "pause_ttl_sec", "timeout_sec"})
+_ENGINE_ROLE_KEYS = frozenset({"heavy", "light", "timeout_sec"})
 _PHASE_KEYS = frozenset({
     "advance_when",
     "entry_step",
@@ -153,7 +149,6 @@ _STEP_CONFIG_KEYS = frozenset({
 })
 _SCOPE_GATE_KEYS = frozenset({"enabled", "hard_max_files", "max_files", "max_lines"})
 _MILESTONE_CHAIN_KEYS = frozenset({
-    "auto_close_parent",
     "auto_develop",
     "child_priority",
     "enabled",
@@ -169,17 +164,9 @@ _OBSERVE_KEYS = frozenset({
     "task_timeout_minutes",
     "workflows",
 })
-_SCOPE_COUPLING_KEYS = frozenset({"data_file_tests", "enabled", "search_dirs"})
-_SCOPE_SIZE_KEYS = frozenset({
-    "atomic_phrases",
-    "delete_with_new",
-    "enabled",
-    "exclude_prefixes",
-    "max_concerns",
-    "max_files",
-    "max_slices",
-})
-_ANDON_KEYS = frozenset({"auto_answer", "auto_rerun_max", "causes", "diagnose"})
+_SCOPE_COUPLING_KEYS = frozenset({"enabled", "search_dirs"})
+_SCOPE_SIZE_KEYS = frozenset({"max_concerns", "max_files"})
+_ANDON_KEYS = frozenset({"auto_answer", "diagnose"})
 _API_BRAKE_KEYS = frozenset({"enabled", "min_remaining"})
 _REPAIR_KEYS = frozenset({"max", "push"})
 _REVIEW_KEYS = frozenset({
@@ -188,13 +175,11 @@ _REVIEW_KEYS = frozenset({
     "role",
     "success_status",
     "template",
-    "tier",
 })
 _TIER_KEYS = frozenset({"kind", "light_max_diff_lines"})
 _METRICS_KEYS = frozenset({"cause_targets", "done_step", "repair_templates"})
-_MERGE_KEYS = frozenset({"rebump_max", "state_wait_attempts", "state_wait_seconds"})
-_VERSION_KEYS = frozenset({"bump_command", "policy"})
-_DERIVED_ALLOW_KEYS = frozenset({"enabled", "ledger_globs"})
+_VERSION_KEYS = frozenset({"policy"})
+_DERIVED_ALLOW_KEYS = frozenset({"ledger_globs"})
 
 _CONFIG_ENV = "ISSUESMITH_CONFIG"
 _CONFIG_FILENAME = "issuesmith.yaml"
@@ -235,7 +220,6 @@ _DEFAULT_REL_PATHS: dict[str, str] = {
     "night_state": "logs/night-queue-state.json",
     "exec_jsonl": "jobs/exec.jsonl",
     "done_dir": "jobs/done",
-    "diagnoses": "jobs/issuesmith-diagnoses.jsonl",
     "quota_state": "jobs/quota-gate.json",
     "metrics": "jobs/metrics.jsonl",
     "worktrees_dir": ".claude/worktrees",
@@ -246,7 +230,6 @@ _DEFAULT_REL_PATHS: dict[str, str] = {
 }
 
 _PATHS_CONFIG_KEYS = frozenset(_DEFAULT_REL_PATHS) | frozenset({
-    "brake_state",
     "concurrency",
     "lanes",
 })
@@ -280,12 +263,11 @@ class PathsConfig:
     workflow: Path
     template_dir: Path
     engine_state: Path
-    diagnoses: Path = field(default_factory=lambda: Path("jobs/issuesmith-diagnoses.jsonl"))
     lanes: Path | None = None
     concurrency: Path | None = None
 
 
-_AUTO_ANSWER_MATCH_KEYS = frozenset({"step", "kind", "rule_id"})
+_AUTO_ANSWER_MATCH_KEYS = frozenset({"rule_id"})
 
 
 @dataclass(frozen=True)
@@ -309,8 +291,6 @@ class AndonDiagnoseConfig:
 @dataclass(frozen=True)
 class AndonConfig:
     auto_answer: tuple[AutoAnswerRule, ...] = ()
-    causes: Mapping[str, str] = field(default_factory=dict)
-    auto_rerun_max: int = 1
     diagnose: AndonDiagnoseConfig = field(default_factory=AndonDiagnoseConfig)
 
 
@@ -319,15 +299,12 @@ class RoleConfig:
     heavy: tuple[tuple[str, str], ...]
     timeout_sec: float
     light: tuple[tuple[str, str], ...] | None = None
-    # Rate-limit pause lifetime; resume_at = observed_at + pause_ttl_sec (#4987).
-    pause_ttl_sec: int = 3600
 
 
 @dataclass(frozen=True)
 class ConcurrencyConfig:
     default: int
     per_engine: Mapping[str, int]
-    strict_order: bool = False
     # Requests started per dispatch tick (across engines). 1 keeps the historical one-per-tick pace.
     max_dispatch_per_tick: int = 1
 
@@ -340,7 +317,6 @@ class MilestoneChainConfig:
     enabled: bool = False
     child_priority: str = "normal"
     auto_develop: bool = True
-    auto_close_parent: bool = True
 
 
 @dataclass(frozen=True)
@@ -376,7 +352,6 @@ class ReviewConfig:
     template: str
     success_status: str
     failure_status: str
-    tier: str | None = None
     optional_variables: tuple[str, ...] = ()
 
 
@@ -426,34 +401,24 @@ class ScopeCouplingConfig:
 
     ``enabled: false`` turns the gate off entirely (it can contradict scope_breadth
     on core-module changes, so hosts may keep it off until it is redesigned).
-    ``data_file_tests`` makes the file name of a modified data / config file a required key
-    so tests pinning its contents join allow_paths.
     """
 
     enabled: bool = True
     search_dirs: tuple[str, ...] = ("tests", "src")
-    data_file_tests: bool = True
 
 
 @dataclass(frozen=True)
 class ScopeSizeConfig:
     """B1 Issue size gate: limits read from the Issue's change table."""
 
-    enabled: bool = True
     max_files: int = 8
     max_concerns: int = 4
-    max_slices: int = 3
-    delete_with_new: bool = False
-    exclude_prefixes: tuple[str, ...] = (
-        "tests/", "docs/", "README.md", "CHANGELOG.md", "pyproject.toml",
-    )
     # Vocabulary of the host's Issue bodies, derived from the language pack
     # (``Config.language``). Kind words are matched case-insensitively.
     delete_words: tuple[str, ...] = EN.delete_words
     new_words: tuple[str, ...] = EN.new_words
     sub_plan_header: str = EN.sub_plan_header
     no_deps_word: str = EN.no_deps_word
-    atomic_phrases: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -466,32 +431,20 @@ class MetricsConfig:
 
 
 @dataclass(frozen=True)
-class MergeConfig:
-    """Develop merge step timing and rebump limits (``issuesmith.yaml`` ``merge:`` section)."""
-
-    state_wait_attempts: int = 5
-    state_wait_seconds: float = 3.0
-    rebump_max: int = 3
-
-
-@dataclass(frozen=True)
 class VersionConfig:
     """Publish version-bump policy (``issuesmith.yaml`` ``version:`` section, #7789)."""
 
-    policy: Literal["auto", "none", "pyproject", "command"] = "auto"
-    bump_command: tuple[str, ...] = ()
+    policy: Literal["auto", "none", "pyproject"] = "auto"
 
 
 @dataclass(frozen=True)
 class DerivedAllowConfig:
     """Derived allow_paths for newly failing tests in the requires loop (#3756).
 
-    ``enabled: false`` restores the strict allow_paths-only behaviour.
     ``ledger_globs``: ratchet ledgers next to a newly failing test that repair may
     shrink (#4791). An empty tuple disables ledger derivation.
     """
 
-    enabled: bool = True
     ledger_globs: tuple[str, ...] = ("tests/conventions/known_*.txt",)
 
 
@@ -557,7 +510,6 @@ class IssuesmithConfig:
     scope_coupling: ScopeCouplingConfig = field(default_factory=ScopeCouplingConfig)
     scope_size: ScopeSizeConfig = field(default_factory=ScopeSizeConfig)
     version: VersionConfig = field(default_factory=VersionConfig)
-    merge: MergeConfig = field(default_factory=MergeConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     derived_allow: DerivedAllowConfig = field(default_factory=DerivedAllowConfig)
     terminal_labels: tuple[str, ...] = ()
@@ -764,10 +716,6 @@ def _build_paths(raw: Mapping[str, Any] | None, root: Path) -> PathsConfig:
             if key in raw and raw[key] is not None:
                 src[key] = str(raw[key])
     resolved = {k: _abs(root, v) for k, v in src.items()}
-    if raw and raw.get("brake_state") is not None:
-        raise ConfigError(
-            "paths.brake_state is no longer supported; use paths.quota_state"
-        )
     lanes: Path | None = None
     if raw and raw.get("lanes") is not None:
         lanes = _abs(root, str(raw["lanes"]))
@@ -778,7 +726,7 @@ def _build_paths(raw: Mapping[str, Any] | None, root: Path) -> PathsConfig:
 
 
 _CONCURRENCY_OVERLAY_KEYS = frozenset({
-    "default", "per_engine", "strict_order", "max_dispatch_per_tick",
+    "default", "per_engine", "max_dispatch_per_tick",
 })
 
 
@@ -810,12 +758,6 @@ def _load_concurrency_overlay(path: Path | None) -> dict[str, Any]:
                     )
                 per_engine[str(eng)] = limit
             out["per_engine"] = per_engine
-        elif key == "strict_order":
-            if not isinstance(val, bool):
-                raise ConfigError(
-                    f"paths.concurrency {path}: strict_order must be a boolean"
-                )
-            out["strict_order"] = val
         elif key in ("default", "max_dispatch_per_tick"):
             if isinstance(val, bool) or not isinstance(val, int):
                 raise ConfigError(
@@ -837,21 +779,10 @@ def _merge_concurrency_yaml(
         per_engine = dict(merged.get("per_engine") or {})
         per_engine.update(dict(overlay["per_engine"]))
         merged["per_engine"] = per_engine
-    for key in ("default", "strict_order", "max_dispatch_per_tick"):
+    for key in ("default", "max_dispatch_per_tick"):
         if key in overlay:
             merged[key] = overlay[key]
     return merged
-
-
-def _build_pause_ttl_sec(raw: Any, role: str) -> int:
-    if raw is None:
-        return 3600
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
-        raise ConfigError(
-            f"engines.{role}.pause_ttl_sec must be a positive integer",
-            hint=f"expected a positive integer, got {type(raw).__name__}: {raw!r}",
-        )
-    return raw
 
 
 _LEGACY_ENGINE_KEYS = ("allowed", "default_model", "light_model")
@@ -903,12 +834,7 @@ def _build_role(raw: Mapping[str, Any], role: str) -> RoleConfig:
     else:
         light = None
     timeout = float(raw.get("timeout_sec") or 0)
-    return RoleConfig(
-        heavy=heavy,
-        light=light,
-        timeout_sec=timeout,
-        pause_ttl_sec=_build_pause_ttl_sec(raw.get("pause_ttl_sec"), role),
-    )
+    return RoleConfig(heavy=heavy, light=light, timeout_sec=timeout)
 
 
 def _build_engines(raw: Mapping[str, Any] | None) -> dict[str, RoleConfig]:
@@ -944,14 +870,12 @@ def _build_concurrency(raw: Mapping[str, Any] | None) -> ConcurrencyConfig:
         str(k): _as_int(v, f"concurrency.per_engine.{k}")
         for k, v in dict(per_raw).items()
     }
-    strict_order = _as_bool(raw.get("strict_order", False), "concurrency.strict_order")
     mdpt_raw = raw.get("max_dispatch_per_tick")
     mdpt = 1 if mdpt_raw is None else _as_int(mdpt_raw, "concurrency.max_dispatch_per_tick")
     max_dispatch_per_tick = max(1, mdpt)
     return ConcurrencyConfig(
         default=default,
         per_engine=per_engine,
-        strict_order=strict_order,
         max_dispatch_per_tick=max_dispatch_per_tick,
     )
 
@@ -972,10 +896,6 @@ def _build_milestone_chain(raw: Mapping[str, Any] | None) -> MilestoneChainConfi
         enabled=_as_bool(raw.get("enabled", False), "milestone_chain.enabled"),
         child_priority=child_priority,
         auto_develop=_as_bool(raw.get("auto_develop", True), "milestone_chain.auto_develop"),
-        auto_close_parent=_as_bool(
-            raw.get("auto_close_parent", True),
-            "milestone_chain.auto_close_parent",
-        ),
     )
 
 
@@ -1215,8 +1135,6 @@ def _build_review(raw: Any, step_id: str) -> ReviewConfig | None:
         if key not in raw:
             raise ConfigError(f"steps.{step_id}.review.{key} is required")
     _reject_unknown_keys(raw, _REVIEW_KEYS, f"steps.{step_id}.review")
-    tier_raw = raw.get("tier")
-    tier = None if tier_raw is None else str(tier_raw)
     optional_raw = raw.get("optional_variables", [])
     if not isinstance(optional_raw, list) or any(
         not isinstance(v, str) or not v.strip() for v in optional_raw
@@ -1229,7 +1147,6 @@ def _build_review(raw: Any, step_id: str) -> ReviewConfig | None:
         template=str(raw["template"]),
         success_status=str(raw["success_status"]),
         failure_status=str(raw["failure_status"]),
-        tier=tier,
         optional_variables=tuple(optional_raw),
     )
 
@@ -1487,12 +1404,6 @@ def _build_scope_coupling(raw: Mapping[str, Any] | None) -> ScopeCouplingConfig:
         if enabled_raw is None
         else _as_bool(enabled_raw, "scope_coupling.enabled")
     )
-    dft_raw = raw.get("data_file_tests")
-    data_file_tests = (
-        True
-        if dft_raw is None
-        else _as_bool(dft_raw, "scope_coupling.data_file_tests")
-    )
     search_dirs: tuple[str, ...] = ("tests", "src")
     if "search_dirs" in raw:
         sd_raw = raw["search_dirs"]
@@ -1509,9 +1420,7 @@ def _build_scope_coupling(raw: Mapping[str, Any] | None) -> ScopeCouplingConfig:
         for s in stripped:
             seen[s] = None
         search_dirs = tuple(seen.keys())
-    return ScopeCouplingConfig(
-        enabled=enabled, search_dirs=search_dirs, data_file_tests=data_file_tests
-    )
+    return ScopeCouplingConfig(enabled=enabled, search_dirs=search_dirs)
 
 
 def _build_scope_size(
@@ -1529,43 +1438,14 @@ def _build_scope_size(
     if not raw:
         return defaults
     limits: dict[str, int] = {}
-    for key in ("max_files", "max_concerns", "max_slices"):
+    for key in ("max_files", "max_concerns"):
         value = raw.get(key, getattr(defaults, key))
         if isinstance(value, bool) or not isinstance(value, int) or value < 1:
             raise ConfigError(f"scope_size.{key} must be an integer >= 1 (got {value!r})")
         limits[key] = value
-    exclude_prefixes = defaults.exclude_prefixes
-    if "exclude_prefixes" in raw:
-        ex_raw = raw["exclude_prefixes"]
-        if not isinstance(ex_raw, list) or not all(isinstance(x, str) for x in ex_raw):
-            raise ConfigError("scope_size.exclude_prefixes must be a list of strings")
-        exclude_prefixes = tuple(ex_raw)
-    atomic_phrases = defaults.atomic_phrases
-    if "atomic_phrases" in raw:
-        ap_raw = raw["atomic_phrases"]
-        if not isinstance(ap_raw, list):
-            raise ConfigError(
-                "scope_size.atomic_phrases must be a list of non-empty strings"
-            )
-        validated: list[str] = []
-        for item in ap_raw:
-            if not isinstance(item, str) or not item.strip():
-                raise ConfigError(
-                    "scope_size.atomic_phrases must be a list of non-empty strings"
-                )
-            validated.append(item)
-        atomic_phrases = tuple(validated)
     return ScopeSizeConfig(
-        enabled=_as_bool(raw.get("enabled", defaults.enabled), "scope_size.enabled"),
         max_files=limits["max_files"],
         max_concerns=limits["max_concerns"],
-        max_slices=limits["max_slices"],
-        delete_with_new=_as_bool(
-            raw.get("delete_with_new", defaults.delete_with_new),
-            "scope_size.delete_with_new",
-        ),
-        exclude_prefixes=exclude_prefixes,
-        atomic_phrases=atomic_phrases,
         **vocab,
     )
 
@@ -1613,44 +1493,7 @@ def _parse_command_tuple(raw: Any, *, field: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-_VERSION_POLICIES = frozenset({"auto", "none", "pyproject", "command"})
-
-
-def _build_merge(raw: Mapping[str, Any] | None) -> MergeConfig:
-    defaults = MergeConfig()
-    if raw:
-        _reject_unknown_keys(raw, _MERGE_KEYS, _MERGE_YAML_KEY)
-    if not raw:
-        return defaults
-    attempts = defaults.state_wait_attempts
-    if "state_wait_attempts" in raw:
-        val = raw["state_wait_attempts"]
-        if isinstance(val, bool) or not isinstance(val, int) or val < 1:
-            raise ConfigError(
-                f"merge.state_wait_attempts must be an integer >= 1 (got {val!r})"
-            )
-        attempts = val
-    wait_sec = defaults.state_wait_seconds
-    if "state_wait_seconds" in raw:
-        val = raw["state_wait_seconds"]
-        if isinstance(val, bool) or not isinstance(val, (int, float)) or val < 0:
-            raise ConfigError(
-                f"merge.state_wait_seconds must be a number >= 0 (got {val!r})"
-            )
-        wait_sec = float(val)
-    rebump_max = defaults.rebump_max
-    if "rebump_max" in raw:
-        val = raw["rebump_max"]
-        if isinstance(val, bool) or not isinstance(val, int) or val < 0:
-            raise ConfigError(
-                f"merge.rebump_max must be a non-negative integer (got {val!r})"
-            )
-        rebump_max = val
-    return MergeConfig(
-        state_wait_attempts=attempts,
-        state_wait_seconds=wait_sec,
-        rebump_max=rebump_max,
-    )
+_VERSION_POLICIES = frozenset({"auto", "none", "pyproject"})
 
 
 def _build_version(raw: Mapping[str, Any] | None) -> VersionConfig:
@@ -1665,17 +1508,8 @@ def _build_version(raw: Mapping[str, Any] | None) -> VersionConfig:
         raise ConfigError(
             f"version.policy must be one of {sorted(_VERSION_POLICIES)}, got {policy!r}"
         )
-    bump_command = defaults.bump_command
-    if "bump_command" in raw:
-        bump_command = _parse_command_tuple(
-            raw["bump_command"], field="version.bump_command"
-        )
-    if policy == "command" and not bump_command:
-        raise ConfigError(
-            "version.bump_command is required when version.policy is 'command'"
-        )
-    policy_lit: Literal["auto", "none", "pyproject", "command"] = policy  # type: ignore[assignment]
-    return VersionConfig(policy=policy_lit, bump_command=bump_command)
+    policy_lit: Literal["auto", "none", "pyproject"] = policy  # type: ignore[assignment]
+    return VersionConfig(policy=policy_lit)
 
 
 def _build_derived_allow(raw: Mapping[str, Any] | None) -> DerivedAllowConfig:
@@ -1683,18 +1517,12 @@ def _build_derived_allow(raw: Mapping[str, Any] | None) -> DerivedAllowConfig:
         _reject_unknown_keys(raw, _DERIVED_ALLOW_KEYS, "derived_allow")
     if not raw:
         return DerivedAllowConfig()
-    enabled_raw = raw.get("enabled")
-    enabled = (
-        True
-        if enabled_raw is None
-        else _as_bool(enabled_raw, "derived_allow.enabled")
-    )
     if "ledger_globs" not in raw:
-        return DerivedAllowConfig(enabled=enabled)
+        return DerivedAllowConfig()
     globs_raw = raw["ledger_globs"]
     if not isinstance(globs_raw, list) or not all(isinstance(g, str) for g in globs_raw):
         raise ConfigError("derived_allow.ledger_globs must be a list of strings")
-    return DerivedAllowConfig(enabled=enabled, ledger_globs=tuple(globs_raw))
+    return DerivedAllowConfig(ledger_globs=tuple(globs_raw))
 
 
 def _build_main_health(raw: Any, root: Path) -> MainHealthConfig | None:
@@ -1828,36 +1656,6 @@ def _build_pin_packages(raw: Any) -> tuple[str, ...]:
     return tuple(out)
 
 
-_VALID_ANDON_CAUSES = frozenset(
-    {
-        "transient",
-        "contention",
-        "environment",
-        "issue_design",
-        "line_defect",
-        "review_failed",
-        "unknown",
-    }
-)
-
-
-def _build_andon_causes(raw: Any) -> dict[str, str]:
-    if raw is None:
-        return {}
-    if not isinstance(raw, Mapping):
-        raise ConfigError("andon.causes must be a mapping")
-    out: dict[str, str] = {}
-    for key, value in raw.items():
-        prefix = str(key)
-        if not prefix:
-            raise ConfigError("andon.causes keys must be non-empty strings")
-        cause = str(value)
-        if cause not in _VALID_ANDON_CAUSES:
-            raise ConfigError(f"andon.causes[{prefix!r}] must be one of {_VALID_ANDON_CAUSES}")
-        out[prefix] = cause
-    return out
-
-
 def _build_andon_diagnose(raw: Any) -> AndonDiagnoseConfig:
     defaults = AndonDiagnoseConfig()
     if raw is None:
@@ -1920,27 +1718,15 @@ def _build_andon_diagnose(raw: Any) -> AndonDiagnoseConfig:
     )
 
 
-def _build_andon_auto_rerun_max(raw: Any) -> int:
-    if raw is None:
-        return 1
-    if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ConfigError("andon.auto_rerun_max must be a non-negative integer")
-    if raw < 0:
-        raise ConfigError("andon.auto_rerun_max must be a non-negative integer")
-    return raw
-
-
 def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
     if raw:
         _reject_unknown_keys(raw, _ANDON_KEYS, "andon")
     if not raw:
         return AndonConfig()
-    causes = _build_andon_causes(raw.get("causes"))
-    auto_rerun_max = _build_andon_auto_rerun_max(raw.get("auto_rerun_max"))
     diagnose = _build_andon_diagnose(raw.get("diagnose"))
     auto_raw = raw.get("auto_answer")
     if auto_raw is None:
-        return AndonConfig(causes=causes, auto_rerun_max=auto_rerun_max, diagnose=diagnose)
+        return AndonConfig(diagnose=diagnose)
     if not isinstance(auto_raw, list):
         raise ConfigError("andon.auto_answer must be a list")
     rules: list[AutoAnswerRule] = []
@@ -1988,12 +1774,7 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
                 max_per_issue=max_per_issue,
             )
         )
-    return AndonConfig(
-        auto_answer=tuple(rules),
-        causes=causes,
-        auto_rerun_max=auto_rerun_max,
-        diagnose=diagnose,
-    )
+    return AndonConfig(auto_answer=tuple(rules), diagnose=diagnose)
 
 
 def _build_api_brake(raw: Mapping[str, Any] | None) -> ApiBreakConfig:
@@ -2047,11 +1828,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         data.get("scope_size") if isinstance(data.get("scope_size"), dict) else None
     )
     version_raw = data.get("version") if isinstance(data.get("version"), dict) else None
-    merge_raw = (
-        data.get(_MERGE_YAML_KEY)
-        if isinstance(data.get(_MERGE_YAML_KEY), dict)
-        else None
-    )
     metrics_raw = data.get("metrics") if isinstance(data.get("metrics"), dict) else None
     derived_allow_raw = (
         data.get("derived_allow") if isinstance(data.get("derived_allow"), dict) else None
@@ -2092,7 +1868,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         scope_coupling=_build_scope_coupling(scope_coupling_raw),
         scope_size=_build_scope_size(scope_size_raw, language),
         version=_build_version(version_raw),
-        merge=_build_merge(merge_raw),
         metrics=_build_metrics(metrics_raw),
         derived_allow=_build_derived_allow(derived_allow_raw),
         terminal_labels=_build_terminal_labels(data.get("terminal_labels")),

@@ -73,7 +73,6 @@ def test_merge_without_commits_closes_without_push_or_pr(tmp_path: Path, monkeyp
             host_is_repo_checkout=True,
             root=Path("."),
             language=lang,
-            merge=get_config().merge,
             steps={},
         ),
     )
@@ -185,7 +184,6 @@ def test_no_pr_rebase_conflict_redoes_step_then_merges(tmp_path: Path, monkeypat
             host_is_repo_checkout=True,
             root=Path("."),
             language=lang,
-            merge=get_config().merge,
             steps=steps,
         ),
     )
@@ -228,7 +226,6 @@ def test_no_pr_push_rejection_redoes_step_then_merges(tmp_path: Path, monkeypatc
             host_is_repo_checkout=True,
             root=Path("."),
             language=get_config().language,
-            merge=get_config().merge,
             steps={"pin": StepConfig(module="issuesmith.lines.develop.pin")},
         ),
     )
@@ -272,7 +269,6 @@ def test_pr_conflict_redoes_step_and_force_pushes_with_lease(tmp_path: Path, mon
             host_is_repo_checkout=True,
             root=Path("."),
             language=get_config().language,
-            merge=get_config().merge,
             steps={"pin": StepConfig(module="issuesmith.lines.develop.pin")},
         ),
     )
@@ -313,7 +309,6 @@ def test_merge_propagates_non_done_redo_result(tmp_path: Path, monkeypatch: pyte
             host_is_repo_checkout=True,
             root=Path("."),
             language=get_config().language,
-            merge=get_config().merge,
             steps={"pin": StepConfig(module="issuesmith.lines.develop.pin")},
         ),
     )
@@ -348,7 +343,6 @@ def test_merge_stops_after_two_redos(tmp_path: Path, monkeypatch: pytest.MonkeyP
             host_is_repo_checkout=True,
             root=Path("."),
             language=get_config().language,
-            merge=get_config().merge,
             steps={"pin": StepConfig(module="issuesmith.lines.develop.pin")},
         ),
     )
@@ -382,7 +376,6 @@ def test_merge_without_redo_keeps_existing_andon(tmp_path: Path, monkeypatch: py
             host_is_repo_checkout=True,
             root=Path("."),
             language=get_config().language,
-            merge=get_config().merge,
             steps={},
         ),
     )

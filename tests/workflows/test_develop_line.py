@@ -2672,7 +2672,6 @@ def test_same_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> N
             host_is_repo_checkout=True,
             root=Path("."),
             language=lang,
-            merge=get_config().merge,
         ),
     )
 
@@ -2746,7 +2745,6 @@ def test_cross_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> 
             host_is_repo_checkout=False,
             root=Path("."),
             language=lang,
-            merge=get_config().merge,
             paths=get_config().paths,
         ),
     )

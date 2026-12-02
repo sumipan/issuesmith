@@ -17,6 +17,7 @@ def _make_andon(
     issue: int = 42,
     step: str = "cp2",
     summary: str = "test andon",
+    rule_id: str = "cp2",
 ):
     from issuesmith.andon import Andon
     return Andon(
@@ -25,6 +26,7 @@ def _make_andon(
         issue=issue,
         step=step,
         summary=summary,
+        rule_id=rule_id,
     )
 
 
@@ -333,7 +335,7 @@ def _auto_answer_cfg(tmp_path, monkeypatch):
                     "auto_answer": [
                         {
                             "name": "cp2_decision",
-                            "match": {"step": "cp2", "kind": "decision"},
+                            "match": {"rule_id": "cp2"},
                             "action": "resume",
                         }
                     ]

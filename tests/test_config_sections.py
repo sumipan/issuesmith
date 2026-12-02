@@ -216,3 +216,131 @@ def test_terminal_labels_default(tmp_path, monkeypatch):
     cfg = load_config()
     assert "issuesmith:merge-done" in cfg.terminal_labels
     assert "bump:done" in cfg.terminal_labels
+
+
+_REVIEW_STEP = {
+    "review": {
+        "role": "design",
+        "template": "t.md",
+        "success_status": "ok",
+        "failure_status": "fail",
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "extra,path_fragment,expect_unknown",
+    [
+        ({"merge": {"state_wait_attempts": 1}}, "merge", True),
+        ({"name": "workflow-name"}, "name", True),
+        ({"scope_size": {"enabled": False}}, "scope_size.enabled", True),
+        ({"scope_size": {"atomic_phrases": ["x"]}}, "scope_size.atomic_phrases", True),
+        ({"scope_size": {"delete_with_new": True}}, "scope_size.delete_with_new", True),
+        ({"scope_size": {"exclude_prefixes": ["tests/"]}}, "scope_size.exclude_prefixes", True),
+        ({"scope_size": {"max_slices": 2}}, "scope_size.max_slices", True),
+        ({"andon": {"causes": {"x": "unknown"}}}, "andon.causes", True),
+        ({"andon": {"auto_rerun_max": 2}}, "andon.auto_rerun_max", True),
+        (
+            {
+                "andon": {
+                    "auto_answer": [
+                        {
+                            "name": "r",
+                            "match": {"rule_id": "a", "kind": "decision"},
+                            "action": "resume",
+                        }
+                    ]
+                }
+            },
+            "kind",
+            False,
+        ),
+        (
+            {
+                "andon": {
+                    "auto_answer": [
+                        {
+                            "name": "r",
+                            "match": {"rule_id": "a", "step": "cp2"},
+                            "action": "resume",
+                        }
+                    ]
+                }
+            },
+            "step",
+            False,
+        ),
+        ({"concurrency": {"strict_order": True}}, "concurrency.strict_order", True),
+        ({"derived_allow": {"enabled": False}}, "derived_allow.enabled", True),
+        (
+            {
+                "engines": {
+                    "design": {
+                        "heavy": [["claude", "m"]],
+                        "timeout_sec": 60,
+                        "pause_ttl_sec": 10,
+                    }
+                }
+            },
+            "pause_ttl_sec",
+            True,
+        ),
+        ({"milestone_chain": {"auto_close_parent": False}}, "auto_close_parent", True),
+        ({"paths": {"brake_state": "jobs/x.json"}}, "paths.brake_state", True),
+        (
+            {"paths": {"diagnoses": "jobs/other.jsonl", "queue": "jobs/q.jsonl"}},
+            "paths.diagnoses",
+            True,
+        ),
+        ({"scope_coupling": {"data_file_tests": False}}, "data_file_tests", True),
+        (
+            {
+                "steps": {
+                    "cp2": {
+                        "review": {**_REVIEW_STEP["review"], "tier": "light"},
+                    }
+                }
+            },
+            "steps.cp2.review.tier",
+            True,
+        ),
+        ({"version": {"bump_command": ["echo", "bump"]}}, "version.bump_command", True),
+        ({"version": {"policy": "command"}}, "version.policy", False),
+    ],
+)
+def test_removed_keys_raise_unknown_key(
+    monkeypatch, tmp_path, extra: dict, path_fragment: str, expect_unknown: bool
+):
+    """Refs #8473 — removed issuesmith.yaml keys raise ConfigError on load."""
+    _write_config(tmp_path, monkeypatch, _base_payload(**extra))
+    with pytest.raises(ConfigError) as exc_info:
+        load_config()
+    if expect_unknown:
+        assert exc_info.value.code == "CONFIG_UNKNOWN_KEY"
+    assert path_fragment in exc_info.value.message
+
+
+def test_removed_concurrency_overlay_strict_order_raises(
+    monkeypatch, tmp_path,
+) -> None:
+    """Refs #8473 — paths.concurrency overlay strict_order is rejected."""
+    overlay_dir = tmp_path / "configs"
+    overlay_dir.mkdir()
+    (overlay_dir / "concurrency.yaml").write_text(
+        "strict_order: true\n",
+        encoding="utf-8",
+    )
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        _base_payload(
+            paths={
+                "concurrency": "configs/concurrency.yaml",
+                "queue": "jobs/q.jsonl",
+            }
+        ),
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_config()
+    assert exc_info.value.code == "CONFIG_UNKNOWN_KEY"
+    assert "strict_order" in exc_info.value.message

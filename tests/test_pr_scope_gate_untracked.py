@@ -18,7 +18,6 @@ def _lock_forbidden_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
         yaml.safe_dump({
             "repo": "example/repo",
             "forbidden_pr_paths": ["*.lock"],
-            "derived_allow": {"enabled": False},
         }),
         encoding="utf-8",
     )

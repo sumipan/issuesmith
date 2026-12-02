@@ -16,6 +16,7 @@ from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import StepContext, StepResult
 from issuesmith.diagnose import (
     ProposalError,
+    diagnoses_ledger_path,
     parse_proposal,
     persist_diagnosis_failure,
     persist_diagnosis_success,
@@ -429,7 +430,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             client,
             proposal,
             andon_record=record,
-            ledger_path=cfg.paths.diagnoses,
+            ledger_path=diagnoses_ledger_path(cfg.root),
             on_proposal=cfg.andon.diagnose.on_proposal,
         )
     except Exception as exc:

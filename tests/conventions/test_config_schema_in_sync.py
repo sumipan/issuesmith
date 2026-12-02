@@ -10,8 +10,6 @@ import issuesmith.config as config_module
 from issuesmith.schemas import load_schema
 from tests.conventions._util import REPO_ROOT
 
-_MERGE = config_module._MERGE_YAML_KEY
-
 # (path to object schema node, expected property keys, require additionalProperties: false)
 _SYNC_TABLE: list[tuple[tuple[str, ...], frozenset[str], bool]] = [
     ((), config_module._TOP_LEVEL_CONFIG_KEYS, True),
@@ -54,7 +52,6 @@ _SYNC_TABLE: list[tuple[tuple[str, ...], frozenset[str], bool]] = [
     ),
     (("properties", "api_brake"), config_module._API_BRAKE_KEYS, True),
     (("properties", "metrics"), config_module._METRICS_KEYS, True),
-    (("properties", _MERGE), config_module._MERGE_KEYS, True),
     (("properties", "version"), config_module._VERSION_KEYS, True),
     (("properties", "derived_allow"), config_module._DERIVED_ALLOW_KEYS, True),
     (("properties", "paths"), config_module._PATHS_CONFIG_KEYS, True),

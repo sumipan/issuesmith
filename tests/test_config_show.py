@@ -108,5 +108,118 @@ def test_config_schema_cli_missing_config_file(tmp_path, monkeypatch) -> None:
     assert payload.get("properties")
 
 
+_REMOVED_SCHEMA_KEYS: list[tuple[tuple[str, ...], str]] = [
+    (("properties",), "merge"),
+    (("properties",), "name"),
+    (("properties", "scope_size", "properties"), "enabled"),
+    (("properties", "scope_size", "properties"), "atomic_phrases"),
+    (("properties", "scope_size", "properties"), "delete_with_new"),
+    (("properties", "scope_size", "properties"), "exclude_prefixes"),
+    (("properties", "scope_size", "properties"), "max_slices"),
+    (("properties", "andon", "properties"), "causes"),
+    (("properties", "andon", "properties"), "auto_rerun_max"),
+    (("properties", "concurrency", "properties"), "strict_order"),
+    (("properties", "derived_allow", "properties"), "enabled"),
+    (
+        ("properties", "engines", "additionalProperties", "properties"),
+        "pause_ttl_sec",
+    ),
+    (
+        (
+            "properties",
+            "andon",
+            "properties",
+            "auto_answer",
+            "items",
+            "properties",
+            "match",
+            "properties",
+        ),
+        "kind",
+    ),
+    (
+        (
+            "properties",
+            "andon",
+            "properties",
+            "auto_answer",
+            "items",
+            "properties",
+            "match",
+            "properties",
+        ),
+        "step",
+    ),
+    (("properties", "milestone_chain", "properties"), "auto_close_parent"),
+    (("properties", "paths", "properties"), "brake_state"),
+    (("properties", "paths", "properties"), "diagnoses"),
+    (("properties", "scope_coupling", "properties"), "data_file_tests"),
+    (
+        (
+            "properties",
+            "steps",
+            "additionalProperties",
+            "properties",
+            "review",
+            "properties",
+        ),
+        "tier",
+    ),
+    (("properties", "version", "properties"), "bump_command"),
+]
 
 
+def _schema_section(schema: dict, path: tuple[str, ...]) -> dict:
+    node: object = schema
+    for key in path:
+        node = node[key]  # type: ignore[index]
+    assert isinstance(node, dict)
+    return node
+
+
+def test_removed_keys_absent_from_schema_and_show(tmp_path, monkeypatch, capsys) -> None:
+    """Refs #8473 — removed keys are absent from config schema and config show output."""
+    from issuesmith.schemas import load_schema
+
+    schema = load_schema("issuesmith-config")
+    for path, key in _REMOVED_SCHEMA_KEYS:
+        section = _schema_section(schema, path)
+        assert key not in section, f"schema still has {key!r} at {'.'.join(path)}"
+
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": list(_MINIMAL_PHASES),
+            "engines": {"design": {"heavy": [["claude", "m"]], "timeout_sec": 60}},
+            "andon": {
+                "auto_answer": [
+                    {"name": "r", "match": {"rule_id": "a"}, "action": "resume"}
+                ]
+            },
+            "steps": {
+                "cp2": {
+                    "review": {
+                        "role": "design",
+                        "template": "t.md",
+                        "success_status": "ok",
+                        "failure_status": "fail",
+                    }
+                }
+            },
+        },
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["config", "show"])
+    assert exc_info.value.code == 0
+    show = json.loads(capsys.readouterr().out)
+    for path, key in _REMOVED_SCHEMA_KEYS:
+        if path == ("properties",):
+            assert key not in show, f"config show has {key}"
+        elif len(path) == 3 and path[2] == "properties":
+            section = show[path[1]]
+            assert key not in section, f"config show has {path[1]}.{key}"
+    assert "pause_ttl_sec" not in show["engines"]["design"]
+    assert set(show["andon"]["auto_answer"][0]["match"]) == {"rule_id"}
+    assert "tier" not in show["steps"]["cp2"]["review"]
