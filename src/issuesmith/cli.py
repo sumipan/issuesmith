@@ -60,7 +60,7 @@ commands:
   gate|gate-preflight
   verify
   queue  deps  tier  comments  gh
-  engine  dispatch  publish  labels  doctor  smoke  gen-live  version-bump
+  engine  dispatch  publish  labels  doctor  smoke  version-bump
   resume --from <step> | --phase <phase>
   convert-to-milestone
   milestone  status / resume / prune / consolidate <child> --into <sibling>
@@ -671,12 +671,6 @@ def _cmd_smoke(argv: list[str]) -> int:
     return int(smoke_main(argv))
 
 
-def _cmd_gen_live(argv: list[str]) -> int:
-    from issuesmith.ops.gen_live_dispatch import main as gen_main
-
-    return int(gen_main(argv))
-
-
 def _cmd_version_bump(argv: list[str]) -> int:
     from issuesmith.ops.version_bump import main as bump_main
 
@@ -1137,7 +1131,6 @@ _HANDLERS = {
     "labels": _cmd_labels,
     "doctor": _cmd_doctor,
     "smoke": _cmd_smoke,
-    "gen-live": _cmd_gen_live,
     "version-bump": _cmd_version_bump,
     "resume": _cmd_resume,
     "convert-to-milestone": _cmd_convert_to_milestone,

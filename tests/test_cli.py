@@ -144,6 +144,34 @@ def test_recover_not_in_handlers() -> None:
     assert "recover" not in _HANDLERS
 
 
+def test_gen_live_not_in_handlers() -> None:
+    """Refs #8460 AC1."""
+    from issuesmith.cli import _HANDLERS
+
+    assert "gen-live" not in _HANDLERS
+
+
+def test_gen_live_not_in_usage() -> None:
+    """Refs #8460 AC2."""
+    from issuesmith.cli import _USAGE
+
+    assert "gen-live" not in _USAGE
+
+
+def test_gen_live_unknown_subcommand_exits_nonzero(tmp_path: Path) -> None:
+    """Refs #8460 AC3."""
+    cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
+    proc = _run_module("gen-live", extra_env=cfg_env, check=False)
+    assert proc.returncode != 0
+    assert "UNKNOWN_COMMAND" in proc.stderr
+
+
+def test_gen_live_dispatch_module_removed() -> None:
+    """Refs #8460 AC4."""
+    path = SRC_PATH / "issuesmith" / "ops" / "gen_live_dispatch.py"
+    assert not path.is_file()
+
+
 def test_dispatch_sets_caller_step_env_for_python_steps(monkeypatch) -> None:
     import os
 
