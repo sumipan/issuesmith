@@ -144,6 +144,36 @@ def test_recover_not_in_handlers() -> None:
     assert "recover" not in _HANDLERS
 
 
+def test_gen_live_is_unknown_command(tmp_path: Path) -> None:
+    """Refs #8460 AC1."""
+    cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
+    proc = _run_module("gen-live", extra_env=cfg_env, check=False)
+    assert proc.returncode == 2
+    lines = [ln for ln in proc.stderr.splitlines() if ln.strip()]
+    assert lines[0] == "error[UNKNOWN_COMMAND]: unknown command: gen-live"
+
+
+def test_gen_live_not_in_usage_or_handlers() -> None:
+    """Refs #8460 AC2."""
+    from issuesmith.cli import _HANDLERS, _USAGE
+
+    assert "gen-live" not in _HANDLERS
+    assert "gen-live" not in _USAGE
+
+
+def test_tier_command_still_registered() -> None:
+    """Refs #8460 AC4: host B1 still calls `issuesmith tier`."""
+    from issuesmith.cli import _HANDLERS
+
+    assert "tier" in _HANDLERS
+
+
+def test_gen_live_dispatch_module_removed() -> None:
+    """Refs #8460 AC3."""
+    path = SRC_PATH / "issuesmith" / "ops" / "gen_live_dispatch.py"
+    assert not path.is_file()
+
+
 def test_dispatch_sets_caller_step_env_for_python_steps(monkeypatch) -> None:
     import os
 

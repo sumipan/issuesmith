@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.238.0 - 2026-12-02
+
+### Added
+
+- cli: remove gen-live command (#8460)
+
 ## 0.237.0 - 2026-12-01
 
 ### Added
