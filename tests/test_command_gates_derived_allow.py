@@ -67,12 +67,12 @@ def policy_repo(tmp_path: Path) -> Path:
     return clone
 
 
-def _load_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, enabled: bool = True) -> None:
+def _load_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
         yaml.safe_dump({
             "repo": "example/repo",
-            "derived_allow": {"enabled": enabled},
+            "derived_allow": {},
         }),
         encoding="utf-8",
     )
@@ -214,27 +214,6 @@ def test_file_in_allow_paths_is_not_derived(
         ["src/pkg/mod.py", "tests/test_uses_mod.py"],
         "main",
     )
-    with patch("issuesmith.gates.command._baseline_junit_failed", return_value=frozenset()):
-        violations = gate.check("", [])
-    assert violations
-    assert gate.derived_allow_paths == []
-
-
-def test_disabled_derives_nothing(
-    mod_repo: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _load_config(tmp_path, monkeypatch, enabled=False)
-    _write_checks(
-        mod_repo,
-        _junit_command(
-            classname="ignored",
-            name="test_total",
-            file="tests/test_uses_mod.py",
-        ),
-    )
-    gate = WORKTREE_GATES["tests"](mod_repo, ["src/pkg/mod.py"], "main")
     with patch("issuesmith.gates.command._baseline_junit_failed", return_value=frozenset()):
         violations = gate.check("", [])
     assert violations

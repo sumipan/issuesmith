@@ -59,6 +59,9 @@ def _target_clone(ctx: StepContext) -> Path:
 
 
 _BLOCKED_MERGEABLE = frozenset({"false", "conflicting", "dirty"})
+_STATE_WAIT_ATTEMPTS = 5
+_STATE_WAIT_SECONDS = 3.0
+_REBUMP_MAX = 3
 _REDO_MAX = 2
 _REDOABLE_RULE_IDS = frozenset({"merge.rebase_conflict", "merge.push_rejected"})
 _PUSH_REJECT_MARKERS = ("non-fast-forward", "fetch first", "rejected")
@@ -230,14 +233,13 @@ def _is_unknown(state: dict) -> bool:
 
 
 def _wait_merge_state(client, repo: str, pr: int) -> dict:
-    cfg = get_config().merge
     last: dict = {}
-    for attempt in range(cfg.state_wait_attempts):
+    for attempt in range(_STATE_WAIT_ATTEMPTS):
         last = merge_state(client, repo, pr)
         if not _is_unknown(last):
             return last
-        if attempt < cfg.state_wait_attempts - 1 and cfg.state_wait_seconds > 0:
-            _sleep(cfg.state_wait_seconds)
+        if attempt < _STATE_WAIT_ATTEMPTS - 1 and _STATE_WAIT_SECONDS > 0:
+            _sleep(_STATE_WAIT_SECONDS)
     return last
 
 
@@ -271,7 +273,6 @@ def _merge_via_pr(
     branch: str,
     base: str,
 ) -> StepResult | None:
-    rebump_max = get_config().merge.rebump_max
     tries = 0
     while True:
         state = _wait_merge_state(pr_client, pr_repo, pr)
@@ -283,7 +284,7 @@ def _merge_via_pr(
             state = resolved
 
         if _mergeable_blocked(state):
-            if tries >= rebump_max:
+            if tries >= _REBUMP_MAX:
                 return _blocked_andon(
                     pr,
                     state,
@@ -300,7 +301,7 @@ def _merge_via_pr(
         except Exception as exc:  # noqa: BLE001
             msg = str(exc)
             if "405" in msg or "Base branch was modified" in msg:
-                if tries >= rebump_max:
+                if tries >= _REBUMP_MAX:
                     return _blocked_andon(
                         pr,
                         state,

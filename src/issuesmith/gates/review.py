@@ -1,7 +1,7 @@
 """LLM review gate for requires evaluation (#4986).
 
 When ``steps.<id>.tier`` is ``pr_diff``, diff lines and unchecked AC count select
-the review engine tier; otherwise ``steps.<id>.review.tier`` is passed through.
+the review engine tier; otherwise the engine tier is ``None``.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ class ReviewGate:
 
     def _resolve_tier(self, body: str) -> str | None:
         if self._tier_cfg is None or self._tier_cfg.kind != "pr_diff":
-            return self._review_cfg.tier
+            return None
         diff_lines, fallback = _worktree_diff_lines(
             self._worktree_path, self._base_branch
         )
