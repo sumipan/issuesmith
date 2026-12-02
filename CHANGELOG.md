@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.240.1 - 2026-12-02
+
+### Changed
+
+- readme: align config tables with trimmed issuesmith.yaml schema
+
 ## 0.240.0 - 2026-12-02
 
 ### Fixed
