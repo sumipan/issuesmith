@@ -116,7 +116,7 @@ def _all_names(source: str) -> set[str] | None:
             return None
         else:
             continue
-        if names is not None:
+        if names is not None or value is None:
             return None
         parsed = _literal_export_names(value)
         if parsed is None:

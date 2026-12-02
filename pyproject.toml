@@ -8,16 +8,14 @@ version = "0.242.4"
 description = "Suite for agent-first software factories: Issue-to-merge production lines on ghdag"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "pyyaml",
     "ruamel.yaml",
     "packaging",
     "python-dotenv",
-    "tomli>=1.1; python_version < '3.11'",
 ]
 classifiers = [
-  "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
 ]
@@ -66,12 +64,12 @@ select = ["E", "F", "I", "W"]
 "src/issuesmith/queue.py" = ["E501"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 warn_unused_ignores = true
 files = ["src/issuesmith"]
 
 [[tool.mypy.overrides]]
-module = ["ghdag", "ghdag.*", "tomli", "yaml", "yaml.*"]
+module = ["ghdag", "ghdag.*", "yaml", "yaml.*"]
 ignore_missing_imports = true
 
 # TODO(#3612): cli.py imports the removed ops.label_hygiene; the error code differs between a

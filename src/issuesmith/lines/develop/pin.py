@@ -72,11 +72,10 @@ def _read_pyproject(worktree: Path) -> tuple[dict, str] | tuple[None, None]:
     text = raw.decode("utf-8")
     try:
         return tomllib.loads(text), text
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError, TypeError):
-        try:
-            return tomllib.loads(raw), text
-        except (tomllib.TOMLDecodeError, UnicodeDecodeError, TypeError):
-            return None, None
+    except tomllib.TOMLDecodeError:
+        return None, None
+    except (UnicodeDecodeError, TypeError):
+        return None, None
 
 
 def _find_dependency_line(
@@ -344,7 +343,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
         return _andon("decision", "pin.unsupported_requirement", "project.dependencies missing")
 
     dep_line, _pkg, current_tag = _find_dependency_line(deps, package_norm)
-    if dep_line is None:
+    if dep_line is None or current_tag is None:
         return _andon(
             "decision",
             "pin.unsupported_requirement",

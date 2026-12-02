@@ -437,7 +437,7 @@ class CommandLintGate:
             self._report_path,
         )
         baseline_unavailable = baseline is None
-        if baseline_unavailable:
+        if baseline is None:
             new = head
         else:
             new = head - baseline
@@ -621,7 +621,11 @@ class CommandTestsGate:
         new_ids: list[str] = []
         preexisting_ids: list[str] = []
         for test_id in ids:
-            if not baseline_unavailable and _func_id(test_id) in baseline_failed:
+            if (
+                baseline_failed is not None
+                and not baseline_unavailable
+                and _func_id(test_id) in baseline_failed
+            ):
                 preexisting_ids.append(test_id)
             else:
                 new_ids.append(test_id)

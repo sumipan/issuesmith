@@ -833,13 +833,13 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
     branch_lease_sha: str | None = None
 
     while True:
-        err = _commit_gate_autofixes(worktree)
-        if err:
+        autofix_err = _commit_gate_autofixes(worktree)
+        if autofix_err:
             return StepResult(
                 status="andon",
                 andon=Andon(
                     kind="broken",
-                    summary=f"merge: could not commit gate auto-fixes: {err}",
+                    summary=f"merge: could not commit gate auto-fixes: {autofix_err}",
                 ),
             )
 

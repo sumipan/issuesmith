@@ -379,9 +379,9 @@ def plan(
     for esc in lane_plan.escalations:
         if esc.get("kind") != "stale_queued":
             continue
-        issue_num = esc.get("issue")
-        if issue_num in wait_reason_by_issue:
-            esc["reason"] = wait_reason_by_issue[issue_num]
+        stale_issue = esc.get("issue")
+        if stale_issue in wait_reason_by_issue:
+            esc["reason"] = wait_reason_by_issue[stale_issue]
 
     if api_low:
         lane_plan.escalations.append({"kind": "api_low", "summary": "GitHub API budget low"})

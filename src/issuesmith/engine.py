@@ -1249,7 +1249,7 @@ def _execute(
     tier: str | None = None,
     engine: str | None = None,
     isolation: bool | None = None,
-) -> subprocess.CompletedProcess[str]:
+) -> _EngineProcess:
     selection = resolve(role, tier)
     if engine is not None:
         if engine not in ROLE_ENGINES[role]:
