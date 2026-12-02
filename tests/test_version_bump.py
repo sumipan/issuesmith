@@ -156,15 +156,22 @@ def test_removed_internal_def_is_z(tmp_path: Path):
             None,
             "file_deleted",
         ),
+        (
+            '__all__ = ["api"]\n\ndef api():\n    pass\n',
+            None,
+            "file_moved",
+        ),
     ],
-    ids=lambda x: x if isinstance(x, str) else "deleted",
+    ids=["one_line_all", "multiline_all", "annotated_all", "file_deleted", "file_moved"],
 )
 def test_removed_export_is_y(tmp_path: Path, before: str, after: str | None, label: str):
-    del label
     repo = _init_repo(tmp_path)
     _commit(repo, "src/pkg/exports.py", before, "feat: exports")
     _point_origin_main_at_head(repo)
-    if after is None:
+    if label == "file_moved":
+        _git(repo, "mv", "src/pkg/exports.py", "src/pkg/moved.py")
+        _git(repo, "commit", "-q", "-m", "refactor: move module")
+    elif after is None:
         (repo / "src/pkg/exports.py").unlink()
         _git(repo, "add", "src/pkg/exports.py")
         _git(repo, "commit", "-q", "-m", "refactor: remove module")
@@ -201,6 +208,7 @@ def test_add_and_remove_export_is_y(tmp_path: Path):
     "change",
     [
         "add_def",
+        "add_class",
         "add_all_name",
         "add_entry_point",
     ],
@@ -227,6 +235,13 @@ def test_additions_are_z(tmp_path: Path, change: str):
             "def extra():\n    pass\n"
         )
         _commit(repo, "src/pkg/exports.py", body, "feat: extra export")
+    elif change == "add_class":
+        body = (
+            '__all__ = ["api", "Extra"]\n\n'
+            "def api():\n    pass\n\n"
+            "class Extra:\n    pass\n"
+        )
+        _commit(repo, "src/pkg/exports.py", body, "feat: extra export")
     elif change == "add_all_name":
         body = '__all__ = ["api", "extra"]\n\ndef api():\n    pass\n\ndef extra():\n    pass\n'
         _commit(repo, "src/pkg/exports.py", body, "feat: list extra")
@@ -251,6 +266,8 @@ def test_additions_are_z(tmp_path: Path, change: str):
         ("def api(a, *, b=1):", "def api(a, *, b=1, c=2):", False),
         ("def api(a):", "def api(a, **kwargs):", False),
         ("def api(a):", "def api(a, b):", True),
+        ("def api(a):", "def api(a, *, b):", True),
+        ("def api(a, *, b=1):", "def api(a, *, b):", True),
         ("def api(a, b=1):", "def api(a, c=1, b=1):", True),
         ("def api(a, b):", "def api(a):", True),
         ("def api(a):", "def api(b):", True),
@@ -307,6 +324,23 @@ def test_unreadable_file_does_not_hide_removed_export(tmp_path: Path):
     decision = decide_bump(repo, "origin/main")
 
     assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
+    assert "src/pkg/good.py::api" in decision.reason
+
+
+@pytest.mark.parametrize(
+    "after",
+    ["def oops(:\n    pass\n", "__all__ = list(globals())\n"],
+    ids=["syntax_error", "non_literal_all"],
+)
+def test_unreadable_head_alone_is_z(tmp_path: Path, after: str):
+    repo = _init_repo(tmp_path)
+    _commit(repo, "src/pkg/bad.py", '__all__ = ["x"]\n\ndef x():\n    pass\n', "feat: bad")
+    _point_origin_main_at_head(repo)
+    _commit(repo, "src/pkg/bad.py", after, "refactor: unreadable")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert decision.bump_type == "Z", decision.reason
 
 
 def test_entry_point_removed_and_breaking_subject_are_y(tmp_path: Path):

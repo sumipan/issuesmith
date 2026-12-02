@@ -203,6 +203,9 @@ def _signatures_compatible(base: ast.arguments, head: ast.arguments) -> bool:
     for name in base_kw:
         if _kw_has_default(base, name) and not _kw_has_default(head, name):
             return False
+    for name in head_kw - base_kw:
+        if not _kw_has_default(head, name):
+            return False
     if base.vararg and not head.vararg:
         return False
     if base.kwarg and not head.kwarg:
@@ -219,19 +222,14 @@ def _check_b2_b3(worktree: Path, base: str) -> BumpDecision | None:
         if base_surface is None:
             continue
         head_src = _git_show(worktree, "HEAD", path)
-        head_surface = (
-            _parse_export_surface(head_src) if head_src is not None else None
-        )
-        if head_surface is None:
-            if not base_surface.names:
+        if head_src is None:
+            # Deleted or moved: every base export is gone from this path.
+            removed_exports = base_surface.names
+        else:
+            head_surface = _parse_export_surface(head_src)
+            if head_surface is None:
                 continue
-            removed = sorted(base_surface.names)[0]
-            return BumpDecision(
-                "Y",
-                "B2",
-                f"B2 — export removed from __all__ ({path}::{removed})",
-            )
-        removed_exports = base_surface.names - head_surface.names
+            removed_exports = base_surface.names - head_surface.names
         if removed_exports:
             name = sorted(removed_exports)[0]
             return BumpDecision(
