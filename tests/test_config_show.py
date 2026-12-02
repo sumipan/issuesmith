@@ -184,11 +184,7 @@ def test_removed_keys_absent_from_schema_and_show(tmp_path, monkeypatch, capsys)
     schema = load_schema("issuesmith-config")
     for path, key in _REMOVED_SCHEMA_KEYS:
         section = _schema_section(schema, path)
-        props = section.get("properties")
-        if isinstance(props, dict):
-            assert key not in props, f"schema still has {key!r} at {'.'.join(path)}"
-        elif path == ("properties",):
-            assert key not in section, f"schema top-level still has {key!r}"
+        assert key not in section, f"schema still has {key!r} at {'.'.join(path)}"
 
     _write_config(
         tmp_path,
@@ -196,27 +192,34 @@ def test_removed_keys_absent_from_schema_and_show(tmp_path, monkeypatch, capsys)
         {
             "repo": "example/app",
             "phases": list(_MINIMAL_PHASES),
+            "engines": {"design": {"heavy": [["claude", "m"]], "timeout_sec": 60}},
+            "andon": {
+                "auto_answer": [
+                    {"name": "r", "match": {"rule_id": "a"}, "action": "resume"}
+                ]
+            },
+            "steps": {
+                "cp2": {
+                    "review": {
+                        "role": "design",
+                        "template": "t.md",
+                        "success_status": "ok",
+                        "failure_status": "fail",
+                    }
+                }
+            },
         },
     )
     with pytest.raises(SystemExit) as exc_info:
         cli.main(["config", "show"])
     assert exc_info.value.code == 0
     show = json.loads(capsys.readouterr().out)
-    for section, key in (
-        ("scope_size", "enabled"),
-        ("scope_size", "max_slices"),
-        ("version", "bump_command"),
-        ("derived_allow", "enabled"),
-        ("concurrency", "strict_order"),
-        ("andon", "causes"),
-        ("andon", "auto_rerun_max"),
-        ("milestone_chain", "auto_close_parent"),
-        ("scope_coupling", "data_file_tests"),
-        ("paths", "diagnoses"),
-    ):
-        assert key not in show.get(section, {}), f"config show has {section}.{key}"
-    assert "merge" not in show
-
-
-
-
+    for path, key in _REMOVED_SCHEMA_KEYS:
+        if path == ("properties",):
+            assert key not in show, f"config show has {key}"
+        elif len(path) == 3 and path[2] == "properties":
+            section = show[path[1]]
+            assert key not in section, f"config show has {path[1]}.{key}"
+    assert "pause_ttl_sec" not in show["engines"]["design"]
+    assert set(show["andon"]["auto_answer"][0]["match"]) == {"rule_id"}
+    assert "tier" not in show["steps"]["cp2"]["review"]
