@@ -1,4 +1,4 @@
-"""Tests for rate limit pause TTL (engines.<role>.pause_ttl_sec, #4987)."""
+"""Tests for rate limit pause TTL (#4987)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import pytest
 from ghdag.llm import LLMResult
 from ghdag.quota import EngineQuotaState, QuotaSnapshot
 
-from issuesmith.config import _build_engines
 from issuesmith.engine import (
+    DEFAULT_PAUSE_TTL_SEC,
     RetryReason,
     RetrySignal,
     RoleSelection,
@@ -25,25 +25,7 @@ _T0 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 
 
 def test_pause_ttl_defaults_to_3600():
-    engines = _build_engines(None)
-    assert {role: cfg.pause_ttl_sec for role, cfg in engines.items()} == {
-        "design": 3600,
-        "implementation": 3600,
-    }
-
-
-def test_pause_ttl_override():
-    engines = _build_engines({"design": {"pause_ttl_sec": 600}})
-    assert engines["design"].pause_ttl_sec == 600
-    assert engines["implementation"].pause_ttl_sec == 3600
-
-
-@pytest.mark.parametrize("bad", [0, -1, "600", 1.5, True])
-def test_pause_ttl_invalid_raises(bad):
-    with pytest.raises(
-        ValueError, match=r"engines\.design\.pause_ttl_sec must be a positive integer"
-    ):
-        _build_engines({"design": {"pause_ttl_sec": bad}})
+    assert DEFAULT_PAUSE_TTL_SEC == 3600
 
 
 # ---- _rate_limit_evidence ----

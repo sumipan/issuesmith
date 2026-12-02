@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.238.1 - 2026-12-02
+
+### Fixed
+
+- issuesmith: stop reading unused config keys in core modules (#8471)
+
 ## 0.238.0 - 2026-12-02
 
 ### Added

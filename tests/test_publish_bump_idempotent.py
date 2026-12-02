@@ -163,6 +163,7 @@ def test_command_policy_bumps_once(tmp_path: Path, monkeypatch) -> None:
     import yaml
 
     from issuesmith.config import reset_config_cache
+    from issuesmith.target_checks import CHECKS_RELPATH
 
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -180,12 +181,24 @@ def test_command_policy_bumps_once(tmp_path: Path, monkeypatch) -> None:
     cfg_path.write_text(
         yaml.safe_dump({
             "repo": "example/host",
-            "version": {"policy": "command", "bump_command": [str(script)]},
+            "version": {"policy": "none"},
         }),
         encoding="utf-8",
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
+
+    checks_path = repo / CHECKS_RELPATH
+    checks_path.parent.mkdir(parents=True, exist_ok=True)
+    checks_path.write_text(
+        yaml.safe_dump({
+            "version": {
+                "policy": "command",
+                "bump_command": [str(script)],
+            },
+        }),
+        encoding="utf-8",
+    )
 
     def _git(*args: str) -> None:
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)

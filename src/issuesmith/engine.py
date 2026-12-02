@@ -365,12 +365,9 @@ DEFAULT_TIMEOUTS: dict[str, float] = {
     for role, role_cfg in _cfg.engines.items()
     if _configured_roles is None or role in _configured_roles
 }
-# Rate-limit pause lifetime per role; written as resume_at so the pause auto-releases.
-DEFAULT_PAUSE_TTL_SEC: dict[str, int] = {
-    role: role_cfg.pause_ttl_sec
-    for role, role_cfg in _cfg.engines.items()
-    if _configured_roles is None or role in _configured_roles
-}
+# Rate-limit pause lifetime; written as resume_at so the pause auto-releases.
+_DEFAULT_PAUSE_TTL_SEC = 3600
+DEFAULT_PAUSE_TTL_SEC = _DEFAULT_PAUSE_TTL_SEC
 TIMEOUT_ENV_VAR = "ISSUESMITH_TIMEOUT_SEC"
 
 # Host-side workaround until ghdag classify_common_failure has RATE_LIMIT.
@@ -1367,7 +1364,7 @@ def _execute(
         if rate_evidence is not None:
             observed_at = datetime.now(timezone.utc)
             resume_at = observed_at + timedelta(
-                seconds=DEFAULT_PAUSE_TTL_SEC.get(role, 3600)
+                seconds=_DEFAULT_PAUSE_TTL_SEC
             )
             report_reason = (
                 "rate_limit_detected"

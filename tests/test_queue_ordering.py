@@ -1,4 +1,4 @@
-"""tests for allow_paths conflict gate, strict_order, draft-done release, deps (#2980)."""
+"""tests for allow_paths conflict gate, draft-done release, deps (#2980)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 
-from issuesmith.config import ConcurrencyConfig, load_config, reset_config_cache
+from issuesmith.config import load_config, reset_config_cache
 from issuesmith.queue_store import QueueStore
 
 _JST = ZoneInfo("Asia/Tokyo")
@@ -421,70 +421,6 @@ def test_draft_done_does_not_release_when_develop_ready(
     qmod.dispatch_one(now=now, client=client, store=store, skip_seed=True)
     issues = {e["issue"] for e in store.snapshot().in_flight}
     assert 100 in issues
-
-
-def test_strict_order_breaks_on_capacity_wait(tmp_path, monkeypatch, issuesmith_config):
-    payload = yaml.safe_load(issuesmith_config.read_text(encoding="utf-8"))
-    payload["concurrency"] = {
-        "default": 1,
-        "per_engine": {"claude": 1, "cursor": 1},
-        "strict_order": True,
-    }
-    issuesmith_config.write_text(yaml.safe_dump(payload), encoding="utf-8")
-    reset_config_cache()
-    _patch_paths(tmp_path, monkeypatch, issuesmith_config)
-    _write_engine_state(tmp_path, design="claude", implementation="cursor")
-    from issuesmith import queue as qmod
-
-    store = _store(tmp_path)
-    store.add_in_flight(
-        1,
-        "claude",
-        role="design",
-        allow_paths=("unrelated/**",),
-        target_repo="sumipan/nexus",
-    )
-    # Head is design (claude full) — with strict_order must not skip to develop (cursor free)
-    store.enqueue(
-        issue=10,
-        phase="draft",
-        source="skill",
-        actor_kind="human",
-        priority="normal",
-        requested_by=["alice"],
-        requested_at=_NOW,
-    )
-    store.enqueue(
-        issue=11,
-        phase="develop",
-        source="skill",
-        actor_kind="human",
-        priority="normal",
-        requested_by=["alice"],
-        requested_at=_NOW,
-    )
-    # Freeze triage order so the test asserts dispatch scanning, not LLM permute.
-    snap = store.snapshot()
-    store.mark_triaged(snap.revision)
-    client = _DispatchClient(
-        {
-            1: {"state": "OPEN", "labels": [], "body": _BODY_SKILLS},
-            10: {"state": "OPEN", "labels": [], "body": _BODY_SECRETARY},
-            11: {
-                "state": "OPEN",
-                "labels": [{"name": "issuesmith:draft-done"}],
-                "body": _BODY_SRC,
-            },
-        }
-    )
-    now = datetime(2026, 9, 9, 12, 0, tzinfo=_JST)
-    monkeypatch.setattr(qmod, "_required_engines_paused", lambda *a, **k: [])
-    result = qmod.dispatch_one(now=now, client=client, store=store, skip_seed=True)
-    assert result.dispatched is False
-
-
-def test_concurrency_config_strict_order_default():
-    assert ConcurrencyConfig(default=1, per_engine={}).strict_order is False
 
 
 def test_status_shows_conflict_waiting(tmp_path, monkeypatch, issuesmith_config, capsys):

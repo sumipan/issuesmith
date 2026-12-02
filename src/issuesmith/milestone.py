@@ -884,26 +884,17 @@ def advance_milestone_chains(
         if chain.get("closed_parent"):
             continue
         child_refs = ", ".join(f"#{num}" for num, _ in statuses)
-        if chain_cfg.auto_close_parent:
-            _ensure_parent_comment(
-                client,
-                parent_num,
-                _msg("chain_all_done_closed", children=child_refs),
-                "<!-- issuesmith:milestone-chain:all-done -->",
-            )
-            client.issue_close(parent_num, reason="completed")
-            store.update_milestone_chain(
-                parent_num,
-                {"notified_all_done": True, "closed_parent": True},
-            )
-        elif not chain.get("notified_all_done"):
-            _ensure_parent_comment(
-                client,
-                parent_num,
-                _msg("chain_all_done_manual"),
-                "<!-- issuesmith:milestone-chain:all-done -->",
-            )
-            store.update_milestone_chain(parent_num, {"notified_all_done": True})
+        _ensure_parent_comment(
+            client,
+            parent_num,
+            _msg("chain_all_done_closed", children=child_refs),
+            "<!-- issuesmith:milestone-chain:all-done -->",
+        )
+        client.issue_close(parent_num, reason="completed")
+        store.update_milestone_chain(
+            parent_num,
+            {"notified_all_done": True, "closed_parent": True},
+        )
 
     print(
         f"[tick] milestone chains candidates={len(parents)} "

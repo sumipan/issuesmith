@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from issuesmith.bump_commits import BUMP_SUBJECT_PREFIX
+from issuesmith.target_checks import CHECKS_RELPATH
 from issuesmith.verbs.publish import rebump_onto_base
 
 
@@ -25,6 +26,21 @@ def _git(cwd: Path, *args: str, check: bool = True) -> subprocess.CompletedProce
 def _config_identity(repo: Path) -> None:
     _git(repo, "config", "user.email", "t@t")
     _git(repo, "config", "user.name", "t")
+
+
+def _write_checks(repo: Path, bump_command: list[str] | None = None) -> None:
+    import yaml
+
+    cmd = bump_command if bump_command is not None else ["true"]
+    path = repo / CHECKS_RELPATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        yaml.safe_dump(
+            {"version": {"policy": "command", "bump_command": cmd}},
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
 
 
 def _write(repo: Path, rel: str, content: str) -> None:
@@ -194,7 +210,7 @@ def _command_dual_branch_setup(
     cfg_path.write_text(
         yaml.safe_dump({
             "repo": "example/host",
-            "version": {"policy": "command", "bump_command": ["true"]},
+            "version": {"policy": "none"},
         }),
         encoding="utf-8",
     )
@@ -218,6 +234,7 @@ def _command_dual_branch_setup(
     wt1 = tmp_path / "wt1"
     subprocess.run(["git", "clone", str(remote), str(wt1)], check=True, capture_output=True)
     _config_identity(wt1)
+    _write_checks(wt1)
     _git(wt1, "checkout", "-b", "feat/one")
     _write(wt1, "src/one.py", "1\n")
     _git(wt1, "add", "src/one.py")
@@ -230,6 +247,7 @@ def _command_dual_branch_setup(
     wt2 = tmp_path / "wt2"
     subprocess.run(["git", "clone", str(remote), str(wt2)], check=True, capture_output=True)
     _config_identity(wt2)
+    _write_checks(wt2)
     _git(wt2, "checkout", "-b", "feat/two")
     _write(wt2, "src/two.py", "2\n")
     _git(wt2, "add", "src/two.py")

@@ -133,14 +133,7 @@ def test_declared_bump_command_overrides_config(
 ) -> None:
     """Refs #8369 AC3 — command bump runs declared bump_command, not host config."""
     repo = _init_repo(tmp_path)
-    _load_version_config(
-        tmp_path,
-        monkeypatch,
-        {
-            "policy": "command",
-            "bump_command": ["sh", "-c", "exit 1"],
-        },
-    )
+    _load_version_config(tmp_path, monkeypatch, {"policy": "auto"})
     _write_checks(
         repo,
         {
@@ -171,21 +164,25 @@ def test_pr_scope_accepts_command_bump_only_file(
     (repo / "pyproject.toml").unlink()
     _git(repo, "add", "-u")
     _git(repo, "commit", "-q", "-m", "drop pyproject")
-    _load_version_config(
-        tmp_path,
-        monkeypatch,
+    _load_version_config(tmp_path, monkeypatch, {"policy": "none"})
+    _write_checks(
+        repo,
         {
-            "policy": "command",
-            "bump_command": ["true"],
+            "version": {
+                "policy": "command",
+                "bump_command": ["true"],
+            },
         },
     )
+    _git(repo, "add", ".issuesmith/checks.yaml")
+    _git(repo, "commit", "-q", "-m", "chore: declare command bump")
     (repo / "src" / "allowed.py").write_text("ok\n", encoding="utf-8")
     _git(repo, "add", "src/allowed.py")
     _git(repo, "commit", "-q", "-m", "feat: allowed")
     (repo / "VERSION").write_text("0.2.0\n", encoding="utf-8")
     _git(repo, "add", "VERSION")
     _git(repo, "commit", "-q", "-m", f"{BUMP_SUBJECT_PREFIX}0.2.0 (command)")
-    gate = PrScopeGate(repo, ["src/**"], "main")
+    gate = PrScopeGate(repo, ["src/**", ".issuesmith/**"], "main")
     assert gate.check("", []) == []
 
     (repo / "VERSION").write_text("0.3.0\n", encoding="utf-8")

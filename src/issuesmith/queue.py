@@ -1968,8 +1968,6 @@ def _plan_with_window(
     counts = in_flight_by_engine(snap.in_flight, role_engine_map=role_map)
     max_per_tick = 1 if _serial_concurrency() else concurrency.max_dispatch_per_tick
     dispatched_this_tick = 0
-    strict_stop: PlanReason | None = None
-    strict_detail = ""
     entries: list[PlanEntry] = []
 
     high_issues: list[int] = []
@@ -1995,10 +1993,6 @@ def _plan_with_window(
         if req.priority == "low" and high_issues:
             detail = "waiting high: " + ", ".join(f"#{n}" for n in high_issues)
             entries.append(_plan_wait_entry(req, "priority_barrier", detail, engine))
-            continue
-
-        if strict_stop is not None:
-            entries.append(_plan_wait_entry(req, strict_stop, strict_detail, engine))
             continue
 
         if not _source_in_window(
@@ -2031,9 +2025,6 @@ def _plan_with_window(
         if engine is not None and counts.get(engine, 0) >= concurrency.limit(engine):
             detail = f"engine slot full ({engine})"
             entries.append(_plan_wait_entry(req, "slot_full", detail, engine))
-            if concurrency.strict_order:
-                strict_stop = "slot_full"
-                strict_detail = detail
             continue
 
         try:
@@ -2095,9 +2086,6 @@ def _plan_with_window(
             entries.append(
                 _plan_wait_entry(req, "allow_paths_conflict", detail, engine)
             )
-            if concurrency.strict_order:
-                strict_stop = "allow_paths_conflict"
-                strict_detail = detail
             continue
 
         if dispatched_this_tick >= max_per_tick:
