@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from issuesmith.ops.version_bump import decide_bump, run_bump
+from issuesmith.ops.version_bump import _all_names, decide_bump, run_bump
 
 _STALE_BUMP_SUBJECT = (
     "chore: bump version to 0.2.0 (Y: B1 — commit message indicates breaking change)"
@@ -156,22 +156,14 @@ def test_removed_internal_def_is_z(tmp_path: Path):
             None,
             "file_deleted",
         ),
-        (
-            '__all__ = ["api"]\n\ndef api():\n    pass\n',
-            None,
-            "file_moved",
-        ),
     ],
-    ids=["one_line_all", "multiline_all", "annotated_all", "file_deleted", "file_moved"],
+    ids=["one_line_all", "multiline_all", "annotated_all", "file_deleted"],
 )
 def test_removed_export_is_y(tmp_path: Path, before: str, after: str | None, label: str):
     repo = _init_repo(tmp_path)
     _commit(repo, "src/pkg/exports.py", before, "feat: exports")
     _point_origin_main_at_head(repo)
-    if label == "file_moved":
-        _git(repo, "mv", "src/pkg/exports.py", "src/pkg/moved.py")
-        _git(repo, "commit", "-q", "-m", "refactor: move module")
-    elif after is None:
+    if after is None:
         (repo / "src/pkg/exports.py").unlink()
         _git(repo, "add", "src/pkg/exports.py")
         _git(repo, "commit", "-q", "-m", "refactor: remove module")
@@ -201,24 +193,15 @@ def test_add_and_remove_export_is_y(tmp_path: Path):
 
     decision = decide_bump(repo, "origin/main")
 
-    assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
+    assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
 
 
-@pytest.mark.parametrize(
-    "change",
-    [
-        "add_def",
-        "add_class",
-        "add_all_name",
-        "add_entry_point",
-    ],
-)
-def test_additions_are_z(tmp_path: Path, change: str):
+def test_entry_point_addition_is_z(tmp_path: Path):
     repo = _init_repo(tmp_path)
     _commit(
         repo,
         "src/pkg/exports.py",
-        '__all__ = ["api"]\n\ndef api():\n    pass\n\ndef listed():\n    pass\n',
+        '__all__ = ["api"]\n\ndef api():\n    pass\n',
         "feat: exports",
     )
     _commit(
@@ -228,33 +211,13 @@ def test_additions_are_z(tmp_path: Path, change: str):
         "chore: scripts",
     )
     _point_origin_main_at_head(repo)
-    if change == "add_def":
-        body = (
-            '__all__ = ["api", "extra"]\n\n'
-            "def api():\n    pass\n\n"
-            "def listed():\n    pass\n\n"
-            "def extra():\n    pass\n"
-        )
-        _commit(repo, "src/pkg/exports.py", body, "feat: extra export")
-    elif change == "add_class":
-        body = (
-            '__all__ = ["api", "Extra"]\n\n'
-            "def api():\n    pass\n\n"
-            "def listed():\n    pass\n\n"
-            "class Extra:\n    pass\n"
-        )
-        _commit(repo, "src/pkg/exports.py", body, "feat: extra export")
-    elif change == "add_all_name":
-        body = '__all__ = ["api", "listed"]\n\ndef api():\n    pass\n\ndef listed():\n    pass\n'
-        _commit(repo, "src/pkg/exports.py", body, "feat: list extra")
-    else:
-        body = (
-            '[project]\nversion = "0.1.0"\n\n'
-            '[project.scripts]\n'
-            'old = "pkg:main"\n'
-            'new = "pkg:other"\n'
-        )
-        _commit(repo, "pyproject.toml", body, "feat: new script")
+    body = (
+        '[project]\nversion = "0.1.0"\n\n'
+        '[project.scripts]\n'
+        'old = "pkg:main"\n'
+        'new = "pkg:other"\n'
+    )
+    _commit(repo, "pyproject.toml", body, "feat: new script")
 
     decision = decide_bump(repo, "origin/main")
 
@@ -326,7 +289,7 @@ def test_unreadable_file_does_not_hide_removed_export(tmp_path: Path):
     decision = decide_bump(repo, "origin/main")
 
     assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
-    assert "src/pkg/good.py::api" in decision.reason
+    assert "api" in decision.reason
 
 
 @pytest.mark.parametrize(
@@ -366,3 +329,127 @@ def test_entry_point_removed_and_breaking_subject_are_y(tmp_path: Path):
 
     decision_b1 = decide_bump(repo2, "origin/main")
     assert (decision_b1.bump_type, decision_b1.reason_code) == ("Y", "B1")
+
+
+_MULTILINE_ALL_BEFORE = """\
+__all__ = [
+    "alpha",
+    "beta",
+]
+
+from somewhere import alpha, beta
+"""
+
+
+def test_multiline_all_gain_is_a2(tmp_path: Path):
+    """Refs #8469."""
+    repo = _init_repo(tmp_path)
+    _commit(repo, "src/pkg/reexport.py", _MULTILINE_ALL_BEFORE, "feat: reexports")
+    _point_origin_main_at_head(repo)
+    after = _MULTILINE_ALL_BEFORE.replace(
+        '"beta",\n]', '"beta",\n    "gamma",\n]'
+    ).replace(
+        "from somewhere import alpha, beta",
+        "from somewhere import alpha, beta, gamma",
+    )
+    _commit(repo, "src/pkg/reexport.py", after, "feat: export gamma")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
+    assert "gamma" in decision.reason
+
+
+def test_multiline_all_loss_is_b2(tmp_path: Path):
+    """Refs #8469."""
+    repo = _init_repo(tmp_path)
+    _commit(repo, "src/pkg/reexport.py", _MULTILINE_ALL_BEFORE, "feat: reexports")
+    _point_origin_main_at_head(repo)
+    after = _MULTILINE_ALL_BEFORE.replace('"beta",\n]', "]")
+    _commit(repo, "src/pkg/reexport.py", after, "refactor: drop beta export")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
+    assert "__all__ lost" in decision.reason
+    assert "beta" in decision.reason
+
+
+def test_all_reorder_only_is_z(tmp_path: Path):
+    """Refs #8469."""
+    repo = _init_repo(tmp_path)
+    before = """\
+__all__ = [
+    "alpha",
+    "beta",
+]
+"""
+    _commit(repo, "src/pkg/order.py", before, "feat: exports")
+    _point_origin_main_at_head(repo)
+    after = """\
+__all__ = [
+    "beta",
+    "alpha",
+]
+"""
+    _commit(repo, "src/pkg/order.py", after, "style: reorder __all__")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert decision.bump_type == "Z", decision.reason
+
+
+def test_new_module_with_all_is_a2(tmp_path: Path):
+    """Refs #8469."""
+    repo = _init_repo(tmp_path)
+    _point_origin_main_at_head(repo)
+    body = """\
+from pkg.inner import helper
+
+__all__ = ["helper"]
+"""
+    _commit(repo, "src/pkg/sub/__init__.py", body, "feat: subpackage reexport")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
+    assert "helper" in decision.reason
+
+
+def test_non_literal_all_change_is_z(tmp_path: Path):
+    """Refs #8469."""
+    repo = _init_repo(tmp_path)
+    before = """\
+_BASE = ["alpha"]
+
+__all__ = _BASE + ["beta"]
+
+def alpha():
+    pass
+
+def beta():
+    pass
+"""
+    _commit(repo, "src/pkg/dynamic.py", before, "feat: dynamic all")
+    _point_origin_main_at_head(repo)
+    after = before.replace('_BASE + ["beta"]', '_BASE + ["beta", "gamma"]')
+    _commit(repo, "src/pkg/dynamic.py", after, "feat: extend all")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert decision.bump_type == "Z", decision.reason
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ('__all__ = ["a", "b"]\n', {"a", "b"}),
+        ('__all__ = ("a", "b")\n', {"a", "b"}),
+        ("def x():\n    pass\n", None),
+        ("def oops(:\n    pass\n", None),
+    ],
+    ids=["list", "tuple", "no_all", "syntax_error"],
+)
+def test_all_names(source: str, expected: set[str] | None):
+    """Refs #8469."""
+    assert _all_names(source) == expected

@@ -81,6 +81,39 @@ class _ExportSurface:
     func_args: dict[str, ast.arguments]
 
 
+def _all_names(source: str) -> set[str] | None:
+    """Return module-level literal ``__all__`` names, or None when unreadable."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    names: set[str] | None = None
+    for node in tree.body:
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            if len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Name) or target.id != "__all__":
+                continue
+            value = node.value
+        elif isinstance(node, ast.AnnAssign):
+            if not isinstance(node.target, ast.Name) or node.target.id != "__all__":
+                continue
+            value = node.value
+        else:
+            continue
+        if names is not None:
+            return None
+        parsed = _literal_export_names(value)
+        if parsed is None:
+            return None
+        names = parsed
+    if names is None:
+        return None
+    return names
+
+
 def _literal_export_names(node: ast.expr) -> set[str] | None:
     if isinstance(node, (ast.List, ast.Tuple)):
         elts = node.elts
@@ -157,6 +190,66 @@ def _changed_src_py_files(worktree: Path, base: str) -> list[str]:
     ]
 
 
+def _all_changes(worktree: Path, base: str) -> tuple[set[str], set[str]]:
+    """Return ``(gained, lost)`` export names from literal ``__all__`` diffs (#8469)."""
+    proc = _run_git(
+        worktree,
+        "diff",
+        "--name-status",
+        "--no-renames",
+        f"{base}..HEAD",
+        "--",
+        "src",
+    )
+    if proc.returncode != 0:
+        return set(), set()
+    gained: set[str] = set()
+    lost: set[str] = set()
+    for line in proc.stdout.splitlines():
+        if not line:
+            continue
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        status, path = parts[0], parts[1]
+        if not path.startswith("src/") or not path.endswith(".py"):
+            continue
+        before: set[str]
+        after: set[str]
+        if status == "A":
+            head = _git_show(worktree, "HEAD", path)
+            if head is None:
+                continue
+            parsed = _all_names(head)
+            if parsed is None:
+                continue
+            before = set()
+            after = parsed
+        elif status == "D":
+            old = _git_show(worktree, base, path)
+            if old is None:
+                continue
+            parsed = _all_names(old)
+            if parsed is None:
+                continue
+            before = parsed
+            after = set()
+        else:
+            old = _git_show(worktree, base, path)
+            head = _git_show(worktree, "HEAD", path)
+            if old is None or head is None:
+                continue
+            before_names = _all_names(old)
+            after_names = _all_names(head)
+            if before_names is None or after_names is None:
+                continue
+            before = before_names
+            after = after_names
+        gained |= after - before
+        lost |= before - after
+    return gained, lost
+
+
 def _positional_slots(args: ast.arguments) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for a in args.posonlyargs:
@@ -214,29 +307,6 @@ def _signatures_compatible(base: ast.arguments, head: ast.arguments) -> bool:
 
 
 def _check_b2_b3(worktree: Path, base: str) -> BumpDecision | None:
-    for path in sorted(_changed_src_py_files(worktree, base)):
-        base_src = _git_show(worktree, base, path)
-        if base_src is None:
-            continue
-        base_surface = _parse_export_surface(base_src)
-        if base_surface is None:
-            continue
-        head_src = _git_show(worktree, "HEAD", path)
-        if head_src is None:
-            # Deleted or moved: every base export is gone from this path.
-            removed_exports = base_surface.names
-        else:
-            head_surface = _parse_export_surface(head_src)
-            if head_surface is None:
-                continue
-            removed_exports = base_surface.names - head_surface.names
-        if removed_exports:
-            name = sorted(removed_exports)[0]
-            return BumpDecision(
-                "Y",
-                "B2",
-                f"B2 — export removed from __all__ ({path}::{name})",
-            )
     for path in sorted(_changed_src_py_files(worktree, base)):
         base_src = _git_show(worktree, base, path)
         head_src = _git_show(worktree, "HEAD", path)
@@ -363,9 +433,26 @@ def decide_bump(worktree: Path, base: str) -> BumpDecision:
         if b1:
             return b1
 
+        all_gained, all_lost = _all_changes(worktree, base)
+        gained_only = all_gained - all_lost
+        lost_only = all_lost - all_gained
+        if gained_only:
+            return BumpDecision(
+                "Y",
+                "A2",
+                f"A2 — __all__ gained {sorted(gained_only)!r}",
+            )
+
         b2b3 = _check_b2_b3(worktree, base)
         if b2b3:
             return b2b3
+
+        if lost_only:
+            return BumpDecision(
+                "Y",
+                "B2",
+                f"B2 — __all__ lost {sorted(lost_only)!r}",
+            )
 
         diff_proc = _run_git(worktree, "diff", f"{base}..HEAD", "--")
         if diff_proc.returncode != 0:
