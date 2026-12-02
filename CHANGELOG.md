@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.242.4 - 2026-12-02
+
+### Fixed
+
+- engine: fill missing roles in partial engine state files
+
 ## 0.242.3 - 2026-12-02
 
 ### Fixed
