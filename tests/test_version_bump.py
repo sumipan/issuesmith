@@ -196,6 +196,44 @@ def test_add_and_remove_export_is_y(tmp_path: Path):
     assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
 
 
+def test_moved_module_with_all_is_a2(tmp_path: Path):
+    repo = _init_repo(tmp_path)
+    _commit(
+        repo,
+        "src/pkg/exports.py",
+        '__all__ = ["api"]\n\ndef api():\n    pass\n',
+        "feat: exports",
+    )
+    _point_origin_main_at_head(repo)
+    _git(repo, "mv", "src/pkg/exports.py", "src/pkg/moved.py")
+    _git(repo, "commit", "-q", "-m", "refactor: move module")
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
+
+
+def test_all_loss_precedes_incompatible_signature(tmp_path: Path):
+    repo = _init_repo(tmp_path)
+    _commit(
+        repo,
+        "src/pkg/exports.py",
+        '__all__ = ["api", "old"]\n\ndef api(value=1):\n    pass\n\ndef old():\n    pass\n',
+        "feat: exports",
+    )
+    _point_origin_main_at_head(repo)
+    _commit(
+        repo,
+        "src/pkg/exports.py",
+        '__all__ = ["api"]\n\ndef api(value):\n    pass\n\ndef old():\n    pass\n',
+        "refactor: change exports",
+    )
+
+    decision = decide_bump(repo, "origin/main")
+
+    assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
+
+
 def test_entry_point_addition_is_z(tmp_path: Path):
     repo = _init_repo(tmp_path)
     _commit(
@@ -447,8 +485,10 @@ def beta():
         ('__all__ = ("a", "b")\n', {"a", "b"}),
         ("def x():\n    pass\n", None),
         ("def oops(:\n    pass\n", None),
+        ('__all__ = ["a"]\n__all__ += ["b"]\n', None),
+        ('__all__ = other = ["a"]\n', None),
     ],
-    ids=["list", "tuple", "no_all", "syntax_error"],
+    ids=["list", "tuple", "no_all", "syntax_error", "augmented", "multi_target"],
 )
 def test_all_names(source: str, expected: set[str] | None):
     """Refs #8469."""

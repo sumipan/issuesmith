@@ -91,16 +91,29 @@ def _all_names(source: str) -> set[str] | None:
     for node in tree.body:
         value: ast.expr | None = None
         if isinstance(node, ast.Assign):
-            if len(node.targets) != 1:
+            targets_all = any(
+                isinstance(part, ast.Name) and part.id == "__all__"
+                for target in node.targets
+                for part in ast.walk(target)
+            )
+            if not targets_all:
                 continue
+            if len(node.targets) != 1:
+                return None
             target = node.targets[0]
             if not isinstance(target, ast.Name) or target.id != "__all__":
-                continue
+                return None
             value = node.value
         elif isinstance(node, ast.AnnAssign):
             if not isinstance(node.target, ast.Name) or node.target.id != "__all__":
                 continue
             value = node.value
+        elif (
+            isinstance(node, ast.AugAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "__all__"
+        ):
+            return None
         else:
             continue
         if names is not None:
@@ -434,25 +447,23 @@ def decide_bump(worktree: Path, base: str) -> BumpDecision:
             return b1
 
         all_gained, all_lost = _all_changes(worktree, base)
-        gained_only = all_gained - all_lost
-        lost_only = all_lost - all_gained
-        if gained_only:
+        if all_gained:
             return BumpDecision(
                 "Y",
                 "A2",
-                f"A2 — __all__ gained {sorted(gained_only)!r}",
+                f"A2 — __all__ gained {sorted(all_gained)!r}",
+            )
+
+        if all_lost:
+            return BumpDecision(
+                "Y",
+                "B2",
+                f"B2 — __all__ lost {sorted(all_lost)!r}",
             )
 
         b2b3 = _check_b2_b3(worktree, base)
         if b2b3:
             return b2b3
-
-        if lost_only:
-            return BumpDecision(
-                "Y",
-                "B2",
-                f"B2 — __all__ lost {sorted(lost_only)!r}",
-            )
 
         diff_proc = _run_git(worktree, "diff", f"{base}..HEAD", "--")
         if diff_proc.returncode != 0:
