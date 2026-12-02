@@ -70,7 +70,6 @@ def test_engine_show_runs(tmp_path: Path) -> None:
         (["queue", "status", "--bogus"], "UNKNOWN_ARGUMENT"),
         (["engine", "show", "--bogus"], "UNKNOWN_ARGUMENT"),
         (["metrics", "rework", "--bogus"], "UNKNOWN_ARGUMENT"),
-        (["smoke", "--bogus"], "UNKNOWN_ARGUMENT"),
         (["publish"], "MISSING_ARGUMENT"),
         (["version-bump"], "MISSING_ARGUMENT"),
         (["queue", "nosuch"], "UNKNOWN_COMMAND"),
@@ -142,6 +141,53 @@ def test_recover_not_in_handlers() -> None:
     from issuesmith.cli import _HANDLERS
 
     assert "recover" not in _HANDLERS
+
+
+def test_smoke_removed_from_public_cli(tmp_path: Path) -> None:
+    """Refs #8466 AC1."""
+    from issuesmith.cli import _HANDLERS, _USAGE
+
+    cfg_env = {"ISSUESMITH_CONFIG": str(_subprocess_config_path(tmp_path))}
+    proc = _run_module("smoke", extra_env=cfg_env, check=False)
+    assert proc.returncode == 2
+    lines = [ln for ln in proc.stderr.splitlines() if ln.strip()]
+    assert lines[0] == "error[UNKNOWN_COMMAND]: unknown command: smoke"
+    assert "smoke" not in _HANDLERS
+    assert " smoke " not in _USAGE
+    assert not (SRC_PATH / "issuesmith" / "ops" / "smoke.py").is_file()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["queue", "migrate"],
+        ["milestone", "prune"],
+        ["lanes", "report"],
+    ],
+)
+def test_retired_subcommands_fail_unknown(tmp_path: Path, capsys, argv: list[str]) -> None:
+    """Refs #8466 AC2: queue migrate, milestone prune, and lanes report are removed."""
+    from issuesmith import cli
+
+    qp = tmp_path / "queue.jsonl"
+    sp = tmp_path / "state.json"
+    lp = tmp_path / "lock"
+    extra = []
+    if argv[0] == "queue":
+        extra = ["--queue-path", str(qp), "--state-path", str(sp), "--lock-path", str(lp)]
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main([argv[0], *extra, *argv[1:]])
+    assert exc_info.value.code == 2
+    err = capsys.readouterr().err
+    lines = [ln for ln in err.splitlines() if ln.strip()]
+    assert lines[0].startswith("error[UNKNOWN_COMMAND]:")
+
+
+def test_andon_record_not_exported() -> None:
+    """Refs #8466 AC3: andon_record is no longer a public export."""
+    import issuesmith.andon as andon_mod
+
+    assert "andon_record" not in andon_mod.__all__
 
 
 def test_gen_live_is_unknown_command(tmp_path: Path) -> None:

@@ -60,13 +60,13 @@ commands:
   gate|gate-preflight
   verify
   queue  deps  tier  comments  gh
-  engine  dispatch  publish  labels  doctor  smoke  version-bump
+  engine  dispatch  publish  labels  doctor  version-bump
   resume --from <step> | --phase <phase>
   convert-to-milestone
-  milestone  status / resume / prune / consolidate <child> --into <sibling>
+  milestone  status / resume / consolidate <child> --into <sibling>
   config show
   observe [--apply] [--json]
-  lanes check [--apply] [--json]  report [--json]
+  lanes check [--apply] [--json] [--out PATH]
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   main-health  (run observe.main_health.command on the base branch, write state)
   andon list | show | answer | note | auto-answer
@@ -458,7 +458,6 @@ def _active_issue_numbers(cfg: Any) -> set[int]:
 
 def _cmd_andon(argv: list[str]) -> int:
     from issuesmith.andon import (
-        andon_record,
         answer,
         apply_auto_answers,
         list_open,
@@ -506,7 +505,8 @@ def _cmd_andon(argv: list[str]) -> int:
 
     if args.subcmd == "show":
         if args.json:
-            record = andon_record(client, args.andon_id)
+            records = list_open_records(client)
+            record = next((r for r in records if r.get("id") == args.andon_id), None)
             if record is None:
                 return fail("NOT_FOUND", f"andon not found: {args.andon_id}")
             print(json.dumps(record, ensure_ascii=False))
@@ -670,12 +670,6 @@ def _cmd_doctor(argv: list[str]) -> int:
     return int(preflight_main(as_json=args.json))
 
 
-def _cmd_smoke(argv: list[str]) -> int:
-    from issuesmith.ops.smoke import main as smoke_main
-
-    return int(smoke_main(argv))
-
-
 def _cmd_version_bump(argv: list[str]) -> int:
     from issuesmith.ops.version_bump import main as bump_main
 
@@ -748,8 +742,6 @@ def _milestone_parser() -> ContractParser:
     p_status.add_argument("--json", action="store_true")
     p_resume = sub.add_parser("resume")
     p_resume.add_argument("parent", type=int)
-    p_prune = sub.add_parser("prune")
-    p_prune.add_argument("--dry-run", action="store_true")
     p_cons = sub.add_parser("consolidate")
     p_cons.add_argument("child", type=int)
     p_cons.add_argument("--into", type=int, required=True, dest="into_sibling")
@@ -759,7 +751,6 @@ def _milestone_parser() -> ContractParser:
 def _cmd_milestone(argv: list[str]) -> int:
     from issuesmith.milestone import (
         milestone_consolidate,
-        milestone_prune,
         milestone_resume,
         milestone_status,
     )
@@ -768,7 +759,7 @@ def _cmd_milestone(argv: list[str]) -> int:
         return fail(
             "MISSING_ARGUMENT",
             "subcommand required",
-            "subcommands: status, resume, prune, consolidate",
+            "subcommands: status, resume, consolidate",
         )
     parser = _milestone_parser()
     if argv[0] in {"-h", "--help"}:
@@ -782,8 +773,6 @@ def _cmd_milestone(argv: list[str]) -> int:
         return milestone_status(args.parent, as_json=args.json)
     if args.cmd == "resume":
         return milestone_resume(args.parent)
-    if args.cmd == "prune":
-        return milestone_prune(dry_run=args.dry_run)
     if args.cmd == "consolidate":
         return milestone_consolidate(args.child, args.into_sibling)
     return fail("UNKNOWN_COMMAND", f"unknown milestone subcommand: {args.cmd}")
@@ -959,8 +948,6 @@ def _lanes_parser() -> ContractParser:
     p_check.add_argument("--apply", action="store_true")
     p_check.add_argument("--json", action="store_true")
     p_check.add_argument("--out", metavar="PATH")
-    p_report = sub.add_parser("report")
-    p_report.add_argument("--json", action="store_true")
     return parser
 
 
@@ -969,19 +956,13 @@ def _cmd_lanes(argv: list[str]) -> int:
 
     from ghdag.forge import get_forge
 
-    from issuesmith.andon import plan_auto_answers
     from issuesmith.config import ConfigError, get_config
     from issuesmith.lanes import (
         apply,
         check,
         check_to_dict,
-        count_merge_done_since,
         fetch_issue_views,
-        ledger_state_path,
         load_ledger,
-        load_report_state,
-        report,
-        resolve_report_since,
         save_report_state,
         select_workflow,
     )
@@ -993,7 +974,7 @@ def _cmd_lanes(argv: list[str]) -> int:
         return fail(
             "MISSING_ARGUMENT",
             "subcommand required",
-            "subcommands: check, report",
+            "subcommands: check",
         )
     parser = _lanes_parser()
     if argv[0] in {"-h", "--help"}:
@@ -1069,38 +1050,6 @@ def _cmd_lanes(argv: list[str]) -> int:
             print(f"escalation {entry['kind']}")
         return 0
 
-    if args.subcmd == "report":
-        from issuesmith.observe.dag_state import load_dag_states
-
-        dag_states = load_dag_states(
-            cfg.paths.exec_jsonl,
-            cfg.paths.done_dir,
-            cfg.paths.done_dir.parent / "running",
-        )
-        active_issues = {
-            issue
-            for issue, dag in dag_states.items()
-            if dag.status in ("running", "pending")
-        }
-        auto_plan = plan_auto_answers(
-            client, cfg.andon.auto_answer, active_issues=active_issues
-        )
-        since = resolve_report_since(ledger.report_since, now, cfg.timezone)
-        merged = count_merge_done_since(client, since, cfg) if since.strip() else None
-        state_path = ledger_state_path(ledger_path)
-        state = load_report_state(state_path)
-        payload, summary = report(lane_plan, auto_plan, merged, state, now, ledger)
-        if payload.get("report_due"):
-            state["last_report_at"] = now.isoformat()
-            state["enqueue"] = lane_plan.enqueue
-            state["escalations"] = payload["escalations"]
-            save_report_state(state_path, state)
-        if as_json:
-            print(json.dumps(payload, ensure_ascii=False))
-            return 0
-        print(summary)
-        return 0
-
     return fail("UNKNOWN_COMMAND", f"unknown lanes subcommand: {args.subcmd}")
 
 
@@ -1135,7 +1084,6 @@ _HANDLERS = {
     "publish": _cmd_publish,
     "labels": _cmd_labels,
     "doctor": _cmd_doctor,
-    "smoke": _cmd_smoke,
     "version-bump": _cmd_version_bump,
     "resume": _cmd_resume,
     "convert-to-milestone": _cmd_convert_to_milestone,

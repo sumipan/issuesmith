@@ -1,6 +1,7 @@
-"""Tests for lanes planning, apply, and report (#4792)."""
+"""Tests for lanes planning, apply, and report state (#4792)."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -12,12 +13,9 @@ from issuesmith.lanes import (
     IssueView,
     Ledger,
     apply,
-    ledger_state_path,
     load_ledger,
-    load_report_state,
     plan,
     plan_to_dict,
-    report,
     resolve_report_since,
     save_report_state,
 )
@@ -147,28 +145,6 @@ def test_apply_calls_enqueue(tmp_path: Path):
     store.enqueue.assert_called_once()
 
 
-def test_report_report_due(tmp_path: Path):
-    cfg = _cfg(tmp_path)
-    ledger = Ledger(lanes={}, report_every_minutes=120)
-    lane_plan = plan(
-        ledger,
-        _snapshot(),
-        {},
-        cfg,
-        _T0,
-        False,
-        role_engine_map={"design": "claude", "implementation": "cursor"},
-    )
-    auto = MagicMock(escalations=[])
-    payload, _ = report(lane_plan, auto, None, {}, _T0, ledger)
-    assert payload["report_due"] is True
-
-    past = _T0 - timedelta(hours=3)
-    state = {"last_report_at": past.isoformat(), "enqueue": [], "escalations": []}
-    payload2, _ = report(lane_plan, auto, None, state, _T0, ledger)
-    assert payload2["report_due"] is True
-
-
 def test_resolve_report_since_daily(tmp_path: Path):
     cfg = _cfg(tmp_path)
     now = datetime(2026, 10, 8, 15, 0, tzinfo=timezone.utc)
@@ -185,13 +161,14 @@ def test_load_ledger(tmp_path: Path):
     ledger = load_ledger(path)
     assert ledger.lanes["main"] == [1, 2]
     assert ledger.queued_stale_minutes == 45
-    assert ledger_state_path(path).name == "lanes.state.json"
 
 
 def test_save_report_state_atomic_round_trip(tmp_path: Path):
-    state_path = ledger_state_path(tmp_path / "lanes.yaml")
+    state_path = tmp_path / "lanes.state.json"
     save_report_state(state_path, {"last_report_at": "2026-10-09T00:00:00+09:00"})
-    assert load_report_state(state_path) == {"last_report_at": "2026-10-09T00:00:00+09:00"}
+    assert json.loads(state_path.read_text(encoding="utf-8")) == {
+        "last_report_at": "2026-10-09T00:00:00+09:00"
+    }
     assert [p.name for p in tmp_path.iterdir()] == [state_path.name]
 
 
@@ -284,64 +261,5 @@ def test_plan_carries_queue_wait_reasons(tmp_path: Path):
     paused = [e for e in lane_plan.escalations if e["kind"] == "engine_paused"]
     assert len(paused) == 1
     assert paused[0]["engine"] == "cursor"
-
-
-def test_report_suppresses_periodic_report_while_halted_or_paused(tmp_path: Path):
-    """Issue #7326: periodic report is quiet while halt or engine_paused waits."""
-    cfg = _cfg(tmp_path)
-    ledger = Ledger(lanes={}, report_every_minutes=60)
-    past = _T0 - timedelta(hours=2)
-    state = {"last_report_at": past.isoformat(), "enqueue": [], "escalations": []}
-    base_plan = _lane_plan(tmp_path, ledger=ledger, config=cfg)
-    auto = MagicMock(answers=[], escalations=[])
-
-    halted = Ledger(lanes={}, report_every_minutes=60)
-    halted_plan = plan(
-        halted,
-        _snapshot(),
-        {},
-        cfg,
-        _T0,
-        False,
-        role_engine_map={"design": "claude", "implementation": "cursor"},
-        queue_plan=QueuePlan(
-            revision=0,
-            entries=(PlanEntry("h", 0, "", None, "wait", "halt", "stopped"),),
-            halt=True,
-        ),
-    )
-    state_h = {
-        **state,
-        "escalations": list(halted_plan.escalations),
-    }
-    payload_h, _ = report(halted_plan, auto, None, state_h, _T0, ledger)
-    assert payload_h["report_due"] is False
-    assert payload_h["quiet"] is True
-
-    paused_entries = (
-        PlanEntry("p", 5, "develop", "cursor", "wait", "engine_paused", "paused"),
-    )
-    paused_plan = plan(
-        ledger,
-        _snapshot(),
-        {},
-        cfg,
-        _T0,
-        False,
-        role_engine_map={"design": "claude", "implementation": "cursor"},
-        queue_plan=QueuePlan(revision=0, entries=paused_entries, halt=False),
-    )
-    state_p = {
-        **state,
-        "escalations": list(paused_plan.escalations),
-    }
-    payload_p, _ = report(paused_plan, auto, None, state_p, _T0, ledger)
-    assert payload_p["report_due"] is False
-    assert payload_p["quiet"] is True
-
-    state_ok = {**state, "escalations": list(base_plan.escalations)}
-    payload_ok, _ = report(base_plan, auto, None, state_ok, _T0, ledger)
-    assert payload_ok["report_due"] is True
-    assert payload_ok["quiet"] is False
 
 

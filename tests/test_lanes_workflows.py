@@ -190,16 +190,3 @@ def test_cli_check_uses_label_namespace(tmp_path: Path, monkeypatch):
     assert enqueue_issues == [2]
 
 
-def test_cli_report_uses_label_namespace(tmp_path: Path, monkeypatch):
-    """Refs #8043 AC8."""
-    cfg_path = _factory_lanes_cli_env(tmp_path, monkeypatch)
-    from ghdag.forge import get_forge
-
-    get_forge().issue_create("one", "body")
-    get_forge().issue_create("two", "body")
-    payload = _run_lanes_cli(tmp_path, cfg_path, "report")
-    enqueue_issues = [row["issue"] for row in payload["enqueue"]]
-    assert enqueue_issues == [2]
-    for key in ("candidates", "enqueue", "waits"):
-        for row in payload.get(key) or []:
-            assert row.get("issue") != 1

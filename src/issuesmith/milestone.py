@@ -1161,18 +1161,6 @@ def milestone_consolidate(child: int, into: int, *, client: ForgePort | None = N
     return 0
 
 
-def milestone_prune(*, dry_run: bool = False, store: QueueStore | None = None) -> int:
-    store = store or QueueStore()
-    pruned = store.prune_milestone_chains(dry_run=dry_run)
-    label = "would prune" if dry_run else "pruned"
-    if pruned:
-        nums = ", ".join(f"#{n}" for n in pruned)
-        print(f"milestone prune: {label} {nums} ({len(pruned)})")
-    else:
-        print(f"milestone prune: {label} 0")
-    return 0
-
-
 # ---------------------------------------------------------------------------
 # SUB1 split-plan parser, dependency resolution, child body, preflight (#4276)
 # ---------------------------------------------------------------------------

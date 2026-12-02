@@ -32,7 +32,7 @@ def test_dispatch_rejected_in_read_only(monkeypatch, capsys) -> None:
         ["resume", "issue_number=1"],
         ["queue", "enqueue", "issue_number=1"],
         ["andon", "answer", "andon-id", "resume"],
-        ["lanes", "report"],
+        ["milestone", "resume", "1"],
         ["context", "issue_number=1"],
     ],
 )

@@ -1,4 +1,4 @@
-"""issuesmith queue CLI — enqueue, triage, dispatch, migrate."""
+"""issuesmith queue CLI — enqueue, triage, dispatch."""
 
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.milestone import advance_milestone_chains
 from issuesmith.queue_store import (
-    DEFAULT_NIGHT_STATE_PATH,
     DEFAULT_SEED_PATH,
     EnqueueResult,
     QueueBlock,
@@ -2827,62 +2826,6 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_migrate(args: argparse.Namespace) -> int:
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
-    )
-    night_state_path = Path(args.from_night_queue_state)
-    seed_path = Path(args.seed)
-    dry_run = bool(args.dry_run)
-
-    planned: list[dict[str, Any]] = []
-    if night_state_path.exists():
-        try:
-            night = json.loads(night_state_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            night = {}
-        if isinstance(night, dict):
-            planned.append(
-                {
-                    "action": "import_night_state",
-                    "halt": night.get("halt"),
-                    "halt_reason": night.get("halt_reason"),
-                }
-            )
-
-    for entry in load_seed_entries(seed_path):
-        planned.append({"action": "enqueue_seed", **entry})
-
-    if dry_run:
-        print(json.dumps({"planned": planned}, ensure_ascii=False, indent=2))
-        return 0
-
-    if night_state_path.exists():
-        try:
-            night = json.loads(night_state_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            night = {}
-        if isinstance(night, dict):
-            if night.get("halt") is True:
-                store.set_halt(True, night.get("halt_reason"), event="night_seed")
-
-    created = ensure_seeds_enqueued(store, seed_path=seed_path)
-    snap = store.snapshot()
-    print(
-        json.dumps(
-            {
-                "created": created,
-                "active": len(snap.active_order),
-                "halt": snap.halt,
-            },
-            ensure_ascii=False,
-        )
-    )
-    return 0
-
-
 def _cmd_release(args: argparse.Namespace) -> int:
     from issuesmith.observe.dag_state import load_dag_states
 
@@ -2983,12 +2926,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit = sub.add_parser("audit")
     p_audit.add_argument("--json", action="store_true")
     p_audit.set_defaults(func=_cmd_audit)
-
-    p_mig = sub.add_parser("migrate")
-    p_mig.add_argument("--from-night-queue-state", default=str(DEFAULT_NIGHT_STATE_PATH))
-    p_mig.add_argument("--seed", default=str(DEFAULT_SEED_PATH))
-    p_mig.add_argument("--dry-run", action="store_true")
-    p_mig.set_defaults(func=_cmd_migrate)
 
     p_release = sub.add_parser(
         "release",
