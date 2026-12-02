@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.241.1 - 2026-12-02
+
+### Added
+
+- version_bump: decide Y from ast export surface only (#8479)
+
 ## 0.241.0 - 2026-12-02
 
 ### Changed
