@@ -74,8 +74,6 @@ def _read_pyproject(worktree: Path) -> tuple[dict, str] | tuple[None, None]:
         return tomllib.loads(text), text
     except tomllib.TOMLDecodeError:
         return None, None
-    except (UnicodeDecodeError, TypeError):
-        return None, None
 
 
 def _find_dependency_line(
