@@ -6,12 +6,6 @@ The check logic is delegated to gate_rules.design_lint_rules.DesignLintRules.
 
 from __future__ import annotations
 
-import json
-import sys
-
-from ghdag.forge import get_forge
-
-from issuesmith.cli_errors import ContractParser
 from issuesmith.gate_rules.design_lint_rules import DesignLintRules
 from issuesmith.gate_rules.migration_plan_rules import MigrationPlanRules
 from issuesmith.gate_rules.milestone_consistency import MilestoneConsistencyRules
@@ -35,7 +29,7 @@ def check_gate(body: str, labels: list[str] | None = None) -> dict:
     Even when allow_paths exceeds the breadth gate, ScopeBreadthRules.check emits no
     violation and continues if it can narrow them deterministically from the changed
     files table + paths_must_exist (#3487). When narrowing happens, autofix_note /
-    autofix_new_allow_paths hold the rewrite (main() persists the Issue body via forge).
+    autofix_new_allow_paths hold the rewrite for callers that persist the Issue body.
 
     ScopeCouplingRules detects files missing from allow_paths and adds them with
     auto-widen (#3520). The coupling autofix wins over the breadth autofix.
@@ -70,41 +64,4 @@ def check_gate(body: str, labels: list[str] | None = None) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> int:
-    """CLI: python -m issuesmith gate cp1 <issue_number>"""
-    parser = ContractParser(command="gate design_lint")
-    parser.add_argument("issue_number", type=int)
-    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
-    issue_number = args.issue_number
-
-    forge = get_forge()
-    data = forge.issue_get(issue_number, fields=["body", "labels"])
-    body = data["body"]
-    labels = [label["name"] for label in data.get("labels", [])]
-
-    gate_result = check_gate(body, labels)
-
-    new_allow_paths = gate_result.get("autofix_new_allow_paths")
-    if new_allow_paths:
-        from issuesmith.body_editor import replace_allow_paths
-
-        new_body = replace_allow_paths(body, new_allow_paths)
-        if new_body is not None:
-            try:
-                forge.issue_update(issue_number, body=new_body)
-            except Exception as exc:  # noqa: BLE001 — report, don't fail the gate
-                print(f"CP1 autofix body update failed: {exc}", file=sys.stderr)
-            note = gate_result.get("autofix_note")
-        else:
-            note = None
-        if note:
-            try:
-                forge.issue_comment(issue_number, note)
-            except Exception as exc:  # noqa: BLE001
-                print(f"CP1 autofix comment failed: {exc}", file=sys.stderr)
-
-    print(json.dumps(gate_result))
-    return 0
-
-
-__all__ = ["check_gate", "main"]
+__all__ = ["check_gate"]

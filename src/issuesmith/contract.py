@@ -15,7 +15,7 @@ Sections covered here:
   configured language pack (``get_config().language``).
 
 Step contract types (:class:`StepContext`, :class:`StepResult`, :class:`Andon`,
-:class:`Verdict`) are the canonical definitions for dispatch and step runners.
+:class:`StepVerdict`) are the canonical definitions for dispatch and step runners.
 Import them from this module.
 """
 
@@ -102,7 +102,7 @@ def plan_dep_refs(cell: str) -> list[int]:
 # module is a duplicate parser (R1). Keep in sync with tests/test_workflow_conventions.py.
 CONTRACT_EXTRACTORS: frozenset[str] = frozenset(
     {
-        "get_section",
+        "first_section",
         "parse_table_rows",
         "_parse_table_rows",
         "extract_change_table_rows",
@@ -116,8 +116,8 @@ CONTRACT_EXTRACTORS: frozenset[str] = frozenset(
 )
 
 
-def get_section(body: str, heading: str) -> str | None:
-    """Return the body of the H2 section ``## <heading>`` (heading line excluded)."""
+def first_section(body: str, heading: str) -> str | None:
+    """Return the body of the first H2 section ``## <heading>`` (heading line excluded)."""
     match = re.search(
         rf"^##\s+{re.escape(heading)}\s*\n(.*?){_SECTION_END}",
         body,
@@ -449,7 +449,7 @@ class Andon:
 
 
 @dataclass
-class Verdict:
+class StepVerdict:
     """Gate verdict for irreversible step pre-checks."""
     passed: bool
     reason: str = ""

@@ -360,13 +360,6 @@ def pr_diff_lines(
     return _diff_lines_from_detail(detail)
 
 
-def unchecked_ac_count(body: str) -> int:
-    """Count unchecked ``- [ ]`` items inside the configured AC section."""
-    from issuesmith.gate_rules.ac_complete_rules import get_unchecked_count
-
-    return get_unchecked_count(body)
-
-
 def _validate_derived_entry(entry: str) -> str:
     """Validate and normalize a derived entry with the same rules as ``allow_paths``."""
     try:
@@ -480,5 +473,4 @@ __all__ = [
     "find_pr_for_branch",
     "normalize_allow_path",
     "pr_diff_lines",
-    "unchecked_ac_count",
 ]

@@ -5,15 +5,15 @@ Also covers step contract canonical location in issuesmith.contract (#4272).
 
 from __future__ import annotations
 
-from issuesmith.contract import Andon, StepContext, StepResult, Verdict
+from issuesmith.contract import Andon, StepContext, StepResult, StepVerdict
 
 
 def test_contract_exports_step_types() -> None:
-    """AC: StepContext / StepResult / Andon / Verdict importable from contract."""
+    """AC: StepContext / StepResult / Andon / StepVerdict importable from contract."""
     assert StepContext is not None
     assert StepResult is not None
     assert Andon is not None
-    assert Verdict is not None
+    assert StepVerdict is not None
 
 
 def test_step_result_compat_from_contract() -> None:

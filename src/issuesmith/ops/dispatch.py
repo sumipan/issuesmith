@@ -41,7 +41,7 @@ from issuesmith.andon import Andon as _FullAndon
 from issuesmith.andon import raise_andon as _raise_andon
 from issuesmith.cli_errors import fail
 from issuesmith.config import StepConfig, get_config
-from issuesmith.contract import Andon, LabelWriteForbidden, StepContext, StepResult, Verdict
+from issuesmith.contract import Andon, LabelWriteForbidden, StepContext, StepResult, StepVerdict
 from issuesmith.engine import RetrySignal, emit_pipeline_reply, write_reply_block
 from issuesmith.forge_guard import guard_step_forge
 from issuesmith.gate_registry import Violation
@@ -284,7 +284,7 @@ def map_step_result(
     *,
     step_id: str,
     context: dict[str, str],
-    verdicts: list[Verdict] | None = None,
+    verdicts: list[StepVerdict] | None = None,
     step_cfg: StepConfig | None = None,
     _repair_count: int = 0,
 ) -> int:

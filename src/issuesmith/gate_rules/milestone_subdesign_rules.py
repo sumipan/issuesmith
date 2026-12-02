@@ -14,7 +14,7 @@ from issuesmith.contract import (  # noqa: F401 — re-exported for legacy impor
     _normalize_path,
     change_paths_for_repo,
     extract_change_table_rows,
-    get_section,
+    first_section,
     iter_sub_blocks,
     parse_table_rows,
     plan_dep_refs,
@@ -61,13 +61,13 @@ def _sub_location(sub_num: int) -> str:
 
 
 def extract_sub_blocks(body: str) -> list[tuple[int, str]]:
-    design = get_section(body, get_config().sections["design"])
+    design = first_section(body, get_config().sections["design"])
     return iter_sub_blocks(design or "")
 
 
 def _count_sub_plan_rows(body: str) -> int | None:
     sections = get_config().sections
-    milestone = get_section(body, sections["milestone"])
+    milestone = first_section(body, sections["milestone"])
     if not milestone:
         return None
     plan = sections["sub_plan"]
@@ -94,7 +94,7 @@ _extract_paths_from_change_table = extract_change_table_rows
 
 
 def _extract_parent_change_paths(body: str) -> set[str]:
-    section = get_section(body, get_config().sections["changed_files"])
+    section = first_section(body, get_config().sections["changed_files"])
     if not section:
         return set()
     # Same extraction as _check_change_paths_readable / SUB1 (#4853).
@@ -127,7 +127,7 @@ def _allow_paths_union(body: str) -> set[str]:
 
 def _sub_plan_dependencies(body: str) -> dict[int, set[int]]:
     """``{row: {depended rows}}`` from the sub-plan table's depends-on column (#4745)."""
-    milestone = get_section(body, get_config().sections["milestone"])
+    milestone = first_section(body, get_config().sections["milestone"])
     if not milestone:
         return {}
     plan_match = re.search(
@@ -268,7 +268,7 @@ def _check_deleted_path_ac_contradiction(
 
 
 def _parent_design_prefix(body: str) -> str:
-    design = get_section(body, get_config().sections["design"]) or ""
+    design = first_section(body, get_config().sections["design"]) or ""
     sub_match = _SUB_HEADER_RE.search(design)
     return design[: sub_match.start()] if sub_match else ""
 
@@ -711,7 +711,7 @@ def _dep_cell_needs_format_fix(cell: str) -> bool:
 def _check_sub_plan_dep_format(body: str) -> list[Violation]:
     """Depends-on cells with bare row numbers must use ``#N`` (#4929)."""
     cfg = get_config()
-    milestone = get_section(body, cfg.sections["milestone"])
+    milestone = first_section(body, cfg.sections["milestone"])
     if not milestone:
         return []
     plan_match = re.search(
@@ -960,7 +960,7 @@ class MilestoneSubdesignRules:
                 fix_hint=None,
             )]
         sub_headers = _SUB_HEADER_RE.findall(
-            get_section(body, sections["design"]) or ""
+            first_section(body, sections["design"]) or ""
         )
         header_count = len(sub_headers)
         if plan_count != header_count:
@@ -1209,7 +1209,7 @@ class MilestoneSubdesignRules:
         sections = get_config().sections
         impact_name = sections["impact_survey"]
         changed = sections["changed_files"]
-        impact = get_section(body, impact_name)
+        impact = first_section(body, impact_name)
         if not impact:
             return []
         allowed_paths = _extract_parent_change_paths(body)

@@ -6,7 +6,7 @@ preflight-parity check was removed in #3628), and irreversible flag.
 """
 from __future__ import annotations
 
-from issuesmith.contract import Andon, StepResult, Verdict
+from issuesmith.contract import Andon, StepResult, StepVerdict
 from issuesmith.engine import RetryReason, RetrySignal
 
 # ---------------------------------------------------------------------------
@@ -159,17 +159,17 @@ class TestAndonSpec:
 
 
 # ---------------------------------------------------------------------------
-# Verdict dataclass
+# StepVerdict dataclass
 # ---------------------------------------------------------------------------
 
 
-class TestVerdict:
+class TestStepVerdict:
     def test_passed(self):
-        v = Verdict(passed=True)
+        v = StepVerdict(passed=True)
         assert v.passed is True
         assert v.reason == ""
 
     def test_failed_with_reason(self):
-        v = Verdict(passed=False, reason="wrong milestone")
+        v = StepVerdict(passed=False, reason="wrong milestone")
         assert v.passed is False
         assert v.reason == "wrong milestone"

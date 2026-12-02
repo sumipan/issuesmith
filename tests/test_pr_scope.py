@@ -26,7 +26,6 @@ from issuesmith.pr_scope import (
     find_pr_for_branch,
     normalize_allow_path,
     pr_diff_lines,
-    unchecked_ac_count,
 )
 
 
@@ -161,18 +160,6 @@ def test_pr_diff_lines_absent_uses_empty_list() -> None:
     lines = pr_diff_lines(client, "sumipan/nexus", "feat/nonexistent")
     assert lines == 9999
     client.pr_get.assert_not_called()
-
-
-def test_unchecked_ac_count_only_inside_section() -> None:
-    from issuesmith.config import get_config
-
-    ac_heading = get_config().sections["acceptance_criteria"]
-    body = (
-        "## c6982_c8981\n- [ ] ignore\n"
-        f"## {ac_heading}\n- [x] done\n- [ ] todo\n- [ ] other\n"
-        "## Out of Scope\n- [ ] ignore2\n"
-    )
-    assert unchecked_ac_count(body) == 2
 
 
 def test_find_pr_for_branch_matches_head_ref_not_first_listed() -> None:

@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.242.0 - 2026-12-02
+
+### Changed
+
+- contract: rename step APIs and drop legacy gate CLI (#8483)
+
 ## 0.241.3 - 2026-12-02
 
 ### Added
@@ -1398,7 +1404,7 @@ engines:
 
 ### Deprecated
 
-- CLI entry points `cp1-gate`, `m2-gate`, and `b1-verify` (use `issuesmith gate` / `issuesmith verify`).
+- CLI entry points `cp1-gate`, `m2-gate`, and `b1-verify` (use `issuesmith gate-preflight` / `issuesmith verify`).
 - Undeclared `tier` / `verify` routing through `issuesmith.<step_id>_tier` / `issuesmith.<step_id>_verify`.
 - Gate ids `cp1`, `m2`, `b1_ac_format`, `b1_migration`, and `b1_milestone_subdesign` (use the concept names above; removed in the next minor).
 

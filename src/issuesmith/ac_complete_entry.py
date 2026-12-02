@@ -7,21 +7,15 @@ has_acceptance_criteria_section / get_unchecked_count are re-exported from gate_
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
-from ghdag.forge import get_forge
-
-from issuesmith.cli_errors import ContractParser
-from issuesmith.config import get_config
 from issuesmith.gate_rules.ac_complete_rules import (
     AcCompleteRules,
     get_unchecked_count,
     has_acceptance_criteria_section,
 )
 from issuesmith.rule_ids import rule_id_matches
-from issuesmith.targets import targets_from_issue
 
 __all__ = [
     "has_acceptance_criteria_section",
@@ -29,7 +23,6 @@ __all__ = [
     "check_gate",
     "check_gate_multi_root",
     "synthesize_contract_failures",
-    "main",
 ]
 
 _OR_CHECKS = frozenset({"paths_must_exist", "references_must_resolve"})
@@ -241,65 +234,3 @@ def check_gate(body: str, labels: list[str], repo_root: Path | None = None) -> d
         "has_migration_label": False,
         "contract_failures": [],
     }
-
-
-def _parse_repo_roots(values: list[str]) -> dict[str, Path]:
-    roots: dict[str, Path] = {}
-    for item in values:
-        if "=" not in item:
-            raise ValueError(f"--repo-roots entries must be repo=path: {item!r}")
-        repo, path = item.split("=", 1)
-        repo = repo.strip()
-        if not repo:
-            raise ValueError(f"--repo-roots repo is empty: {item!r}")
-        roots[repo] = Path(path)
-    return roots
-
-
-def main(argv: list[str] | None = None) -> int:
-    """CLI entry point: python -m issuesmith gate m2 <issue_number> [--repo-roots ...]"""
-    parser = ContractParser(prog="m2-gate")
-    parser.add_argument("issue_number", type=int)
-    parser.add_argument(
-        "--repo-root",
-        type=Path,
-        default=None,
-        help="(deprecated) single root that resolves acceptance criteria relative paths",
-    )
-    parser.add_argument(
-        "--repo-roots",
-        nargs="+",
-        default=None,
-        metavar="REPO=PATH",
-        help="per-target repo-root (e.g. owner/repo=/path/to/repo)",
-    )
-    args = parser.parse_args(argv if argv is not None else sys.argv[1:])
-
-    configured_repo = get_config().repo
-    data = get_forge(repo=configured_repo).issue_get(
-        args.issue_number, fields=["body", "labels"],
-    )
-    body = data["body"]
-    labels = [label["name"] for label in data["labels"]]
-
-    if args.repo_roots:
-        from issuesmith.context_hook import parse_issue_metadata
-
-        repo_roots = _parse_repo_roots(args.repo_roots)
-        try:
-            metadata = parse_issue_metadata(body)
-        except Exception:
-            metadata = {}
-        issue_repo = str(metadata.get("issue_repo", configured_repo))
-        target_list = targets_from_issue(metadata, issue_repo=issue_repo, body=body)
-        contracts = {t.repo: t.contract for t in target_list}
-        gate_result = check_gate_multi_root(
-            body,
-            labels,
-            repo_roots,
-            contracts=contracts,
-        )
-    else:
-        gate_result = check_gate(body, labels, repo_root=args.repo_root)
-    print(json.dumps(gate_result))
-    return 0

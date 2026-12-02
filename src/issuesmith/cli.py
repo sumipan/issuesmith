@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import os
 import sys
@@ -55,7 +54,7 @@ usage: issuesmith <command> ...
 
 commands:
   context
-  gate|gate-preflight
+  gate-preflight
   verify
   queue  deps  tier  comments  gh
   engine  dispatch  publish  labels  doctor  version-bump
@@ -225,46 +224,6 @@ def _run_gate_preflight(argv: list[str]) -> int:
     violations = rule_cls().check(body, labels)
     print(json.dumps([asdict(v) for v in violations]))
     return 0
-
-
-_ISSUE_GATE_ENTRIES = {
-    "design_lint": "issuesmith.design_lint_entry",
-    "ac_complete": "issuesmith.ac_complete_entry",
-}
-
-
-def _cmd_gate(argv: list[str]) -> int:
-    if not argv:
-        return fail("MISSING_ARGUMENT", "gate name required", "pass a gate name as the first argument")
-    gate_name, *rest = argv
-
-    # New form: gate <name> --body-file ...  (== gate-preflight --gate <name> ...)
-    if "--body-file" in rest or (rest and rest[0].startswith("-") and "--gate" not in rest):
-        return _run_gate_preflight(["--gate", gate_name, *rest])
-
-    if rest and not rest[0].startswith("-"):
-        mod_name = _ISSUE_GATE_ENTRIES.get(gate_name)
-        if mod_name is None:
-            supported = ", ".join(sorted(_ISSUE_GATE_ENTRIES))
-            return fail(
-                "UNKNOWN_COMMAND",
-                f"gate {gate_name!r}: issue-number form is not supported",
-                f"supported gates: {supported}",
-            )
-        gate_mod = importlib.import_module(mod_name)
-        sys.argv = [mod_name, *rest]
-        gate_mod.main()
-        return 0
-
-    # Explicit preflight-style flags after gate name
-    if rest:
-        return _run_gate_preflight(["--gate", gate_name, *rest])
-
-    return fail(
-        "MISSING_ARGUMENT",
-        f"gate {gate_name}: --body-file or an issue number is required",
-        "pass --body-file PATH or an issue number",
-    )
 
 
 def _cmd_verify(argv: list[str]) -> int:
@@ -1035,7 +994,6 @@ def _read_only_allowed(args: list[str]) -> bool:
 
 _HANDLERS = {
     "context": _run_context,
-    "gate": _cmd_gate,
     "gate-preflight": _run_gate_preflight,
     "verify": _cmd_verify,
     "queue": _cmd_queue,

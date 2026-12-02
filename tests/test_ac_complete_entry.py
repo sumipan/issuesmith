@@ -7,9 +7,6 @@ Unit tests for the M2 checkbox gate.
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
-
-import pytest
 
 from issuesmith.ac_complete_entry import (
     check_gate,
@@ -242,83 +239,3 @@ class TestCheckGateRepoRoot:
         result = check_gate(BODY_ONE_UNCHECKED, ["scope:migration"], repo_root=tmp_path)
         assert result["action"] == "migrate"
         assert result["contract_failures"] == []
-
-
-class TestMainConfiguredRepo:
-    def test_main_issue_fetch_uses_configured_repo(self, monkeypatch, capsys):
-        """Refs: nexus#6608."""
-        captured: dict[str, str] = {}
-
-        mock_client = MagicMock()
-        mock_client.issue_get.return_value = {
-            "body": BODY_ALL_CHECKED,
-            "labels": [],
-        }
-
-        def _get_forge(*, repo=None):
-            captured["repo"] = repo
-            return mock_client
-
-        monkeypatch.setattr("issuesmith.ac_complete_entry.get_forge", _get_forge)
-        monkeypatch.setattr("sys.argv", ["m2-gate", "42"])
-
-        from issuesmith.ac_complete_entry import main
-
-        main()
-        assert captured["repo"] == "sumipan/issuesmith"
-        capsys.readouterr()
-
-    def test_main_repo_roots_passes_configured_issue_repo(self, monkeypatch, capsys, tmp_path):
-        """Refs: nexus#6608."""
-        from unittest.mock import MagicMock as MM
-
-        body = """```yaml
-base_branch: main
-target_repo: owner-a/repo-a
-allow_paths:
-  - src/**
-```"""
-        mock_client = MagicMock()
-        mock_client.issue_get.return_value = {"body": body, "labels": []}
-
-        mock_cfg = MM()
-        mock_cfg.repo = "owner-a/repo-a"
-
-        passed: dict[str, str] = {}
-
-        def _targets(metadata, *, issue_repo, body):
-            passed["issue_repo"] = issue_repo
-            return []
-
-        monkeypatch.setattr("issuesmith.ac_complete_entry.get_config", lambda: mock_cfg)
-        monkeypatch.setattr(
-            "issuesmith.ac_complete_entry.get_forge",
-            lambda *, repo=None: mock_client,
-        )
-        monkeypatch.setattr(
-            "issuesmith.ac_complete_entry.targets_from_issue",
-            _targets,
-        )
-        root = tmp_path / "ext"
-        root.mkdir()
-        monkeypatch.setattr(
-            "sys.argv",
-            ["m2-gate", "99", "--repo-roots", f"owner-a/repo-a={root}"],
-        )
-
-        from issuesmith.ac_complete_entry import main
-
-        main()
-        assert passed["issue_repo"] == "owner-a/repo-a"
-        capsys.readouterr()
-
-
-def test_main_missing_argument_uses_contract(capsys) -> None:
-    """refs #8140 — m2-gate without issue number uses MISSING_ARGUMENT."""
-    from issuesmith.ac_complete_entry import main
-
-    with pytest.raises(SystemExit) as exc_info:
-        main([])
-    assert exc_info.value.code == 2
-    err = capsys.readouterr().err
-    assert err.splitlines()[0].startswith("error[MISSING_ARGUMENT]:")
