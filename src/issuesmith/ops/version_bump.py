@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Deterministic pyproject.toml version bump for issuesmith publish (#2766).
 
-Y if any of A1–A3 / B1–B4 match; otherwise Z. Never touches the X (major) digit.
+Y on B1–B4 (breaking commits, export removal, incompatible signatures, entry-point
+changes); otherwise Z. Never touches the X (major) digit.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import sys
@@ -13,9 +15,6 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-_PUBLIC_DEF = re.compile(r"^([+-])((?:async\s+)?def)\s+([A-Za-z][A-Za-z0-9_]*)\s*\((.*)$")
-_PUBLIC_CLASS = re.compile(r"^([+-])class\s+([A-Za-z][A-Za-z0-9_]*)\b(.*)$")
-_ALL_LINE = re.compile(r"""^([+-])__all__\s*=\s*\[(.*)\]\s*$""")
 # type!: or type(scope)!: — Conventional Commits breaking subject line
 _CC_BREAKING_SUBJECT = re.compile(r"^[a-z]+(?:\([^)]+\))?!:")
 # BREAKING CHANGE: or BREAKING-CHANGE: footer trailer
@@ -76,108 +75,188 @@ def _run_git(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _parse_all_names(inner: str) -> set[str]:
-    return {m.group(1) for m in re.finditer(r"""['"]([^'"]+)['"]""", inner)}
+@dataclass(frozen=True)
+class _ExportSurface:
+    names: set[str]
+    func_args: dict[str, ast.arguments]
 
 
-def _iter_src_diff_lines(diff: str) -> list[tuple[str, str]]:
-    """Yield (path, line) for lines inside src/**/*.py file hunks."""
-    path: str | None = None
-    in_src_py = False
+def _literal_export_names(node: ast.expr) -> set[str] | None:
+    if isinstance(node, (ast.List, ast.Tuple)):
+        elts = node.elts
+    else:
+        return None
+    names: set[str] = set()
+    for elt in elts:
+        if not (
+            isinstance(elt, ast.Constant)
+            and isinstance(elt.value, str)
+        ):
+            return None
+        names.add(elt.value)
+    return names
+
+
+def _parse_export_surface(source: str) -> _ExportSurface | None:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    export_names: set[str] | None = None
+    for node in tree.body:
+        value: ast.expr | None = None
+        if isinstance(node, ast.Assign):
+            if any(
+                isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets
+            ):
+                value = node.value
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "__all__"
+        ):
+            value = node.value
+        if value is None:
+            continue
+        parsed = _literal_export_names(value)
+        if parsed is None:
+            return None
+        export_names = parsed
+    if export_names is None:
+        export_names = set()
+    func_args: dict[str, ast.arguments] = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name in export_names:
+                func_args[node.name] = node.args
+    return _ExportSurface(export_names, func_args)
+
+
+def _git_show(worktree: Path, rev: str, path: str) -> str | None:
+    proc = _run_git(worktree, "show", f"{rev}:{path}")
+    if proc.returncode != 0:
+        return None
+    return proc.stdout
+
+
+def _changed_src_py_files(worktree: Path, base: str) -> list[str]:
+    proc = _run_git(
+        worktree,
+        "diff",
+        "--name-only",
+        "--no-renames",
+        f"{base}..HEAD",
+        "--",
+    )
+    if proc.returncode != 0:
+        return []
+    return [
+        p
+        for p in proc.stdout.splitlines()
+        if p.startswith("src/") and p.endswith(".py")
+    ]
+
+
+def _positional_slots(args: ast.arguments) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            path = None
-            in_src_py = False
-            m = re.search(r" b/(.+)$", line)
-            if m:
-                path = m.group(1)
-                in_src_py = path.startswith("src/") and path.endswith(".py")
-            continue
-        if line.startswith("+++ b/"):
-            path = line[6:]
-            in_src_py = path.startswith("src/") and path.endswith(".py")
-            continue
-        if not in_src_py or path is None:
-            continue
-        if line.startswith("+++") or line.startswith("---") or line.startswith("@@"):
-            continue
-        out.append((path, line))
+    for a in args.posonlyargs:
+        out.append((a.arg, "posonly"))
+    for a in args.args:
+        out.append((a.arg, "arg"))
     return out
 
 
-def _check_a1_a2_b2_b3(diff: str) -> BumpDecision | None:
-    added_defs: dict[str, str] = {}
-    removed_defs: dict[str, str] = {}
-    added_classes: set[str] = set()
-    removed_classes: set[str] = set()
-    all_removed: set[str] = set()
-    all_added: set[str] = set()
+def _positional_has_default(args: ast.arguments, index: int) -> bool:
+    slots = args.posonlyargs + args.args
+    if index >= len(slots):
+        return False
+    if not args.defaults:
+        return False
+    first_with_default = len(slots) - len(args.defaults)
+    return index >= first_with_default
 
-    for path, line in _iter_src_diff_lines(diff):
-        m_all = _ALL_LINE.match(line)
-        if m_all:
-            names = _parse_all_names(m_all.group(2))
-            if m_all.group(1) == "+":
-                all_added |= names
-            else:
-                all_removed |= names
+
+def _kw_has_default(args: ast.arguments, name: str) -> bool:
+    for idx, a in enumerate(args.kwonlyargs):
+        if a.arg == name:
+            return args.kw_defaults[idx] is not None
+    return False
+
+
+def _signatures_compatible(base: ast.arguments, head: ast.arguments) -> bool:
+    base_pos = _positional_slots(base)
+    head_pos = _positional_slots(head)
+    if len(head_pos) < len(base_pos):
+        return False
+    if head_pos[: len(base_pos)] != base_pos:
+        return False
+    for i in range(len(base_pos)):
+        if _positional_has_default(base, i) and not _positional_has_default(head, i):
+            return False
+    for i in range(len(base_pos), len(head_pos)):
+        if not _positional_has_default(head, i):
+            return False
+    base_kw = {a.arg for a in base.kwonlyargs}
+    head_kw = {a.arg for a in head.kwonlyargs}
+    if not base_kw <= head_kw:
+        return False
+    for name in base_kw:
+        if _kw_has_default(base, name) and not _kw_has_default(head, name):
+            return False
+    for name in head_kw - base_kw:
+        if not _kw_has_default(head, name):
+            return False
+    if base.vararg and not head.vararg:
+        return False
+    if base.kwarg and not head.kwarg:
+        return False
+    return True
+
+
+def _check_b2_b3(worktree: Path, base: str) -> BumpDecision | None:
+    for path in sorted(_changed_src_py_files(worktree, base)):
+        base_src = _git_show(worktree, base, path)
+        if base_src is None:
             continue
-
-        m_def = _PUBLIC_DEF.match(line)
-        if m_def:
-            sign, _kind, name, rest = m_def.groups()
-            # rest is args starting after '('; strip trailing ':' etc.
-            args = rest.rsplit(")", 1)[0] if ")" in rest else rest
-            key = f"{path}::{name}"
-            if sign == "+":
-                added_defs[key] = args
-            else:
-                removed_defs[key] = args
+        base_surface = _parse_export_surface(base_src)
+        if base_surface is None:
             continue
-
-        m_cls = _PUBLIC_CLASS.match(line)
-        if m_cls:
-            sign, name, _ = m_cls.groups()
-            if sign == "+":
-                added_classes.add(f"{path}::{name}")
-            else:
-                removed_classes.add(f"{path}::{name}")
-
-    added_only_defs = set(added_defs) - set(removed_defs)
-    if added_only_defs:
-        name = sorted(added_only_defs)[0]
-        return BumpDecision("Y", "A1", f"A1 — public def/class added ({name})")
-
-    added_only_cls = added_classes - removed_classes
-    if added_only_cls:
-        name = sorted(added_only_cls)[0]
-        return BumpDecision("Y", "A1", f"A1 — public class added ({name})")
-
-    new_all = all_added - all_removed
-    if new_all:
-        return BumpDecision(
-            "Y", "A2", f"A2 — __all__ gained {sorted(new_all)!r}"
-        )
-
-    removed_only_defs = set(removed_defs) - set(added_defs)
-    if removed_only_defs:
-        name = sorted(removed_only_defs)[0]
-        return BumpDecision("Y", "B2", f"B2 — public def deleted ({name})")
-
-    removed_only_cls = removed_classes - added_classes
-    if removed_only_cls:
-        name = sorted(removed_only_cls)[0]
-        return BumpDecision("Y", "B2", f"B2 — public class deleted ({name})")
-
-    for key in set(added_defs) & set(removed_defs):
-        if added_defs[key] != removed_defs[key]:
+        head_src = _git_show(worktree, "HEAD", path)
+        if head_src is None:
+            # Deleted or moved: every base export is gone from this path.
+            removed_exports = base_surface.names
+        else:
+            head_surface = _parse_export_surface(head_src)
+            if head_surface is None:
+                continue
+            removed_exports = base_surface.names - head_surface.names
+        if removed_exports:
+            name = sorted(removed_exports)[0]
             return BumpDecision(
                 "Y",
-                "B3",
-                f"B3 — public signature changed ({key})",
+                "B2",
+                f"B2 — export removed from __all__ ({path}::{name})",
             )
-
+    for path in sorted(_changed_src_py_files(worktree, base)):
+        base_src = _git_show(worktree, base, path)
+        head_src = _git_show(worktree, "HEAD", path)
+        if base_src is None or head_src is None:
+            continue
+        base_surface = _parse_export_surface(base_src)
+        head_surface = _parse_export_surface(head_src)
+        if base_surface is None or head_surface is None:
+            continue
+        for name in sorted(base_surface.names & head_surface.names):
+            base_args = base_surface.func_args.get(name)
+            head_args = head_surface.func_args.get(name)
+            if base_args is None or head_args is None:
+                continue
+            if not _signatures_compatible(base_args, head_args):
+                return BumpDecision(
+                    "Y",
+                    "B3",
+                    f"B3 — incompatible signature ({path}::{name})",
+                )
     return None
 
 
@@ -199,8 +278,8 @@ def _iter_pyproject_lines(diff: str) -> list[str]:
     return lines
 
 
-def _check_a3_b4(diff: str) -> BumpDecision | None:
-    """Detect entry-points / [project.scripts] key add/remove/change."""
+def _check_b4(diff: str) -> BumpDecision | None:
+    """Detect entry-points / [project.scripts] key remove/change."""
     section: str | None = None
     # Track keys relative to current section using +/- lines only.
     # For context-aware section: also track unchanged section headers (space prefix).
@@ -243,11 +322,6 @@ def _check_a3_b4(diff: str) -> BumpDecision | None:
         else:
             removed.add(key)
 
-    only_added = added - removed
-    if only_added:
-        sec, name = sorted(only_added)[0]
-        return BumpDecision("Y", "A3", f"A3 — entry-point key added ({sec} {name})")
-
     only_removed = removed - added
     if only_removed:
         sec, name = sorted(only_removed)[0]
@@ -289,6 +363,10 @@ def decide_bump(worktree: Path, base: str) -> BumpDecision:
         if b1:
             return b1
 
+        b2b3 = _check_b2_b3(worktree, base)
+        if b2b3:
+            return b2b3
+
         diff_proc = _run_git(worktree, "diff", f"{base}..HEAD", "--")
         if diff_proc.returncode != 0:
             return BumpDecision("Z", "Z", "Z — diff unavailable; defaulting to Z")
@@ -296,12 +374,11 @@ def decide_bump(worktree: Path, base: str) -> BumpDecision:
         if not diff.strip():
             return BumpDecision("Z", "Z", "Z — empty diff")
 
-        for checker in (_check_a1_a2_b2_b3, _check_a3_b4):
-            hit = checker(diff)
-            if hit:
-                return hit
+        b4 = _check_b4(diff)
+        if b4:
+            return b4
 
-        return BumpDecision("Z", "Z", "Z — no public API / breaking change detected")
+        return BumpDecision("Z", "Z", "Z — no breaking export / entry-point change")
     except Exception as exc:  # noqa: BLE001 — fail soft to Z
         return BumpDecision("Z", "Z", f"Z — decision error ({exc}); defaulting to Z")
 
