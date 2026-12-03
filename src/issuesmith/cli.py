@@ -65,6 +65,7 @@ commands:
   observe [--apply] [--json]
   lanes check [--apply] [--json] [--out PATH]
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
+  metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]
   main-health  (run observe.main_health.command on the base branch, write state)
   andon list | answer | auto-answer | diagnose
 """
@@ -817,14 +818,28 @@ def _cmd_metrics_rework(argv: list[str]) -> int:
     return int(metrics_rework_main(argv))
 
 
+def _cmd_metrics_leadtime(argv: list[str]) -> int:
+    from issuesmith.metrics_leadtime import main as metrics_leadtime_main
+
+    return int(metrics_leadtime_main(argv))
+
+
 def _cmd_metrics(argv: list[str]) -> int:
-    if not argv or argv[0] != "rework":
+    if not argv:
         return fail(
             "UNKNOWN_COMMAND",
-            "metrics: expected 'rework'",
-            "usage: issuesmith metrics rework ...",
+            "metrics: missing subcommand",
+            "usage: issuesmith metrics rework | leadtime ...",
         )
-    return _cmd_metrics_rework(argv[1:])
+    if argv[0] == "rework":
+        return _cmd_metrics_rework(argv[1:])
+    if argv[0] == "leadtime":
+        return _cmd_metrics_leadtime(argv[1:])
+    return fail(
+        "UNKNOWN_COMMAND",
+        f"metrics: unknown subcommand {argv[0]!r}",
+        "usage: issuesmith metrics rework | leadtime ...",
+    )
 
 
 def _cmd_main_health(_argv: list[str]) -> int:
