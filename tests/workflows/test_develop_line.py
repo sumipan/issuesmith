@@ -97,6 +97,10 @@ _FAKE_AGENT = textwrap.dedent(
       MODE="$(cat "$MODE_FILE")"
     fi
     STATE_FILE="$(dirname "$0")/fake-engine-state"
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      git config user.email "t@example.com" 2>/dev/null || true
+      git config user.name "T" 2>/dev/null || true
+    fi
     if [[ "$PROMPT" == *"Review order"* ]] || [[ "$PROMPT" == *"REVIEW_PASS"* ]]; then
       case "$MODE" in
         review_repair_breaks_tests)
@@ -799,6 +803,22 @@ def no_pr_target_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner_pro
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
+
+    from issuesmith import worktree as worktree_mod
+    from issuesmith.verbs import worktree as verbs_worktree_mod
+
+    _orig_clone_if_missing = worktree_mod.clone_if_missing
+
+    def _clone_if_missing_with_identity(
+        clone_path: Path, target_repo: str, base_branch: str
+    ) -> None:
+        _orig_clone_if_missing(clone_path, target_repo, base_branch)
+        if clone_path.is_dir():
+            _git(clone_path, "config", "user.email", "t@example.com")
+            _git(clone_path, "config", "user.name", "T")
+
+    monkeypatch.setattr(worktree_mod, "clone_if_missing", _clone_if_missing_with_identity)
+    monkeypatch.setattr(verbs_worktree_mod, "clone_if_missing", _clone_if_missing_with_identity)
     monkeypatch.chdir(host)
     reset_config_cache()
     client = get_forge()
@@ -970,6 +990,25 @@ def _run_dag_once(
         _stop_runner(proc)
 
 
+def _open_andons_diagnostic(client) -> str:
+    """Format open Andons for pytest failures (refs #8596)."""
+    open_andons = list_open(client)
+    if not open_andons:
+        return "open andons: (none)"
+    lines: list[str] = []
+    for andon in open_andons:
+        lines.append(
+            "kind="
+            f"{andon.kind!r} rule_id={andon.rule_id!r} summary={andon.summary!r} "
+            f"evidence={andon.evidence!r}"
+        )
+    return "open andons:\n" + "\n".join(lines)
+
+
+def _assert_outcome_done(client, outcome: str) -> None:
+    assert outcome == "done", f"expected done, got {outcome!r}\n{_open_andons_diagnostic(client)}"
+
+
 def _run_until(
     client,
     number: int,
@@ -993,6 +1032,29 @@ def _run_until(
         _watch_once(env, host)
         _run_dag_once(env, host)
     return "timeout"
+
+
+def test_run_until_reports_unexpected_andon(monkeypatch: pytest.MonkeyPatch) -> None:
+    """refs #8596 — unexpected Andon diagnostics include kind, rule_id, summary, evidence."""
+    from issuesmith.andon import Andon
+
+    sample = Andon(
+        id="issuesmith:1:merge:0",
+        kind="broken",
+        issue=1,
+        step="merge",
+        summary="merge: could not commit gate auto-fixes",
+        evidence="Author identity unknown",
+        rule_id="merge.gate_autofix",
+    )
+    monkeypatch.setattr(sys.modules[__name__], "list_open", lambda _client: [sample])
+    with pytest.raises(AssertionError) as exc_info:
+        _assert_outcome_done(MagicMock(), "andon")
+    message = str(exc_info.value)
+    assert sample.kind in message
+    assert sample.rule_id in message
+    assert sample.summary in message
+    assert sample.evidence in message
 
 
 def test_run_dag_once_stops_runner_that_never_finishes(tmp_path: Path, runner_procs) -> None:
@@ -1217,7 +1279,7 @@ def test_no_pr_target_merges_by_fast_forward(no_pr_target_env) -> None:
     number = client.issue_create("no pr merge", _cross_repo_issue_body(target_slug))
     client.issue_update(number, labels_add=["issuesmith:develop-ready"])
     outcome = _run_until(client, number, env, host, expect_done=True)
-    assert outcome == "done"
+    _assert_outcome_done(client, outcome)
     labels = _labels(client, number)
     assert "issuesmith:develop-done" in labels
     state = client.issue_get(number, fields=["state"])["state"]
@@ -1244,7 +1306,7 @@ def test_no_pr_target_rebases_when_base_advanced(no_pr_target_env) -> None:
     number = client.issue_create("no pr rebase", _cross_repo_issue_body(target_slug))
     client.issue_update(number, labels_add=["issuesmith:develop-ready"])
     outcome = _run_until(client, number, env, host, expect_done=True)
-    assert outcome == "done"
+    _assert_outcome_done(client, outcome)
     merges = _git(origin, "rev-list", "--merges", f"{main_before}..main")
     assert merges.returncode == 0, merges.stderr
     assert not merges.stdout.strip()
@@ -1264,8 +1326,10 @@ def test_no_pr_target_rebase_conflict_stops_with_andon(no_pr_target_env) -> None
     outcome = _run_until(client, number, env, host, expect_done=False, max_rounds=60)
     assert outcome == "andon"
     open_andons = list_open(client)
-    assert open_andons
-    andon = next(a for a in open_andons if a.rule_id == "merge.rebase_conflict")
+    diag = _open_andons_diagnostic(client)
+    assert open_andons, diag
+    andon = next((a for a in open_andons if a.rule_id == "merge.rebase_conflict"), None)
+    assert andon is not None, diag
     assert andon.kind == "blocked"
     show = _git(origin, "show", "main:src/feature.py")
     assert show.returncode == 0, show.stderr
@@ -1283,7 +1347,7 @@ def test_no_pr_merge_commits_gate_autofix_on_bare_main(no_pr_target_env) -> None
     number = client.issue_create("no pr autofix", _cross_repo_issue_body(target_slug))
     client.issue_update(number, labels_add=["issuesmith:develop-ready"])
     outcome = _run_until(client, number, env, host, expect_done=True, max_rounds=60)
-    assert outcome == "done"
+    _assert_outcome_done(client, outcome)
     feature = _git(origin, "show", "main:src/feature.py")
     assert feature.returncode == 0, feature.stderr
     assert feature.stdout == "VALUE = 2\n"
@@ -3674,7 +3738,7 @@ def test_no_pr_target_writes_result_comment(no_pr_target_env) -> None:
     number = client.issue_create("no pr result", _cross_repo_issue_body(target_slug))
     client.issue_update(number, labels_add=["issuesmith:develop-ready"])
     outcome = _run_until(client, number, env, host, expect_done=True)
-    assert outcome == "done"
+    _assert_outcome_done(client, outcome)
     main_after = _git(origin, "rev-parse", "main").stdout.strip()
     parsed = read_result(client, number)
     assert parsed is not None

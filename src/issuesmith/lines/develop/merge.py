@@ -66,6 +66,7 @@ _REDO_MAX = 2
 _REDOABLE_RULE_IDS = frozenset({"merge.rebase_conflict", "merge.push_rejected"})
 _PUSH_REJECT_MARKERS = ("non-fast-forward", "fetch first", "rejected")
 _AUTO_FIX_COMMIT_MESSAGE = "Apply gate auto-fixes"
+_GIT_IDENTITY_ARGS = ("-c", "user.name=issuesmith", "-c", "user.email=issuesmith@localhost")
 
 _sleep = time.sleep
 
@@ -92,7 +93,7 @@ def _commit_gate_autofixes(worktree: Path) -> str:
     if add.returncode != 0:
         return add.stderr.strip() or f"git add failed (exit {add.returncode})"
     commit = subprocess.run(
-        ["git", "commit", "-m", _AUTO_FIX_COMMIT_MESSAGE],
+        ["git", *_GIT_IDENTITY_ARGS, "commit", "-m", _AUTO_FIX_COMMIT_MESSAGE],
         cwd=wt,
         capture_output=True,
         text=True,
