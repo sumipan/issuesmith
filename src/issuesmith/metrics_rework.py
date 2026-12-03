@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import sys
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from ghdag.metrics import FailureClass
@@ -305,6 +306,79 @@ def _last_failed_execution_between(
     return candidates[-1]
 
 
+def _load_rows(
+    metrics_path: Path,
+    tz: ZoneInfo,
+    *,
+    since_dt: datetime | None,
+    issue_filter: int | None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    skipped_rows = 0
+    event_rows: list[dict[str, Any]] = []
+    task_rows: list[dict[str, Any]] = []
+    for row in load_jsonl(metrics_path):
+        ts = _row_timestamp(row, tz)
+        if ts is None:
+            skipped_rows += 1
+            continue
+        row_issue = _issue_from_row(row)
+        if issue_filter is not None and row_issue is not None and row_issue != issue_filter:
+            continue
+        if since_dt is not None and ts < since_dt:
+            continue
+        row["_parsed_ts"] = ts
+        if row.get("event") in _EVENT_NAMES:
+            event_rows.append(row)
+        elif row.get("uuid") is not None:
+            task_rows.append(row)
+    return event_rows, task_rows, skipped_rows
+
+
+def _step_executions(event_rows: list[dict[str, Any]]) -> dict[str, Execution]:
+    step_started: dict[str, Execution] = {}
+    for row in event_rows:
+        if row.get("event") != "step_started":
+            continue
+        parent = str(row.get("parent_uuid") or "").strip()
+        issue = _issue_from_row(row)
+        step = str(row.get("step") or "").strip()
+        if not parent or issue is None or not step:
+            continue
+        ts = row["_parsed_ts"]
+        existing = step_started.get(parent)
+        if existing is None or ts < existing.ts:
+            step_started[parent] = Execution(
+                issue=issue,
+                step=step,
+                parent_uuid=parent,
+                ts=ts,
+                workflow=str(row.get("workflow") or ""),
+            )
+    return step_started
+
+
+def _done_times(
+    executions: Iterable[Execution],
+    shell_by_uuid: Mapping[str, dict[str, Any]],
+    done_step: str,
+    tz: ZoneInfo,
+) -> list[tuple[int, datetime]]:
+    out: list[tuple[int, datetime]] = []
+    for ex in executions:
+        if ex.step != done_step:
+            continue
+        if not _execution_success(ex.parent_uuid, shell_by_uuid):
+            continue
+        shell_row = shell_by_uuid.get(ex.parent_uuid)
+        done_ts = ex.ts
+        if shell_row is not None:
+            shell_ts = _row_timestamp(shell_row, tz)
+            if shell_ts is not None:
+                done_ts = shell_ts
+        out.append((ex.issue, done_ts))
+    return out
+
+
 def compute(
     metrics_path: Path,
     *,
@@ -325,51 +399,19 @@ def compute(
         else:
             since_dt = datetime(since.year, since.month, since.day, tzinfo=tz)
 
-    skipped_rows = 0
-    event_rows: list[dict[str, Any]] = []
-    task_rows: list[dict[str, Any]] = []
-    for row in load_jsonl(metrics_path):
-        ts = _row_timestamp(row, tz)
-        if ts is None:
-            skipped_rows += 1
-            continue
-        # LLM rows carry no ``issue``; keep them and attribute via parent_uuid below.
-        row_issue = _issue_from_row(row)
-        if issue_filter is not None and row_issue is not None and row_issue != issue_filter:
-            continue
-        if since_dt is not None and ts < since_dt:
-            continue
-        row["_parsed_ts"] = ts
-        if row.get("event") in _EVENT_NAMES:
-            event_rows.append(row)
-        elif row.get("uuid") is not None:
-            task_rows.append(row)
+    event_rows, task_rows, skipped_rows = _load_rows(
+        metrics_path,
+        tz,
+        since_dt=since_dt,
+        issue_filter=issue_filter,
+    )
 
     audit_rows = load_jsonl(audit_path) if audit_path is not None else []
     audit_by_uuid = _audit_failure_class(audit_rows)
     shell_by_uuid = _shell_by_uuid(task_rows)
     llm_failures_by_parent = _llm_failures_by_parent(task_rows, tz)
 
-    step_started: dict[str, Execution] = {}
-    for row in event_rows:
-        if row.get("event") != "step_started":
-            continue
-        parent = str(row.get("parent_uuid") or "").strip()
-        issue = _issue_from_row(row)
-        step = str(row.get("step") or "").strip()
-        if not parent or issue is None or not step:
-            continue
-        ts = row["_parsed_ts"]
-        existing = step_started.get(parent)
-        if existing is None or ts < existing.ts:
-            step_started[parent] = Execution(
-                issue=issue,
-                step=step,
-                parent_uuid=parent,
-                ts=ts,
-                workflow=str(row.get("workflow") or ""),
-            )
-
+    step_started = _step_executions(event_rows)
     all_executions = sorted(step_started.values(), key=lambda ex: (ex.issue, ex.step, ex.ts))
     repairs_raw = [r for r in event_rows if r.get("event") == "requires_repair"]
     andons_raw = [r for r in event_rows if r.get("event") in {"andon_raised", "andon_answered"}]
@@ -565,23 +607,13 @@ def compute(
     done_step = config.metrics.done_step
     done_by_week: dict[str, set[int]] = defaultdict(set)
     first_pass_by_week: dict[str, set[int]] = defaultdict(set)
-    for ex in all_executions:
-        if ex.step != done_step:
-            continue
-        if not _execution_success(ex.parent_uuid, shell_by_uuid):
-            continue
-        shell_row = shell_by_uuid.get(ex.parent_uuid)
-        done_ts = ex.ts
-        if shell_row is not None:
-            shell_ts = _row_timestamp(shell_row, tz)
-            if shell_ts is not None:
-                done_ts = shell_ts
+    for issue_num, done_ts in _done_times(all_executions, shell_by_uuid, done_step, tz):
         week_label, _ = _week_info(done_ts)
-        done_by_week[week_label].add(ex.issue)
-        state = issues[ex.issue]
+        done_by_week[week_label].add(issue_num)
+        state = issues[issue_num]
         has_rework = bool(state.reruns or state.repairs or state.humans)
         if not has_rework:
-            first_pass_by_week[week_label].add(ex.issue)
+            first_pass_by_week[week_label].add(issue_num)
 
     active_by_week: dict[str, set[int]] = defaultdict(set)
     submitted_by_week: dict[str, set[int]] = defaultdict(set)
