@@ -56,7 +56,6 @@ from issuesmith.engine_route import build_route
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.target_checks import TargetChecksError, TargetSetupError, ensure_setup
-from issuesmith.template_ids import template_identifiers
 
 
 def _active_config_path() -> Path | None:
@@ -928,7 +927,7 @@ def _render_template(template_path: str, variables: list[str]) -> str:
     path = Path(template_path)
     template = string.Template(path.read_text(encoding="utf-8"))
     parsed_variables = _parse_variables(variables)
-    missing = sorted(set(template_identifiers(template)) - set(parsed_variables))
+    missing = sorted(set(template.get_identifiers()) - set(parsed_variables))
     if missing:
         raise TemplateVariableError(
             f"template expansion error ({template_path}): undefined variables: {missing}"
@@ -1835,7 +1834,7 @@ def _run_guarded_order(
                 template_file.read_text(encoding="utf-8")
             )
             parsed = _parse_variables(variables)
-            needed = set(template_identifiers(template))
+            needed = set(template.get_identifiers())
         else:
             parsed = _parse_variables(variables)
             needed = set()

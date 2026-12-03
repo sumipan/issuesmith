@@ -7,12 +7,8 @@ wall-clock usage is removed, never grow.
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
-
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - Python 3.10
-    import tomli as tomllib
 
 from tests.conventions._util import REPO_ROOT
 

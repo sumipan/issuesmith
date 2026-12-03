@@ -47,7 +47,6 @@ from issuesmith.forge_guard import guard_step_forge
 from issuesmith.gate_registry import Violation
 from issuesmith.ops.labels import project_issue
 from issuesmith.projection import IssueState, is_final_step, phase_for_step
-from issuesmith.template_ids import template_identifiers
 
 _cfg = get_config()
 REPO_ROOT = _cfg.root
@@ -130,7 +129,7 @@ def render(step_id: str, context: dict[str, str], template_dir: Path | None = No
         raise FileNotFoundError(f"template file not found: {template_path}")
     text = template_path.read_text(encoding="utf-8")
     tmpl = string.Template(text)
-    missing = sorted(set(template_identifiers(tmpl)) - set(context))
+    missing = sorted(set(tmpl.get_identifiers()) - set(context))
     if missing:
         raise KeyError(
             f"template render error ({template_path}): undefined variables: {missing}, "

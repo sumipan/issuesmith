@@ -7,9 +7,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 
-import tomllib
 import yaml
 from packaging.version import InvalidVersion, Version
 
