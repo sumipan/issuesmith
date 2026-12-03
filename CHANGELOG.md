@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.243.2 - 2026-12-04
+
+### Changed
+
+- py311: drop 3.10 shims and use Template.get_identifiers
+
+### Fixed
+
+- repair: remove tests/test_template_ids.py per AC (#8664)
+
 ## 0.243.1 - 2026-12-03
 
 ### Changed
