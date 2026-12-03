@@ -15,25 +15,25 @@ from zoneinfo import ZoneInfo
 from issuesmith.config import ConfigError, IssuesmithConfig
 from issuesmith.metrics_rework import (
     Execution,
-    _done_times,
-    _issue_from_row,
-    _load_rows,
-    _parse_ts,
-    _shell_by_uuid,
-    _step_executions,
-    _week_info,
+    done_times,
+    issue_from_row,
     load_jsonl,
+    load_rows,
     parse_since,
+    parse_timestamp,
+    shell_by_uuid,
+    step_executions,
+    week_info,
 )
 
 
 def _queue_requests(queue_path: Path, tz: ZoneInfo) -> dict[int, list[datetime]]:
     by_issue: dict[int, list[datetime]] = defaultdict(list)
     for row in load_jsonl(queue_path):
-        issue = _issue_from_row(row)
+        issue = issue_from_row(row)
         if issue is None:
             continue
-        requested = _parse_ts(row.get("requested_at"), tz)
+        requested = parse_timestamp(row.get("requested_at"), tz)
         if requested is not None:
             by_issue[issue].append(requested)
     for issue in by_issue:
@@ -111,17 +111,17 @@ def compute(
         else:
             since_dt = datetime(since.year, since.month, since.day, tzinfo=tz)
 
-    event_rows, task_rows, _skipped_rows = _load_rows(
+    event_rows, task_rows, _skipped_rows = load_rows(
         metrics_path,
         tz,
         since_dt=None,
         issue_filter=issue_filter,
     )
-    shell_by_uuid = _shell_by_uuid(task_rows)
-    step_started = _step_executions(event_rows)
+    shell_rows_by_uuid = shell_by_uuid(task_rows)
+    step_started = step_executions(event_rows)
     all_executions = sorted(step_started.values(), key=lambda ex: (ex.issue, ex.step, ex.ts))
     done_step = config.metrics.done_step
-    done_pairs = _done_times(all_executions, shell_by_uuid, done_step, tz)
+    done_pairs = done_times(all_executions, shell_rows_by_uuid, done_step, tz)
     done_by_issue = _last_done_per_issue(done_pairs)
     queue_by_issue = _queue_requests(queue_path, tz)
 
@@ -132,14 +132,14 @@ def compute(
     for issue, done_ts in sorted(done_by_issue.items()):
         if since_dt is not None and done_ts < since_dt:
             continue
-        week_label, _ = _week_info(done_ts)
+        week_label, _ = week_info(done_ts)
         requests = queue_by_issue.get(issue, [])
         submitted = _submission_at(requests, done_ts)
         if submitted is None:
             no_submission_by_week[week_label] += 1
             continue
         lead_sec = (done_ts - submitted).total_seconds()
-        run_sec = _run_seconds(issue, submitted, done_ts, all_executions, shell_by_uuid)
+        run_sec = _run_seconds(issue, submitted, done_ts, all_executions, shell_rows_by_uuid)
         wait_sec = max(lead_sec - run_sec, 0.0)
         wait_ratio = (wait_sec / lead_sec) if lead_sec > 0 else 0.0
         row = {
@@ -178,7 +178,7 @@ def compute(
         ]
         start_monday = None
         if rows:
-            _, start_monday = _week_info(
+            _, start_monday = week_info(
                 datetime.fromisoformat(rows[0]["done_at"].replace("Z", "+00:00")).astimezone(tz)
             )
         if start_monday is None:

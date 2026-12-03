@@ -837,4 +837,31 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-__all__ = ["compute", "format_text", "load_jsonl", "main", "parse_since", "resolve_cause_target"]
+# Public aliases for the log parsing primitives shared with other metrics
+# commands.  Keep the private implementations so existing in-module call sites
+# stay explicit while cross-module consumers do not depend on private names.
+done_times = _done_times
+issue_from_row = _issue_from_row
+load_rows = _load_rows
+parse_timestamp = _parse_ts
+shell_by_uuid = _shell_by_uuid
+step_executions = _step_executions
+week_info = _week_info
+
+
+__all__ = [
+    "Execution",
+    "compute",
+    "done_times",
+    "format_text",
+    "issue_from_row",
+    "load_jsonl",
+    "load_rows",
+    "main",
+    "parse_since",
+    "parse_timestamp",
+    "resolve_cause_target",
+    "shell_by_uuid",
+    "step_executions",
+    "week_info",
+]
