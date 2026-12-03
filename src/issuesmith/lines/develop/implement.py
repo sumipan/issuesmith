@@ -15,15 +15,6 @@ from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.verbs import pre_llm_violations, run_order
 
 
-def _template_identifiers(template: Template) -> list[str]:
-    ids: list[str] = []
-    for mo in template.pattern.finditer(template.template):
-        named = mo.group("named") or mo.group("braced")
-        if named is not None and named not in ids:
-            ids.append(named)
-    return ids
-
-
 def _commits_since_base(worktree: Path, base_branch: str) -> int:
     return count_commits_excluding_wip(worktree, f"origin/{base_branch}..HEAD")
 
@@ -44,7 +35,7 @@ def _render_order(
     template = Template(template_path.read_text(encoding="utf-8"))
     variables = {key: str(value) for key, value in asdict(ctx).items()}
     variables["issue_body"] = body
-    needed = set(_template_identifiers(template))
+    needed = set(template.get_identifiers())
     missing = sorted(needed - set(variables) - {"issue_body_file"})
     if missing:
         return None, None, (

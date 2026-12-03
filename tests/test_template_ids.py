@@ -1,28 +1,21 @@
-"""Tests for issuesmith.template_ids (#3611)."""
+"""Dispatch template render enforces placeholders via ``Template.get_identifiers()`` (#8664)."""
 
 from __future__ import annotations
 
-import string
+from pathlib import Path
 
-from issuesmith.template_ids import template_identifiers
+import pytest
 
-
-def test_named_and_braced_in_order_without_duplicates():
-    assert template_identifiers(string.Template("$a ${b} $$c $a")) == ["a", "b"]
+from issuesmith.ops.dispatch import render
 
 
-def test_no_placeholders():
-    assert template_identifiers(string.Template("no vars")) == []
+def test_dispatch_render_reports_missing_template_variables(tmp_path: Path) -> None:
+    (tmp_path / "step.md").write_text("hello $present $missing\n", encoding="utf-8")
+    with pytest.raises(KeyError, match="undefined variables"):
+        render("step", {"present": "ok"}, template_dir=tmp_path)
 
 
-def test_invalid_placeholder_is_ignored():
-    assert template_identifiers(string.Template("$ ${x} $1 $y")) == ["x", "y"]
-
-
-def test_custom_template_subclass_pattern():
-    class Pct(string.Template):
-        delimiter = "%"
-
-    assert template_identifiers(Pct("%foo $bar %%baz ${qux} %{zed}")) == ["foo", "zed"]
-
-
+def test_dispatch_render_substitutes_known_placeholders(tmp_path: Path) -> None:
+    (tmp_path / "step.md").write_text("hello $name\n", encoding="utf-8")
+    body, _digest = render("step", {"name": "world"}, template_dir=tmp_path)
+    assert body == "hello world\n"
