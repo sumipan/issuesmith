@@ -493,8 +493,8 @@ def compute(
             issues[issue].reruns.append(item)
 
     for row in repairs_raw:
-        issue = _issue_from_row(row)
-        if issue is None:
+        row_issue = _issue_from_row(row)
+        if row_issue is None:
             continue
         step = str(row.get("step") or "").strip()
         rule_ids = row.get("rule_ids") or []
@@ -503,7 +503,7 @@ def compute(
         week_label, _ = _week_info(ts)
         item = ReworkItem(
             kind="repair",
-            issue=issue,
+            issue=row_issue,
             step=step,
             origin_step=step,
             cause=cause,
@@ -511,7 +511,7 @@ def compute(
             week=week_label,
         )
         rework_items.append(item)
-        issues[issue].repairs.append(item)
+        issues[row_issue].repairs.append(item)
 
     repair_templates = set(config.metrics.repair_templates)
     if repair_templates:
@@ -520,8 +520,8 @@ def compute(
             if template not in repair_templates:
                 continue
             parent = str(row.get("parent_uuid") or "").strip()
-            issue = _issue_from_row(row)
-            if not parent or issue is None:
+            row_issue = _issue_from_row(row)
+            if not parent or row_issue is None:
                 continue
             exec_row = step_started.get(parent)
             step = exec_row.step if exec_row else str(row.get("step") or "")
@@ -536,7 +536,7 @@ def compute(
             week_label, _ = _week_info(ts)
             item = ReworkItem(
                 kind="repair",
-                issue=issue,
+                issue=row_issue,
                 step=step,
                 origin_step=origin_step,
                 cause=cause,
@@ -544,13 +544,13 @@ def compute(
                 week=week_label,
             )
             rework_items.append(item)
-            issues[issue].repairs.append(item)
+            issues[row_issue].repairs.append(item)
 
     for row in event_rows:
         if row.get("event") != "andon_answered":
             continue
-        issue = _issue_from_row(row)
-        if issue is None:
+        row_issue = _issue_from_row(row)
+        if row_issue is None:
             continue
         step = str(row.get("step") or "").strip()
         kind = str(row.get("kind") or "unknown")
@@ -558,7 +558,7 @@ def compute(
         week_label, _ = _week_info(ts)
         item = ReworkItem(
             kind="human",
-            issue=issue,
+            issue=row_issue,
             step=step,
             origin_step=step,
             cause=f"andon:{kind}",
@@ -566,7 +566,7 @@ def compute(
             week=week_label,
         )
         rework_items.append(item)
-        issues[issue].humans.append(item)
+        issues[row_issue].humans.append(item)
 
     week_cost: dict[str, float] = defaultdict(float)
     week_unpriced_calls: dict[str, int] = defaultdict(int)
@@ -576,12 +576,12 @@ def compute(
         parent = str(row.get("parent_uuid") or "").strip()
         if parent not in parent_uuids:
             continue
-        issue = _issue_from_row(row)
-        if issue is None:
+        row_issue = _issue_from_row(row)
+        if row_issue is None:
             exec_row = step_started.get(parent)
             if exec_row is None:
                 continue
-            issue = exec_row.issue
+            row_issue = exec_row.issue
         engine = str(row.get("engine") or "")
         if engine == "shell":
             continue
@@ -591,17 +591,17 @@ def compute(
             token_count = row.get("token_count")
             if token_count is None:
                 continue
-            issues[issue].unpriced_calls += 1
+            issues[row_issue].unpriced_calls += 1
             week_unpriced_calls[cost_week] += 1
             if isinstance(token_count, int):
-                issues[issue].unpriced_tokens += token_count
+                issues[row_issue].unpriced_tokens += token_count
                 week_unpriced_tokens[cost_week] += token_count
         else:
             try:
                 value = float(cost)
             except (TypeError, ValueError):
                 continue
-            issues[issue].cost_usd += value
+            issues[row_issue].cost_usd += value
             week_cost[cost_week] += value
 
     done_step = config.metrics.done_step
