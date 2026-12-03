@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.243.0 - 2026-12-03
+
+### Added
+
+- metrics: add leadtime command and shared rework helpers
+
+### Fixed
+
+- repair: rename row issue locals for mypy assignment (#8614)
+
 ## 0.242.7 - 2026-12-03
 
 ### Fixed
