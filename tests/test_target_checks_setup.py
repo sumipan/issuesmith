@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,7 @@ from issuesmith.gates.command import run_command
 from issuesmith.target_checks import (
     CHECKS_RELPATH,
     TargetSetupError,
+    child_env,
     ensure_setup,
 )
 
@@ -103,6 +106,73 @@ def test_ensure_setup_nonzero_exit_raises(tmp_path: Path) -> None:
         ensure_setup(worktree)
     assert isinstance(exc_info.value, TargetSetupError)
     assert "1" in str(exc_info.value)
+
+
+def test_child_env_drops_virtual_env_when_it_points_at_issuesmith_prefix() -> None:
+    """Refs #8719 AC1 — child_env strips VIRTUAL_ENV matching issuesmith sys.prefix."""
+    result = child_env({"VIRTUAL_ENV": sys.prefix, "PATH": "/usr/bin"}, ())
+    assert "VIRTUAL_ENV" not in result
+
+
+def test_child_env_keeps_virtual_env_when_it_points_elsewhere(tmp_path: Path) -> None:
+    """Refs #8719 AC2 — child_env keeps VIRTUAL_ENV when it is not issuesmith's prefix."""
+    other = str(tmp_path / "other-venv")
+    result = child_env({"VIRTUAL_ENV": other, "PATH": "/usr/bin"}, ())
+    assert result["VIRTUAL_ENV"] == other
+
+
+def test_child_env_passes_through_base_when_no_path_prefixes() -> None:
+    """Refs #8719 AC3 — empty path_prefixes leaves base unchanged (no VIRTUAL_ENV)."""
+    base = {"PATH": "/usr/bin"}
+    assert child_env(base, ()) == base
+
+
+def test_child_env_prepends_setup_path_to_path(tmp_path: Path) -> None:
+    """Refs #8719 AC4 — setup.path directories lead PATH in child_env."""
+    bin_dir = tmp_path / "bin"
+    result = child_env({"PATH": "/usr/bin"}, (bin_dir,))
+    assert result["PATH"] == str(bin_dir) + os.pathsep + "/usr/bin"
+
+
+def test_run_command_does_not_expose_host_virtual_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8719 AC5 — run_command child does not see issuesmith VIRTUAL_ENV."""
+    monkeypatch.setenv("VIRTUAL_ENV", sys.prefix)
+    worktree = _init_worktree(tmp_path)
+    rc, output = run_command(
+        worktree,
+        [
+            "python3",
+            "-c",
+            "import os; print(os.environ.get('VIRTUAL_ENV', 'ABSENT'))",
+        ],
+    )
+    assert rc == 0
+    assert output.strip() == "ABSENT"
+
+
+def test_setup_command_does_not_expose_host_virtual_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #8719 AC6 — setup.command child does not see issuesmith VIRTUAL_ENV."""
+    monkeypatch.setenv("VIRTUAL_ENV", sys.prefix)
+    worktree = _init_worktree(tmp_path)
+    _write_checks(
+        worktree,
+        {
+            "setup": {
+                "command": [
+                    "python3",
+                    "-c",
+                    "import os; open('venv.txt', 'w').write("
+                    "'無し' if 'VIRTUAL_ENV' not in os.environ else '有り')",
+                ],
+            },
+        },
+    )
+    ensure_setup(worktree)
+    assert (worktree / "venv.txt").read_text(encoding="utf-8") == "無し"
 
 
 def test_run_command_prepends_setup_path(tmp_path: Path) -> None:

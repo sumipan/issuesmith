@@ -49,15 +49,12 @@ def run_command(
     python_root: Path | None = None,
 ) -> tuple[int, str]:
     """Run ``argv`` with cwd=root; return (exit code, combined stdout+stderr)."""
-    env = dict(os.environ)
-    env.pop("ISSUESMITH_CONFIG", None)
     resolve_root = python_root if python_root is not None else root
-    from issuesmith.target_checks import ensure_setup
+    from issuesmith.target_checks import child_env, ensure_setup
 
     setup_dirs = ensure_setup(resolve_root)
-    path_prefixes = [str(d) for d in setup_dirs]
-    if path_prefixes:
-        env["PATH"] = os.pathsep.join(path_prefixes) + os.pathsep + env.get("PATH", "")
+    env = child_env(os.environ, setup_dirs)
+    env.pop("ISSUESMITH_CONFIG", None)
     limit = _command_timeout_sec()
     try:
         proc = subprocess.run(
