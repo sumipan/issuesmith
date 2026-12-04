@@ -33,8 +33,6 @@ def _ctx(worktree: Path, *, branch: str = "feat/x") -> StepContext:
         issue_repo="o/r",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch=branch,
     )

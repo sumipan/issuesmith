@@ -81,8 +81,6 @@ def test_unregistered_step_runs_bash_template(tmp_path, monkeypatch):
             "target_clone_path=",
             "source=",
             "workflow_name=issuesmith",
-            "m1_result_filename=",
-            "m1r_result_filename=",
         ]
     )
     assert rc == 0
@@ -102,8 +100,6 @@ def test_unregistered_step_missing_template_raises_andon(tmp_path, monkeypatch):
                 "target_clone_path=",
                 "source=",
                 "workflow_name=issuesmith",
-                "m1_result_filename=",
-                "m1r_result_filename=",
             ]
         )
     assert rc == 1
@@ -143,8 +139,6 @@ def test_registered_step_import_failure_raises_andon(tmp_path, monkeypatch):
                 "target_clone_path=",
                 "source=",
                 "workflow_name=issuesmith",
-                "m1_result_filename=",
-                "m1r_result_filename=",
             ]
         )
     assert rc == 1
@@ -189,8 +183,6 @@ def test_registered_step_missing_run_raises_andon(tmp_path, monkeypatch):
                 "target_clone_path=",
                 "source=",
                 "workflow_name=issuesmith",
-                "m1_result_filename=",
-                "m1r_result_filename=",
             ]
         )
     assert rc == 1
@@ -294,8 +286,6 @@ def test_step_without_module_returns_andon_broken(tmp_path, monkeypatch):
                 "target_clone_path=",
                 "source=",
                 "workflow_name=issuesmith",
-                "m1_result_filename=",
-                "m1r_result_filename=",
             ]
         )
     assert rc == 1

@@ -1425,8 +1425,6 @@ def test_prepare_label_fetch_failure_returns_broken_andon(monkeypatch) -> None:
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
     )
     result = develop_prepare.run(ctx, StepConfig())
     assert result.status == "andon"
@@ -1638,8 +1636,6 @@ def _review_step_context(worktree: Path, *, branch: str = "feat/x") -> StepConte
         target_clone_path="",
         source="test",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch=branch,
     )
@@ -2674,8 +2670,6 @@ def test_merge_step_rebumps_once_then_merges(tmp_path: Path, monkeypatch) -> Non
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7398-test",
     )
@@ -2749,8 +2743,6 @@ def test_same_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> N
         issue_repo=issue_repo,
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7-test",
     )
@@ -2823,8 +2815,6 @@ def test_cross_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> 
         issue_repo=issue_repo,
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7-cross",
     )
@@ -2868,8 +2858,6 @@ def test_merge_step_andons_when_rebump_not_bump_only(tmp_path: Path, monkeypatch
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7398-test",
     )
@@ -2889,8 +2877,6 @@ def _implement_ctx(worktree: Path, **overrides: str) -> StepContext:
         "target_clone_path": "",
         "source": "test",
         "workflow_name": "develop",
-        "m1_result_filename": "",
-        "m1r_result_filename": "",
         "worktree_path": str(worktree),
         "branch": "feat/implement-ac",
         "target_repo": "example/reference-host",
@@ -3200,8 +3186,6 @@ def test_merge_step_generic_merge_error_stays_broken(tmp_path: Path, monkeypatch
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7398-test",
     )
@@ -3338,8 +3322,6 @@ def test_merge_step_waits_while_mergeable_unknown(tmp_path: Path, monkeypatch) -
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7797",
     )
@@ -3385,8 +3367,6 @@ def test_merge_step_merges_when_unknown_but_merge_tree_clean(
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7797",
     )
@@ -3440,8 +3420,6 @@ def test_merge_step_andons_when_unknown_and_merge_tree_conflicts(
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7797",
     )
@@ -3494,8 +3472,6 @@ def test_merge_step_rebumps_until_mergeable(tmp_path: Path, monkeypatch: pytest.
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7797",
     )
@@ -3541,8 +3517,6 @@ def test_merge_step_andons_after_rebump_limit(tmp_path: Path, monkeypatch: pytes
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7797",
     )
@@ -3587,8 +3561,6 @@ def test_merge_step_retries_merge_after_base_modified(
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch="feat/issue-7797",
     )
@@ -3616,8 +3588,6 @@ def _merge_step_ctx(worktree: Path, issue_number: str) -> StepContext:
         target_clone_path="",
         source="",
         workflow_name="issuesmith",
-        m1_result_filename="",
-        m1r_result_filename="",
         worktree_path=str(worktree),
         branch=f"feat/issue-{issue_number}-test",
     )
