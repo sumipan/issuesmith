@@ -234,7 +234,7 @@ def _lane_plan(tmp_path: Path, **kwargs):
 
 def test_plan_lane_emits_only_head(tmp_path: Path):
     """Refs #8708 AC1."""
-    cfg = _cfg(tmp_path)
+    cfg = _cfg(tmp_path, concurrency={"default": 3})
     ledger = Ledger(lanes={"chain": [101, 102, 103]})
     issues = {
         101: IssueView(101, ()),
@@ -242,6 +242,8 @@ def test_plan_lane_emits_only_head(tmp_path: Path):
         103: IssueView(103, ()),
     }
     lane_plan = _lane_plan(tmp_path, ledger=ledger, issues=issues, config=cfg)
+    # 3 free slots before planning; only the lane head consumes one.
+    assert lane_plan.slots["claude"]["free"] == 2
     assert [c["issue"] for c in lane_plan.candidates] == [101]
     assert all(c["depth"] == 0 for c in lane_plan.candidates)
     assert [e["issue"] for e in lane_plan.enqueue] == [101]
@@ -298,9 +300,12 @@ def test_plan_waits_when_head_preconditions_fail(tmp_path: Path):
         client=_DepClient(),
     )
     assert blocked.enqueue == []
-    assert any(
-        w["issue"] == 1 and w["reason"] == "precondition" for w in blocked.waits
-    )
+    head_waits = [
+        w for w in blocked.waits if w["issue"] == 1 and w["reason"] == "precondition"
+    ]
+    assert len(head_waits) == 1
+    assert head_waits[0]["lane"] == "chain"
+    assert head_waits[0]["detail"]
     assert not any(c["issue"] == 2 for c in blocked.candidates)
 
     class _ClosedDepClient(_DepClient):
@@ -323,6 +328,15 @@ def test_plan_waits_when_head_preconditions_fail(tmp_path: Path):
         client=_ClosedDepClient(),
     )
     assert [e["issue"] for e in released.enqueue] == [1]
+
+    after_head_closed = _lane_plan(
+        tmp_path,
+        ledger=ledger,
+        issues={1: IssueView(1, (), state="closed"), 2: IssueView(2, ())},
+        config=cfg,
+        client=_ClosedDepClient(),
+    )
+    assert [e["issue"] for e in after_head_closed.enqueue] == [2]
 
 
 def test_plan_phase_follows_queue_next_phase(tmp_path: Path, monkeypatch):
