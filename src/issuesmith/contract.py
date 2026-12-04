@@ -412,8 +412,6 @@ class StepContext:
     target_clone_path: str
     source: str
     workflow_name: str
-    m1_result_filename: str = ""
-    m1r_result_filename: str = ""
     # context_hook / workflow vars (defaults keep m2_finalize callers compatible)
     worktree_path: str = ""
     target_worktree_path: str = ""
@@ -425,9 +423,6 @@ class StepContext:
     has_host_changes: str = ""
     host_allow_paths: str = ""
     issue_repo: str = ""
-    p1_result_filename: str = ""
-    p2_result_filename: str = ""
-    p3_result_filename: str = ""
     execution_constraints: str = ""
     repair_violations: str = ""
     repair_step_origin: str = ""

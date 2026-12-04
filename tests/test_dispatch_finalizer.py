@@ -28,8 +28,6 @@ def _context(issue_number: str = "42", workflow_name: str = "issuesmith") -> dic
         "is_cross_repo": "false",
         "target_clone_path": "",
         "source": "",
-        "m1_result_filename": "",
-        "m1r_result_filename": "",
     }
 
 

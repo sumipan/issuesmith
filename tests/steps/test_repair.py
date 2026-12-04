@@ -15,7 +15,7 @@ from issuesmith.ops.repair_step import run
 
 
 def _ctx(**kwargs) -> StepContext:
-    defaults = dict(issue_number='42', base_branch='main', handler_name='test', is_cross_repo='false', target_clone_path='', source='', workflow_name='issuesmith', m1_result_filename='', m1r_result_filename='', repair_violations='- deps.unmerged: issue #99 not merged', repair_step_origin='p0', worktree_path='/tmp/wt', branch='feat/test-123')
+    defaults = dict(issue_number='42', base_branch='main', handler_name='test', is_cross_repo='false', target_clone_path='', source='', workflow_name='issuesmith', repair_violations='- deps.unmerged: issue #99 not merged', repair_step_origin='p0', worktree_path='/tmp/wt', branch='feat/test-123')
     defaults.update(kwargs)
     return StepContext(**defaults)
 
