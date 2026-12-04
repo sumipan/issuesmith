@@ -965,6 +965,7 @@ def _cmd_lanes(argv: list[str]) -> int:
         issues,
         cfg,
         now,
+        client=client,
         role_engine_map=role_engine_map,
         queue_plan=queue_plan,
         api_remaining=api_remaining,

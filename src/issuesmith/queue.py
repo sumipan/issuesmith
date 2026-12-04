@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Iterable, Literal
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -982,20 +982,36 @@ def _phase_applies_to_labels(phase_name: str, labels: set[str]) -> bool:
     return True
 
 
+def _first_applicable_phase_from_index(
+    start_index: int, labels: set[str]
+) -> str | None:
+    for ph in get_config().phases[start_index:]:
+        if _phase_applies_to_labels(ph.name, labels):
+            return ph.name
+    return None
+
+
 def _resolve_applicable_next_phase(
     current_phase: str, labels: set[str]
 ) -> str | None:
     """Next config phase after ``current_phase`` whose label rules match ``labels``."""
-    phases = get_config().phases
-    names = [p.name for p in phases]
+    names = [p.name for p in get_config().phases]
     try:
         idx = names.index(current_phase)
     except ValueError:
         return None
-    for ph in phases[idx + 1 :]:
-        if _phase_applies_to_labels(ph.name, labels):
-            return ph.name
-    return None
+    return _first_applicable_phase_from_index(idx + 1, labels)
+
+
+def next_phase(labels: Iterable[str]) -> str | None:
+    """Phase an Issue enters next (lanes-internal; not part of queue public API)."""
+    label_set = set(labels)
+    last_done_index = -1
+    for index, ph in enumerate(get_config().phases):
+        _, _, done = get_config().phase_labels(ph.name)
+        if done and done in label_set:
+            last_done_index = index
+    return _first_applicable_phase_from_index(last_done_index + 1, label_set)
 
 
 def _in_flight_entry_phase(entry: dict[str, Any]) -> str | None:

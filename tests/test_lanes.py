@@ -23,11 +23,34 @@ from issuesmith.queue import PlanEntry, QueuePlan
 from issuesmith.queue_store import QueueRequest, QueueSnapshot
 
 _T0 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+_BODY_OK = "```yaml\ntarget_repo: org/repo\nbase_branch: main\n```\n"
 
 
-def _cfg(tmp_path: Path) -> IssuesmithConfig:
+def _lane_client(
+    *issue_numbers: int,
+    bodies: dict[int, str] | None = None,
+    labels: dict[int, list[dict[str, str]]] | None = None,
+) -> MagicMock:
+    bodies = bodies or {}
+    labels = labels or {}
+
+    client = MagicMock()
+
+    def issue_get(number: int, fields=None):
+        return {
+            "number": number,
+            "state": "open",
+            "labels": labels.get(number, []),
+            "body": bodies.get(number, _BODY_OK),
+        }
+
+    client.issue_get.side_effect = issue_get
+    return client
+
+
+def _cfg(tmp_path: Path, **extra: object) -> IssuesmithConfig:
     path = tmp_path / "issuesmith.yaml"
-    path.write_text(yaml.safe_dump({"repo": "org/repo"}), encoding="utf-8")
+    path.write_text(yaml.safe_dump({"repo": "org/repo", **extra}), encoding="utf-8")
     reset_config_cache()
     return load_config(path)
 
@@ -74,7 +97,16 @@ def test_plan_one_enqueue_from_first_lane(tmp_path: Path):
     }
     snap = _snapshot()
     role_map = {"design": "claude", "implementation": "cursor"}
-    lane_plan = plan(ledger, snap, issues, cfg, _T0, False, role_engine_map=role_map)
+    lane_plan = plan(
+        ledger,
+        snap,
+        issues,
+        cfg,
+        _T0,
+        False,
+        client=_lane_client(1, 2),
+        role_engine_map=role_map,
+    )
     assert len(lane_plan.enqueue) == 1
     assert lane_plan.enqueue[0]["issue"] == 1
 
@@ -93,6 +125,7 @@ def test_hold_skipped_lane_blocked(tmp_path: Path):
         cfg,
         _T0,
         False,
+        client=_lane_client(11),
         role_engine_map={"design": "claude", "implementation": "cursor"},
     )
     assert lane_plan.candidates == []
@@ -112,6 +145,7 @@ def test_stale_queued_and_api_low(tmp_path: Path):
         cfg,
         _T0,
         False,
+        client=_lane_client(1, 5),
         role_engine_map={"design": "claude", "implementation": "cursor"},
     )
     assert any(e["kind"] == "stale_queued" for e in lane_plan.escalations)
@@ -123,6 +157,7 @@ def test_stale_queued_and_api_low(tmp_path: Path):
         cfg,
         _T0,
         True,
+        client=_lane_client(1, 5),
         role_engine_map={"design": "claude", "implementation": "cursor"},
     )
     assert api_plan.enqueue == []
@@ -138,6 +173,7 @@ def test_apply_calls_enqueue(tmp_path: Path):
         _cfg(tmp_path),
         _T0,
         False,
+        client=_lane_client(),
         role_engine_map={"design": "claude", "implementation": "cursor"},
     )
     lane_plan.enqueue = [{"issue": 1, "phase": "draft"}]
@@ -173,61 +209,232 @@ def test_save_report_state_atomic_round_trip(tmp_path: Path):
 
 
 def _lane_plan(tmp_path: Path, **kwargs):
+    issues: dict[int, IssueView] = kwargs.get("issues") or {}
+    config = kwargs.pop("config", None) or _cfg(tmp_path)
+    client = kwargs.pop("client", None)
+    if client is None:
+        label_map = {
+            number: [{"name": label} for label in view.labels]
+            for number, view in issues.items()
+        }
+        client = _lane_client(*issues.keys(), labels=label_map)
     defaults = {
         "ledger": Ledger(lanes={}),
         "snapshot": _snapshot(),
         "issues": {},
-        "config": _cfg(tmp_path),
+        "config": config,
         "now": _T0,
         "api_low": False,
+        "client": client,
         "role_engine_map": {"design": "claude", "implementation": "cursor"},
     }
     defaults.update(kwargs)
     return plan(**defaults)
 
 
-def test_plan_keeps_scanning_past_blocked_and_busy(tmp_path: Path):
-    """Issue #7326: lanes keep scanning past blocked and busy issues."""
-    cfg = _cfg(tmp_path)
+def test_plan_lane_emits_only_head(tmp_path: Path):
+    """Refs #8708 AC1."""
+    cfg = _cfg(tmp_path, concurrency={"default": 3})
     ledger = Ledger(lanes={"chain": [101, 102, 103]})
     issues = {
-        101: IssueView(101, ("issuesmith:andon-decision",)),
+        101: IssueView(101, ()),
         102: IssueView(102, ()),
-        103: IssueView(103, ("issuesmith:develop-running",)),
+        103: IssueView(103, ()),
     }
-    lane_plan = _lane_plan(
+    lane_plan = _lane_plan(tmp_path, ledger=ledger, issues=issues, config=cfg)
+    # 3 free slots before planning; only the lane head consumes one.
+    assert lane_plan.slots["claude"]["free"] == 2
+    assert [c["issue"] for c in lane_plan.candidates] == [101]
+    assert all(c["depth"] == 0 for c in lane_plan.candidates)
+    assert [e["issue"] for e in lane_plan.enqueue] == [101]
+
+
+def test_plan_two_lanes_emit_one_head_each(tmp_path: Path):
+    """Refs #8708 AC2."""
+    cfg = _cfg(tmp_path, concurrency={"default": 1, "per_engine": {"claude": 2}})
+    ledger = Ledger(lanes={"left": [1], "right": [2]})
+    issues = {1: IssueView(1, ()), 2: IssueView(2, ())}
+    lane_plan = _lane_plan(tmp_path, ledger=ledger, issues=issues, config=cfg)
+    assert {e["issue"] for e in lane_plan.enqueue} == {1, 2}
+
+
+def test_plan_waits_when_head_preconditions_fail(tmp_path: Path):
+    """Refs #8708 AC3."""
+    dep_body = (
+        _BODY_OK
+        + "\n## Dependencies\n\n| # | Issue |\n| --- | --- |\n| 1 | #2999 |\n"
+    )
+    cfg = _cfg(tmp_path)
+    ledger = Ledger(lanes={"chain": [1, 2]})
+    issues = {1: IssueView(1, ()), 2: IssueView(2, ())}
+    client = _lane_client(
+        1,
+        2,
+        bodies={1: dep_body, 2: _BODY_OK},
+        labels={number: [] for number in (1, 2)},
+    )
+
+    class _DepClient:
+        def issue_get(self, number: int, fields=None):
+            if number == 2999:
+                return {
+                    "number": 2999,
+                    "state": "OPEN",
+                    "title": "dep",
+                    "labels": [],
+                    "body": "",
+                }
+            return client.issue_get(number, fields=fields)
+
+        def api_request(self, *args, **kwargs):
+            return []
+
+        def pr_list(self, *args, **kwargs):
+            return []
+
+    blocked = _lane_plan(
         tmp_path,
         ledger=ledger,
         issues=issues,
         config=cfg,
+        client=_DepClient(),
     )
-    assert any(c["issue"] == 102 for c in lane_plan.candidates)
-    assert any(
-        e["kind"] == "lane_blocked" and e["issue"] == 101 for e in lane_plan.escalations
-    )
+    assert blocked.enqueue == []
+    head_waits = [
+        w for w in blocked.waits if w["issue"] == 1 and w["reason"] == "precondition"
+    ]
+    assert len(head_waits) == 1
+    assert head_waits[0]["lane"] == "chain"
+    assert head_waits[0]["detail"]
+    assert not any(c["issue"] == 2 for c in blocked.candidates)
 
-    ledger2 = Ledger(lanes={"chain": [201, 202, 204]})
-    issues2 = {
-        201: IssueView(201, ("issuesmith:develop-running",)),
-        202: IssueView(202, ()),
-        204: IssueView(204, ()),
-    }
-    lane_plan2 = _lane_plan(tmp_path, ledger=ledger2, issues=issues2, config=cfg)
-    cand_issues = [c["issue"] for c in lane_plan2.candidates]
-    assert cand_issues == [202, 204]
-    assert [c["depth"] for c in lane_plan2.candidates] == [0, 1]
+    class _ClosedDepClient(_DepClient):
+        def issue_get(self, number: int, fields=None):
+            if number == 2999:
+                return {
+                    "number": 2999,
+                    "state": "closed",
+                    "title": "dep",
+                    "labels": [],
+                    "body": "",
+                }
+            return client.issue_get(number, fields=fields)
+
+    released = _lane_plan(
+        tmp_path,
+        ledger=ledger,
+        issues=issues,
+        config=cfg,
+        client=_ClosedDepClient(),
+    )
+    assert [e["issue"] for e in released.enqueue] == [1]
+
+    after_head_closed = _lane_plan(
+        tmp_path,
+        ledger=ledger,
+        issues={1: IssueView(1, (), state="closed"), 2: IssueView(2, ())},
+        config=cfg,
+        client=_ClosedDepClient(),
+    )
+    assert [e["issue"] for e in after_head_closed.enqueue] == [2]
+
+
+def test_plan_phase_follows_queue_next_phase(tmp_path: Path, monkeypatch):
+    """Refs #8708 AC4."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "org/repo",
+                "phases": [
+                    {
+                        "name": "draft",
+                        "role": "design",
+                        "entry_step": "b1",
+                        "handler": "brushup",
+                        "writes_files": False,
+                        "advance_when": ["deps_terminal"],
+                    },
+                    {
+                        "name": "sub",
+                        "role": "implementation",
+                        "entry_step": "sub-ready",
+                        "handler": "subissue",
+                        "writes_files": False,
+                        "preconditions": ["draft-done", "scope:milestone"],
+                        "advance_when": ["deps_terminal"],
+                    },
+                    {
+                        "name": "develop",
+                        "role": "implementation",
+                        "entry_step": "cp2",
+                        "handler": "impl",
+                        "preconditions": ["draft-done"],
+                        "excludes": ["scope:milestone"],
+                        "advance_when": ["deps_terminal"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    cfg = load_config(cfg_path)
+    ledger = Ledger(lanes={"a": [42]})
+    issues = {42: IssueView(42, ("issuesmith:draft-done",))}
+    lane_plan = _lane_plan(tmp_path, ledger=ledger, issues=issues, config=cfg)
+    assert lane_plan.enqueue[0]["phase"] == "develop"
+
+
+def test_plan_counts_stale_queued_against_slots(tmp_path: Path):
+    """Refs #8708 AC5."""
+    cfg = _cfg(tmp_path, concurrency={"default": 1, "per_engine": {"cursor": 1}})
+    ledger = Ledger(lanes={"a": [1]})
+    old = (_T0 - timedelta(hours=2)).isoformat()
+    snap = _snapshot(active=[(5, "develop", old)])
+    issues = {1: IssueView(1, ("issuesmith:draft-done",))}
+    lane_plan = _lane_plan(
+        tmp_path,
+        ledger=ledger,
+        issues=issues,
+        snapshot=snap,
+        config=cfg,
+    )
+    assert lane_plan.slots["cursor"]["free"] == 0
+    assert lane_plan.enqueue == []
+    assert any(e["kind"] == "stale_queued" for e in lane_plan.escalations)
+
+
+def test_plan_skips_hold_and_uses_next_as_head(tmp_path: Path):
+    """Refs #8708 AC6."""
+    cfg = _cfg(tmp_path)
+    ledger = Ledger(lanes={"lane": [10, 11]}, hold={10})
+    issues = {11: IssueView(11, ())}
+    lane_plan = _lane_plan(tmp_path, ledger=ledger, issues=issues, config=cfg)
+    assert [e["issue"] for e in lane_plan.enqueue] == [11]
 
 
 def test_high_priority_enqueued_first_and_applied_as_high(tmp_path: Path):
-    """Issue #7326: ledger high issues enqueue before normal and apply passes priority."""
-    cfg = _cfg(tmp_path)
-    ledger = Ledger(lanes={"lane": [1, 2]}, high={2})
+    """Refs #8708: high across lanes wins when only one slot is free."""
+    cfg = _cfg(tmp_path, concurrency={"default": 1, "per_engine": {"claude": 2}})
+    ledger = Ledger(lanes={"a": [1], "b": [2]}, high={2})
     issues = {1: IssueView(1, ()), 2: IssueView(2, ())}
-    snap = _snapshot()
+    snap = _snapshot(in_flight=[{"issue": 99, "engine": "claude", "role": "design"}])
     role_map = {"design": "claude", "implementation": "cursor"}
-    snap = _snapshot()
     lane_plan = plan(
-        ledger, snap, issues, cfg, _T0, False, role_engine_map=role_map
+        ledger,
+        snap,
+        issues,
+        cfg,
+        _T0,
+        False,
+        client=_lane_client(
+            1,
+            2,
+            labels={number: [] for number in (1, 2)},
+        ),
+        role_engine_map=role_map,
     )
     assert len(lane_plan.enqueue) == 1
     assert lane_plan.enqueue[0]["issue"] == 2

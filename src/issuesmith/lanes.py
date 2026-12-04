@@ -16,8 +16,11 @@ import yaml
 if TYPE_CHECKING:
     from issuesmith.queue import QueuePlan
 
+from ghdag.forge import ForgePort
+
 from issuesmith.config import ConfigError, IssuesmithConfig
 from issuesmith.projection import state_from_labels
+from issuesmith.queue import next_phase, phase_preconditions
 from issuesmith.queue_store import QueueSnapshot, in_flight_by_engine
 
 
@@ -214,8 +217,7 @@ def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig
             str(lab.get("name") if isinstance(lab, dict) else lab)
             for lab in (item.get("labels") or [])
         ]
-        status, _ = classify(labels, config, closed=True)
-        if status == "done":
+        if classify(labels, config, closed=True) == "done":
             count += 1
     return count
 
@@ -225,34 +227,64 @@ def classify(
     config: IssuesmithConfig,
     *,
     closed: bool = False,
-) -> tuple[str, str | None]:
-    """Return (status, phase). status: done | busy | blocked | candidate."""
+) -> str:
+    """Return status: done | busy | blocked | candidate."""
     label_list = list(labels)
     if closed:
-        return "done", None
+        return "done"
     terminal = set(config.terminal_labels)
     if terminal & set(label_list):
-        return "done", None
+        return "done"
     st = state_from_labels(label_list, config)
     if st.andon_kinds or st.waiting:
-        return "blocked", None
+        return "blocked"
     if st.queued:
-        return "busy", None
+        return "busy"
     if any(status == "running" for status in st.phases.values()):
-        return "busy", None
+        return "busy"
     if config.phases and all(st.phases.get(ph.name) == "done" for ph in config.phases):
-        return "done", None
+        return "done"
     for ph in config.phases:
         status = st.phases.get(ph.name)
         if status == "done":
             continue
         if status == "running":
-            return "busy", None
-        return "candidate", ph.name
+            return "busy"
+        return "candidate"
     if st.phases:
-        return "busy", None
-    first = config.phases[0].name if config.phases else None
-    return "candidate", first
+        return "busy"
+    return "candidate"
+
+
+def _lane_wait_row(
+    *,
+    lane: str,
+    issue: int,
+    phase: str | None,
+    engine: str | None,
+    reason: str,
+    detail: str,
+) -> dict[str, Any]:
+    return {
+        "lane": lane,
+        "issue": issue,
+        "phase": phase,
+        "engine": engine,
+        "reason": reason,
+        "detail": detail,
+    }
+
+
+def _issue_payload(client: ForgePort, issue_number: int) -> dict[str, Any] | None:
+    try:
+        raw = client.issue_get(
+            issue_number, fields=["number", "state", "labels", "body"]
+        )
+    except Exception as exc:
+        return {"_fetch_error": str(exc)}
+    if not isinstance(raw, Mapping):
+        return None
+    return dict(raw)
 
 
 def _engine_for_phase(phase: str, config: IssuesmithConfig, role_engine_map: Mapping[str, str]) -> str:
@@ -332,6 +364,7 @@ def plan(
     now: datetime,
     api_low: bool,
     *,
+    client: ForgePort,
     role_engine_map: Mapping[str, str],
     queue_plan: QueuePlan | None = None,
 ) -> LanePlan:
@@ -354,7 +387,6 @@ def plan(
                     "summary": f"queued since {requested_at}",
                 }
             )
-            continue
         queued_fresh_by_engine[engine] = queued_fresh_by_engine.get(engine, 0) + 1
 
     slots: dict[str, dict[str, int]] = {}
@@ -400,48 +432,68 @@ def plan(
     lane_items = list(lanes.items())
     backlog_lane_index = len(lane_items)
 
+    def _consider_lane_head(lane_name: str, lane_index: int, number: int) -> None:
+        info = _issue_view(number)
+        if info is None:
+            return
+        status = classify(info.labels, config, closed=info.state.lower() == "closed")
+        if status == "done":
+            return
+        if status == "blocked":
+            lane_plan.escalations.append(
+                {
+                    "kind": "lane_blocked",
+                    "lane": lane_name,
+                    "issue": number,
+                    "summary": "blocked",
+                }
+            )
+            return
+        if status == "busy" or number in occupied:
+            return
+        if status != "candidate":
+            return
+        issue_phase = next_phase(info.labels)
+        if issue_phase is None:
+            lane_plan.waits.append(
+                _lane_wait_row(
+                    lane=lane_name,
+                    issue=number,
+                    phase=None,
+                    engine=None,
+                    reason="no_applicable_phase",
+                    detail="no applicable phase",
+                )
+            )
+            return
+        priority = _issue_priority(number, info.labels, ledger)
+        prio_ord = 0 if priority == "high" else 1
+        engine = _engine_for_phase(issue_phase, config, role_engine_map)
+        lane_plan.candidates.append(
+            {
+                "lane": lane_name,
+                "issue": number,
+                "phase": issue_phase,
+                "depth": 0,
+                "priority": priority,
+            }
+        )
+        enqueue_order.append(
+            (prio_ord, 0, lane_index, lane_name, number, issue_phase, engine, priority)
+        )
+
     for lane_index, (lane_name, lane_issues) in enumerate(lane_items):
-        depth = 0
         for number in lane_issues:
             if number in ledger.hold:
                 continue
             info = _issue_view(number)
             if info is None:
-                continue
-            status, issue_phase = classify(
-                info.labels, config, closed=info.state.lower() == "closed"
-            )
+                break
+            status = classify(info.labels, config, closed=info.state.lower() == "closed")
             if status == "done":
                 continue
-            if status == "blocked":
-                lane_plan.escalations.append(
-                    {
-                        "kind": "lane_blocked",
-                        "lane": lane_name,
-                        "issue": number,
-                        "summary": "blocked",
-                    }
-                )
-                continue
-            if status == "busy" or number in occupied:
-                continue
-            if status == "candidate" and issue_phase is not None:
-                priority = _issue_priority(number, info.labels, ledger)
-                prio_ord = 0 if priority == "high" else 1
-                engine = _engine_for_phase(issue_phase, config, role_engine_map)
-                lane_plan.candidates.append(
-                    {
-                        "lane": lane_name,
-                        "issue": number,
-                        "phase": issue_phase,
-                        "depth": depth,
-                        "priority": priority,
-                    }
-                )
-                enqueue_order.append(
-                    (prio_ord, depth, lane_index, lane_name, number, issue_phase, engine, priority)
-                )
-                depth += 1
+            _consider_lane_head(lane_name, lane_index, number)
+            break
 
     for number in ledger.backlog:
         if number in ledger.hold or number in occupied:
@@ -449,25 +501,37 @@ def plan(
         info = _issue_view(number)
         if info is None:
             continue
-        status, issue_phase = classify(
-            info.labels, config, closed=info.state.lower() == "closed"
+        status = classify(info.labels, config, closed=info.state.lower() == "closed")
+        if status != "candidate":
+            continue
+        issue_phase = next_phase(info.labels)
+        if issue_phase is None:
+            lane_plan.waits.append(
+                _lane_wait_row(
+                    lane="backlog",
+                    issue=number,
+                    phase=None,
+                    engine=None,
+                    reason="no_applicable_phase",
+                    detail="no applicable phase",
+                )
+            )
+            continue
+        priority = _issue_priority(number, info.labels, ledger)
+        prio_ord = 0 if priority == "high" else 1
+        eng = _engine_for_phase(issue_phase, config, role_engine_map)
+        lane_plan.candidates.append(
+            {
+                "lane": "backlog",
+                "issue": number,
+                "phase": issue_phase,
+                "depth": 0,
+                "priority": priority,
+            }
         )
-        if status == "candidate" and issue_phase is not None:
-            priority = _issue_priority(number, info.labels, ledger)
-            prio_ord = 0 if priority == "high" else 1
-            eng = _engine_for_phase(issue_phase, config, role_engine_map)
-            lane_plan.candidates.append(
-                {
-                    "lane": "backlog",
-                    "issue": number,
-                    "phase": issue_phase,
-                    "depth": 0,
-                    "priority": priority,
-                }
-            )
-            enqueue_order.append(
-                (prio_ord, 0, backlog_lane_index, "backlog", number, issue_phase, eng, priority)
-            )
+        enqueue_order.append(
+            (prio_ord, 0, backlog_lane_index, "backlog", number, issue_phase, eng, priority)
+        )
 
     enqueue_order.sort(key=lambda row: (row[0], row[1], row[2]))
 
@@ -476,6 +540,45 @@ def plan(
         if len(lane_plan.enqueue) >= free_total:
             break
         if slots.get(engine, {}).get("free", 0) <= 0:
+            continue
+        payload = _issue_payload(client, number)
+        if payload is None:
+            lane_plan.waits.append(
+                _lane_wait_row(
+                    lane=lane_name,
+                    issue=number,
+                    phase=phase,
+                    engine=engine,
+                    reason="precondition",
+                    detail="issue fetch failed",
+                )
+            )
+            continue
+        fetch_error = payload.pop("_fetch_error", None)
+        if fetch_error is not None:
+            lane_plan.waits.append(
+                _lane_wait_row(
+                    lane=lane_name,
+                    issue=number,
+                    phase=phase,
+                    engine=engine,
+                    reason="precondition",
+                    detail=str(fetch_error),
+                )
+            )
+            continue
+        ok, why = phase_preconditions(phase, payload, client, number)
+        if not ok:
+            lane_plan.waits.append(
+                _lane_wait_row(
+                    lane=lane_name,
+                    issue=number,
+                    phase=phase,
+                    engine=engine,
+                    reason="precondition",
+                    detail=why or "precondition failed",
+                )
+            )
             continue
         lane_plan.enqueue.append(
             {
@@ -611,7 +714,7 @@ def _lane_status_for_ledger(
             if info is None:
                 head = head or f"unknown #{number}"
                 continue
-            status, phase = classify(
+            status = classify(
                 info.labels, config, closed=info.state.lower() == "closed"
             )
             if status == "done":
@@ -619,8 +722,11 @@ def _lane_status_for_ledger(
             if status == "blocked":
                 head = head or f"blocked #{number}"
                 continue
-            if status == "candidate" and phase is not None:
-                head = head or f"ready #{number} ({phase})"
+            if status == "candidate":
+                phase = next_phase(info.labels)
+                head = head or (
+                    f"ready #{number} ({phase})" if phase is not None else f"ready #{number}"
+                )
                 continue
             head = head or f"{status} #{number}"
         out[lane] = head or "empty"
@@ -634,6 +740,7 @@ def check(
     config: IssuesmithConfig,
     now: datetime,
     *,
+    client: ForgePort,
     role_engine_map: Mapping[str, str],
     queue_plan: QueuePlan | None = None,
     api_remaining: int | None = None,
@@ -646,6 +753,7 @@ def check(
         config,
         now,
         api_low,
+        client=client,
         role_engine_map=role_engine_map,
         queue_plan=queue_plan,
     )

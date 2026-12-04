@@ -27,6 +27,7 @@ from issuesmith.lanes import (
 )
 from issuesmith.queue import PlanEntry, QueuePlan
 from issuesmith.queue_store import QueueRequest, QueueSnapshot
+from tests.test_lanes import _lane_client
 
 _T0 = datetime(2026, 6, 15, 10, 30, tzinfo=timezone.utc)
 
@@ -95,6 +96,7 @@ def test_check_lane_status_heads(tmp_path: Path):
         issues,
         cfg,
         _T0,
+        client=_lane_client(1, 2, 3, 4, 5, 6),
         role_engine_map=role_map,
     )
     first_phase = cfg.phases[0].name
@@ -128,6 +130,7 @@ def test_check_snapshot_views_and_queued_reasons(tmp_path: Path):
         {},
         cfg,
         _T0,
+        client=_lane_client(9),
         role_engine_map={"design": "claude", "implementation": "cursor"},
         queue_plan=queue_plan,
     )
@@ -176,6 +179,7 @@ def test_check_to_dict_preserves_plan_and_adds_metadata(tmp_path: Path):
         issues,
         cfg,
         _T0,
+        client=_lane_client(1),
         role_engine_map={"design": "claude", "implementation": "cursor"},
         api_remaining=799,
         api_low=True,
@@ -311,6 +315,7 @@ def test_load_ledger_ignores_auto_lanes_and_limits_plan_to_registered_issues(
         cfg,
         _T0,
         False,
+        client=_lane_client(100),
         role_engine_map={"design": "claude", "implementation": "cursor"},
     )
     candidates = {row["issue"] for row in lane_plan.candidates}
