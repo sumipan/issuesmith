@@ -55,7 +55,12 @@ from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.worktree import count_commits_excluding_wip
-from issuesmith.target_checks import TargetChecksError, TargetSetupError, ensure_setup
+from issuesmith.target_checks import (
+    TargetChecksError,
+    TargetSetupError,
+    child_env,
+    ensure_setup,
+)
 
 
 def _active_config_path() -> Path | None:
@@ -287,13 +292,17 @@ def _engine_child_env(role: str, bin_dirs: tuple[Path, ...]) -> Iterator[None]:
     if config_path is not None:
         saved["ISSUESMITH_CONFIG"] = os.environ.get("ISSUESMITH_CONFIG")
         os.environ["ISSUESMITH_CONFIG"] = str(config_path.resolve())
-    if bin_dirs:
-        saved[_PATH_ENV] = os.environ.get(_PATH_ENV)
-        os.environ[_PATH_ENV] = (
-            os.pathsep.join(str(d) for d in bin_dirs)
-            + os.pathsep
-            + os.environ.get(_PATH_ENV, "")
-        )
+    target = child_env(os.environ, bin_dirs)
+    for key in (_PATH_ENV, "VIRTUAL_ENV"):
+        new_val = target.get(key)
+        old_val = os.environ.get(key)
+        if old_val == new_val:
+            continue
+        saved[key] = old_val
+        if new_val is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = new_val
     github_ctx = (
         _without_env(_LLM_GITHUB_ENV_DENY) if role == "implementation" else nullcontext()
     )

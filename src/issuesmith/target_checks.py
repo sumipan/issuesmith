@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Mapping
@@ -328,6 +329,26 @@ def _resolve_setup_paths(worktree: Path, path: tuple[str, ...]) -> tuple[Path, .
     return tuple((root / rel).resolve() for rel in path)
 
 
+def child_env(
+    base: Mapping[str, str],
+    path_prefixes: Sequence[Path],
+) -> dict[str, str]:
+    """Return the environment dict for child processes in a target worktree."""
+    env = dict(base)
+    if path_prefixes:
+        prefix = os.pathsep.join(str(d) for d in path_prefixes)
+        prior = env.get("PATH", "")
+        env["PATH"] = prefix + ((os.pathsep + prior) if prior else "")
+    venv = env.get("VIRTUAL_ENV")
+    if venv:
+        try:
+            if os.path.realpath(venv) == os.path.realpath(sys.prefix):
+                del env["VIRTUAL_ENV"]
+        except OSError:
+            pass
+    return env
+
+
 def _read_setup_stamp(marker: Path, key: str) -> bool:
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
@@ -360,6 +381,7 @@ def _run_setup_command(worktree: Path, command: tuple[str, ...]) -> None:
             text=True,
             check=False,
             cwd=str(worktree),
+            env=child_env(os.environ, ()),
             timeout=limit,
         )
     except subprocess.TimeoutExpired as exc:
@@ -465,6 +487,7 @@ __all__ = [
     "TargetChecks",
     "TargetChecksError",
     "TargetSetupError",
+    "child_env",
     "ensure_setup",
     "load_target_checks",
     "SkippedGate",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -83,6 +84,37 @@ def test_child_inherits_host_config_not_worktree_local(
     assert Path(captured[0]).resolve() == host_cfg.resolve()
     reset_config_cache()
     os.environ.pop("ISSUESMITH_CONFIG", None)
+
+
+def test_engine_child_drops_host_virtual_env_until_call_returns(
+    exe_mocks, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """Refs #8719 AC7 — _execute hides issuesmith VIRTUAL_ENV in child and restores after."""
+    monkeypatch.setenv("VIRTUAL_ENV", sys.prefix)
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    seen: list[str | None] = []
+
+    def _record(*_a, **_k):
+        seen.append(os.environ.get("VIRTUAL_ENV"))
+        return LLMResult(
+            stdout="",
+            stderr="",
+            body="",
+            usage=None,
+            returncode=0,
+            failure_class=None,
+            engine_used="claude",
+            model_used="m",
+            attempts=1,
+            quota_reported=False,
+            additional_tags={},
+        )
+
+    monkeypatch.setattr("issuesmith.engine.call", MagicMock(side_effect=_record))
+    _execute("implementation", "p", cwd=str(worktree))
+    assert seen == [None]
+    assert os.environ.get("VIRTUAL_ENV") == sys.prefix
 
 
 def test_child_path_unchanged_without_declaration(
