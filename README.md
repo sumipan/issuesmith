@@ -11,7 +11,7 @@ The package bundles design and merge gates, a request queue with triage, lane pl
 ![stability](https://img.shields.io/badge/stability-pre--1.0-orange)
 ![version](https://img.shields.io/badge/version-v0.212.0-blue)
 ![ci](https://github.com/sumipan/issuesmith/actions/workflows/ci.yml/badge.svg?branch=main)
-![python](https://img.shields.io/badge/python-%3E%3D3.10-blue)
+![python](https://img.shields.io/badge/python-%3E%3D3.14-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 The current release is **v0.212.0** (pre-1.0). Public interfaces can change in any `0.Y.0` release. Breaking changes are listed in [CHANGELOG.md](./CHANGELOG.md).
@@ -34,7 +34,7 @@ pip install "issuesmith @ git+https://github.com/sumipan/issuesmith.git@v0.212.0
 
 | Item | Value |
 |---|---|
-| Python | `>=3.10` (tested on 3.10, 3.11, 3.12) |
+| Python | `>=3.14` (tested on 3.14, 3.15) |
 | Runtime dependencies | `pyyaml`, `ruamel.yaml`, `packaging`, `python-dotenv` |
 | `[ghdag]` extra | `ghdag>=0.152.2` lower bound in this repo's `pyproject.toml` (`[project.optional-dependencies].ghdag`); install ghdag from its git tag first, as above |
 | `[dev]` extra | `pytest`, `pytest-cov`, `mypy`, `ruff`, plus the same ghdag lower bound as `[ghdag]` |
@@ -430,7 +430,6 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith/step_tier.py` | Declarative step tier: design_doc (issue body) or pr_diff (PR metrics). |
 | `issuesmith/step_verify.py` | Declarative step verify: design_doc checks via shared B1 gate bundle. |
 | `issuesmith/targets.py` | targets.py — multi-target Issue model (#2866). |
-| `issuesmith/template_ids.py` | Python 3.10 compatible ``string.Template`` identifier extraction (#3611). |
 | `issuesmith/verbs/__init__.py` | issuesmith.verbs — public verb API extracted from step implementations. |
 | `issuesmith/verbs/acceptance.py` | Acceptance verbs — gate checks, contract, and review tier. |
 | `issuesmith/verbs/children.py` | Child-issue verbs — split plan, create, validate, allow_paths widen. |
