@@ -277,19 +277,54 @@ def test_grandparent_merge_at_root_is_named_root():
 # the SUB1 / B1 extraction (change_paths_for_repo).
 
 
-def test_promote_keeps_single_root_concern_when_nothing_is_readable(monkeypatch):
+def test_promotion_declined_for_single_slice(monkeypatch):
+    """Issue #8722: a single mechanical slice must not auto-promote to milestone."""
     from issuesmith.gate_rules import scope_size
 
     monkeypatch.setattr(scope_size, "change_paths_for_repo", lambda text, repo=None: [])
     rows = [(f"src/{d}/x.py", _MODIFY) for d in ("a", "b", "c")]
     rows += [("README.md", _MODIFY)]
-    promoted = scope_size.promote_oversized_issue_body(_body(rows))
-    assert _sub_header_concerns(promoted) == ["root"]
-    split_rows = _split_rows(promoted)
-    assert len(split_rows) == len(rows)
-    for path, _ in rows:
-        assert any(f"`{path}`" in line for line in split_rows), path
+    body = _body(rows)
+    assert scope_size.promotion_declined(body)
+    assert scope_size.promote_oversized_issue_body(body) == body
 
+
+def test_single_slice_decline_hint_reports_count_and_valid_range(monkeypatch):
+    """Issue #8722: declined promotion reports measured slice count and valid range."""
+    from issuesmith.gate_rules import scope_size
+
+    monkeypatch.setattr(scope_size, "change_paths_for_repo", lambda text, repo=None: [])
+    rows = [(f"src/{d}/x.py", _MODIFY) for d in ("a", "b", "c")]
+    rows += [("README.md", _MODIFY)]
+    body = _body(rows)
+    violations = ScopeSizeRules().check(body, [])
+    assert violations
+    for violation in violations:
+        assert "1" in violation.fix_hint
+        assert "2..3" in violation.fix_hint
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [(f"src/a/f{i}.py", _MODIFY) for i in range(5)]
+        + [(f"src/b/f{i}.py", _MODIFY) for i in range(5)],
+        [("src/a/x.py", _MODIFY), ("src/b/x.py", _MODIFY), ("src/c/x.py", _MODIFY)],
+    ],
+    ids=["two_slices", "three_slices"],
+)
+def test_promotion_declined_accepts_valid_slice_counts(rows):
+    """Issue #8722: two or three slices remain eligible for auto-promotion."""
+    from issuesmith.gate_rules.scope_size import (
+        promote_oversized_issue_body,
+        promotion_declined,
+    )
+
+    body = _body(rows)
+    assert not promotion_declined(body)
+    promoted = promote_oversized_issue_body(body)
+    assert promoted != body
+    assert _sub_header_concerns(promoted)
 
 
 # nexus #4825: change content survives promotion and drives the depends-on column.

@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 _MILESTONE_LABEL = "scope:milestone"
 _REFERENCE_SUFFIXES = frozenset({".yaml", ".yml", ".toml", ".json", ".ini", ".cfg"})
 _DECLINED_HINT = (
-    "Split yields {n} slices (max {max}); not auto-promoted. "
+    "Split yields {n} slices (valid range 2..{max}); not auto-promoted. "
     "Split the Issue, or write the sub plan by hand."
 )
 _ATOMIC_HINT = (
@@ -430,11 +430,11 @@ def _rows_by_slice(body: str, cfg: ScopeSizeConfig) -> dict[str, list[_Row]]:
 
 
 def promotion_declined(body: str, cfg: ScopeSizeConfig | None = None) -> bool:
-    """True when auto-promotion would yield zero slices or exceed the slice cap."""
+    """True when auto-promotion would yield fewer than 2 slices or exceed the slice cap."""
     cfg = cfg or get_config().scope_size
     _, concerns, _ = _split_plan(body, cfg)
     n = len(concerns)
-    return n == 0 or n > _MAX_SLICES
+    return n < 2 or n > _MAX_SLICES
 
 
 def _build_sub_block(
