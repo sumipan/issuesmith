@@ -44,12 +44,16 @@ def test_repair_no_template_returns_andon_broken() -> None:
 
 def test_repair_run_guarded_failure_returns_nonzero_exit() -> None:
     ctx = _ctx()
-    with patch('issuesmith.ops.repair_step.run_guarded_output', return_value=(1, 'timeout')):
+    stdout = "timeout\nENGINE_FAILURE: TIMEOUT\n"
+    with patch(
+        'issuesmith.ops.repair_step.run_guarded_output',
+        return_value=(1, stdout),
+    ):
         with patch('issuesmith.ops.repair_step.get_config') as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             result = run(ctx, _step())
-    assert result.exit_code is not None
-    assert result.exit_code != 0
+    assert result.exit_code == 1
+    assert result.andon is None
     assert result.status == 'done'
 
 def test_repair_active_env_returns_andon_broken(monkeypatch) -> None:
@@ -134,6 +138,54 @@ def test_repair_failed_reply_block_triggers_decision_andon(tmp_path) -> None:
     assert result.status == "andon"
     assert result.andon is not None
     assert result.andon.kind == "decision"
+    assert result.andon.rule_id == "repair.gave_up"
+    assert result.andon.options == ["split", "reject"]
+
+
+def test_repair_unreadable_reply_triggers_decision_andon() -> None:
+    """Refs sumipan/issuesmith#8721 — unreadable repair reply maps to repair.gave_up."""
+    stdout = (
+        "reason: need edits outside allow_paths\n"
+        "```ghdag\nstatus: failed\ncode: REPAIR\n```\n"
+        "```ghdag\nstatus: failed\ncode: REPAIR\n```\n"
+    )
+    ctx = _ctx(repair_step_origin="p1")
+    with patch(
+        "issuesmith.ops.repair_step.run_guarded_output",
+        return_value=(1, stdout),
+    ):
+        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
+            _configure_mock_get_config(mock_cfg)
+            result = run(ctx, _step())
+    assert result.status == "andon"
+    assert result.andon is not None
+    assert result.andon.kind == "decision"
+    assert result.andon.rule_id == "repair.gave_up"
+    assert result.andon.options == ["split", "reject"]
+
+
+def test_repair_unreadable_summary_contains_tail_and_violation() -> None:
+    """Refs sumipan/issuesmith#8721 — unreadable summary includes tail and violations."""
+    tail = "need edits in tests/outside_allow_test.py"
+    stdout = f"{tail}\nPIPELINE_STATUS: IMPL_FAILED\n"
+    violation_summary = "- pr_scope.out_of_allow: tests/outside_allow_test.py"
+    ctx = _ctx(
+        repair_step_origin="p1",
+        repair_violation_summary=violation_summary,
+    )
+    with patch(
+        "issuesmith.ops.repair_step.run_guarded_output",
+        return_value=(1, stdout),
+    ):
+        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
+            _configure_mock_get_config(mock_cfg)
+            result = run(ctx, _step())
+    assert result.andon is not None
+    summary = result.andon.summary
+    assert summary.startswith("repair reply unreadable in step p1")
+    assert tail in summary
+    assert violation_summary in summary
+    assert len(summary) <= 600
 
 
 def test_repair_failed_ignores_paths_in_llm_output(tmp_path) -> None:
