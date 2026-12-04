@@ -7,6 +7,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.0 - 2026-12-05
+
+### Added
+
+- lanes: enqueue lane heads only after queue preconditions
+- py314: require Python 3.14 for install and CI
+
+### Changed
+
+- readme: state Python 3.14 floor and remove template_ids row
+
+### Fixed
+
+- contract: remove stage result path fields from StepContext
+- target_checks: centralize child env and drop host VIRTUAL_ENV
+- repair: treat unreadable LLM replies as repair.gave_up decision
+- scope_size: decline auto-promotion for a single split slice
+
 ## 0.243.2 - 2026-12-04
 
 ### Changed
