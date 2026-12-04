@@ -9,6 +9,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import subprocess
+from typing import Literal
 
 import issuesmith.engine as engine
 from issuesmith.config import StepConfig, get_config
@@ -17,6 +18,7 @@ from issuesmith.engine import run_guarded_output
 
 _REPAIR_ACTIVE_ENV = "ISSUESMITH_REPAIR_ACTIVE"
 _SUMMARY_MAX_LEN = 600
+_RepairOutcome = Literal["done", "gave_up", "unreadable", "process_failed"]
 
 
 def _get_previous_commits(worktree_path: str, base_branch: str) -> str:
@@ -57,8 +59,35 @@ def _lines_before_last_status(stdout: str) -> list[str]:
     return non_empty[-8:]
 
 
-def _build_gave_up_summary(ctx: StepContext, stdout: str) -> str:
-    parts = [f"repair gave up in step {ctx.repair_step_origin or 'unknown'}"]
+def _stdout_has_engine_failure(stdout: str) -> bool:
+    return any(
+        line.startswith("ENGINE_FAILURE:")
+        for line in stdout.splitlines()
+    )
+
+
+def _outcome(rc: int, stdout: str) -> _RepairOutcome:
+    if rc == 0:
+        return "done"
+    statuses = engine.extract_status_values(stdout)
+    final_status = statuses[-1] if statuses else None
+    if final_status == "REPAIR_FAILED":
+        return "gave_up"
+    if _stdout_has_engine_failure(stdout):
+        return "process_failed"
+    return "unreadable"
+
+
+def _build_gave_up_summary(
+    ctx: StepContext,
+    stdout: str,
+    *,
+    lead: str | None = None,
+) -> str:
+    origin = ctx.repair_step_origin or "unknown"
+    if lead is None:
+        lead = f"repair gave up in step {origin}"
+    parts = [lead]
     tail = _lines_before_last_status(stdout)
     if tail:
         parts.append("\n".join(tail))
@@ -86,6 +115,23 @@ def _widen_path_candidates(ctx: StepContext) -> list[str]:
             continue
         out.append(path)
     return out
+
+
+def _repair_gave_up_andon(
+    ctx: StepContext,
+    stdout: str,
+    *,
+    lead: str | None = None,
+) -> StepResult:
+    return StepResult(
+        status="andon",
+        andon=Andon(
+            kind="decision",
+            rule_id="repair.gave_up",
+            summary=_build_gave_up_summary(ctx, stdout, lead=lead),
+            options=_decision_options(ctx),
+        ),
+    )
 
 
 def _decision_options(ctx: StepContext) -> list[str]:
@@ -155,20 +201,17 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
         else:
             os.environ[_REPAIR_ACTIVE_ENV] = old_env
 
-    statuses = engine._extract_status_values(stdout)
-    final_status = statuses[-1] if statuses else None
-    if final_status == "REPAIR_FAILED":
-        return StepResult(
-            status="andon",
-            andon=Andon(
-                kind="decision",
-                rule_id="repair.gave_up",
-                summary=_build_gave_up_summary(ctx, stdout),
-                options=_decision_options(ctx),
-            ),
+    repair_outcome = _outcome(rc, stdout)
+    if repair_outcome == "gave_up":
+        return _repair_gave_up_andon(ctx, stdout)
+    if repair_outcome == "unreadable":
+        origin = ctx.repair_step_origin or "unknown"
+        return _repair_gave_up_andon(
+            ctx,
+            stdout,
+            lead=f"repair reply unreadable in step {origin}",
         )
-
-    if rc != 0:
+    if repair_outcome == "process_failed":
         return StepResult(exit_code=rc)
 
     origin_id = ctx.repair_step_origin or ""
