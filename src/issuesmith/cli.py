@@ -753,9 +753,8 @@ def _cmd_config(argv: list[str]) -> int:
             written = extract_line(args.line_name, dest)
         except FileExistsError as exc:
             return fail("CONFLICT", str(exc))
-        dest_resolved = dest.resolve()
-        for path in sorted(written, key=lambda p: str(p.relative_to(dest_resolved))):
-            print(path.relative_to(dest_resolved))
+        for path in sorted(written, key=lambda p: str(p.relative_to(dest))):
+            print(path.relative_to(dest))
         return 0
     if args.subcmd != "show":
         return fail("UNKNOWN_COMMAND", f"unknown config subcommand: {args.subcmd}")
