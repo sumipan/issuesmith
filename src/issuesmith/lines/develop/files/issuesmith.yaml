@@ -28,6 +28,7 @@ steps:
   implement:
     module: issuesmith.lines.develop.implement
     template: implement.md
+    requires: []
   verify:
     module: issuesmith.lines.develop.verify
     requires: [base_freshness, lint, tests, pr_scope, ac_contract]
@@ -49,6 +50,7 @@ steps:
       optional_variables: [issue_body, diff]
   merge:
     module: issuesmith.lines.develop.merge
+    requires: []
   repair:
     module: issuesmith.lines.develop.implement
     template: implement.md
