@@ -2623,7 +2623,6 @@ def test_repository_has_no_legacy_workflows_develop_tree() -> None:
 
 def test_merge_step_rebumps_once_then_merges(tmp_path: Path, monkeypatch) -> None:
     """refs #7398 AC8: merge step rebump once then merges when PR becomes mergeable."""
-    from unittest.mock import MagicMock
 
     from issuesmith.lines.develop import merge as develop_merge
     from issuesmith.verbs.publish import RebumpResult
@@ -2652,7 +2651,7 @@ def test_merge_step_rebumps_once_then_merges(tmp_path: Path, monkeypatch) -> Non
     )
     monkeypatch.setattr(develop_merge, "publish_branch", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_locate_pr", lambda *_a, **_k: 42)
-    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: MagicMock())
+    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: _merge_forge_with_passing_checks())
     monkeypatch.setattr(
         develop_merge,
         "rebump_onto_base",
@@ -2661,6 +2660,7 @@ def test_merge_step_rebumps_once_then_merges(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr(develop_merge, "cleanup_worktrees", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "cleanup_branches", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "close_issue", lambda *_a, **_k: None)
+    monkeypatch.setattr(develop_merge, "_sleep", lambda _sec: None)
 
     ctx = StepContext(
         issue_number="7398",
@@ -2826,7 +2826,6 @@ def test_cross_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> 
 
 def test_merge_step_andons_when_rebump_not_bump_only(tmp_path: Path, monkeypatch) -> None:
     """refs #7398 AC9: not_bump_only rebump keeps blocked andon without merge."""
-    from unittest.mock import MagicMock
 
     from issuesmith.lines.develop import merge as develop_merge
     from issuesmith.verbs.publish import RebumpResult
@@ -2841,7 +2840,7 @@ def test_merge_step_andons_when_rebump_not_bump_only(tmp_path: Path, monkeypatch
     monkeypatch.setattr(develop_merge, "merge_pr", lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no merge")))
     monkeypatch.setattr(develop_merge, "publish_branch", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_locate_pr", lambda *_a, **_k: 7)
-    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: MagicMock())
+    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: _merge_forge_with_passing_checks())
     monkeypatch.setattr(
         develop_merge,
         "rebump_onto_base",
@@ -3156,7 +3155,6 @@ def test_implement_undefined_template_variable_is_broken(
 
 def test_merge_step_generic_merge_error_stays_broken(tmp_path: Path, monkeypatch) -> None:
     """refs #7398: only 405 / base-modified merge errors trigger a rebump."""
-    from unittest.mock import MagicMock
 
     from issuesmith.lines.develop import merge as develop_merge
 
@@ -3173,7 +3171,7 @@ def test_merge_step_generic_merge_error_stays_broken(tmp_path: Path, monkeypatch
     monkeypatch.setattr(develop_merge, "merge_pr", _boom)
     monkeypatch.setattr(develop_merge, "publish_branch", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_locate_pr", lambda *_a, **_k: 7)
-    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: MagicMock())
+    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: _merge_forge_with_passing_checks())
     monkeypatch.setattr(
         develop_merge, "rebump_onto_base", lambda *a, **_k: rebump_calls.append(a)
     )
@@ -3272,9 +3270,21 @@ def test_merge_step_does_not_bump_twice(tmp_path: Path, monkeypatch: pytest.Monk
     assert run_calls == []
 
 
-def _patch_merge_run_stubs(monkeypatch: pytest.MonkeyPatch, develop_merge, worktree: Path) -> None:
-    from unittest.mock import MagicMock
+_PASSING_PR_CHECK = {
+    "name": "ok",
+    "status": "completed",
+    "conclusion": "success",
+    "html_url": "",
+}
 
+
+def _merge_forge_with_passing_checks() -> MagicMock:
+    client = MagicMock()
+    client.pr_checks.return_value = [_PASSING_PR_CHECK]
+    return client
+
+
+def _patch_merge_run_stubs(monkeypatch: pytest.MonkeyPatch, develop_merge, worktree: Path) -> None:
     if not (worktree / ".git").exists():
         subprocess.run(
             ["git", "init", "-q", "-b", "main", str(worktree)],
@@ -3283,7 +3293,7 @@ def _patch_merge_run_stubs(monkeypatch: pytest.MonkeyPatch, develop_merge, workt
         )
     monkeypatch.setattr(develop_merge, "publish_branch", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_locate_pr", lambda *_a, **_k: 42)
-    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: MagicMock())
+    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: _merge_forge_with_passing_checks())
     monkeypatch.setattr(develop_merge, "cleanup_worktrees", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "cleanup_branches", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "close_issue", lambda *_a, **_k: None)
@@ -3628,7 +3638,13 @@ def test_merge_step_result_comment_not_duplicated_on_rerun(
     number = forge.issue_create("rerun", "b")
     worktree = tmp_path / "wt"
     _patch_merge_run_stubs(monkeypatch, develop_merge, worktree)
+    monkeypatch.setattr(
+        forge,
+        "pr_checks",
+        lambda *_a, **_k: [_PASSING_PR_CHECK],
+    )
     monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: forge)
+    monkeypatch.setattr(develop_merge, "_sleep", lambda _sec: None)
     monkeypatch.setattr(develop_merge, "merge_state", lambda *_a, **_k: {"mergeable": "MERGEABLE"})
     monkeypatch.setattr(develop_merge, "merge_pr", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_result_pr_url", lambda *_a, **_k: "https://example/pull/1")
@@ -3665,7 +3681,13 @@ def test_merge_step_writes_result_before_close(
     forge.issue_comment = tracking_comment  # type: ignore[method-assign]
     worktree = tmp_path / "wt"
     _patch_merge_run_stubs(monkeypatch, develop_merge, worktree)
+    monkeypatch.setattr(
+        forge,
+        "pr_checks",
+        lambda *_a, **_k: [_PASSING_PR_CHECK],
+    )
     monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: forge)
+    monkeypatch.setattr(develop_merge, "_sleep", lambda _sec: None)
     monkeypatch.setattr(develop_merge, "merge_state", lambda *_a, **_k: {"mergeable": "MERGEABLE"})
     monkeypatch.setattr(develop_merge, "merge_pr", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_result_pr_url", lambda *_a, **_k: "-")
@@ -3727,7 +3749,13 @@ def test_merge_step_result_version_from_bump_commit(
 
     def _run_merge_with_bump(worktree: Path, forge: LocalForge, number: int) -> dict[str, str] | None:
         _patch_merge_run_stubs(monkeypatch, develop_merge, worktree)
+        monkeypatch.setattr(
+            forge,
+            "pr_checks",
+            lambda *_a, **_k: [_PASSING_PR_CHECK],
+        )
         monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: forge)
+        monkeypatch.setattr(develop_merge, "_sleep", lambda _sec: None)
         monkeypatch.setattr(develop_merge, "merge_state", lambda *_a, **_k: {"mergeable": "MERGEABLE"})
         monkeypatch.setattr(develop_merge, "merge_pr", lambda *_a, **_k: None)
         monkeypatch.setattr(develop_merge, "_result_pr_url", lambda *_a, **_k: "-")
