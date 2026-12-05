@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "0 21 * * 0"
 
 jobs:
   lint-and-test:
@@ -27,3 +29,12 @@ jobs:
         run: mypy src/issuesmith/
       - name: Pytest (coverage floor from CHANGELOG 0.53.0)
         run: pytest -q --cov=issuesmith --cov-report=term --cov-fail-under=72
+
+  ok:
+    name: ok
+    needs: [lint-and-test]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Aggregate job results
+        run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = "false"
