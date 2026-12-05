@@ -61,6 +61,10 @@ def _target_clone(ctx: StepContext) -> Path:
 _BLOCKED_MERGEABLE = frozenset({"false", "conflicting", "dirty"})
 _STATE_WAIT_ATTEMPTS = 5
 _STATE_WAIT_SECONDS = 3.0
+_CHECK_WAIT_SECONDS = 15.0
+_CHECK_WAIT_ATTEMPTS = 28
+_CHECK_GRACE_ATTEMPTS = 3
+_PASSING_CHECK_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 _REBUMP_MAX = 3
 _REDO_MAX = 2
 _REDOABLE_RULE_IDS = frozenset({"merge.rebase_conflict", "merge.push_rejected"})
@@ -249,6 +253,97 @@ def _mergeable_blocked(state: dict) -> bool:
     return mergeable in _BLOCKED_MERGEABLE
 
 
+def _classify_checks(checks: list[dict]) -> tuple[list[str], list[str]]:
+    pending: list[str] = []
+    failed: list[str] = []
+    for check in checks:
+        name = str(check.get("name") or "unknown")
+        status = str(check.get("status") or "").lower()
+        if status != "completed":
+            pending.append(name)
+            continue
+        conclusion = check.get("conclusion")
+        if conclusion is None:
+            failed.append(name)
+            continue
+        conclusion_l = str(conclusion).lower()
+        if conclusion_l not in _PASSING_CHECK_CONCLUSIONS:
+            url = str(check.get("html_url") or "").strip()
+            failed.append(f"{name} ({url})" if url else name)
+    return pending, failed
+
+
+def _wait_pr_checks(
+    client,
+    repo: str,
+    pr: int,
+    polls_left: int,
+) -> tuple[StepResult | None, int]:
+    grace_empty = 0
+    max_wait_seconds = int(_CHECK_WAIT_ATTEMPTS * _CHECK_WAIT_SECONDS)
+    while polls_left > 0:
+        polls_left -= 1
+        try:
+            checks = client.pr_checks(pr, repo=repo or None)
+        except Exception as exc:  # noqa: BLE001
+            return (
+                StepResult(
+                    status="andon",
+                    andon=Andon(kind="broken", summary=f"pr_checks failed: {exc}"),
+                ),
+                polls_left,
+            )
+        if not checks:
+            grace_empty += 1
+            if grace_empty >= _CHECK_GRACE_ATTEMPTS:
+                return None, polls_left
+            if polls_left > 0:
+                _sleep(_CHECK_WAIT_SECONDS)
+            continue
+        grace_empty = 0
+        pending, failed = _classify_checks(checks)
+        if failed:
+            parts = ", ".join(failed)
+            return (
+                StepResult(
+                    status="andon",
+                    andon=Andon(
+                        kind="blocked",
+                        summary=f"PR #{pr} checks failed: {parts}",
+                    ),
+                ),
+                polls_left,
+            )
+        if pending:
+            if polls_left <= 0:
+                names = ", ".join(pending)
+                return (
+                    StepResult(
+                        status="andon",
+                        andon=Andon(
+                            kind="blocked",
+                            summary=(
+                                f"PR #{pr} checks not completed after {max_wait_seconds}s: {names}"
+                            ),
+                        ),
+                    ),
+                    polls_left,
+                )
+            _sleep(_CHECK_WAIT_SECONDS)
+            continue
+        return None, polls_left
+    return (
+        StepResult(
+            status="andon",
+            andon=Andon(
+                kind="blocked",
+                summary=f"PR #{pr} checks not completed after {max_wait_seconds}s",
+            ),
+        ),
+        polls_left,
+    )
+
+
 def _resolve_unknown_merge_state(worktree: Path, base: str, branch: str) -> tuple[dict | None, StepResult | None]:
     verify = verify_local_merge(str(worktree), base, branch)
     if verify.result == "SKIPPED":
@@ -275,6 +370,7 @@ def _merge_via_pr(
     base: str,
 ) -> StepResult | None:
     tries = 0
+    polls_left = _CHECK_WAIT_ATTEMPTS
     while True:
         state = _wait_merge_state(pr_client, pr_repo, pr)
         if _is_unknown(state):
@@ -297,10 +393,29 @@ def _merge_via_pr(
                 return _blocked_andon(pr, state, _rebump_andon_summary(rebump))
             continue
 
+        wait_result, polls_left = _wait_pr_checks(pr_client, pr_repo, pr, polls_left)
+        if wait_result is not None:
+            return wait_result
+
         try:
             merge_pr(pr_client, pr_repo, pr)
         except Exception as exc:  # noqa: BLE001
             msg = str(exc)
+            lower = msg.lower()
+            if "required status check" in lower:
+                if polls_left <= 0:
+                    return StepResult(
+                        status="andon",
+                        andon=Andon(
+                            kind="blocked",
+                            summary=(
+                                f"PR #{pr} required status check not satisfied: {exc}"
+                            ),
+                        ),
+                    )
+                polls_left -= 1
+                _sleep(_CHECK_WAIT_SECONDS)
+                continue
             if "405" in msg or "Base branch was modified" in msg:
                 if tries >= _REBUMP_MAX:
                     return _blocked_andon(
