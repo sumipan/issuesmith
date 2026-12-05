@@ -118,14 +118,13 @@ def test_pending_checks_time_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     """Refs sumipan/issuesmith#8791 — in_progress checks exhaust poll budget."""
     client = MagicMock()
     client.pr_checks.return_value = [{"name": "test", "status": "in_progress"}]
-    monkeypatch.setattr(develop_merge, "_CHECK_WAIT_ATTEMPTS", 2)
     result, merge_calls = _merge_via_pr(tmp_path, monkeypatch, client)
     assert merge_calls == []
     assert result is not None
     assert result.andon is not None
     assert result.andon.kind == "blocked"
     assert "test" in result.andon.summary
-    assert client.pr_checks.call_count == 2
+    assert client.pr_checks.call_count == 28
 
 
 def test_required_check_405_waits_instead_of_rebump(
@@ -174,23 +173,25 @@ def test_rebump_rereads_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     worktree = tmp_path / "wt"
     worktree.mkdir()
     states = iter([{"mergeable": "CONFLICTING"}, {"mergeable": "MERGEABLE"}])
+    rebumped: list[int] = []
+    failing = {
+        "name": "ci",
+        "status": "completed",
+        "conclusion": "failure",
+        "html_url": "https://example.test/run/2",
+    }
     client = MagicMock()
-    client.pr_checks.return_value = [
-        {
-            "name": "ci",
-            "status": "completed",
-            "conclusion": "failure",
-            "html_url": "https://example.test/run/2",
-        }
-    ]
+    client.pr_checks.side_effect = lambda *_a, **_k: (
+        [failing] if rebumped else [_passing_check()]
+    )
+
+    def fake_rebump(*_a, **_k) -> RebumpResult:
+        rebumped.append(1)
+        return RebumpResult(status="rebumped")
 
     monkeypatch.setattr(develop_merge, "merge_state", lambda *_a, **_k: next(states))
     monkeypatch.setattr(develop_merge, "_sleep", lambda _sec: None)
-    monkeypatch.setattr(
-        develop_merge,
-        "rebump_onto_base",
-        lambda *_a, **_k: RebumpResult(status="rebumped"),
-    )
+    monkeypatch.setattr(develop_merge, "rebump_onto_base", fake_rebump)
     merge_calls: list[int] = []
     monkeypatch.setattr(
         develop_merge,
@@ -205,11 +206,13 @@ def test_rebump_rereads_checks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         "feat/x",
         "main",
     )
+    assert rebumped == [1]
     assert merge_calls == []
     assert result is not None
     assert result.andon is not None
     assert result.andon.kind == "blocked"
-    assert "ci" in result.andon.summary
+    assert "https://example.test/run/2" in result.andon.summary
+    assert "not mergeable" not in result.andon.summary
 
 
 def test_pr_checks_error_stops_with_broken_andon(
