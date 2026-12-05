@@ -43,7 +43,7 @@ Repository = "https://github.com/sumipan/issuesmith"
 where = ["src"]
 
 [tool.setuptools.package-data]
-issuesmith = ["py.typed", "lines/*/files/**/*", "schemas/*.json"]
+issuesmith = ["py.typed", "lines/*/files/**/*", "schemas/*.json", "lang/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
