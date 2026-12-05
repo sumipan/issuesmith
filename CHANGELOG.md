@@ -7,6 +7,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.1 - 2026-12-06
+
+### Added
+
+- develop: wait for PR CI checks before merging
+
+### Fixed
+
+- cli: align extract-line listing with unresolved dest path
+- develop-line: declare empty requires on reference implement/merge steps
+- packaging: ship lang YAML in wheel package-data
+- add trailing newline to CI workflow (CP2 review)
+
 ## 0.244.0 - 2026-12-05
 
 ### Added
