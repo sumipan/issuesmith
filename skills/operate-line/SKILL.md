@@ -1,0 +1,80 @@
+---
+name: operate-line
+description: Read queue and Issue state and choose the next action when work is waiting or stalled. Use after enqueue or when the line stops moving.
+---
+
+# Operate the production line
+
+Observe with commands; let their JSON/text answer what is blocked and what you may do. Default: read and report. Answer an andon only when your operator allows it **and** `issuesmith andon list --json` shows `actions[].agent_may_answer` true for that action—then use `issuesmith andon answer <andon_id> <action> --by agent`.
+
+## Read state
+
+- `issuesmith queue status --json` — `in_flight`, `plan[]` (`decision`, `reason`, `detail` = why dispatch skipped), `blocks`, `halt`, `halt_reason`
+- `issuesmith milestone status <parent> [--json]` — milestone parents
+- Issue labels — `<phase>-ready` → `<phase>-running` → `<phase>-done`; andon kinds appear as `andon-<kind>`
+
+## Label → next move
+
+| Labels | Action |
+|--------|--------|
+| None, or latest phase is `*-done` without a follow-up enqueue | Enqueue the next phase if appropriate |
+| `issuesmith:<phase>-ready` or `*-running` | Wait |
+| `issuesmith:<phase>-done` (terminal for that phase) | Nothing, or enqueue the next phase |
+| `issuesmith:andon-*` | Read andon JSON; report (answer only per policy above) |
+
+## Andon
+
+```bash
+issuesmith andon list --json    # add --all for answered items
+```
+
+**Kinds**: `decision` (human judgment), `blocked` (preconditions), `broken` (step failed).
+
+**Options** (action strings): `resume`, `resume_from_<step>`, `widen:<files>`, `split`, `reject`.
+
+Read each item's `cause`, `fix_kinds`, and `actions[]` before answering.
+
+```bash
+issuesmith andon answer <andon_id> <action> [--by human|agent]
+```
+
+## Resume generations
+
+- Same generation from a step: `issuesmith resume N --from <step>` (add `--force` to redo succeeded steps)
+- New generation: `issuesmith resume N --phase <phase>`
+
+## Engines
+
+```bash
+issuesmith engine show [--json]
+issuesmith engine check [--json]
+issuesmith engine switch {design|implementation} <engine> [--model …]
+issuesmith engine clear <engine> [--kind budget|failure|manual|drain]
+```
+
+Never edit engine state files by hand. When `queue status` `plan[].detail` mentions a paused engine, use `engine show` then `clear` or `switch`.
+
+## Queue maintenance
+
+```bash
+issuesmith queue unblock [--kind …] [--scope …]
+issuesmith queue dequeue --request-id <id> [--reason …]
+issuesmith queue release --issue N
+```
+
+Read `queue status` reasons before any of these. `queue reset` does not clear blocks or in-flight slots.
+
+## Other commands
+
+- `issuesmith convert-to-milestone N [--dry-run]` — turn a single Issue into a milestone parent
+- `issuesmith doctor --json` — environment and config checks
+
+## Enqueue (when labels allow)
+
+```bash
+issuesmith queue enqueue --issue N --phase {draft|sub|develop} \
+  --source <source> --actor-kind {human|automation} \
+  --priority {high|normal|low} --requested-by <name>
+```
+
+One enqueue per invocation; do not poll for completion.
