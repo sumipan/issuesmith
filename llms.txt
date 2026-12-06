@@ -13,6 +13,11 @@
 
 - `issuesmith-config` — JSON Schema for `issuesmith.yaml` (`issuesmith config schema` prints it)
 
+## Skills
+
+- [File an Issue](skills/file-issue/SKILL.md) — draft Issues the line accepts and enqueue them once.
+- [Operate the line](skills/operate-line/SKILL.md) — read queue state and pick the next action when work stalls.
+
 ## CLI
 
 Agent-oriented entry points (full command list: `issuesmith` with no args prints hints):
