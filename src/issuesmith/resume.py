@@ -880,8 +880,18 @@ def _resume_from_step(
 
     phase = _phase_for_handler(handler)
     if phase is None:
-        print(f"resume: no phase for handler {handler}", file=sys.stderr)
-        return 1
+        steps = _load_step_statuses(issue, handler, workflow)
+        if steps is None:
+            return 1
+        return _validate_and_recover_from_step(
+            issue,
+            from_step,
+            handler,
+            workflow,
+            steps,
+            mark_done=mark_done,
+            force=force,
+        )
 
     from issuesmith.queue import _phase_role_map, issue_target_meta, resolve_engine
 
