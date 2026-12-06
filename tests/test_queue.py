@@ -902,6 +902,96 @@ def test_triage_log_subcommand_is_unknown(capsys):
     assert err.splitlines()[0].startswith("error[UNKNOWN_COMMAND]:")
 
 
+def _wait_reason_rows(queue_path: Path) -> list[dict]:
+    import json
+
+    rows: list[dict] = []
+    if not queue_path.exists():
+        return rows
+    for line in queue_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        data = json.loads(line)
+        if data.get("event") == "queue_wait_reason":
+            rows.append(data)
+    return rows
+
+
+def test_wait_reason_transitions_emit_restoreable_intervals(tmp_path):
+    """Refs #8960 AC1 — reason changes and dispatch end produce three event rows."""
+    from datetime import timezone
+
+    from issuesmith.metrics_leadtime import (
+        _dedupe_wait_reason_events,
+        _load_wait_reason_events,
+        _recorded_wait_seconds_by_reason,
+    )
+
+    store = _store(tmp_path)
+    request_id = "00000000-0000-4000-8000-000000000001"
+    store.enqueue(
+        issue=42,
+        phase="draft",
+        source="test",
+        actor_kind="automation",
+        priority="normal",
+        requested_by=["tester"],
+        request_id=request_id,
+    )
+    tz = ZoneInfo("Asia/Tokyo")
+    t0 = datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
+    t_dup = datetime(2026, 1, 1, 10, 5, tzinfo=timezone.utc)
+    t_pre = datetime(2026, 1, 1, 10, 10, tzinfo=timezone.utc)
+    t_end = datetime(2026, 1, 1, 10, 20, tzinfo=timezone.utc)
+    store.record_wait_reasons({request_id: (42, "slot_full")}, t0)
+    store.record_wait_reasons({request_id: (42, "slot_full")}, t_dup)
+    store.record_wait_reasons({request_id: (42, "precondition")}, t_pre)
+    store.record_wait_reasons({request_id: (42, None)}, t_end)
+    events = _wait_reason_rows(store.queue_path)
+    assert len(events) == 3
+    assert [e["reason"] for e in events] == ["slot_full", "precondition", None]
+    deduped = _dedupe_wait_reason_events(_load_wait_reason_events(store.queue_path, tz))
+    submitted = datetime(2026, 1, 1, 9, 0, tzinfo=timezone.utc)
+    done = datetime(2026, 1, 1, 11, 0, tzinfo=timezone.utc)
+    by_reason = _recorded_wait_seconds_by_reason(
+        deduped,
+        issue=42,
+        submitted=submitted,
+        done_ts=done,
+        wait_cap_sec=30 * 60,
+    )
+    assert by_reason["slot_full"] == pytest.approx(10 * 60)
+    assert by_reason["precondition"] == pytest.approx(10 * 60)
+
+
+def test_wait_reason_duplicate_ticks_do_not_append(tmp_path):
+    """Refs #8960 AC2 — unchanged wait reason keeps the first observed_at in meta."""
+    from datetime import timezone
+
+    store = _store(tmp_path)
+    request_id = "00000000-0000-4000-8000-000000000002"
+    store.enqueue(
+        issue=7,
+        phase="draft",
+        source="test",
+        actor_kind="automation",
+        priority="normal",
+        requested_by=["tester"],
+        request_id=request_id,
+    )
+    first = datetime(2026, 2, 1, 10, 0, tzinfo=timezone.utc)
+    second = datetime(2026, 2, 1, 10, 5, tzinfo=timezone.utc)
+    store.record_wait_reasons({request_id: (7, "slot_full")}, first)
+    snap_after_first = store.snapshot()
+    store.record_wait_reasons({request_id: (7, "slot_full")}, second)
+    snap_after_second = store.snapshot()
+    assert len(_wait_reason_rows(store.queue_path)) == 1
+    meta = snap_after_second.request_meta[request_id]
+    assert meta["wait_reason_observed_at"] == snap_after_first.request_meta[request_id][
+        "wait_reason_observed_at"
+    ]
+
+
 def test_queue_sources_have_no_after_feature_markers():
     """#7963: queue modules no longer encode enqueue --after / after_deps."""
     hits: list[str] = []

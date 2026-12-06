@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Literal
+from typing import Any, Iterator, Literal, Mapping
 
 from issuesmith.config import get_config
 from issuesmith.errors import IssuesmithError
@@ -479,6 +479,64 @@ class QueueStore:
             fh.flush()
             os.fsync(fh.fileno())
 
+    def _append_wait_reason_event_unlocked(
+        self,
+        *,
+        request_id: str,
+        issue: int,
+        reason: str | None,
+        observed_at: datetime,
+    ) -> None:
+        self.queue_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "event": "queue_wait_reason",
+            "request_id": request_id,
+            "issue": issue,
+            "reason": reason,
+            "observed_at": observed_at.isoformat(),
+        }
+        line = json.dumps(payload, ensure_ascii=False) + "\n"
+        with open(self.queue_path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+            fh.flush()
+            os.fsync(fh.fileno())
+
+    def record_wait_reasons(
+        self,
+        transitions: Mapping[str, tuple[int, str | None]],
+        observed_at: datetime,
+    ) -> None:
+        if observed_at.tzinfo is None:
+            raise QueueValidationError("observed_at must include timezone")
+        with self.lock():
+            state = self._load_state_unlocked()
+            meta = dict(state.get("request_meta") or {})
+            changed = False
+            for request_id, (issue, reason) in transitions.items():
+                if not isinstance(issue, int) or isinstance(issue, bool) or issue <= 0:
+                    raise QueueValidationError(f"issue must be positive int, got {issue!r}")
+                entry = dict(meta.get(request_id) or {})
+                current = entry.get("wait_reason")
+                if reason == current:
+                    continue
+                self._append_wait_reason_event_unlocked(
+                    request_id=request_id,
+                    issue=issue,
+                    reason=reason,
+                    observed_at=observed_at,
+                )
+                if reason is None:
+                    entry.pop("wait_reason", None)
+                    entry.pop("wait_reason_observed_at", None)
+                else:
+                    entry["wait_reason"] = reason
+                    entry["wait_reason_observed_at"] = observed_at.isoformat()
+                meta[request_id] = entry
+                changed = True
+            if changed:
+                state["request_meta"] = meta
+                self._save_state_unlocked(state)
+
     def _read_requests_unlocked(
         self, completed_request_ids: set[str] | None = None
     ) -> dict[str, QueueRequest]:
@@ -503,6 +561,8 @@ class QueueStore:
             if not isinstance(data, dict):
                 continue
             if is_stale_phase_only_data(data):
+                continue
+            if data.get("event") == "queue_wait_reason":
                 continue
             rid = data.get("request_id")
             phase = data.get("phase")
