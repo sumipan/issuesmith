@@ -428,3 +428,166 @@ def test_cli_help_exits_zero():
     """AC7 (#8614)."""
     proc = _run_cli("--help")
     assert proc.returncode == 0
+
+
+def _wait_reason_event(
+    *,
+    request_id: str,
+    issue: int,
+    reason: str | None,
+    observed_at: str,
+) -> dict:
+    return {
+        "event": "queue_wait_reason",
+        "request_id": request_id,
+        "issue": issue,
+        "reason": reason,
+        "observed_at": observed_at,
+    }
+
+
+def test_weekly_wait_by_reason_includes_unrecorded_remainder(tmp_path, monkeypatch):
+    """Refs #8960 AC3 — unrecorded wait appears as reason null."""
+    metrics = tmp_path / "metrics.jsonl"
+    queue = tmp_path / "queue.jsonl"
+    issue = 9400
+    request_id = "00000000-0000-4000-8000-000000000099"
+    _write_config(tmp_path, monkeypatch, metrics=metrics, queue=queue)
+    submitted = "2026-12-01T10:00:00+09:00"
+    _write_jsonl(
+        queue,
+        [
+            {
+                **_queue_row(issue=issue, requested_at=submitted),
+                "request_id": request_id,
+                "source": "test",
+                "actor_kind": "automation",
+            },
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason="slot_full",
+                observed_at="2026-12-01T10:00:00+09:00",
+            ),
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason="precondition",
+                observed_at="2026-12-01T10:10:00+09:00",
+            ),
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason=None,
+                observed_at="2026-12-01T10:15:00+09:00",
+            ),
+        ],
+    )
+    parent = "u-9400"
+    _write_jsonl(
+        metrics,
+        [
+            _step_started(
+                parent=parent,
+                issue=issue,
+                step=_DONE_STEP,
+                ts="2026-12-01T10:20:00+09:00",
+            ),
+            _shell(
+                uuid=parent,
+                issue=issue,
+                step=_DONE_STEP,
+                finished="2026-12-01T10:30:00+09:00",
+                wall_time_sec=0,
+            ),
+        ],
+    )
+    from issuesmith.config import get_config
+
+    result = compute(metrics, queue, config=get_config())
+    week = result["weeks"][0]
+    assert result["issues"][0]["wait_min"] == pytest.approx(30.0)
+    by_reason = {row["reason"]: row for row in week["wait_by_reason"]}
+    assert by_reason["slot_full"]["wait_min"] == pytest.approx(10.0)
+    assert by_reason["precondition"]["wait_min"] == pytest.approx(5.0)
+    assert by_reason[None]["wait_min"] == pytest.approx(15.0)
+
+
+def test_weekly_wait_by_reason_text_matches_json_order(tmp_path, monkeypatch):
+    """Refs #8960 AC4/AC5 — wait_by_reason ordering and text/JSON parity."""
+    metrics = tmp_path / "metrics.jsonl"
+    queue = tmp_path / "queue.jsonl"
+    issue = 9500
+    request_id = "00000000-0000-4000-8000-000000000050"
+    _write_config(tmp_path, monkeypatch, metrics=metrics, queue=queue)
+    _write_jsonl(
+        queue,
+        [
+            {
+                **_queue_row(issue=issue, requested_at="2026-12-01T10:00:00+09:00"),
+                "request_id": request_id,
+                "source": "test",
+                "actor_kind": "automation",
+            },
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason="slot_full",
+                observed_at="2026-12-01T10:00:00+09:00",
+            ),
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason="precondition",
+                observed_at="2026-12-01T10:10:00+09:00",
+            ),
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason=None,
+                observed_at="2026-12-01T10:15:00+09:00",
+            ),
+        ],
+    )
+    parent = "u-9500"
+    _write_jsonl(
+        metrics,
+        [
+            _step_started(
+                parent=parent,
+                issue=issue,
+                step=_DONE_STEP,
+                ts="2026-12-01T10:20:00+09:00",
+            ),
+            _shell(
+                uuid=parent,
+                issue=issue,
+                step=_DONE_STEP,
+                finished="2026-12-01T10:30:00+09:00",
+                wall_time_sec=0,
+            ),
+        ],
+    )
+    from issuesmith.config import get_config
+    from issuesmith.metrics_leadtime import format_text
+
+    direct = compute(metrics, queue, config=get_config())
+    week = direct["weeks"][0]
+    reasons = week["wait_by_reason"]
+    assert [row["reason"] for row in reasons] == [None, "slot_full", "precondition"]
+    assert reasons[0]["wait_ratio"] == pytest.approx(0.50)
+    assert reasons[1]["wait_ratio"] == pytest.approx(0.33)
+    assert reasons[2]["wait_ratio"] == pytest.approx(0.17)
+    text = format_text(direct)
+    assert "No recorded reason: 15.0 min (50%)" in text
+    assert "slot_full: 10.0 min (33%)" in text
+    assert "precondition: 5.0 min (17%)" in text
+
+    proc = _run_cli(
+        "--json",
+        cwd=tmp_path,
+        env_extra={"ISSUESMITH_CONFIG": str(tmp_path / "issuesmith.yaml")},
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert payload["weeks"][0]["wait_by_reason"] == week["wait_by_reason"]

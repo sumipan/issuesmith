@@ -1779,6 +1779,7 @@ def _apply_pass_through(
     except Exception as exc:
         print(f"warning: failed to add done label: {exc}", file=sys.stderr)
     _ensure_comment(client, req.issue, request_id, "passed_through", reason)
+    _record_wait_reason_ended(store, request_id, req.issue, now=_now_jst())
     store.complete(request_id, "passed_through", extra_meta={"reason": reason})
     labels = label_names(issue)
     labels.add(done)
@@ -1870,6 +1871,7 @@ def _apply_terminal(
             client.issue_close(issue_number, reason=close_reason)
         except Exception as exc:
             print(f"warning: failed to close issue: {exc}", file=sys.stderr)
+    _record_wait_reason_ended(store, request_id, issue_number, now=_now_jst())
     store.complete(request_id, decision_kind, extra_meta={"reason": reason})
 
 
@@ -1936,6 +1938,38 @@ def _plan_wait_entry(
         reason=reason,
         detail=detail,
     )
+
+
+def _plan_observed_at(now: datetime) -> datetime:
+    if now.tzinfo is None:
+        return now.replace(tzinfo=TZ).astimezone(timezone.utc)
+    return now.astimezone(timezone.utc)
+
+
+def _record_plan_wait_reasons(
+    store: QueueStore,
+    queue_plan: QueuePlan,
+    *,
+    now: datetime,
+) -> None:
+    transitions: dict[str, tuple[int, str | None]] = {}
+    for entry in queue_plan.entries:
+        if entry.decision == "wait":
+            transitions[entry.request_id] = (entry.issue, entry.reason)
+        else:
+            transitions[entry.request_id] = (entry.issue, None)
+    if transitions:
+        store.record_wait_reasons(transitions, _plan_observed_at(now))
+
+
+def _record_wait_reason_ended(
+    store: QueueStore,
+    request_id: str,
+    issue: int,
+    *,
+    now: datetime,
+) -> None:
+    store.record_wait_reasons({request_id: (issue, None)}, _plan_observed_at(now))
 
 
 def _global_wait_plan(
@@ -2326,6 +2360,10 @@ def dispatch_one(
 
     brake = _github_api_brake_reason(now)
     if brake:
+        snap = store.snapshot()
+        if snap.active_order:
+            brake_plan = _global_wait_plan(store, snap, "api_brake", brake)
+            _record_plan_wait_reasons(store, brake_plan, now=now)
         return DispatchResult(dispatched=False, reason=brake, pruned=pruned)
 
     advance_milestone_chains(store, client, get_config())
@@ -2346,6 +2384,9 @@ def dispatch_one(
                 issues[req.issue] = data
             except GitHubApiError as exc:
                 if exc.status_code == 404:
+                    _record_wait_reason_ended(
+                        store, rid, req.issue, now=now
+                    )
                     store.complete(
                         rid,
                         "not_found",
@@ -2446,6 +2487,13 @@ def dispatch_one(
 
         global_blocks = _global_blocks(snap)
         if global_blocks:
+            halt_plan = _global_wait_plan(
+                store,
+                snap,
+                "halt",
+                _block_wait_detail(global_blocks),
+            )
+            _record_plan_wait_reasons(store, halt_plan, now=now)
             return DispatchResult(
                 False, reason=_block_wait_detail(global_blocks), pruned=pruned
             )
@@ -2458,6 +2506,13 @@ def dispatch_one(
             snap = store.snapshot()
 
         if not _dispatch_pipeline_ready(snap, idle_minutes, now):
+            idle_plan = _global_wait_plan(
+                store,
+                snap,
+                "pipeline_not_idle",
+                "pipeline not idle",
+            )
+            _record_plan_wait_reasons(store, idle_plan, now=now)
             return DispatchResult(False, reason="pipeline not idle", pruned=pruned)
 
         queue_plan = _plan_with_window(
@@ -2467,6 +2522,7 @@ def dispatch_one(
             window=(start, end, idle_minutes),
             extra_sources=extra_sources,
         )
+        _record_plan_wait_reasons(store, queue_plan, now=now)
         _sync_deletion_refs_comments(store, client, queue_plan)
         started = apply(store, client, queue_plan)
         if started:

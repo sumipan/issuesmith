@@ -7,6 +7,7 @@ import math
 import statistics
 import sys
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Mapping
@@ -91,6 +92,160 @@ def _nearest_rank_percentile(values: list[float], fraction: float) -> float | No
     return ordered[rank - 1]
 
 
+@dataclass(frozen=True)
+class _WaitReasonEvent:
+    request_id: str
+    issue: int
+    reason: str | None
+    observed_at: datetime
+
+
+def _load_wait_reason_events(queue_path: Path, tz: ZoneInfo) -> list[_WaitReasonEvent]:
+    events: list[_WaitReasonEvent] = []
+    for row in load_jsonl(queue_path):
+        if row.get("event") != "queue_wait_reason":
+            continue
+        request_id = row.get("request_id")
+        issue = row.get("issue")
+        if not isinstance(request_id, str) or not request_id:
+            continue
+        if not isinstance(issue, int) or isinstance(issue, bool):
+            continue
+        observed = parse_timestamp(row.get("observed_at"), tz)
+        if observed is None:
+            continue
+        reason = row.get("reason")
+        if reason is not None and not isinstance(reason, str):
+            continue
+        events.append(
+            _WaitReasonEvent(
+                request_id=request_id,
+                issue=issue,
+                reason=reason,
+                observed_at=observed,
+            )
+        )
+    return events
+
+
+def _dedupe_wait_reason_events(events: list[_WaitReasonEvent]) -> list[_WaitReasonEvent]:
+    by_request: dict[str, list[_WaitReasonEvent]] = defaultdict(list)
+    for event in events:
+        by_request[event.request_id].append(event)
+    deduped: list[_WaitReasonEvent] = []
+    for request_id in sorted(by_request):
+        items = sorted(by_request[request_id], key=lambda e: e.observed_at)
+        prev: tuple[str | None, datetime] | None = None
+        for event in items:
+            key = (event.reason, event.observed_at)
+            if key == prev:
+                continue
+            deduped.append(event)
+            prev = key
+    return deduped
+
+
+def _clip_interval(
+    start: datetime,
+    end: datetime,
+    window_start: datetime,
+    window_end: datetime,
+) -> float:
+    lo = max(start, window_start)
+    hi = min(end, window_end)
+    if hi <= lo:
+        return 0.0
+    return (hi - lo).total_seconds()
+
+
+def _recorded_wait_seconds_by_reason(
+    events: list[_WaitReasonEvent],
+    *,
+    issue: int,
+    submitted: datetime,
+    done_ts: datetime,
+    wait_cap_sec: float,
+) -> dict[str | None, float]:
+    by_request: dict[str, list[_WaitReasonEvent]] = defaultdict(list)
+    for event in events:
+        if event.issue != issue:
+            continue
+        by_request[event.request_id].append(event)
+    totals: dict[str | None, float] = defaultdict(float)
+    for request_id in by_request:
+        items = sorted(by_request[request_id], key=lambda e: e.observed_at)
+        for index, event in enumerate(items):
+            if event.reason is None:
+                continue
+            end = items[index + 1].observed_at if index + 1 < len(items) else done_ts
+            seconds = _clip_interval(
+                event.observed_at,
+                end,
+                submitted,
+                done_ts,
+            )
+            if seconds > 0:
+                totals[event.reason] += seconds
+    recorded = sum(totals.values())
+    cap = max(wait_cap_sec, 0.0)
+    if recorded > cap and recorded > 0:
+        scale = cap / recorded
+        return {reason: sec * scale for reason, sec in totals.items()}
+    return dict(totals)
+
+
+def _aggregate_week_wait_by_reason(
+    issue_rows: list[dict[str, Any]],
+    events: list[_WaitReasonEvent],
+) -> list[dict[str, Any]]:
+    totals: dict[str | None, float] = defaultdict(float)
+    for row in issue_rows:
+        submitted = datetime.fromisoformat(row["submitted_at"].replace("Z", "+00:00"))
+        done_ts = datetime.fromisoformat(row["done_at"].replace("Z", "+00:00"))
+        by_reason = _recorded_wait_seconds_by_reason(
+            events,
+            issue=int(row["issue"]),
+            submitted=submitted,
+            done_ts=done_ts,
+            wait_cap_sec=float(row["wait_min"]) * 60.0,
+        )
+        for reason, sec in by_reason.items():
+            totals[reason] += sec / 60.0
+    week_wait_min = sum(float(r["wait_min"]) for r in issue_rows)
+    recorded_min = sum(totals.values())
+    remainder = max(week_wait_min - recorded_min, 0.0)
+    rows: list[dict[str, Any]] = [
+        {"reason": reason, "wait_min": minutes} for reason, minutes in totals.items()
+    ]
+    if remainder > 0:
+        rows.append({"reason": None, "wait_min": remainder})
+    total_wait = week_wait_min if week_wait_min > 0 else sum(r["wait_min"] for r in rows)
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        ratio = (row["wait_min"] / total_wait) if total_wait > 0 else 0.0
+        out.append(
+            {
+                "reason": row["reason"],
+                "wait_min": row["wait_min"],
+                "wait_ratio": round(ratio, 2),
+            }
+        )
+    out.sort(
+        key=lambda r: (
+            -r["wait_min"],
+            r["reason"] is None,
+            r["reason"] or "",
+        )
+    )
+    return out
+
+
+def _format_reason_label(reason: str | None) -> str:
+    if reason is None:
+        return "No recorded reason"
+    return reason
+
+
 def compute(
     metrics_path: Path,
     queue_path: Path,
@@ -124,6 +279,7 @@ def compute(
     done_pairs = done_times(all_executions, shell_rows_by_uuid, done_step, tz)
     done_by_issue = _last_done_per_issue(done_pairs)
     queue_by_issue = _queue_requests(queue_path, tz)
+    wait_events = _dedupe_wait_reason_events(_load_wait_reason_events(queue_path, tz))
 
     issues_out: list[dict[str, Any]] = []
     no_submission_by_week: dict[str, int] = defaultdict(int)
@@ -184,6 +340,7 @@ def compute(
         if start_monday is None:
             year, week_num = week_label.split("-W")
             start_monday = date.fromisocalendar(int(year), int(week_num), 1).isoformat()
+        wait_by_reason = _aggregate_week_wait_by_reason(rows, wait_events) if rows else []
         weeks_out.append(
             {
                 "week": week_label,
@@ -194,6 +351,7 @@ def compute(
                 "wait_ratio_median": statistics.median(wait_ratios) if wait_ratios else None,
                 "no_submission": no_submission_by_week.get(week_label, 0),
                 "top_wait": top_payload,
+                "wait_by_reason": wait_by_reason,
             }
         )
 
@@ -226,6 +384,16 @@ def format_text(result: Mapping[str, Any]) -> str:
                 f"    #{row['issue']}: lead {row['leadtime_min']:.1f} min,"
                 f" wait {row['wait_min']:.1f} min"
             )
+        wait_by_reason = week.get("wait_by_reason") or []
+        if wait_by_reason:
+            lines.append("  Wait by reason:")
+            for row in wait_by_reason:
+                label = _format_reason_label(row.get("reason"))
+                ratio = row.get("wait_ratio")
+                ratio_text = f"{ratio:.0%}" if ratio is not None else "0%"
+                lines.append(
+                    f"    {label}: {row['wait_min']:.1f} min ({ratio_text})"
+                )
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
