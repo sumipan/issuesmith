@@ -665,10 +665,10 @@ def _reset_done_markers(steps: "list[StepStatus]", from_step: str) -> None:
 
 
 def _engine_slot_available(store: QueueStore, issue: int, engine: str) -> bool:
-    from issuesmith.queue import _required_engines
+    from issuesmith.queue import required_engines
 
     concurrency = get_config().concurrency
-    role_map = _required_engines()
+    role_map = required_engines()
     snap = store.snapshot()
     in_flight = [entry for entry in snap.in_flight if entry.get("issue") != issue]
     counts = in_flight_by_engine(in_flight, role_engine_map=role_map)
@@ -893,10 +893,10 @@ def _resume_from_step(
             force=force,
         )
 
-    from issuesmith.queue import _phase_role_map, issue_target_meta, resolve_engine
+    from issuesmith.queue import issue_target_meta, phase_role_map, resolve_engine
 
     engine = resolve_engine(phase)
-    role = _phase_role_map().get(phase, "implementation")
+    role = phase_role_map().get(phase, "implementation")
     cfg = get_config()
     target_repo: str | None = None
     allow_paths: tuple[str, ...] = ()

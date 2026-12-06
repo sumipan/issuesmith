@@ -3114,4 +3114,14 @@ def resolve_engine(phase: str) -> str:
     return _resolve_engine(phase)
 
 
+def phase_role_map() -> dict[str, str]:
+    """Public wrapper of ``_phase_role_map``: configured phase name -> role."""
+    return _phase_role_map()
+
+
+def required_engines() -> dict[str, str]:
+    """Public wrapper of ``_required_engines``: role -> currently selected engine."""
+    return _required_engines()
+
+
 __all__ = ["QueueStore", "DispatchResult", "dispatch_one"]
