@@ -17,6 +17,7 @@
 
 - [File an Issue](skills/file-issue/SKILL.md) — draft Issues the line accepts and enqueue them once.
 - [Operate the line](skills/operate-line/SKILL.md) — read queue state and pick the next action when work stalls.
+- [Report the line](skills/report-line/SKILL.md) — read line-wide state and report what needs human attention.
 
 ## CLI
 
