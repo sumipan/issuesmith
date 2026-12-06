@@ -28,7 +28,89 @@ ACTOR_KINDS: tuple[str, ...] = ("human", "automation")
 PRIORITIES: tuple[str, ...] = ("high", "normal", "low")
 PRIORITY_RANK = {"high": 0, "normal": 1, "low": 2}
 
+RESUME_PAYLOAD_META_KEY = "resume_payload"
+
 SCHEMA_VERSION = 1
+
+
+@dataclass(frozen=True)
+class ResumePayload:
+    from_step: str
+    handler: str
+    workflow: str
+    force: bool
+    mark_done: tuple[str, ...] = ()
+
+
+def resume_payload_to_dict(payload: ResumePayload) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "from_step": payload.from_step,
+        "handler": payload.handler,
+        "workflow": payload.workflow,
+        "force": payload.force,
+    }
+    if payload.mark_done:
+        data["mark_done"] = list(payload.mark_done)
+    return data
+
+
+def merge_resume_payload_dict(
+    existing: Mapping[str, Any] | None, payload: ResumePayload
+) -> dict[str, Any]:
+    base = dict(existing or {})
+    prev_force = bool(base.get("force"))
+    prior_mark = base.get("mark_done") or ()
+    if isinstance(prior_mark, list):
+        prior_mark = tuple(prior_mark)
+    merged_mark = tuple(dict.fromkeys([*prior_mark, *payload.mark_done]))
+    return resume_payload_to_dict(
+        ResumePayload(
+            from_step=payload.from_step,
+            handler=payload.handler,
+            workflow=payload.workflow,
+            force=prev_force or payload.force,
+            mark_done=merged_mark,
+        )
+    )
+
+
+def parse_resume_payload(entry: Mapping[str, Any]) -> ResumePayload:
+    raw = entry.get(RESUME_PAYLOAD_META_KEY)
+    if not isinstance(raw, dict):
+        raise QueueValidationError("resume_payload must be a mapping")
+    from_step = raw.get("from_step")
+    handler = raw.get("handler")
+    workflow = raw.get("workflow")
+    if not isinstance(from_step, str) or not from_step:
+        raise QueueValidationError("resume_payload.from_step must be a non-empty string")
+    if not isinstance(handler, str) or not handler:
+        raise QueueValidationError("resume_payload.handler must be a non-empty string")
+    if not isinstance(workflow, str) or not workflow:
+        raise QueueValidationError("resume_payload.workflow must be a non-empty string")
+    force = raw.get("force")
+    if not isinstance(force, bool):
+        raise QueueValidationError("resume_payload.force must be a boolean")
+    mark_done_raw = raw.get("mark_done", [])
+    if mark_done_raw is None:
+        mark_done_raw = []
+    if not isinstance(mark_done_raw, list):
+        raise QueueValidationError("resume_payload.mark_done must be a list")
+    mark_done: list[str] = []
+    for item in mark_done_raw:
+        if not isinstance(item, str) or not item:
+            raise QueueValidationError("resume_payload.mark_done entries must be strings")
+        mark_done.append(item)
+    return ResumePayload(
+        from_step=from_step,
+        handler=handler,
+        workflow=workflow,
+        force=force,
+        mark_done=tuple(mark_done),
+    )
+
+
+def request_has_resume_payload(meta: Mapping[str, Any]) -> bool:
+    return RESUME_PAYLOAD_META_KEY in meta
 
 _cfg = get_config()
 REPO_ROOT = _cfg.root
@@ -640,6 +722,7 @@ class QueueStore:
         request_id: str | None = None,
         force: bool = False,
         seed_key: str | None = None,
+        resume_payload: ResumePayload | None = None,
     ) -> EnqueueResult:
         at = requested_at or datetime.now().astimezone().isoformat()
         validate_request_fields(
@@ -683,13 +766,22 @@ class QueueStore:
                     # Also merge previous meta requested_by if present
                     if isinstance(entry.get("requested_by"), list):
                         by = list(dict.fromkeys([*entry["requested_by"], *by]))
+                    merge_priority = priority
+                    if resume_payload is not None:
+                        merge_priority = "high"
                     new_priority = higher_priority(
-                        str(entry.get("priority") or existing.priority), priority
+                        str(entry.get("priority") or existing.priority), merge_priority
                     )
                     entry["requested_by"] = by
                     entry["priority"] = new_priority
                     if force:
                         entry["force"] = True
+                    if resume_payload is not None:
+                        prior_raw = entry.get(RESUME_PAYLOAD_META_KEY)
+                        prior = prior_raw if isinstance(prior_raw, dict) else None
+                        entry[RESUME_PAYLOAD_META_KEY] = merge_resume_payload_dict(
+                            prior, resume_payload
+                        )
                     meta[rid] = entry
                     state["request_meta"] = meta
                     state["revision"] = int(state.get("revision", 0)) + 1
@@ -726,6 +818,8 @@ class QueueStore:
             new_entry: dict[str, Any] = {}
             if force:
                 new_entry["force"] = True
+            if resume_payload is not None:
+                new_entry[RESUME_PAYLOAD_META_KEY] = resume_payload_to_dict(resume_payload)
             if new_entry:
                 meta[rid] = new_entry
                 state["request_meta"] = meta

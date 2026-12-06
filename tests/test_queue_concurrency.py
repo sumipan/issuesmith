@@ -7,6 +7,7 @@ import os
 import threading
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -14,6 +15,7 @@ import yaml
 
 from issuesmith.config import load_config, reset_config_cache
 from issuesmith.queue_store import QueueStore, in_flight_by_engine
+from tests.conftest import NEXUS_DECLARATION_PHASES
 
 _JST = ZoneInfo("Asia/Tokyo")
 _NOW = datetime(2026, 9, 5, 12, 0, tzinfo=_JST).isoformat()
@@ -69,6 +71,7 @@ def issuesmith_config(tmp_path, monkeypatch):
             },
         },
         "concurrency": {"default": 1},
+        "phases": NEXUS_DECLARATION_PHASES,
     }
     cfg_path.write_text(yaml.safe_dump(payload), encoding="utf-8")
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
@@ -138,6 +141,7 @@ def _patch_paths(tmp_path: Path, monkeypatch, issuesmith_config):
         paths=new_paths,
         engines=cfg.engines,
         concurrency=cfg.concurrency,
+        phases=cfg.phases,
     )
     monkeypatch.setattr(cfgmod, "get_config", lambda: patched_cfg)
     monkeypatch.setattr(qmod, "_cfg", patched_cfg)
@@ -420,3 +424,107 @@ def test_dispatch_comments_use_language_pack(tmp_path, monkeypatch, issuesmith_c
         )
         for body in bodies
     ), bodies
+
+
+def _cursor_concurrency_config(issuesmith_config):
+    payload = yaml.safe_load(issuesmith_config.read_text(encoding="utf-8"))
+    payload["concurrency"] = {"default": 1, "per_engine": {"cursor": 1}}
+    issuesmith_config.write_text(yaml.safe_dump(payload), encoding="utf-8")
+    reset_config_cache()
+
+
+def test_resume_waits_when_engine_slot_is_full(
+    tmp_path, monkeypatch, issuesmith_config, capsys,
+):
+    """refs #8961: from_step resume queues when cursor slot is occupied."""
+    _cursor_concurrency_config(issuesmith_config)
+    _patch_paths(tmp_path, monkeypatch, issuesmith_config)
+    _write_engine_state(tmp_path, design="claude", implementation="cursor")
+
+
+    store = _store(tmp_path)
+    store.add_in_flight(8903, "cursor", role="implementation", phase="develop")
+    recover_calls: list[tuple] = []
+
+    with (
+        patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
+        patch("issuesmith.resume._generation_keys_available", return_value=True),
+        patch("issuesmith.resume._recover_and_restore", side_effect=lambda *a, **k: recover_calls.append((a, k)) or 0),
+        patch("issuesmith.resume.QueueStore", return_value=store),
+        patch("issuesmith.resume.get_forge") as mock_forge,
+    ):
+        mock_forge.return_value.issue_get.return_value = {"body": _VALID_BODY, "number": 8925}
+        from issuesmith.resume import resume
+
+        rc = resume(8925, from_step="p1", handler="impl", force=True)
+
+    assert rc == 0
+    assert recover_calls == []
+    snap = store.snapshot()
+    assert in_flight_by_engine(snap.in_flight).get("cursor", 0) == 1
+    assert len(snap.active_order) == 1
+    rid = snap.active_order[0]
+    req = store.effective_request(snap, rid)
+    assert req is not None and req.priority == "high"
+    payload = snap.request_meta[rid]["resume_payload"]
+    assert payload["from_step"] == "p1" and payload["force"] is True
+    queued = json.loads(capsys.readouterr().out.strip())
+    assert queued["status"] == "queued"
+    assert queued["reason"] == "engine slot full"
+    assert queued["engine"] == "cursor"
+
+
+def test_queued_resume_dispatches_after_slot_release(tmp_path, monkeypatch, issuesmith_config):
+    """refs #8961: queued from_step resume runs recover once after slot frees."""
+    _cursor_concurrency_config(issuesmith_config)
+    _patch_paths(tmp_path, monkeypatch, issuesmith_config)
+    _write_engine_state(tmp_path, design="claude", implementation="cursor")
+
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    store.add_in_flight(8903, "cursor", role="implementation", phase="develop")
+    recover_calls: list[tuple[int, str, str, bool]] = []
+
+    with (
+        patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
+        patch("issuesmith.resume._generation_keys_available", return_value=True),
+        patch("issuesmith.resume._load_step_statuses", return_value=[]),
+        patch(
+            "issuesmith.resume._recover_and_restore",
+            side_effect=lambda issue, handler, from_step, workflow, steps, *, force=False: (
+                recover_calls.append((issue, handler, from_step, force)) or 0
+            ),
+        ),
+        patch("issuesmith.resume._restore_running_state"),
+        patch("issuesmith.resume.QueueStore", return_value=store),
+        patch("issuesmith.resume.get_forge") as mock_forge,
+    ):
+        mock_forge.return_value.issue_get.return_value = {
+            "state": "OPEN",
+            "labels": [],
+            "body": _VALID_BODY,
+            "number": 8925,
+        }
+        from issuesmith.resume import resume
+
+        resume(8925, from_step="p1", handler="impl", force=True)
+
+        store.remove_in_flight(8903)
+        client = _DispatchClient({8925: {"state": "OPEN", "labels": [], "body": _VALID_BODY}})
+        now = datetime(2026, 9, 5, 12, 0, tzinfo=_JST)
+        monkeypatch.setattr(qmod, "_required_engines_paused", lambda *a, **k: [])
+
+        result = qmod.dispatch_one(now=now, client=client, store=store, skip_seed=True)
+
+    assert result.dispatched is True
+    assert recover_calls == [(8925, "impl", "p1", True)]
+    snap = store.snapshot()
+    assert in_flight_by_engine(snap.in_flight).get("cursor", 0) == 1
+    assert any(e.get("issue") == 8925 for e in snap.in_flight)
+    outcomes = [
+        meta.get("outcome")
+        for meta in store.snapshot().request_meta.values()
+        if meta.get("outcome")
+    ]
+    assert outcomes == ["dispatched"]

@@ -39,6 +39,8 @@ from issuesmith.queue_store import (
     QueueStore,
     QueueValidationError,
     in_flight_by_engine,
+    parse_resume_payload,
+    request_has_resume_payload,
 )
 from issuesmith.queue_triage import (
     READY_LABEL,
@@ -2069,6 +2071,7 @@ def _plan_with_window(
             continue
 
         meta = snap.request_meta.get(rid) or {}
+        is_resume_request = request_has_resume_payload(meta)
         target_repo = meta.get("target_repo")
         target_repo_str = str(target_repo) if target_repo else None
         req_blocks = _blocks_for_request(
@@ -2103,36 +2106,37 @@ def _plan_with_window(
             entries.append(_plan_wait_entry(req, "issue_fetch_failed", detail, engine))
             continue
 
-        decision = deterministic_decision(
-            req,
-            issue,
-            force=store.is_force(snap, rid),
-        )
-        if decision.kind == "repair" or decision.kind != "keep":
-            detail = decision.reason or decision.kind
-            entries.append(_plan_wait_entry(req, "decision_pending", detail, engine))
-            continue
-
-        ok, why = phase_preconditions(req.phase, issue, client, req.issue)
-        if not ok:
-            entries.append(
-                _plan_wait_entry(req, "precondition", why or "precondition failed", engine)
+        if not is_resume_request:
+            decision = deterministic_decision(
+                req,
+                issue,
+                force=store.is_force(snap, rid),
             )
-            continue
-
-        impl_phase = _primary_impl_phase_name()
-        if impl_phase and req.phase == impl_phase:
-            refs = deletion_references_for_body(str(issue.get("body") or ""))
-            if refs:
-                lang = get_config().language
-                references = format_deletion_references(
-                    refs, lang.message("queue.deletion_refs_lead_dispatch")
-                )
-                detail = lang.message(
-                    "queue.deletion_refs_before_dispatch", references=references
-                )
-                entries.append(_plan_wait_entry(req, "deletion_refs", detail, engine))
+            if decision.kind == "repair" or decision.kind != "keep":
+                detail = decision.reason or decision.kind
+                entries.append(_plan_wait_entry(req, "decision_pending", detail, engine))
                 continue
+
+            ok, why = phase_preconditions(req.phase, issue, client, req.issue)
+            if not ok:
+                entries.append(
+                    _plan_wait_entry(req, "precondition", why or "precondition failed", engine)
+                )
+                continue
+
+            impl_phase = _primary_impl_phase_name()
+            if impl_phase and req.phase == impl_phase:
+                refs = deletion_references_for_body(str(issue.get("body") or ""))
+                if refs:
+                    lang = get_config().language
+                    references = format_deletion_references(
+                        refs, lang.message("queue.deletion_refs_lead_dispatch")
+                    )
+                    detail = lang.message(
+                        "queue.deletion_refs_before_dispatch", references=references
+                    )
+                    entries.append(_plan_wait_entry(req, "deletion_refs", detail, engine))
+                    continue
 
         candidate_repo, candidate_paths = _issue_target_meta(issue)
         conflict = _allow_paths_conflict(
@@ -2208,6 +2212,60 @@ def plan(
     )
 
 
+def _apply_resume_plan_dispatch(
+    store: QueueStore,
+    client: ForgePort,
+    entry: PlanEntry,
+    req: QueueRequest,
+    issue: dict[str, Any],
+) -> DispatchStarted:
+    from issuesmith.resume import dispatch_queued_from_step_resume
+
+    snap = store.snapshot()
+    meta = snap.request_meta.get(entry.request_id) or {}
+    try:
+        payload = parse_resume_payload(meta)
+    except QueueValidationError as exc:
+        store.complete(
+            entry.request_id,
+            "failed",
+            extra_meta={"reason": str(exc)},
+        )
+        engine = entry.engine or _resolve_engine(req.phase)
+        return DispatchStarted(
+            issue=req.issue, label="", request_id=entry.request_id, engine=engine
+        )
+
+    candidate_repo, candidate_paths = _issue_target_meta(issue)
+    role = _phase_role_map()[req.phase]
+    engine = entry.engine or _resolve_engine(req.phase)
+    store.add_in_flight(
+        req.issue,
+        engine,
+        role=role,
+        phase=req.phase,
+        allow_paths=candidate_paths,
+        target_repo=candidate_repo or None,
+    )
+    rc = dispatch_queued_from_step_resume(req.issue, payload)
+    if rc == 0:
+        store.complete(
+            entry.request_id,
+            "dispatched",
+            extra_meta={"resume_from": payload.from_step},
+        )
+    else:
+        store.remove_in_flight(req.issue)
+        store.complete(
+            entry.request_id,
+            "failed",
+            extra_meta={"reason": f"resume recover failed (rc={rc})"},
+        )
+    return DispatchStarted(
+        issue=req.issue, label="", request_id=entry.request_id, engine=engine
+    )
+
+
 def _apply_plan_dispatch(
     store: QueueStore,
     client: ForgePort,
@@ -2220,6 +2278,9 @@ def _apply_plan_dispatch(
     issue = client.issue_get(
         req.issue, fields=["state", "labels", "title", "body", "number"]
     )
+    meta = snap.request_meta.get(entry.request_id) or {}
+    if request_has_resume_payload(meta):
+        return _apply_resume_plan_dispatch(store, client, entry, req, issue)
     candidate_repo, candidate_paths = _issue_target_meta(issue)
     role = _phase_role_map()[req.phase]
     engine = entry.engine or _resolve_engine(req.phase)
@@ -2423,6 +2484,9 @@ def dispatch_one(
             continue
         issue = issues.get(req.issue)
         if issue is None:
+            continue
+        triage_meta = snap.request_meta.get(rid) or {}
+        if request_has_resume_payload(triage_meta):
             continue
         decision = deterministic_decision(
             req,
@@ -3048,6 +3112,16 @@ def issue_target_meta(issue: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
 def resolve_engine(phase: str) -> str:
     """Public wrapper of ``_resolve_engine``: engine currently assigned to ``phase``'s role."""
     return _resolve_engine(phase)
+
+
+def phase_role_map() -> dict[str, str]:
+    """Public wrapper of ``_phase_role_map``: configured phase name -> role."""
+    return _phase_role_map()
+
+
+def required_engines() -> dict[str, str]:
+    """Public wrapper of ``_required_engines``: role -> currently selected engine."""
+    return _required_engines()
 
 
 __all__ = ["QueueStore", "DispatchResult", "dispatch_one"]
