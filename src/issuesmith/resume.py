@@ -19,7 +19,7 @@ from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.queue import apply_redispatch_labels, handler_for_failed_step, issue_target_meta
-from issuesmith.queue_store import QueueStore
+from issuesmith.queue_store import QueueStore, ResumePayload, in_flight_by_engine
 from issuesmith.worktree import WorktreeError, fetch_base_or_raise
 
 _STALE_BASE_COMMENT_TEMPLATE = """\
@@ -236,14 +236,13 @@ def resume(
     if rc != 0:
         return rc
 
-    store = QueueStore()
-    store.remove_in_flight(issue)
-
     if from_step is not None:
         return _resume_from_step(
             issue, from_step, workflow=workflow, handler=handler, mark_done=mark_done, force=force
         )
 
+    store = QueueStore()
+    store.remove_in_flight(issue)
     assert phase is not None
     return _resume_phase(issue, phase)
 
@@ -665,6 +664,178 @@ def _reset_done_markers(steps: "list[StepStatus]", from_step: str) -> None:
             print(f"reset done marker: {step.step_name} ({step.uuid})", file=sys.stderr)
 
 
+def _engine_slot_available(store: QueueStore, issue: int, engine: str) -> bool:
+    from issuesmith.queue import _required_engines
+
+    concurrency = get_config().concurrency
+    role_map = _required_engines()
+    snap = store.snapshot()
+    in_flight = [entry for entry in snap.in_flight if entry.get("issue") != issue]
+    counts = in_flight_by_engine(in_flight, role_engine_map=role_map)
+    return counts.get(engine, 0) < concurrency.limit(engine)
+
+
+def _queue_from_step_resume(
+    issue: int,
+    phase: str,
+    engine: str,
+    payload: ResumePayload,
+) -> int:
+    store = QueueStore()
+    result = store.enqueue(
+        issue=issue,
+        phase=phase,
+        source="resume",
+        actor_kind="human",
+        priority="high",
+        requested_by=["resume"],
+        resume_payload=payload,
+    )
+    print(
+        json.dumps(
+            {
+                "status": "queued",
+                "request_id": result.request_id,
+                "engine": engine,
+                "reason": "engine slot full",
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
+def _reserve_in_flight_for_resume(
+    issue: int,
+    *,
+    phase: str,
+    engine: str,
+    role: str,
+    allow_paths: tuple[str, ...],
+    target_repo: str | None,
+) -> None:
+    store = QueueStore()
+    store.remove_in_flight(issue)
+    store.add_in_flight(
+        issue,
+        engine,
+        role=role,
+        phase=phase,
+        allow_paths=allow_paths,
+        target_repo=target_repo,
+    )
+
+
+def _steps_accept_resume(
+    issue: int,
+    from_step: str,
+    handler: str,
+    steps: "list[StepStatus]",
+) -> bool:
+    if steps:
+        return True
+    exec_pairs = _exec_step_handlers(issue)
+    if not exec_pairs:
+        return True
+    candidates = sorted({h for h, s in exec_pairs if s == from_step} - {handler})
+    print(
+        f"no steps to reset: step {from_step} not found in handler {handler}"
+        f" (try --handler {'/'.join(candidates) or '…'})",
+        file=sys.stderr,
+    )
+    return False
+
+
+def _validate_and_recover_from_step(
+    issue: int,
+    from_step: str,
+    handler: str,
+    workflow: str,
+    steps: "list[StepStatus]",
+    *,
+    mark_done: list[str] | None,
+    force: bool,
+) -> int:
+    if not _steps_accept_resume(issue, from_step, handler, steps):
+        return 1
+
+    if mark_done is not None:
+        by_name = {s.step_name: s for s in steps}
+        by_uuid = {s.uuid: s for s in steps}
+
+        start = by_name.get(from_step)
+        ancestor_uuids: set[str] = set()
+        if start:
+            frontier = list(start.depends)
+            while frontier:
+                uid = frontier.pop()
+                if uid in ancestor_uuids:
+                    continue
+                ancestor_uuids.add(uid)
+                dep = by_uuid.get(uid)
+                if dep:
+                    frontier.extend(dep.depends)
+
+        _markable = {"failed", "cancelled", "skipped"}
+        for name in mark_done:
+            step = by_name.get(name)
+            if step is None:
+                return fail(
+                    "INVALID_VALUE",
+                    f"--mark-done {name!r}: step not found",
+                    "pass step names that exist in the current DAG run",
+                )
+            if step.uuid not in ancestor_uuids:
+                return fail(
+                    "INVALID_VALUE",
+                    f"--mark-done {name!r}: not an ancestor of {from_step!r}",
+                    "mark only steps upstream of the resume --from step",
+                )
+            if step.status not in _markable:
+                return fail(
+                    "INVALID_VALUE",
+                    f"--mark-done {name!r}: status is {step.status!r},"
+                    f" must be one of {sorted(_markable)}",
+                    "only failed, cancelled, or skipped steps may be marked done",
+                )
+
+        blockers = _upstream_blockers(steps, from_step)
+        mark_done_set = set(mark_done)
+        remaining = [b for b in blockers if b.step_name not in mark_done_set]
+        if remaining:
+            print(_format_blockers_message(issue, from_step, blockers), file=sys.stderr)
+            return 1
+
+        for name in mark_done:
+            _write_step_mark_done(by_name[name])
+
+        return _recover_and_restore(issue, handler, from_step, workflow, steps, force=force)
+
+    blockers = _upstream_blockers(steps, from_step)
+    if blockers:
+        print(_format_blockers_message(issue, from_step, blockers), file=sys.stderr)
+        return 1
+
+    return _recover_and_restore(issue, handler, from_step, workflow, steps, force=force)
+
+
+def dispatch_queued_from_step_resume(issue: int, payload: ResumePayload) -> int:
+    """Recover a queued from_step resume (in_flight slot reserved by the queue tick)."""
+    steps = _load_step_statuses(issue, payload.handler, payload.workflow)
+    if steps is None:
+        return 1
+    mark_done = list(payload.mark_done) if payload.mark_done else None
+    return _validate_and_recover_from_step(
+        issue,
+        payload.from_step,
+        payload.handler,
+        payload.workflow,
+        steps,
+        mark_done=mark_done,
+        force=payload.force,
+    )
+
+
 def _recover_and_restore(
     issue: int,
     handler: str,
@@ -707,86 +878,62 @@ def _resume_from_step(
         )
         return 1
 
+    phase = _phase_for_handler(handler)
+    if phase is None:
+        print(f"resume: no phase for handler {handler}", file=sys.stderr)
+        return 1
+
+    from issuesmith.queue import _phase_role_map, issue_target_meta, resolve_engine
+
+    engine = resolve_engine(phase)
+    role = _phase_role_map().get(phase, "implementation")
+    cfg = get_config()
+    target_repo: str | None = None
+    allow_paths: tuple[str, ...] = ()
+    try:
+        client = get_forge(repo=cfg.repo)
+        issue_data = client.issue_get(issue, fields=["body", "number"])
+        target_repo, allow_paths = issue_target_meta(issue_data)
+    except Exception as exc:
+        print(f"warning: resume slot metadata skipped: {exc}", file=sys.stderr)
+
+    payload = ResumePayload(
+        from_step=from_step,
+        handler=handler,
+        workflow=workflow,
+        force=force,
+        mark_done=tuple(mark_done or ()),
+    )
+    store = QueueStore()
+    with store.dispatch_lock():
+        if not _engine_slot_available(store, issue, engine):
+            return _queue_from_step_resume(issue, phase, engine, payload)
+        _reserve_in_flight_for_resume(
+            issue,
+            phase=phase,
+            engine=engine,
+            role=role,
+            allow_paths=allow_paths,
+            target_repo=target_repo,
+        )
+
     steps = _load_step_statuses(issue, handler, workflow)
     if steps is None:
+        store.remove_in_flight(issue)
         return 1
 
-    # ghdag recover rejects an unknown step of an existing run, but a handler with no run
-    # for the issue resets 0 steps and exits 0. An issue with no exec
-    # record at all is left to recover as before: nothing tells the right handler.
-    if not steps:
-        exec_pairs = _exec_step_handlers(issue)
-        if exec_pairs:
-            candidates = sorted({h for h, s in exec_pairs if s == from_step} - {handler})
-            print(
-                f"no steps to reset: step {from_step} not found in handler {handler}"
-                f" (try --handler {'/'.join(candidates) or '…'})",
-                file=sys.stderr,
-            )
-            return 1
-
-    if mark_done is not None:
-        by_name = {s.step_name: s for s in steps}
-        by_uuid = {s.uuid: s for s in steps}
-
-        # Collect ancestor UUIDs of from_step for validation
-        start = by_name.get(from_step)
-        ancestor_uuids: set[str] = set()
-        if start:
-            frontier = list(start.depends)
-            while frontier:
-                uid = frontier.pop()
-                if uid in ancestor_uuids:
-                    continue
-                ancestor_uuids.add(uid)
-                dep = by_uuid.get(uid)
-                if dep:
-                    frontier.extend(dep.depends)
-
-        _markable = {"failed", "cancelled", "skipped"}
-        for name in mark_done:
-            step = by_name.get(name)
-            if step is None:
-                return fail(
-                    "INVALID_VALUE",
-                    f"--mark-done {name!r}: step not found",
-                    "pass step names that exist in the current DAG run",
-                )
-            if step.uuid not in ancestor_uuids:
-                return fail(
-                    "INVALID_VALUE",
-                    f"--mark-done {name!r}: not an ancestor of {from_step!r}",
-                    "mark only steps upstream of the resume --from step",
-                )
-            if step.status not in _markable:
-                return fail(
-                    "INVALID_VALUE",
-                    f"--mark-done {name!r}: status is {step.status!r},"
-                    f" must be one of {sorted(_markable)}",
-                    "only failed, cancelled, or skipped steps may be marked done",
-                )
-
-        # Check if remaining blockers survive after simulated mark_done
-        blockers = _upstream_blockers(steps, from_step)
-        mark_done_set = set(mark_done)
-        remaining = [b for b in blockers if b.step_name not in mark_done_set]
-        if remaining:
-            # Report all blockers so option 2 keeps the requested --mark-done steps.
-            print(_format_blockers_message(issue, from_step, blockers), file=sys.stderr)
-            return 1
-
-        # All clear: write done markers then recover
-        for name in mark_done:
-            _write_step_mark_done(by_name[name])
-
-        return _recover_and_restore(issue, handler, from_step, workflow, steps, force=force)
-
-    blockers = _upstream_blockers(steps, from_step)
-    if blockers:
-        print(_format_blockers_message(issue, from_step, blockers), file=sys.stderr)
-        return 1
-
-    return _recover_and_restore(issue, handler, from_step, workflow, steps, force=force)
+    rc = _validate_and_recover_from_step(
+        issue,
+        from_step,
+        handler,
+        workflow,
+        steps,
+        mark_done=mark_done,
+        force=force,
+    )
+    if rc != 0:
+        store.remove_in_flight(issue)
+    return rc
 
 
 def _resume_phase(issue: int, phase: str) -> int:
