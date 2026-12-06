@@ -1759,14 +1759,13 @@ def _has_inline_marker(stdout: str, statuses: list[str]) -> bool:
     )
 
 
-def _mirror_stdout_tail(prefix: str, stdout: str) -> None:
-    # ghdag does not write the stdout of a non-zero task into the result, so on failure
-    # mirror the stdout tail to stderr (which is persisted) to keep diagnostics (#2532).
-    tail = stdout.splitlines()[-50:]
-    if tail:
-        print(f"[{prefix}] stdout tail ({len(tail)} lines, persisted for diagnostics):", file=sys.stderr)
-        for line in tail:
-            print(line, file=sys.stderr)
+def _write_llm_output(text: str) -> None:
+    """Write LLM order output to stderr (not mixed with engine reply blocks on stdout)."""
+    if not text:
+        return
+    sys.stderr.write(text)
+    if not text.endswith("\n"):
+        sys.stderr.write("\n")
 
 
 _REPLY_RETRY_TAIL_CHARS = 4000
@@ -1899,7 +1898,7 @@ def _run_guarded_order(
             f"[issuesmith-engine] reply contract retry: {violation}",
             file=sys.stderr,
         )
-        _mirror_stdout_tail("reply-retry", proc.stdout)
+        _write_llm_output(proc.stdout)
         sys.stderr.write(proc.stderr or "")
         with _with_env(extra_env):
             proc = _execute(
@@ -1915,7 +1914,7 @@ def _run_guarded_order(
         _maybe_raise_guarded_transient(
             proc, role=role, tier=tier, template_path=template_path
         )
-    sink.write(proc.stdout)
+    _write_llm_output(proc.stdout)
     sys.stderr.write(proc.stderr)
     statuses = extract_status_values(proc.stdout)
     if (
@@ -1923,9 +1922,8 @@ def _run_guarded_order(
         and len(statuses) == 1
         and statuses[0] in success_statuses
     ):
+        emit_pipeline_reply(statuses[0], sink=sink)
         return 0, proc.stdout
-    if proc.stdout and not proc.stdout.endswith("\n"):
-        print(file=sink)  # keep the failure status a standalone line (#4530)
     emit_pipeline_reply(failure_status, sink=sink)
     if proc.returncode != 0:
         print(f"REASON: role process exited with code {proc.returncode}", file=sink)
@@ -1940,7 +1938,6 @@ def _run_guarded_order(
             f"REASON: status '{statuses[0]}' is not an allowed marker ({expected})",
             file=sink,
         )
-    _mirror_stdout_tail("run-guarded", proc.stdout)
     out_stdout = proc.stdout
     if proc.returncode != 0:
         evidence_lines: list[str] = []
@@ -2003,8 +2000,6 @@ def _run_emit_order(
     statuses = list(run.reported)
     if run.returncode == 0 and not statuses:
         return 0, run.stdout
-    if run.stdout and not run.stdout.endswith("\n"):
-        print()  # keep the failure status a standalone line (#4530)
     emit_pipeline_reply(failure_status)
     if run.returncode != 0:
         reason = f"role process exited with code {run.returncode}"
@@ -2018,7 +2013,6 @@ def _run_emit_order(
         )
     print(f"REASON: {reason}")
     print(f"REASON: {reason}", file=sys.stderr)
-    _mirror_stdout_tail("engine-emit", run.stdout)
     return 1, run.stdout
 
 
@@ -2041,7 +2035,7 @@ def run_order(
 ) -> OrderRun:
     """Run a rendered order through the engine without emitting failure markers."""
     proc = _execute(role, order, cwd=cwd, template=template, tier=tier)
-    sys.stdout.write(proc.stdout)
+    _write_llm_output(proc.stdout)
     sys.stderr.write(proc.stderr)
     return OrderRun(
         returncode=proc.returncode,
@@ -2420,7 +2414,7 @@ def run_verified(
             template=Path(recover_template).name,
             tier=recover_tier,
         )
-        sys.stdout.write(rproc.stdout)
+        _write_llm_output(rproc.stdout)
         sys.stderr.write(rproc.stderr)
         if rproc.returncode != 0:
             emit_pipeline_reply(failure_status)
