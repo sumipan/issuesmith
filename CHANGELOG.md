@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.2 - 2026-12-07
+
+### Added
+
+- engine: route LLM segment output to stderr only
+- skills: add file-issue and operate-line guides for agents
+- skills: add report-line skill for human-facing briefings
+- queue: persist dispatch wait reasons for leadtime metrics
+
+### Fixed
+
+- resume: admit from_step resumes through queue engine slots
+- repair: fall back when handler has no phase mapping (#8961)
+
 ## 0.244.1 - 2026-12-06
 
 ### Added
