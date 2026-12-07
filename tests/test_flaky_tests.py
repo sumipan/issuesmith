@@ -39,7 +39,7 @@ class RecordingForge:
         self.comments.append((issue, body))
         return {"id": 1}
 
-    def issue_comments(self, issue: int) -> list[dict[str, Any]]:
+    def get_issue_comments(self, issue: int) -> list[dict[str, Any]]:
         return [{"body": body} for num, body in self.comments if num == issue]
 
 
@@ -138,6 +138,43 @@ def test_record_comments_when_sha_changes() -> None:
     assert forge.created == []
     assert len(forge.comments) == 1
     assert forge.comments[0][0] == 9
+
+
+def test_record_idempotent_when_marker_present_in_comment() -> None:
+    """AC-11 — same marker in an existing comment skips another comment."""
+    from issuesmith.flaky_tests import record_marker
+
+    marker = record_marker(
+        source_issue=8987,
+        source_step="p1",
+        source_sha="abc123",
+        file_path="tests/x.py",
+        test_ids=["tests/x.py::test_one", "tests/x.py::test_two"],
+    )
+    forge = RecordingForge(
+        open_issues=[
+            {
+                "number": 9,
+                "title": "Remove flaky tests from tests/x.py",
+                "body": "no marker here",
+            }
+        ]
+    )
+    forge.comments.append((9, f"<!-- {marker} -->"))
+
+    errors = record_flaky_tests(
+        _cases(),
+        source_issue=8987,
+        source_step="p1",
+        source_sha="abc123",
+        target_repo="sumipan/ghdag",
+        base_branch="main",
+        occurred_at=_FIXED,
+        forge=forge,
+    )
+
+    assert errors == []
+    assert forge.comments == [(9, f"<!-- {marker} -->")]
 
 
 def test_record_swallows_forge_errors() -> None:

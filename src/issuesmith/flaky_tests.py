@@ -102,7 +102,7 @@ class _ForgeLike(Protocol):
 
     def issue_comment(self, issue: int, body: str) -> dict[str, Any]: ...
 
-    def issue_comments(self, issue: int) -> list[dict[str, Any]]: ...
+    def get_issue_comments(self, issue: int) -> list[dict[str, Any]]: ...
 
 
 def _group_by_file(cases: Sequence[FlakyTestCase]) -> dict[str, list[FlakyTestCase]]:
@@ -195,11 +195,15 @@ def record_flaky_tests(
         existing_body = str(existing.get("body") or "")
         if _body_has_marker(existing_body, marker):
             continue
-        list_comments = getattr(client, "issue_comments", None)
         try:
-            comments = list_comments(issue_number) if list_comments else []
-        except Exception:
-            comments = []
+            comments = client.get_issue_comments(issue_number)
+        except Exception as exc:
+            errors.append(f"list comments on #{issue_number} for {file_path}: {exc}")
+            print(
+                f"flaky_tests: comment listing failed on #{issue_number}: {exc}",
+                file=sys.stderr,
+            )
+            continue
         if _comment_has_marker(comments, marker):
             continue
         try:

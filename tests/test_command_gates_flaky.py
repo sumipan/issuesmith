@@ -216,6 +216,9 @@ def test_diagnostic_env_json_sorted(tmp_path: Path) -> None:
     def capture(*, extra_env=None, prepare_report=True):
         if extra_env:
             seen.update(extra_env)
+            report = root / "reports/junit.xml"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            report.write_text("<testsuites/>", encoding="utf-8")
             return (0, "")
         return (1, "")
 
@@ -226,3 +229,35 @@ def test_diagnostic_env_json_sorted(tmp_path: Path) -> None:
     assert seen["ISSUESMITH_FAILED_JUNIT_CASES"] == (
         '[{"id":"A::a","file":"tests/a.py"},{"id":"Z::b","file":"tests/z.py"}]'
     )
+
+
+def test_diagnostic_success_without_report_fails_closed(tmp_path: Path) -> None:
+    """AC-7 — a successful command without a readable report is inconclusive."""
+    gate = _gate(tmp_path, ["true"])
+    cases = [FlakyTestCase(test_id="C::t", file="tests/out_scope.py")]
+
+    with patch.object(gate, "_run_cmd", return_value=(0, "")):
+        still_failing = gate._diagnose_out_of_scope(cases)
+
+    assert still_failing == ["C::t"]
+
+
+def test_diagnostic_malformed_report_fails_closed(tmp_path: Path) -> None:
+    """AC-7 — malformed diagnostic XML is inconclusive and is not retried."""
+    gate = _gate(tmp_path, ["true"])
+    cases = [FlakyTestCase(test_id="C::t", file="tests/out_scope.py")]
+    calls = 0
+
+    def run_once(*, extra_env=None, prepare_report=True):
+        nonlocal calls
+        calls += 1
+        report = tmp_path / "reports/junit.xml"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("not xml", encoding="utf-8")
+        return (1, "")
+
+    with patch.object(gate, "_run_cmd", side_effect=run_once):
+        still_failing = gate._diagnose_out_of_scope(cases)
+
+    assert still_failing == ["C::t"]
+    assert calls == 1

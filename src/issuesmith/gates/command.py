@@ -738,14 +738,14 @@ class CommandTestsGate:
             rc, _ = self._run_cmd(extra_env=extra_env, prepare_report=False)
         except CommandStartError:
             return sorted(target_ids)
-        if rc == 0:
-            return []
         if rc in _INTERRUPTED_RC or rc == 124:
             return sorted(target_ids)
         report = self._root / self._report_path
         rerun_ids = read_junit_failed_ids(report)
         if rerun_ids is None:
             return sorted(target_ids)
+        if rc == 0:
+            return []
         rerun_failed = {_func_id(i) for i in rerun_ids}
         still_failing = [
             test_id
