@@ -181,9 +181,10 @@ def _junit_path_from_argv(argv: list[str]) -> Path | None:
 
 
 def run_pytest(args: list[str]) -> int:
-    cmd = [sys.executable, "-m", "pytest", *args]
+    cmd = [sys.executable, "-m", "pytest", "--assert=plain", *args]
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
-        proc = subprocess.run(cmd, timeout=TIMEOUT_SECONDS)
+        proc = subprocess.run(cmd, timeout=TIMEOUT_SECONDS, env=env)
         return proc.returncode
     except subprocess.TimeoutExpired:
         print("affected tests exceeded 300s", file=sys.stderr)

@@ -131,7 +131,7 @@ def record_flaky_tests(
 
     lang = get_config().language
     errors: list[str] = []
-    client: _ForgeLike = forge  # type: ignore[assignment]
+    client: _ForgeLike = forge
 
     try:
         open_issues = client.list_all_issues("open")
