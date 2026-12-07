@@ -16,7 +16,11 @@ from typing import Callable, Sequence, TypeVar
 from urllib.parse import unquote
 
 from issuesmith.errors import IssuesmithError
-from issuesmith.flaky_tests import FlakyTestCase, diagnostic_cases_json
+from issuesmith.flaky_tests import (
+    FlakyTestCase,
+    diagnostic_cases_json,
+    normalize_junit_file,
+)
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
 
@@ -132,6 +136,27 @@ def read_junit_failed_files(path: Path) -> dict[str, str] | None:
         for test_id, file_attr in rows
         if file_attr
     }
+
+
+def read_junit_test_files(path: Path) -> dict[str, str] | None:
+    """Map every JUnit test ID to its file, or None for unreadable/ambiguous XML."""
+    try:
+        root = ET.fromstring(path.read_text(encoding="utf-8"))
+    except (OSError, ET.ParseError):
+        return None
+    result: dict[str, str] = {}
+    for elem in root.iter("testcase"):
+        name = (elem.get("name") or "").strip()
+        file_attr = (elem.get("file") or "").strip()
+        if not name or not file_attr:
+            continue
+        classname = (elem.get("classname") or "").strip()
+        test_id = f"{classname}::{name}" if classname else name
+        previous = result.get(test_id)
+        if previous is not None and previous != file_attr:
+            return None
+        result[test_id] = file_attr
+    return result
 
 
 def _command_timeout_sec() -> float:
@@ -744,14 +769,23 @@ class CommandTestsGate:
         rerun_ids = read_junit_failed_ids(report)
         if rerun_ids is None:
             return sorted(target_ids)
+        rerun_files = read_junit_test_files(report)
+        if rerun_files is None:
+            return sorted(target_ids)
+        inconclusive = {
+            case.test_id
+            for case in cases
+            if normalize_junit_file(self._root, rerun_files.get(case.test_id))
+            != case.file
+        }
         if rc == 0:
-            return []
+            return sorted(inconclusive)
         rerun_failed = {_func_id(i) for i in rerun_ids}
-        still_failing = [
+        still_failing = {
             test_id
             for test_id in target_ids
             if _func_id(test_id) in rerun_failed
-        ]
+        } | inconclusive
         return sorted(still_failing)
 
     def fix(self, inp: ContractInput) -> ContractInput:

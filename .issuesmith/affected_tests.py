@@ -114,6 +114,35 @@ def _normalize_repo_file(root: Path, raw: str) -> str | None:
         return None
 
 
+def _pytest_node_id(test_id: str, file_path: str) -> str:
+    """Convert the gate's JUnit ``classname::name`` ID to a pytest node ID."""
+    if test_id.startswith(f"{file_path}::"):
+        return test_id
+    if "::" not in test_id:
+        raise ValueError("id is not a JUnit classname::name")
+
+    classname, name = test_id.split("::", 1)
+    path = PurePosixPath(file_path)
+    module_parts = list(path.with_suffix("").parts)
+    module_candidates = [".".join(module_parts)]
+    if module_parts:
+        module_candidates.append(module_parts[-1])
+
+    class_parts: list[str] | None = None
+    for module in sorted(set(module_candidates), key=len, reverse=True):
+        if classname == module:
+            class_parts = []
+            break
+        prefix = f"{module}."
+        if classname.startswith(prefix):
+            class_parts = classname[len(prefix):].split(".")
+            break
+    if class_parts is None:
+        raise ValueError("id classname does not match file")
+
+    return "::".join([file_path, *class_parts, name])
+
+
 def parse_failed_junit_cases(root: Path, raw: str) -> list[str]:
     """Parse diagnostic JSON into pytest node IDs (fail closed on bad input)."""
     try:
@@ -136,7 +165,7 @@ def parse_failed_junit_cases(root: Path, raw: str) -> list[str]:
         norm = _normalize_repo_file(root, file_path)
         if norm is None:
             raise ValueError("file outside worktree")
-        node_ids.append(test_id)
+        node_ids.append(_pytest_node_id(test_id, norm))
     return sorted(set(node_ids))
 
 

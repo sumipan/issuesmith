@@ -218,7 +218,11 @@ def test_diagnostic_env_json_sorted(tmp_path: Path) -> None:
             seen.update(extra_env)
             report = root / "reports/junit.xml"
             report.parent.mkdir(parents=True, exist_ok=True)
-            report.write_text("<testsuites/>", encoding="utf-8")
+            report.write_text(
+                '<testsuites><testcase classname="A" name="a" file="tests/a.py"/>'
+                '<testcase classname="Z" name="b" file="tests/z.py"/></testsuites>',
+                encoding="utf-8",
+            )
             return (0, "")
         return (1, "")
 
@@ -261,3 +265,24 @@ def test_diagnostic_malformed_report_fails_closed(tmp_path: Path) -> None:
 
     assert still_failing == ["C::t"]
     assert calls == 1
+
+
+def test_diagnostic_lost_id_file_mapping_fails_closed(tmp_path: Path) -> None:
+    """AC-7 — a diagnostic report with a changed file mapping is inconclusive."""
+    gate = _gate(tmp_path, ["true"])
+    cases = [FlakyTestCase(test_id="C::t", file="tests/out_scope.py")]
+
+    def write_mismatched_report(*, extra_env=None, prepare_report=True):
+        report = tmp_path / "reports/junit.xml"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(
+            '<testsuites><testcase classname="C" name="t" '
+            'file="tests/different.py"/></testsuites>',
+            encoding="utf-8",
+        )
+        return (0, "")
+
+    with patch.object(gate, "_run_cmd", side_effect=write_mismatched_report):
+        still_failing = gate._diagnose_out_of_scope(cases)
+
+    assert still_failing == ["C::t"]

@@ -171,8 +171,8 @@ def test_diagnostic_json_runs_only_listed_node_ids(
     run_mock = mock.MagicMock(return_value=0)
 
     raw = (
-        '[{"id":"tests/test_a.py::test_a","file":"tests/test_a.py"},'
-        '{"id":"tests/test_b.py::test_b","file":"tests/test_b.py"}]'
+        '[{"id":"tests.test_a::test_a","file":"tests/test_a.py"},'
+        '{"id":"tests.test_b.TestB::test_b","file":"tests/test_b.py"}]'
     )
     monkeypatch.setenv("ISSUESMITH_FAILED_JUNIT_CASES", raw)
     monkeypatch.chdir(repo)
@@ -183,7 +183,20 @@ def test_diagnostic_json_runs_only_listed_node_ids(
     run_mock.assert_called_once()
     args = run_mock.call_args[0][0]
     assert "tests/test_a.py::test_a" in args
-    assert "tests/test_b.py::test_b" in args
+    assert "tests/test_b.py::TestB::test_b" in args
+
+
+def test_diagnostic_json_rejects_id_from_another_file(
+    tmp_path: Path, affected_tests,
+) -> None:
+    """AC-9 — mismatched JUnit ID/file input fails closed."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    raw = '[{"id":"tests.test_b::test_b","file":"tests/test_a.py"}]'
+
+    with pytest.raises(ValueError, match="does not match file"):
+        affected_tests.parse_failed_junit_cases(repo, raw)
 
 
 def test_invalid_diagnostic_json_fails_without_pytest(
