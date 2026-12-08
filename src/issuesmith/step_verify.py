@@ -38,9 +38,6 @@ _INTENTIONAL_HOLD_ID = normalize_rule_id("design_lint.intentional_hold")
 _EXCLUDED_RULE_IDS = frozenset({_INTENTIONAL_HOLD_ID})
 _MILESTONE_LABEL = "scope:" + "milestone"
 _REAL_LABEL_GATES = frozenset({"milestone_consistency"})
-_SCOPE_SIZE_PROMOTE_IDS = frozenset(
-    {"scope_size.too_many_files", "scope_size.too_many_concerns"}
-)
 
 
 def assumed_labels(body: str, labels: list[str]) -> list[str]:
@@ -270,20 +267,14 @@ def apply_deterministic_recovery(
     dry_run: bool = False,
     persist: bool = True,
 ) -> DeterministicRecoveryResult:
-    """Apply auto-fixable helpers and scope_size→milestone promotion before LLM recovery."""
+    """Apply auto-fixable helpers before LLM recovery."""
     from issuesmith.gate_rules.milestone_consistency import (
         apply_auto_fixable_helpers,
         apply_body_autofixes,
-        fix_label_missing,
     )
     from issuesmith.gate_rules.milestone_subdesign_rules import (
-        PLACEHOLDER_DESIGN_ID,
         apply_inferred_dependency_fixes,
         apply_sub_plan_dep_format_fixes,
-    )
-    from issuesmith.gate_rules.scope_size import (
-        promote_oversized_issue_body,
-        promotion_declined,
     )
 
     original_body = body
@@ -292,16 +283,6 @@ def apply_deterministic_recovery(
 
     before = collect_violations(body, new_labels, issue_number=issue)
     before_ids = {v.rule_id for v in before}
-
-    if before_ids & _SCOPE_SIZE_PROMOTE_IDS and not promotion_declined(body):
-        promoted = promote_oversized_issue_body(body)
-        if promoted != body:
-            body = promoted
-            applied.append("scope_size.promote_to_milestone")
-        fix_label_missing(client, issue, dry_run=dry_run)
-        if _MILESTONE_LABEL not in new_labels:
-            new_labels.append(_MILESTONE_LABEL)
-        applied.append("milestone_consistency.fix_label_missing")
 
     body, body_applied = apply_body_autofixes(body)
     body, dep_format_applied = apply_sub_plan_dep_format_fixes(body)
@@ -337,13 +318,6 @@ def apply_deterministic_recovery(
                 "verify still failing after deterministic recovery: "
                 + ", ".join(sorted(remaining_ids))
             )
-        if PLACEHOLDER_DESIGN_ID in remaining_ids:
-            unresolved_reason = (
-                (unresolved_reason or "")
-                + "; promoted sub designs need LLM design"
-                " (milestone_subdesign.placeholder_design)"
-            )
-
     llm_violations = tuple(v for v in remaining if not v.auto_fixable)
     return DeterministicRecoveryResult(
         body=body,

@@ -605,3 +605,51 @@ def _cycle_subs() -> list[str]:
 
 def _plan_row(body: str, num: int) -> str:
     return next(line for line in body.splitlines() if line.startswith(f"| {num} | part {num} |"))
+
+
+def test_sub_over_max_files_is_violation():
+    """Issue #9104: each sub is sized with the same measure_size as the parent."""
+    rows = [(f"src/a/f{i}.py", "modify", f"change {i}") for i in range(9)]
+    body = _dep_body([_dep_sub(1, rows)], ["None"])
+    hits = [
+        v
+        for v in _check(body, MILESTONE_LABELS)
+        if v.rule_id == "milestone_subdesign.sub_too_many_files"
+    ]
+    assert len(hits) == 1
+    assert "Sub 1" in hits[0].message
+    assert "9/8" in hits[0].message
+
+
+def test_plan_row_depending_on_later_row_is_violation():
+    """Issue #9104: plan rows must not depend on later rows."""
+    blocks = [
+        _dep_sub(1, [("src/a/x.py", "modify", "a")]),
+        _dep_sub(2, [("src/b/y.py", "modify", "b")]),
+    ]
+    body = _dep_body(blocks, ["#2", "None"])
+    hits = [
+        v
+        for v in _check(body, MILESTONE_LABELS)
+        if v.rule_id == "milestone_subdesign.sub_plan_forward_dependency"
+    ]
+    assert len(hits) == 1
+    assert "row 1 depends on later row #2" in hits[0].message
+
+
+def test_plan_within_limits_with_backward_deps_passes_new_checks():
+    """Issue #9104: valid sub sizes and backward-only deps pass the new rules."""
+    blocks = [
+        _dep_sub(
+            1,
+            [("src/a/f1.py", "modify", "a"), ("src/a/f2.py", "modify", "a")],
+        ),
+        _dep_sub(
+            2,
+            [("src/b/f1.py", "modify", "b"), ("src/b/f2.py", "modify", "b")],
+        ),
+    ]
+    body = _dep_body(blocks, ["None", "#1"])
+    ids = set(_rule_ids(_check(body, MILESTONE_LABELS)))
+    assert "milestone_subdesign.sub_too_many_files" not in ids
+    assert "milestone_subdesign.sub_plan_forward_dependency" not in ids
