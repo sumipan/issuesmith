@@ -345,6 +345,27 @@ def map_step_result(
             get_forge().issue_comment(issue_num, recovery)
         if pipeline_status:
             emit_pipeline_reply(pipeline_status)
+        if exit_code != 0:
+            issue_num = int(context.get("issue_number") or "0")
+            workflow = _workflow_name(context)
+            full_andon = _FullAndon(
+                id=f"{workflow}:{issue_num}:{step_id}:0",
+                kind="blocked",
+                issue=issue_num,
+                step=step_id,
+                summary=(
+                    f"step {step_id} exited with code {exit_code} without an andon"
+                ),
+                rule_id="step.exit_nonzero",
+                facts=_make_andon_facts(
+                    step_id=step_id,
+                    context=context,
+                    trigger="step_exit",
+                    rule_ids=["step.exit_nonzero"],
+                    extra={"exit_code": exit_code},
+                ),
+            )
+            _raise_andon(get_forge(), full_andon)
         if exit_code == 0:
             _project_step_done(step_id, context)
         return exit_code
