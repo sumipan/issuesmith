@@ -568,11 +568,26 @@ def _validate_answered_by(value: str) -> str:
     return value
 
 
+def _andon_raised_fields(andon: Andon) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "rule_ids": _rule_ids_from_andon(andon),
+        "cause": classify_cause(andon),
+    }
+    facts = andon.facts or {}
+    trigger = facts.get("trigger")
+    if isinstance(trigger, str) and trigger:
+        out["trigger"] = trigger
+    step_failed = failed_step(andon)
+    if step_failed:
+        out["failed_step"] = step_failed
+    return out
+
+
 def _write_metrics(
     path: Path,
     event: str,
     andon: Andon,
-    extra: dict[str, str] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     from issuesmith.metrics_events import append_event
 
@@ -741,7 +756,7 @@ def raise_andon(
         for sink in sinks or []:
             sink.emit(andon)
         path = metrics_path if metrics_path is not None else _default_metrics_path()
-        _write_metrics(path, "andon_raised", andon)
+        _write_metrics(path, "andon_raised", andon, _andon_raised_fields(andon))
         return
 
     phase = phase_for_step(andon.step, get_config())
@@ -759,7 +774,7 @@ def raise_andon(
         sink.emit(andon)
 
     path = metrics_path if metrics_path is not None else _default_metrics_path()
-    _write_metrics(path, "andon_raised", andon)
+    _write_metrics(path, "andon_raised", andon, _andon_raised_fields(andon))
 
 
 def _release_stopped_issue(andon: Andon) -> None:

@@ -409,6 +409,70 @@ def test_raise_andon_drops_stopped_issue(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# andon_raised metrics fields (Issue #9038)
+# ---------------------------------------------------------------------------
+
+
+def test_andon_raised_metrics_includes_gate_rule_ids_and_cause(tmp_path):
+    """Refs #9038 AC-1."""
+    from issuesmith.andon import Andon, raise_andon
+
+    client = _fake_client()
+    mfile = tmp_path / "metrics.jsonl"
+    andon = Andon(
+        id="wf:1:b1:0",
+        kind="decision",
+        issue=1,
+        step="b1",
+        summary="design lint",
+        rule_id="design_lint.yaml_contract.missing_block",
+        facts={
+            "failed_step": "b1",
+            "trigger": "gate",
+            "rule_ids": ["design_lint.yaml_contract.missing_block"],
+        },
+    )
+    with (
+        patch("issuesmith.andon.QueueStore", return_value=MagicMock()),
+        patch("issuesmith.andon.project_issue"),
+    ):
+        raise_andon(client, andon, metrics_path=mfile)
+    row = json.loads(mfile.read_text().strip())
+    assert row["event"] == "andon_raised"
+    assert row["rule_ids"] == ["design_lint.yaml_contract.missing_block"]
+    assert row["cause"] == "issue_design"
+    assert row["failed_step"] == "b1"
+    assert row["trigger"] == "gate"
+
+
+def test_andon_raised_metrics_includes_observe_dag_terminated_trigger(tmp_path):
+    """Refs #9038 AC-2."""
+    from issuesmith.andon import Andon, raise_andon
+
+    client = _fake_client()
+    mfile = tmp_path / "metrics.jsonl"
+    andon = Andon(
+        id="wf:1:observe:0",
+        kind="blocked",
+        issue=1,
+        step="observe",
+        summary="dag terminated",
+        facts={"failed_step": "p1", "trigger": "dag_terminated"},
+    )
+    with (
+        patch("issuesmith.andon.QueueStore", return_value=MagicMock()),
+        patch("issuesmith.andon.project_issue"),
+    ):
+        raise_andon(client, andon, metrics_path=mfile)
+    row = json.loads(mfile.read_text().strip())
+    assert row["trigger"] == "dag_terminated"
+    assert row["rule_ids"] == []
+    assert row["cause"] == "unknown"
+    assert "failed_step" in row
+    assert row["failed_step"] == "p1"
+
+
+# ---------------------------------------------------------------------------
 # Cause classification and answer actions (Issue #8075)
 # ---------------------------------------------------------------------------
 

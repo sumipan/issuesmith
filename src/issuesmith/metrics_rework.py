@@ -116,6 +116,17 @@ def _basename_template(value: Any) -> str:
     return Path(text).name
 
 
+def _sorted_count_dict(counts: Mapping[str, int]) -> dict[str, int]:
+    return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+
+
+def _format_andon_breakdown(label: str, counts: Mapping[str, int]) -> str:
+    if not counts:
+        return f"  {label}: -"
+    parts = " ".join(f"{name}={count}" for name, count in counts.items())
+    return f"  {label}: {parts}"
+
+
 def resolve_cause_target(cause: str, cause_targets: Mapping[str, str]) -> str | None:
     norm_cause = normalize_rule_id(cause)
     matches = [
@@ -628,10 +639,16 @@ def compute(
         submitted_by_week[week_label].add(issue)
 
     andon_by_week: dict[str, int] = defaultdict(int)
+    andon_by_cause_week: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    andon_by_trigger_week: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for row in andon_raised_rows:
         ts = row["_parsed_ts"]
         week_label, _ = _week_info(ts)
         andon_by_week[week_label] += 1
+        cause_key = str(row.get("cause") or "unknown")
+        trigger_key = str(row.get("trigger") or row.get("step") or "unknown")
+        andon_by_cause_week[week_label][cause_key] += 1
+        andon_by_trigger_week[week_label][trigger_key] += 1
 
     week_keys = sorted(
         set(active_by_week) | set(done_by_week) | {item.week for item in rework_items + noise_items},
@@ -664,6 +681,16 @@ def compute(
         q2 = (total_rework / active_issues) if active_issues else 0.0
         submitted = len(submitted_by_week.get(week_label, set()))
         andon_raised = andon_by_week.get(week_label, 0)
+        andon_by_cause = (
+            _sorted_count_dict(andon_by_cause_week[week_label])
+            if andon_raised
+            else {}
+        )
+        andon_by_trigger = (
+            _sorted_count_dict(andon_by_trigger_week[week_label])
+            if andon_raised
+            else {}
+        )
         q3 = (andon_raised / submitted) if submitted else 0.0
 
         cost_usd = week_cost.get(week_label, 0.0)
@@ -723,6 +750,8 @@ def compute(
                 "noise": len(noise_week),
                 "q3_andon_rate": q3,
                 "andon_raised": andon_raised,
+                "andon_by_cause": andon_by_cause,
+                "andon_by_trigger": andon_by_trigger,
                 "submitted_issues": submitted,
                 "q4_cost_per_issue_usd": q4,
                 "cost_usd": cost_usd,
@@ -775,6 +804,8 @@ def format_text(result: Mapping[str, Any]) -> str:
         lines.append(f"  Q1 first-pass rate: {q1_text}")
         lines.append(f"  Q2 rework / issue: {week.get('q2_rework_per_issue', 0):.2f}")
         lines.append(f"  Q3 andon rate: {week.get('q3_andon_rate', 0):.2%}")
+        lines.append(_format_andon_breakdown("Andon by cause", week.get("andon_by_cause") or {}))
+        lines.append(_format_andon_breakdown("Andon by trigger", week.get("andon_by_trigger") or {}))
         q4 = week.get("q4_cost_per_issue_usd")
         lines.append(f"  Q4 cost / issue (USD): {q4:.2f}" if q4 is not None else "  Q4 cost / issue (USD): n/a")
         lines.append(
