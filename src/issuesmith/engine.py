@@ -50,9 +50,10 @@ from ruamel.yaml import YAML
 
 from issuesmith.andon import Andon as _AndonModel
 from issuesmith.andon import raise_andon as _raise_andon
-from issuesmith.config import get_config
+from issuesmith.config import ConfigError, get_config
 from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route
+from issuesmith.errors import InvalidValueError, IssuesmithError
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.target_checks import (
@@ -534,9 +535,16 @@ def _state_source_label(state_path: Path | None) -> str:
     return f"paths.engine_state:{state_path}"
 
 
+_ENGINE_STATE_HINT = (
+    "fix the engine state file (paths.engine_state) or rewrite the role with: "
+    "issuesmith engine switch <role> <engine>"
+)
+_WORKFLOW_FILE_HINT = "fix the workflow file (paths.workflow); it must be a YAML mapping"
+
+
 def _validate_state(data: Any) -> dict[str, dict[str, Any]]:
     if not isinstance(data, dict):
-        raise ValueError("engine state must be a mapping")
+        raise ConfigError("engine state must be a mapping", hint=_ENGINE_STATE_HINT)
 
     normalized: dict[str, dict[str, Any]] = {}
     defaults = _default_state()
@@ -546,24 +554,39 @@ def _validate_state(data: Any) -> dict[str, dict[str, Any]]:
             continue
         value = data[role]
         if not isinstance(value, dict):
-            raise ValueError(f"missing role configuration: {role}")
+            raise ConfigError(
+                f"missing role configuration: {role}",
+                hint=_ENGINE_STATE_HINT,
+            )
         engine = value.get("engine")
         model = value.get("model")
         if engine not in allowed_engines:
             allowed = ", ".join(sorted(allowed_engines))
-            raise ValueError(f"{role} engine must be one of: {allowed}")
+            raise ConfigError(
+                f"{role} engine must be one of: {allowed}",
+                hint=_ENGINE_STATE_HINT,
+            )
         if not isinstance(model, str) or not model.strip():
-            raise ValueError(f"{role} model must be a non-empty string")
+            raise ConfigError(
+                f"{role} model must be a non-empty string",
+                hint=_ENGINE_STATE_HINT,
+            )
         normalized[role] = {"engine": engine, "model": model.strip()}
         timeout = value.get("timeout_sec")
         if timeout is not None:
             if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
-                raise ValueError(f"{role} timeout_sec must be a positive number")
+                raise ConfigError(
+                    f"{role} timeout_sec must be a positive number",
+                    hint=_ENGINE_STATE_HINT,
+                )
             normalized[role]["timeout_sec"] = timeout
         light_model = value.get("light_model")
         if light_model is not None:
             if not isinstance(light_model, str) or not light_model.strip():
-                raise ValueError(f"{role} light_model must be a non-empty string")
+                raise ConfigError(
+                    f"{role} light_model must be a non-empty string",
+                    hint=_ENGINE_STATE_HINT,
+                )
             normalized[role]["light_model"] = light_model.strip()
     return normalized
 
@@ -797,7 +820,10 @@ def _load_workflow() -> dict[str, Any]:
     with WORKFLOW_FILE.open(encoding="utf-8") as stream:
         data = yaml.load(stream)
     if not isinstance(data, dict):
-        raise ValueError("issuesmith workflow must be a mapping")
+        raise ConfigError(
+            "issuesmith workflow must be a mapping",
+            hint=_WORKFLOW_FILE_HINT,
+        )
     return data
 
 
@@ -806,7 +832,10 @@ def switch_role(
 ) -> int:
     if engine not in ROLE_ENGINES[role]:
         allowed = ", ".join(sorted(ROLE_ENGINES[role]))
-        raise ValueError(f"{role} engine must be one of: {allowed}")
+        raise InvalidValueError(
+            f"{role} engine must be one of: {allowed}",
+            hint=f"choose one of: {allowed}",
+        )
 
     selected_model = model or _heavy_model_for(role, engine)
     state = load_state()
@@ -952,7 +981,10 @@ def _working_directory(cwd: str | None) -> Path | None:
         path = REPO_ROOT / path
     path = path.resolve()
     if not path.is_dir():
-        raise ValueError(f"working directory does not exist: {path}")
+        raise InvalidValueError(
+            f"working directory does not exist: {path}",
+            hint="pass an existing directory to --cwd",
+        )
     return path
 
 
@@ -1262,7 +1294,10 @@ def _execute(
     if engine is not None:
         if engine not in ROLE_ENGINES[role]:
             allowed = ", ".join(sorted(ROLE_ENGINES[role]))
-            raise ValueError(f"{role} engine must be one of: {allowed}")
+            raise InvalidValueError(
+                f"{role} engine must be one of: {allowed}",
+                hint=f"choose one of: {allowed}",
+            )
         if engine != selection.engine:
             heavy = _heavy_model_for(role, engine)
             selection = RoleSelection(engine=engine, model=heavy)
@@ -2182,10 +2217,14 @@ def run_guarded(
 ) -> int:
     for status in success_statuses:
         if status.endswith("_SKIPPED"):
-            raise ValueError(
+            raise InvalidValueError(
                 f"success_statuses must not contain *_SKIPPED patterns: {status!r}; "
                 "a skipped step is not a success — handle it with skip_verify_statuses "
-                "in run_verified or a dedicated failure_status"
+                "in run_verified or a dedicated failure_status",
+                hint=(
+                    "remove *_SKIPPED from --success; handle skips with "
+                    "--skip-verify-on in run-verified"
+                ),
             )
 
     if requires_step is not None:
@@ -2618,6 +2657,15 @@ def main(argv: list[str] | None = None) -> int:
             issue_number = _issue_number_from_variables(variables)
         handle_retry_signal(sig, args.action, issue_number)
         return 0
+    except IssuesmithError as exc:
+        from issuesmith.cli_errors import fail
+
+        return fail(
+            exc.code,
+            exc.message,
+            exc.hint,
+            output_json=bool(getattr(args, "json", False)),
+        )
     except (OSError, RuntimeError, ValueError) as exc:
         print(f"REJECTED:{exc}", file=sys.stderr)
         return 1

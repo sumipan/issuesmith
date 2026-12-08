@@ -22,6 +22,7 @@ from ghdag.quota import QuotaGate, QuotaSnapshot
 from issuesmith.cli_errors import ContractParser, fail
 from issuesmith.config import get_config
 from issuesmith.engine_route import build_route
+from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
 from issuesmith.gate_rules.scope_coupling import (
     deletion_references_for_body,
@@ -543,7 +544,15 @@ def _resolve_engine(
         role, engine_state_path=engine_state_path, quota_path=quota_path
     )
     if sel.selected_engine is None:
-        raise RuntimeError(f"no available engine for role {role}")
+        raise IssuesmithError(
+            f"no available engine for role {role}",
+            code="FAILED",
+            hint=(
+                f"every engine on the {role} route is paused; check issuesmith queue "
+                "status, wait for the quota reset, or pin another engine with "
+                f"issuesmith engine switch {role} <engine>"
+            ),
+        )
     return sel.selected_engine
 
 

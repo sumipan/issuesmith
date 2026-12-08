@@ -32,3 +32,9 @@ class IssuesmithError(GhdagError):
             "hint": self.hint,
             "exit_code": self.exit_code,
         }
+
+
+class InvalidValueError(IssuesmithError, ValueError):
+    """User-facing input or CLI argument error."""
+
+    code = "INVALID_VALUE"
