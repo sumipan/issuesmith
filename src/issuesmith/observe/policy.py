@@ -57,6 +57,7 @@ class AndonAction:
     # raise the andon once per occurrence. Empty means "one andon per issue".
     key: str = ""
     namespace: str = ""
+    rule_id: str = ""
     facts: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -161,17 +162,25 @@ def _dag_terminated_facts(event: DagTerminatedEvent) -> dict[str, Any]:
         facts["failure_class"] = event.failure_class
     if event.stderr_tail:
         facts["stderr_tail"] = event.stderr_tail
+    if event.result_code:
+        facts["result_code"] = event.result_code
+    if event.result_reason:
+        facts["result_reason"] = event.result_reason
     return facts
 
 
 def _dag_terminated_andon(event: DagTerminatedEvent, *, reason: str) -> AndonAction:
+    summary = reason
+    if event.result_reason:
+        summary = f"{reason}\n{event.result_reason}"
     return AndonAction(
         kind="blocked",
         issue=event.issue,
-        summary=reason,
+        summary=summary,
         evidence=f"uuid={event.failed_uuid} result={event.result_path}",
         key=f"dag_terminated:{_strip_generation(event.key)}",
         namespace=event.namespace,
+        rule_id=event.result_code,
         facts=_dag_terminated_facts(event),
     )
 
@@ -691,6 +700,7 @@ def execute(
                 step="observe",
                 summary=action.summary,
                 evidence=action.evidence,
+                rule_id=action.rule_id,
                 namespace=action.namespace,
                 facts=dict(action.facts),
             )

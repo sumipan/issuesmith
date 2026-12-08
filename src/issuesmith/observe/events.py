@@ -113,6 +113,9 @@ class DagTerminatedEvent(ObserveEvent):
     mark_seen: bool = False
     # Repeat tick for an already-seen failure (andon sync only).
     sync_only: bool = False
+    # Parsed from the failed task result file (refs #9129).
+    result_code: str = ""
+    result_reason: str = ""
 
 
 @dataclass(frozen=True)
