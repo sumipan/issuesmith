@@ -203,8 +203,8 @@ def _changed_src_py_files(worktree: Path, base: str) -> list[str]:
     ]
 
 
-def _all_changes(worktree: Path, base: str) -> tuple[set[str], set[str]]:
-    """Return ``(gained, lost)`` export names from literal ``__all__`` diffs (#8469)."""
+def _all_lost(worktree: Path, base: str) -> set[str]:
+    """Return export names removed from literal ``__all__`` diffs (#8469, #9066)."""
     proc = _run_git(
         worktree,
         "diff",
@@ -215,8 +215,7 @@ def _all_changes(worktree: Path, base: str) -> tuple[set[str], set[str]]:
         "src",
     )
     if proc.returncode != 0:
-        return set(), set()
-    gained: set[str] = set()
+        return set()
     lost: set[str] = set()
     for line in proc.stdout.splitlines():
         if not line:
@@ -258,9 +257,8 @@ def _all_changes(worktree: Path, base: str) -> tuple[set[str], set[str]]:
                 continue
             before = before_names
             after = after_names
-        gained |= after - before
         lost |= before - after
-    return gained, lost
+    return lost
 
 
 def _positional_slots(args: ast.arguments) -> list[tuple[str, str]]:
@@ -446,14 +444,7 @@ def decide_bump(worktree: Path, base: str) -> BumpDecision:
         if b1:
             return b1
 
-        all_gained, all_lost = _all_changes(worktree, base)
-        if all_gained:
-            return BumpDecision(
-                "Y",
-                "A2",
-                f"A2 — __all__ gained {sorted(all_gained)!r}",
-            )
-
+        all_lost = _all_lost(worktree, base)
         if all_lost:
             return BumpDecision(
                 "Y",
