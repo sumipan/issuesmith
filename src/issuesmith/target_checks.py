@@ -426,17 +426,8 @@ def ensure_setup(worktree: Path) -> tuple[Path, ...]:
     return paths
 
 
-def load_target_checks(worktree: Path) -> TargetChecks | None:
-    """Return declared checks, or ``None`` when the declaration file is absent."""
-    path = _checks_file(worktree)
-    if not path.is_file():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise TargetChecksError(
-            f"{CHECKS_RELPATH.as_posix()}: cannot read file ({exc})",
-        ) from exc
+def parse_target_checks(text: str) -> TargetChecks:
+    """Parse declaration YAML text into :class:`TargetChecks`."""
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
@@ -458,6 +449,20 @@ def load_target_checks(worktree: Path) -> TargetChecks | None:
         setup=_parse_setup(data.get("setup")),
         version=_parse_version(data.get("version")),
     )
+
+
+def load_target_checks(worktree: Path) -> TargetChecks | None:
+    """Return declared checks, or ``None`` when the declaration file is absent."""
+    path = _checks_file(worktree)
+    if not path.is_file():
+        return None
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise TargetChecksError(
+            f"{CHECKS_RELPATH.as_posix()}: cannot read file ({exc})",
+        ) from exc
+    return parse_target_checks(text)
 
 
 class SkippedGate:

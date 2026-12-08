@@ -780,10 +780,57 @@ def _build_publish_diff(
 
 
 
-def _load_declared_checks(worktree_path: Path):
-    from issuesmith.target_checks import TargetChecksError, load_target_checks
+_CHECKS_RELPATH = ".issuesmith/checks.yaml"
+
+
+def _load_declared_checks(worktree_path: Path, base_branch: str):
+    from issuesmith.target_checks import TargetChecksError, load_target_checks, parse_target_checks
+
+    remote_ref = f"origin/{base_branch}"
+    verified = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(worktree_path),
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            f"{remote_ref}^{{commit}}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if verified.returncode != 0:
+        from issuesmith.gates import GateBuildError
+
+        raise GateBuildError(
+            f"cannot read {remote_ref} to load {_CHECKS_RELPATH}",
+            hint=f"fetch {remote_ref} in the worktree",
+        )
 
     try:
+        if _exists_on_base(worktree_path, base_branch, _CHECKS_RELPATH):
+            shown = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(worktree_path),
+                    "show",
+                    f"{remote_ref}:{_CHECKS_RELPATH}",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if shown.returncode != 0:
+                from issuesmith.gates import GateBuildError
+
+                raise GateBuildError(
+                    f"cannot read {remote_ref} to load {_CHECKS_RELPATH}",
+                    hint=f"fetch {remote_ref} in the worktree",
+                )
+            return parse_target_checks(shown.stdout)
         return load_target_checks(worktree_path)
     except TargetChecksError as exc:
         from issuesmith.gates import GateBuildError
@@ -794,7 +841,7 @@ def _load_declared_checks(worktree_path: Path):
 def _build_lint(
     worktree_path: Path, allow_paths: list[str], base_branch: str
 ) -> CommandLintGate | SkippedGate:
-    declared = _load_declared_checks(worktree_path)
+    declared = _load_declared_checks(worktree_path, base_branch)
     if declared is not None:
         if declared.lint.command:
             from issuesmith.gates.command import CommandLintGate
@@ -818,7 +865,7 @@ def _build_lint(
 def _build_tests(
     worktree_path: Path, allow_paths: list[str], base_branch: str
 ) -> CommandTestsGate | SkippedGate:
-    declared = _load_declared_checks(worktree_path)
+    declared = _load_declared_checks(worktree_path, base_branch)
     if declared is not None:
         if declared.test.command:
             from issuesmith.gates.command import CommandTestsGate
