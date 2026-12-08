@@ -322,7 +322,10 @@ class AcFormatRules:
                         valid_grep_entries.append(normalized)
 
         if valid_grep_entries:
-            metadata = parse_issue_metadata(body)
+            try:
+                metadata = parse_issue_metadata(body)
+            except ValueError:
+                metadata = {}
             scope_root = resolve_scope_root(metadata, get_config())
             if scope_root is not None:
                 allow_paths_raw = metadata.get("allow_paths", [])

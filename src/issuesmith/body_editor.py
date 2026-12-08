@@ -7,6 +7,7 @@ from collections.abc import Iterable
 import yaml
 
 from issuesmith.config import get_config
+from issuesmith.errors import InvalidValueError
 
 __all__ = [
     "count_heading",
@@ -70,7 +71,10 @@ def _get_unique_section(body: str, heading: str) -> str | None:
         section for section_heading, section in split_h2_sections(body) if section_heading == h2
     ]
     if len(matched) > 1:
-        raise ValueError(f"Duplicate heading: '{h2}' appears {len(matched)} times")
+        raise InvalidValueError(
+            f"Duplicate heading: '{h2}' appears {len(matched)} times",
+            hint=f"merge the duplicate '{h2}' sections of the Issue body into one",
+        )
     return matched[0] if matched else None
 
 
