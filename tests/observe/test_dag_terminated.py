@@ -250,3 +250,144 @@ def test_failure_mark_detection_fetches_comments_once_per_issue(env, monkeypatch
     monkeypatch.setattr(client, "get_issue_comments", _counting)
     observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=5))
     assert calls["n"] == 1
+
+
+def _enqueue_issue(store: QueueStore, issue: int, *, phase: str = "develop") -> str:
+    result = store.enqueue(
+        issue=issue,
+        phase=phase,
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["observer"],
+        requested_at=_NOW.isoformat(),
+    )
+    assert result.created
+    return result.request_id
+
+
+def test_sync_dag_terminated_skips_issue_with_queued_request(env):
+    """Refs #9052 AC1: sync detector stays quiet while a queue request is active."""
+    from issuesmith.observe import observe
+
+    store, client, tmp_path = env
+    done_dir, _running = _make_dirs(tmp_path)
+    exec_path = tmp_path / "exec.jsonl"
+    cfg = get_config()
+    issue = client.issue_create("queued sync", "body")
+    seed_time = _NOW
+    patched = _seed_failure_watch(store, client, cfg, exec_path, done_dir, tmp_path, seed_time)
+    fail_time = seed_time + timedelta(seconds=5)
+    failed_uuid = "u-sync"
+    _write_impl_failure(exec_path, done_dir, issue, failed_uuid, fail_time)
+    first = [
+        e
+        for e in observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=5))
+        if isinstance(e, DagTerminatedEvent) and not e.sync_only
+    ]
+    assert len(first) == 1
+    execute(evaluate(first, cfg.observe), store, sinks=[], client=client)
+    _enqueue_issue(store, issue)
+    second = [
+        e
+        for e in observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=10))
+        if isinstance(e, DagTerminatedEvent) and e.sync_only
+    ]
+    assert second == []
+
+
+def test_reduced_dag_terminated_skips_issue_with_queued_request(env, monkeypatch):
+    """Refs #9052 AC2: reduced-mode detector skips issues waiting in the queue."""
+    from dataclasses import replace
+
+    from issuesmith.observe import observe
+
+    store, client, tmp_path = env
+    done_dir, _running = _make_dirs(tmp_path)
+    exec_path = tmp_path / "exec.jsonl"
+    cfg = get_config()
+    issue = client.issue_create("queued reduced", "body")
+    store.add_in_flight(issue, "claude", role="implementation")
+    key = f"issuesmith:impl:{issue}"
+    exec_path.write_text(
+        json.dumps({"uuid": "u1", "idempotency_key": key, "depends": []}) + "\n",
+        encoding="utf-8",
+    )
+    patched = replace(cfg, paths=replace(cfg.paths, exec_jsonl=exec_path, done_dir=done_dir))
+    monkeypatch.setattr(
+        "issuesmith.observe.load_dag_states",
+        lambda *_a, **_k: _dag_failed_states(issue),
+    )
+    _enqueue_issue(store, issue)
+    events = observe(
+        store.snapshot(),
+        client,
+        patched,
+        now=_NOW,
+        github_api_low=True,
+    )
+    assert not any(isinstance(e, DagTerminatedEvent) for e in events)
+
+
+def test_failure_mark_suppresses_andon_while_request_is_queued(env):
+    """Refs #9052 AC3: first failure is seen but no monitor andon while queued."""
+    from issuesmith.andon import list_open
+    from issuesmith.observe import observe
+
+    store, client, tmp_path = env
+    done_dir, _running = _make_dirs(tmp_path)
+    exec_path = tmp_path / "exec.jsonl"
+    cfg = get_config()
+    ns = cfg.label_namespace
+    issue = client.issue_create("suppress while queued", "body")
+    client.issue_update(issue, labels_add=[f"{ns}:develop-running"])
+    seed_time = _NOW
+    patched = _seed_failure_watch(store, client, cfg, exec_path, done_dir, tmp_path, seed_time)
+    _enqueue_issue(store, issue, phase="develop")
+    fail_time = seed_time + timedelta(seconds=5)
+    _write_impl_failure(exec_path, done_dir, issue, "u-held", fail_time)
+    events = [
+        e
+        for e in observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=5))
+        if isinstance(e, DagTerminatedEvent) and not e.sync_only
+    ]
+    assert len(events) == 1
+    assert events[0].suppress_andon
+    execute(evaluate(events, cfg.observe), store, sinks=[], client=client)
+    assert not list_open(client)
+    assert "u-held" in store.snapshot().observe_failure_seen
+
+
+def test_sync_dag_terminated_resumes_after_request_leaves_queue(env):
+    """Refs #9052 AC4: sync andon path returns once the queue request is gone."""
+    from issuesmith.observe import observe
+
+    store, client, tmp_path = env
+    done_dir, _running = _make_dirs(tmp_path)
+    exec_path = tmp_path / "exec.jsonl"
+    cfg = get_config()
+    issue = client.issue_create("sync after dequeue", "body")
+    seed_time = _NOW
+    patched = _seed_failure_watch(store, client, cfg, exec_path, done_dir, tmp_path, seed_time)
+    fail_time = seed_time + timedelta(seconds=5)
+    failed_uuid = "u-return"
+    _write_impl_failure(exec_path, done_dir, issue, failed_uuid, fail_time)
+    first = [
+        e
+        for e in observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=5))
+        if isinstance(e, DagTerminatedEvent) and not e.sync_only
+    ]
+    execute(evaluate(first, cfg.observe), store, sinks=[], client=client)
+    request_id = _enqueue_issue(store, issue)
+    assert not [
+        e
+        for e in observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=8))
+        if isinstance(e, DagTerminatedEvent) and e.sync_only
+    ]
+    store.complete(request_id, "cancelled")
+    after = [
+        e
+        for e in observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=12))
+        if isinstance(e, DagTerminatedEvent) and e.sync_only
+    ]
+    assert len(after) == 1

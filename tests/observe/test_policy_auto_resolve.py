@@ -110,3 +110,40 @@ def test_dag_terminated_not_auto_resolved_while_pipeline_andon_open(store, clien
     execute(_dag_terminated_actions(number), store, sinks=[], client=client)
     assert any(a.id == dag_id for a in list_open(client))
     assert dag_id in (store._load_state_unlocked().get('observe_andons') or [])
+
+
+def _enqueue_resume(store: QueueStore, issue: int, *, phase: str = 'develop'):
+    from datetime import datetime, timezone
+    result = store.enqueue(
+        issue=issue,
+        phase=phase,
+        source='skill',
+        actor_kind='human',
+        priority='high',
+        requested_by=['resume'],
+        requested_at=datetime.now(timezone.utc).isoformat(),
+    )
+    assert result.created
+
+
+def test_dag_terminated_auto_resolves_while_resume_request_queued(store, client, monkeypatch):
+    """Refs #9052 AC5: open monitor andon clears when a queue request is waiting."""
+    number = client.issue_create('resume queued', 'body')
+    dag_id = f'observe:{number}:dag_terminated:{number}:develop:cp1:0'
+    execute(_dag_terminated_actions(number), store, sinks=[], client=client)
+    assert any(a.id == dag_id for a in list_open(client))
+    _patch_dag_state(monkeypatch, number, 'failed')
+    _enqueue_resume(store, number)
+    execute([], store, sinks=[], client=client)
+    assert not any(a.id == dag_id for a in list_open(client))
+
+
+def test_dag_terminated_auto_resolves_for_other_phase_queue_request(store, client, monkeypatch):
+    """Refs #9052 AC6: any active phase request suppresses a stale monitor andon."""
+    number = client.issue_create('other phase queued', 'body')
+    dag_id = f'observe:{number}:dag_terminated:{number}:develop:cp1:0'
+    execute(_dag_terminated_actions(number), store, sinks=[], client=client)
+    _patch_dag_state(monkeypatch, number, 'failed')
+    _enqueue_resume(store, number, phase='draft')
+    execute([], store, sinks=[], client=client)
+    assert not any(a.id == dag_id for a in list_open(client))
