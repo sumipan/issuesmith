@@ -327,6 +327,32 @@ def test_promotion_declined_accepts_valid_slice_counts(rows):
     assert _sub_header_concerns(promoted)
 
 
+def test_promotion_declined_when_a_slice_exceeds_max_files():
+    """Issue #9102: auto-promotion is declined when any slice still exceeds max_files."""
+    from issuesmith.gate_rules.scope_size import (
+        promote_oversized_issue_body,
+        promotion_declined,
+    )
+
+    rows = [(f"src/a/f{i}.py", _MODIFY) for i in range(9)] + [("src/b/x.py", _MODIFY)]
+    body = _body(rows)
+    assert promotion_declined(body)
+    assert promote_oversized_issue_body(body) == body
+
+
+def test_oversized_slice_decline_hint_names_slice_and_atomic():
+    """Issue #9102: decline fix_hint names the oversized slice and split: atomic."""
+    rows = [(f"src/a/f{i}.py", _MODIFY) for i in range(9)] + [("src/b/x.py", _MODIFY)]
+    body = _body(rows)
+    violations = ScopeSizeRules().check(body, [])
+    assert violations
+    for violation in violations:
+        assert "not auto-promoted" in violation.fix_hint
+        assert "src/a" in violation.fix_hint
+        assert "9" in violation.fix_hint
+        assert "split: atomic" in violation.fix_hint
+
+
 # nexus #4825: change content survives promotion and drives the depends-on column.
 
 
@@ -357,6 +383,12 @@ _CYCLE_ROWS = [
     ("src/c/z.py", _MODIFY, "standalone change"),
 ]
 
+_REVERSED_DEPENDENCY_ROWS = [
+    ("src/a/user.py", _MODIFY, "call projection.render"),
+    ("src/b/projection.py", _NEW, "new projection module"),
+    ("src/c/z.py", _MODIFY, "standalone change"),
+]
+
 
 
 def test_promote_writes_creator_dependency_and_no_deps_word():
@@ -373,8 +405,27 @@ def test_promote_writes_creator_dependency_and_no_deps_word():
     assert promote_oversized_issue_body(promoted) == promoted
 
 
+def test_promote_orders_plan_rows_by_dependency():
+    """Issue #9102: promoted plan rows follow dependency order (creators before consumers)."""
+    from issuesmith.config import get_config
+    from issuesmith.gate_rules.scope_size import promote_oversized_issue_body
 
-@pytest.mark.parametrize("rows", [_ONE_WAY_ROWS, _CYCLE_ROWS], ids=["one_way", "cycle"])
+    no_deps = get_config().scope_size.no_deps_word
+    promoted = promote_oversized_issue_body(_content_body(_REVERSED_DEPENDENCY_ROWS))
+    assert _plan_lines(promoted) == [
+        f"| 1 | src/b | sumipan/issuesmith | src/b/projection.py | {no_deps} |",
+        "| 2 | src/a | sumipan/issuesmith | src/a/user.py | #1 |",
+        f"| 3 | src/c | sumipan/issuesmith | src/c/z.py | {no_deps} |",
+    ]
+    assert _sub_header_concerns(promoted) == ["src/b", "src/a", "src/c"]
+
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [_ONE_WAY_ROWS, _CYCLE_ROWS, _REVERSED_DEPENDENCY_ROWS],
+    ids=["one_way", "cycle", "reversed_dependency"],
+)
 def test_fix_hint_plan_matches_promotion(rows):
     from issuesmith.gate_rules.scope_size import promote_oversized_issue_body
 
@@ -401,10 +452,11 @@ def test_promotion_declined_when_no_core_rows():
 
 
 @pytest.mark.usefixtures("_root_readable_extractor")
-def test_corklab_style_promotion_uses_three_slices():
+def test_corklab_style_promotion_uses_three_slices(tmp_path, monkeypatch):
     from issuesmith.contract import extract_change_table_rows
     from issuesmith.gate_rules.scope_size import promote_oversized_issue_body
 
+    _write_config(tmp_path, monkeypatch, {"scope_size": {"max_files": 10}})
     step_files = [f"tools/corklab/steps/{name}.py" for name in (
         "b1", "cp1", "cp2", "develop", "drive", "m1", "m2", "merge", "p1", "p2",
     )]

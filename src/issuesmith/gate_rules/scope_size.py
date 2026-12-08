@@ -38,6 +38,11 @@ _DECLINED_HINT = (
     "Split yields {n} slices (valid range 2..{max}); not auto-promoted. "
     "Split the Issue, or write the sub plan by hand."
 )
+_OVERSIZED_SLICE_HINT = (
+    "Split yields {n} slices but slice `{name}` still counts {count} files "
+    "(max_files {max}); not auto-promoted. Split the Issue by stage, or write "
+    "the sub plan by hand."
+)
 _ATOMIC_HINT = (
     "If the change must land as one PR, add `split: atomic` to the leading yaml block instead."
 )
@@ -83,6 +88,11 @@ class SizeMeasure:
 def _concern_display_name(concern: str) -> str:
     """Display name for a concern key; root-level files (key ``.``) show as ``root``."""
     return "root" if concern == "." else concern
+
+
+def _is_counted(path: str) -> bool:
+    """True when a change-table path counts toward scope_size file limits."""
+    return not path.startswith(_EXCLUDE_PREFIXES)
 
 
 def _normalize_kind(change_type: str, cfg: ScopeSizeConfig) -> str:
@@ -165,7 +175,7 @@ def _counted_rows(body: str, cfg: ScopeSizeConfig) -> list[tuple[str, str]]:
         if (repo, path) in seen:
             continue
         seen.add((repo, path))
-        if path.startswith(_EXCLUDE_PREFIXES):
+        if not _is_counted(path):
             continue
         rows.append((path, _normalize_kind(change_type, cfg)))
     return rows
@@ -184,10 +194,11 @@ def measure_size(body: str, cfg: ScopeSizeConfig | None = None) -> SizeMeasure:
 
 def _fix_hint(body: str, cfg: ScopeSizeConfig) -> str:
     sections = get_config().sections
-    if promotion_declined(body, cfg):
+    decline_reason = _decline_reason(body, cfg)
+    if decline_reason:
         target_repo, concerns, deps = _split_plan(body, cfg)
         lines = [
-            _DECLINED_HINT.format(n=len(concerns), max=_MAX_SLICES),
+            decline_reason,
             _ATOMIC_HINT,
             f"That helper adds `## {sections['milestone']}` > `### {sections['sub_plan']}`, "
             f"`#### {_sub_header_prefix()}N: <title>` blocks under `## {sections['design']}` with "
@@ -429,12 +440,70 @@ def _rows_by_slice(body: str, cfg: ScopeSizeConfig) -> dict[str, list[_Row]]:
     return {name: rows for name, rows in filtered}
 
 
-def promotion_declined(body: str, cfg: ScopeSizeConfig | None = None) -> bool:
-    """True when auto-promotion would yield fewer than 2 slices or exceed the slice cap."""
+def _counted_files_in_slice(rows: list[_Row]) -> int:
+    seen: set[str] = set()
+    count = 0
+    for _, path, _, _ in rows:
+        if path in seen:
+            continue
+        seen.add(path)
+        if _is_counted(path):
+            count += 1
+    return count
+
+
+def _decline_reason(body: str, cfg: ScopeSizeConfig | None = None) -> str | None:
+    """First-line fix_hint when auto-promotion is refused; ``None`` when allowed."""
     cfg = cfg or get_config().scope_size
     _, concerns, _ = _split_plan(body, cfg)
     n = len(concerns)
-    return n < 2 or n > _MAX_SLICES
+    if n < 2 or n > _MAX_SLICES:
+        return _DECLINED_HINT.format(n=n, max=_MAX_SLICES)
+    for name, rows in concerns:
+        count = _counted_files_in_slice(rows)
+        if count > cfg.max_files:
+            return _OVERSIZED_SLICE_HINT.format(
+                n=n,
+                name=_concern_display_name(name),
+                count=count,
+                max=cfg.max_files,
+            )
+    return None
+
+
+def promotion_declined(body: str, cfg: ScopeSizeConfig | None = None) -> bool:
+    """True when auto-promotion would be refused (slice count or per-slice file cap)."""
+    return _decline_reason(body, cfg) is not None
+
+
+def _order_by_dependency(
+    concerns: list[tuple[str, list[_Row]]],
+    deps: dict[int, set[int]],
+) -> tuple[list[tuple[str, list[_Row]]], dict[int, set[int]]]:
+    """Reorder slices so each row appears after the rows it depends on (#9102)."""
+    n = len(concerns)
+    if n == 0:
+        return concerns, deps
+    remaining = list(range(1, n + 1))
+    ordered_nums: list[int] = []
+    placed: set[int] = set()
+    while remaining:
+        ready = [
+            num for num in remaining if deps.get(num, set()) <= placed
+        ]
+        if not ready:
+            ready = [remaining[0]]
+        pick = min(ready)
+        ordered_nums.append(pick)
+        placed.add(pick)
+        remaining.remove(pick)
+    new_concerns = [concerns[num - 1] for num in ordered_nums]
+    old_to_new = {old: new for new, old in enumerate(ordered_nums, start=1)}
+    new_deps: dict[int, set[int]] = {}
+    for old_num in ordered_nums:
+        new_num = old_to_new[old_num]
+        new_deps[new_num] = {old_to_new[c] for c in deps.get(old_num, set())}
+    return new_concerns, new_deps
 
 
 def _build_sub_block(
@@ -603,7 +672,8 @@ def _split_plan(
             ac_label=sections["acceptance_criteria"],
         )
     merged, deps = _merge_dependency_cycles(list(concerns.items()), target_repo=target_repo)
-    return target_repo, merged, deps
+    ordered, deps = _order_by_dependency(merged, deps)
+    return target_repo, ordered, deps
 
 
 def _plan_rows(
