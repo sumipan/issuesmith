@@ -766,3 +766,147 @@ class TestRecheckGates:
         assert built == [("scope", "recheck_stub")]
 
 
+class TestFlakyRecording:
+    def test_record_called_once_when_flaky_present(self, tmp_path):
+        """AC-13 — dispatch records flaky_tests once per requires evaluation."""
+        from dataclasses import replace
+
+        from issuesmith.config import StepConfig
+        from issuesmith.flaky_tests import FlakyTestCase
+        from issuesmith.gates import GATE_REGISTRY, GateBuildContext
+        from issuesmith.gates.command import CommandTestsGate
+        from issuesmith.ops.dispatch import run_requires_loop
+
+        recorded: list[int] = []
+
+        def fake_record(cases, context, step_id):
+            recorded.append(len(cases))
+
+        def fake_tests_check(self, body, labels):
+            self.flaky_tests = [
+                FlakyTestCase(test_id="t::x", file="tests/x.py"),
+            ]
+            return []
+
+        cfg = StepConfig(module="", requires=("tests",), input_kind="worktree")
+        context = {
+            "issue_number": "42",
+            "workflow_name": "issuesmith",
+            "base_branch": "main",
+            "worktree_path": str(tmp_path),
+            "target_repo": "example/repo",
+        }
+
+        def _tests_registry_build(ctx: GateBuildContext) -> CommandTestsGate:
+            assert ctx.worktree_path is not None
+            return CommandTestsGate(
+                ctx.worktree_path,
+                ctx.base_branch,
+                ["true"],
+            )
+
+        tests_entry = replace(GATE_REGISTRY["tests"], build=_tests_registry_build)
+
+        with (
+            patch.dict(GATE_REGISTRY, {"tests": tests_entry}),
+            patch.object(CommandTestsGate, "check", fake_tests_check),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch(
+                "issuesmith.ops.dispatch._record_flaky_from_gates",
+                side_effect=fake_record,
+            ),
+        ):
+            rc = run_requires_loop(cfg, "p1", context)
+
+        assert rc is None
+        assert recorded == [1]
+
+    def test_record_called_when_blocking_and_flaky(self, tmp_path):
+        """AC-13 — blocking requires still records flaky_tests once."""
+        from dataclasses import replace
+
+        from issuesmith.config import StepConfig
+        from issuesmith.flaky_tests import FlakyTestCase
+        from issuesmith.gates import GATE_REGISTRY, GateBuildContext
+        from issuesmith.gates.command import CommandTestsGate
+        from issuesmith.ops.dispatch import run_requires_loop
+
+        recorded: list[int] = []
+
+        def fake_record(cases, context, step_id):
+            recorded.append(len(cases))
+
+        def fake_tests_check(self, body, labels):
+            self.flaky_tests = [FlakyTestCase(test_id="t::x", file="tests/x.py")]
+            return [_v(rule_id="tests.junit_failure")]
+
+        cfg = StepConfig(module="", requires=("tests",), input_kind="worktree")
+        context = {
+            "issue_number": "42",
+            "workflow_name": "issuesmith",
+            "base_branch": "main",
+            "worktree_path": str(tmp_path),
+            "target_repo": "example/repo",
+        }
+
+        def _tests_registry_build(ctx: GateBuildContext) -> CommandTestsGate:
+            return CommandTestsGate(ctx.worktree_path, ctx.base_branch, ["true"])
+
+        tests_entry = replace(GATE_REGISTRY["tests"], build=_tests_registry_build)
+
+        with (
+            patch.dict(GATE_REGISTRY, {"tests": tests_entry}),
+            patch.object(CommandTestsGate, "check", fake_tests_check),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch(
+                "issuesmith.ops.dispatch._record_flaky_from_gates",
+                side_effect=fake_record,
+            ),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+        ):
+            mock_forge.return_value = _RecordingForge()
+            rc = run_requires_loop(cfg, "p1", context)
+
+        assert rc == 1
+        assert recorded and all(n == 1 for n in recorded)
+
+    def test_record_not_called_without_flaky(self, tmp_path):
+        """AC-13 — no flaky_tests means record hook is not invoked."""
+        from dataclasses import replace
+
+        from issuesmith.config import StepConfig
+        from issuesmith.gates import GATE_REGISTRY, GateBuildContext
+        from issuesmith.gates.command import CommandTestsGate
+        from issuesmith.ops.dispatch import run_requires_loop
+
+        def fake_tests_check(self, body, labels):
+            self.flaky_tests = []
+            return []
+
+        cfg = StepConfig(module="", requires=("tests",), input_kind="worktree")
+        context = {
+            "issue_number": "42",
+            "workflow_name": "issuesmith",
+            "base_branch": "main",
+            "worktree_path": str(tmp_path),
+        }
+
+        def _tests_registry_build(ctx: GateBuildContext) -> CommandTestsGate:
+            return CommandTestsGate(ctx.worktree_path, ctx.base_branch, ["true"])
+
+        tests_entry = replace(GATE_REGISTRY["tests"], build=_tests_registry_build)
+
+        with (
+            patch.dict(GATE_REGISTRY, {"tests": tests_entry}),
+            patch.object(CommandTestsGate, "check", fake_tests_check),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch("issuesmith.ops.dispatch._record_flaky_from_gates") as record_mock,
+        ):
+            run_requires_loop(cfg, "p1", context)
+
+        record_mock.assert_not_called()
+
+

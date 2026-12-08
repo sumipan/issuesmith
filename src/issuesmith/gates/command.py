@@ -10,11 +10,17 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 from urllib.parse import unquote
 
 from issuesmith.errors import IssuesmithError
+from issuesmith.flaky_tests import (
+    FlakyTestCase,
+    diagnostic_cases_json,
+    normalize_junit_file,
+)
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
 
@@ -47,6 +53,7 @@ def run_command(
     argv: Sequence[str],
     *,
     python_root: Path | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
     """Run ``argv`` with cwd=root; return (exit code, combined stdout+stderr)."""
     resolve_root = python_root if python_root is not None else root
@@ -54,6 +61,8 @@ def run_command(
 
     setup_dirs = ensure_setup(resolve_root)
     env = child_env(os.environ, setup_dirs)
+    if extra_env:
+        env.update(extra_env)
     env.pop("ISSUESMITH_CONFIG", None)
     limit = _command_timeout_sec()
     try:
@@ -127,6 +136,27 @@ def read_junit_failed_files(path: Path) -> dict[str, str] | None:
         for test_id, file_attr in rows
         if file_attr
     }
+
+
+def read_junit_test_files(path: Path) -> dict[str, str] | None:
+    """Map every JUnit test ID to its file, or None for unreadable/ambiguous XML."""
+    try:
+        root = ET.fromstring(path.read_text(encoding="utf-8"))
+    except (OSError, ET.ParseError):
+        return None
+    result: dict[str, str] = {}
+    for elem in root.iter("testcase"):
+        name = (elem.get("name") or "").strip()
+        file_attr = (elem.get("file") or "").strip()
+        if not name or not file_attr:
+            continue
+        classname = (elem.get("classname") or "").strip()
+        test_id = f"{classname}::{name}" if classname else name
+        previous = result.get(test_id)
+        if previous is not None and previous != file_attr:
+            return None
+        result[test_id] = file_attr
+    return result
 
 
 def _command_timeout_sec() -> float:
@@ -485,6 +515,8 @@ class CommandTestsGate:
         self._allow_paths = list(allow_paths)
         # Side product of check() (#3756): tests allowed for repair beyond allow_paths.
         self.derived_allow_paths: list[str] = []
+        # Populated by check() when out-of-scope flaky tests are detected (#8993).
+        self.flaky_tests: list[FlakyTestCase] = []
 
     def _derive(self, new_ids: list[str]) -> list[str]:
         from issuesmith.config import get_config
@@ -544,13 +576,23 @@ class CommandTestsGate:
         )
         return sorted(set(tests) | set(ledgers))
 
-    def _run_cmd(self) -> tuple[int, str]:
-        if self._report == "junit" and self._report_path:
+    def _run_cmd(
+        self,
+        *,
+        extra_env: Mapping[str, str] | None = None,
+        prepare_report: bool = True,
+    ) -> tuple[int, str]:
+        if (
+            prepare_report
+            and self._report == "junit"
+            and self._report_path
+        ):
             _prepare_report(self._root, self._report_path)
-        return run_command(self._root, self._command)
+        return run_command(self._root, self._command, extra_env=extra_env)
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
         self.derived_allow_paths = []
+        self.flaky_tests = []
         rc, output = self._run_cmd()
         try:
             if self._report == "junit" and self._report_path:
@@ -630,7 +672,49 @@ class CommandTestsGate:
         if not new_ids:
             return []
 
-        self.derived_allow_paths = self._derive(new_ids)
+        from issuesmith.flaky_tests import file_in_change_scope, normalize_junit_file
+        from issuesmith.gates.worktree import changed_files
+
+        id_to_file = read_junit_failed_files(report) or {}
+        try:
+            changed = changed_files(self._root, self._base)
+        except Exception:
+            changed = []
+
+        in_scope_failures: list[str] = []
+        out_of_scope_cases: list[FlakyTestCase] = []
+        for test_id in new_ids:
+            raw_file = id_to_file.get(test_id)
+            norm = normalize_junit_file(self._root, raw_file)
+            if norm is None:
+                in_scope_failures.append(test_id)
+                continue
+            if file_in_change_scope(norm, changed, self._allow_paths):
+                in_scope_failures.append(test_id)
+            else:
+                out_of_scope_cases.append(FlakyTestCase(test_id=test_id, file=norm))
+
+        flaky_ids: list[str] = []
+        diagnostic_failed: list[str] = []
+        if out_of_scope_cases:
+            diagnostic_failed = self._diagnose_out_of_scope(out_of_scope_cases)
+            flaky_ids = [
+                c.test_id
+                for c in out_of_scope_cases
+                if c.test_id not in diagnostic_failed
+            ]
+            self.flaky_tests = [
+                c for c in out_of_scope_cases if c.test_id in flaky_ids
+            ]
+
+        confirmed_failures = sorted(
+            set(in_scope_failures) | set(diagnostic_failed)
+        )
+        if not confirmed_failures and not flaky_ids:
+            return []
+
+        if confirmed_failures:
+            self.derived_allow_paths = self._derive(confirmed_failures)
 
         fix_hint = "Fix failing tests before proceeding"
         if preexisting_ids:
@@ -640,7 +724,19 @@ class CommandTestsGate:
             )
 
         violations: list[Violation] = []
-        for test_id in new_ids:
+        for test_id in flaky_ids:
+            case = next(c for c in out_of_scope_cases if c.test_id == test_id)
+            violations.append(Violation(
+                rule_id="tests.flaky",
+                severity="warn",
+                message=(
+                    f"{test_id} (flaky: passed on one diagnostic rerun; file={case.file})"
+                ),
+                location=test_id,
+                auto_fixable=False,
+                fix_hint=None,
+            ))
+        for test_id in confirmed_failures:
             message = test_id
             if baseline_unavailable:
                 message += " baseline unavailable"
@@ -653,6 +749,44 @@ class CommandTestsGate:
                 fix_hint=fix_hint,
             ))
         return violations
+
+    def _diagnose_out_of_scope(
+        self, cases: list[FlakyTestCase]
+    ) -> list[str]:
+        """Rerun test command once for out-of-scope cases; return still-failing IDs."""
+        target_ids = {c.test_id for c in cases}
+        extra_env = {
+            "ISSUESMITH_FAILED_JUNIT_CASES": diagnostic_cases_json(cases),
+        }
+        _prepare_report(self._root, self._report_path)
+        try:
+            rc, _ = self._run_cmd(extra_env=extra_env, prepare_report=False)
+        except CommandStartError:
+            return sorted(target_ids)
+        if rc in _INTERRUPTED_RC or rc == 124:
+            return sorted(target_ids)
+        report = self._root / self._report_path
+        rerun_ids = read_junit_failed_ids(report)
+        if rerun_ids is None:
+            return sorted(target_ids)
+        rerun_files = read_junit_test_files(report)
+        if rerun_files is None:
+            return sorted(target_ids)
+        inconclusive = {
+            case.test_id
+            for case in cases
+            if normalize_junit_file(self._root, rerun_files.get(case.test_id))
+            != case.file
+        }
+        if rc == 0:
+            return sorted(inconclusive)
+        rerun_failed = {_func_id(i) for i in rerun_ids}
+        still_failing = {
+            test_id
+            for test_id in target_ids
+            if _func_id(test_id) in rerun_failed
+        } | inconclusive
+        return sorted(still_failing)
 
     def fix(self, inp: ContractInput) -> ContractInput:
         return inp

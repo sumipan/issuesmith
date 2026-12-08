@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 TIMEOUT_SECONDS = 300
+_FAILED_CASES_ENV = "ISSUESMITH_FAILED_JUNIT_CASES"
+_ALLOWED_CASE_KEYS = frozenset({"id", "file"})
 
 _EMPTY_JUNIT = (
     '<testsuites><testsuite name="affected" tests="0" failures="0" '
@@ -100,6 +104,71 @@ def _tests_for_module(repo: Path, mod: str) -> list[str]:
     return sorted(found)
 
 
+def _normalize_repo_file(root: Path, raw: str) -> str | None:
+    text = raw.strip().replace("\\", "/")
+    if not text or text.startswith("/") or ".." in text.split("/"):
+        return None
+    try:
+        return (root / text).resolve().relative_to(root.resolve()).as_posix()
+    except (ValueError, OSError):
+        return None
+
+
+def _pytest_node_id(test_id: str, file_path: str) -> str:
+    """Convert the gate's JUnit ``classname::name`` ID to a pytest node ID."""
+    if test_id.startswith(f"{file_path}::"):
+        return test_id
+    if "::" not in test_id:
+        raise ValueError("id is not a JUnit classname::name")
+
+    classname, name = test_id.split("::", 1)
+    path = PurePosixPath(file_path)
+    module_parts = list(path.with_suffix("").parts)
+    module_candidates = [".".join(module_parts)]
+    if module_parts:
+        module_candidates.append(module_parts[-1])
+
+    class_parts: list[str] | None = None
+    for module in sorted(set(module_candidates), key=len, reverse=True):
+        if classname == module:
+            class_parts = []
+            break
+        prefix = f"{module}."
+        if classname.startswith(prefix):
+            class_parts = classname[len(prefix):].split(".")
+            break
+    if class_parts is None:
+        raise ValueError("id classname does not match file")
+
+    return "::".join([file_path, *class_parts, name])
+
+
+def parse_failed_junit_cases(root: Path, raw: str) -> list[str]:
+    """Parse diagnostic JSON into pytest node IDs (fail closed on bad input)."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("invalid JSON") from exc
+    if not isinstance(data, list) or not data:
+        raise ValueError("expected non-empty JSON array")
+    node_ids: list[str] = []
+    for row in data:
+        if not isinstance(row, dict):
+            raise ValueError("case must be an object")
+        unknown = set(row) - _ALLOWED_CASE_KEYS
+        if unknown:
+            raise ValueError(f"unknown fields: {sorted(unknown)}")
+        test_id = str(row.get("id") or "").strip()
+        file_path = str(row.get("file") or "").strip()
+        if not test_id or not file_path:
+            raise ValueError("id and file are required")
+        norm = _normalize_repo_file(root, file_path)
+        if norm is None:
+            raise ValueError("file outside worktree")
+        node_ids.append(_pytest_node_id(test_id, norm))
+    return sorted(set(node_ids))
+
+
 def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
     """Pick existing test_*.py paths for changed files (no git calls)."""
     selected: set[str] = set()
@@ -141,9 +210,10 @@ def _junit_path_from_argv(argv: list[str]) -> Path | None:
 
 
 def run_pytest(args: list[str]) -> int:
-    cmd = [sys.executable, "-m", "pytest", *args]
+    cmd = [sys.executable, "-m", "pytest", "--assert=plain", *args]
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
-        proc = subprocess.run(cmd, timeout=TIMEOUT_SECONDS)
+        proc = subprocess.run(cmd, timeout=TIMEOUT_SECONDS, env=env)
         return proc.returncode
     except subprocess.TimeoutExpired:
         print("affected tests exceeded 300s", file=sys.stderr)
@@ -152,16 +222,26 @@ def run_pytest(args: list[str]) -> int:
 
 def main(argv: list[str]) -> int:
     root = Path.cwd()
-    try:
-        changed = changed_files(root)
-    except RuntimeError:
-        print(
-            "affected tests: cannot resolve merge-base with origin/main",
-            file=sys.stderr,
-        )
-        return 2
-
-    selected = select_tests(root, changed)
+    diagnostic_raw = (os.environ.get(_FAILED_CASES_ENV) or "").strip()
+    if diagnostic_raw:
+        try:
+            selected = parse_failed_junit_cases(root, diagnostic_raw)
+        except ValueError as exc:
+            print(
+                f"affected tests: invalid {_FAILED_CASES_ENV}: {exc}",
+                file=sys.stderr,
+            )
+            return 2
+    else:
+        try:
+            changed = changed_files(root)
+        except RuntimeError:
+            print(
+                "affected tests: cannot resolve merge-base with origin/main",
+                file=sys.stderr,
+            )
+            return 2
+        selected = select_tests(root, changed)
     if not selected:
         junit = _junit_path_from_argv(argv)
         if junit is not None:

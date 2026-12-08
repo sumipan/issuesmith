@@ -407,6 +407,76 @@ def _abs_under_config(path: Path) -> Path:
     return get_config().root / path
 
 
+def _worktree_head_sha(context: dict[str, str]) -> str:
+    path_str = (
+        context.get("worktree_path") or context.get("target_worktree_path") or ""
+    ).strip()
+    if not path_str:
+        return ""
+    root = _abs_under_config(Path(path_str))
+    proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip()
+
+
+def _collect_flaky_test_cases(gates: dict[str, object]) -> list:
+    """Gather structured flaky detections from tests gates (#8993)."""
+    from issuesmith.flaky_tests import FlakyTestCase
+    from issuesmith.gates.command import CommandTestsGate
+
+    cases: list[FlakyTestCase] = []
+    for gate in gates.values():
+        if isinstance(gate, CommandTestsGate) and gate.flaky_tests:
+            cases.extend(gate.flaky_tests)
+    return cases
+
+
+def _record_flaky_from_gates(
+    cases: list,
+    context: dict[str, str],
+    step_id: str,
+) -> None:
+    """Persist flaky test detections after requires evaluation (#8993)."""
+    from issuesmith.flaky_tests import record_flaky_tests
+
+    if not cases:
+        return
+
+    from datetime import datetime, timezone
+
+    # Best-effort: recording must never change the requires outcome (AC-12).
+    try:
+        issue_num = int(context.get("issue_number") or "0")
+        target_repo = (context.get("target_repo") or "").strip()
+        if not target_repo:
+            from issuesmith.config import get_config
+
+            target_repo = get_config().repo
+        base_branch = context.get("base_branch", "main")
+        source_sha = _worktree_head_sha(context)
+        occurred_at = datetime.now(timezone.utc)
+        errors = record_flaky_tests(
+            cases,
+            source_issue=issue_num,
+            source_step=step_id,
+            source_sha=source_sha,
+            target_repo=target_repo,
+            base_branch=base_branch,
+            occurred_at=occurred_at,
+            forge=get_forge(),
+        )
+    except Exception as exc:
+        errors = [f"recording failed: {exc}"]
+    for message in errors:
+        print(f"[issuesmith-dispatch] flaky_tests: {message}", file=sys.stderr)
+
+
 def _merge_derived_allow_paths(context: dict[str, str], gates: dict[str, object]) -> None:
     """Union CommandTestsGate.derived_allow_paths into context in place (#3756)."""
     from issuesmith.gates.command import CommandTestsGate
@@ -990,6 +1060,9 @@ def run_requires_loop(
         gates, body, labels, preexisting_rule_ids=preexisting_ids
     )
     # Shared with recursive calls and engine._run_guarded_with_requires (#3756).
+    flaky_cases = _collect_flaky_test_cases(gates)
+    if flaky_cases:
+        _record_flaky_from_gates(flaky_cases, eval_context, step_id)
     _merge_derived_allow_paths(context, gates)
 
     issue_num = int(eval_context.get("issue_number") or "0")

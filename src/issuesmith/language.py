@@ -125,6 +125,34 @@ _EN_MESSAGES: dict[str, str] = {
         "## requires: preexisting violations (non-blocking)\n\n{items}"
     ),
     "dispatch.preexisting_violation_item": "- `{rule_id}`: {message}",
+    # flaky_tests (#8993)
+    "flaky_tests.issue_title": "Remove flaky tests from {file}",
+    "flaky_tests.issue_body": (
+        "```yaml\n"
+        "target_repo: {target_repo}\n"
+        "base_branch: {base_branch}\n"
+        "allow_paths:\n"
+        "  - {file}\n"
+        "```\n\n"
+        "{marker}\n\n"
+        "## {deps_heading}\n\n"
+        "none\n\n"
+        "## {background_heading}\n\n"
+        "Flaky tests blocked issue #{source_issue} during step {source_step} "
+        "at commit {source_sha} ({occurred_at}).\n\n"
+        "## {design_heading}\n\n"
+        "Remove the listed tests only. Do not stabilize them with retries, "
+        "longer waits, or timing assertions.\n\n"
+        "## {ac_heading}\n\n"
+        "- [ ] Delete the flaky tests listed below from `{file}`.\n\n"
+        "{test_ids}\n"
+    ),
+    "flaky_tests.record_comment": (
+        "Additional flaky detection on issue #{source_issue} "
+        "(step {source_step}, commit {source_sha}, {occurred_at}).\n\n"
+        "{marker}\n\n"
+        "{test_ids}\n"
+    ),
     # observe/policy
     "policy.reopened_after_failure": (
         "DAG failure detected after the Issue was closed "

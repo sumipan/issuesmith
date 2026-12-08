@@ -160,6 +160,62 @@ def test_changed_files_includes_untracked_and_excludes_deleted(
     ]
 
 
+def test_diagnostic_json_runs_only_listed_node_ids(
+    tmp_path: Path, affected_tests, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-8 — ISSUESMITH_FAILED_JUNIT_CASES selects pytest node IDs only."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "tests/test_a.py")
+    _touch(repo, "tests/test_b.py")
+    run_mock = mock.MagicMock(return_value=0)
+
+    raw = (
+        '[{"id":"tests.test_a::test_a","file":"tests/test_a.py"},'
+        '{"id":"tests.test_b.TestB::test_b","file":"tests/test_b.py"}]'
+    )
+    monkeypatch.setenv("ISSUESMITH_FAILED_JUNIT_CASES", raw)
+    monkeypatch.chdir(repo)
+    with mock.patch.object(affected_tests, "run_pytest", run_mock):
+        code = affected_tests.main(["-q"])
+
+    assert code == 0
+    run_mock.assert_called_once()
+    args = run_mock.call_args[0][0]
+    assert "tests/test_a.py::test_a" in args
+    assert "tests/test_b.py::TestB::test_b" in args
+
+
+def test_diagnostic_json_rejects_id_from_another_file(
+    tmp_path: Path, affected_tests,
+) -> None:
+    """AC-9 — mismatched JUnit ID/file input fails closed."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    raw = '[{"id":"tests.test_b::test_b","file":"tests/test_a.py"}]'
+
+    with pytest.raises(ValueError, match="does not match file"):
+        affected_tests.parse_failed_junit_cases(repo, raw)
+
+
+def test_invalid_diagnostic_json_fails_without_pytest(
+    tmp_path: Path, affected_tests, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC-9 — bad diagnostic JSON exits non-zero and does not run all tests."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    run_mock = mock.MagicMock()
+
+    monkeypatch.setenv("ISSUESMITH_FAILED_JUNIT_CASES", '{"not": "a list"}')
+    monkeypatch.chdir(repo)
+    with mock.patch.object(affected_tests, "run_pytest", run_mock):
+        code = affected_tests.main(["-q"])
+
+    assert code == 2
+    run_mock.assert_not_called()
+
+
 def test_changed_files_without_origin_main_raises(
     tmp_path: Path, affected_tests
 ) -> None:
