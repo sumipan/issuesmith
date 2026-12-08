@@ -67,6 +67,7 @@ commands:
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]
   main-health  (run observe.main_health.command on the base branch, write state)
+  mcp  (stdio MCP server, read-only tools)
   andon list | answer | auto-answer | diagnose
 """
 
@@ -366,6 +367,15 @@ def _andon_parser() -> ContractParser:
     return parser
 
 
+def andon_list_payload() -> list[dict[str, Any]]:
+    from ghdag.forge import get_forge
+
+    from issuesmith.andon import list_open_records
+
+    records = list_open_records(get_forge())
+    return sorted(records, key=lambda r: _andon_sort_key(r["kind"], r["step"]))
+
+
 def _andon_sort_key(kind: str, step: str) -> int:
     if kind == "decision":
         return 0
@@ -436,11 +446,10 @@ def _cmd_andon(argv: list[str]) -> int:
 
     if args.subcmd == "list":
         if args.json:
-            records = list_open_records(client)
-            if not args.all:
-                records = sorted(
-                    records, key=lambda r: _andon_sort_key(r["kind"], r["step"])
-                )
+            if args.all:
+                records = list_open_records(client)
+            else:
+                records = andon_list_payload()
             print(json.dumps(records, ensure_ascii=False))
             return 0
         andons = list_open(client)
@@ -888,57 +897,38 @@ def _lanes_parser() -> ContractParser:
     return parser
 
 
-def _cmd_lanes(argv: list[str]) -> int:
+def _run_lanes_check() -> tuple[Any, bool]:
     from datetime import datetime
 
     from ghdag.forge import get_forge
 
     from issuesmith.config import ConfigError, get_config
     from issuesmith.lanes import (
-        apply,
         check,
-        check_to_dict,
         fetch_issue_views,
         load_ledger,
-        save_report_state,
         select_workflow,
     )
     from issuesmith.queue import plan as queue_plan_fn
     from issuesmith.queue_store import QueueStore
     from issuesmith.quota_gate import is_github_api_low, read_github_api_state
 
-    if not argv:
-        return fail(
-            "MISSING_ARGUMENT",
-            "subcommand required",
-            "subcommands: check",
-        )
-    parser = _lanes_parser()
-    if argv[0] in {"-h", "--help"}:
-        parser.print_help()
-        return 0
-    parsed = _parse_args(parser, argv)
-    if isinstance(parsed, int):
-        return parsed
-    args = parsed
     cfg = get_config()
     if cfg.paths.lanes is None:
-        return fail(
-            "CONFIG_ERROR",
+        raise IssuesmithError(
             "lanes: paths.lanes is not configured",
-            "set paths.lanes in issuesmith.yaml",
+            code="CONFIG_ERROR",
+            hint="set paths.lanes in issuesmith.yaml",
         )
 
     ledger_path = cfg.paths.lanes
     try:
         ledger = load_ledger(ledger_path, default_api_min=cfg.api_brake.min_remaining)
     except ConfigError as exc:
-        return fail("CONFIG_ERROR", str(exc))
+        raise IssuesmithError(str(exc), code="CONFIG_ERROR") from exc
 
     ledger = select_workflow(ledger, cfg.label_namespace)
 
-    apply_enqueue = getattr(args, "apply", False)
-    as_json = args.json
     now = datetime.now().astimezone()
     client = get_forge()
     snapshot = QueueStore().snapshot()
@@ -970,25 +960,75 @@ def _cmd_lanes(argv: list[str]) -> int:
         api_remaining=api_remaining,
         api_low=api_low,
     )
-    lane_plan = lane_check.plan
+    return lane_check, api_low
 
-    if args.subcmd == "check":
-        out_path = getattr(args, "out", None)
-        check_payload = check_to_dict(lane_check)
-        if out_path:
-            save_report_state(Path(str(out_path)), check_payload)
-        if apply_enqueue and not api_low and not lane_plan.halt:
-            apply(lane_plan, QueueStore())
-        if as_json:
-            print(json.dumps(check_payload, ensure_ascii=False))
-            return 0
-        for entry in lane_plan.enqueue:
-            print(f"enqueue #{entry['issue']} phase={entry['phase']} lane={entry.get('lane')}")
-        for entry in lane_plan.escalations:
-            print(f"escalation {entry['kind']}")
+
+def lanes_check_payload() -> dict[str, Any]:
+    from issuesmith.lanes import check_to_dict
+
+    lane_check, _api_low = _run_lanes_check()
+    return check_to_dict(lane_check)
+
+
+def _cmd_lanes(argv: list[str]) -> int:
+    from issuesmith.lanes import apply, save_report_state
+    from issuesmith.queue_store import QueueStore
+
+    if not argv:
+        return fail(
+            "MISSING_ARGUMENT",
+            "subcommand required",
+            "subcommands: check",
+        )
+    parser = _lanes_parser()
+    if argv[0] in {"-h", "--help"}:
+        parser.print_help()
         return 0
+    parsed = _parse_args(parser, argv)
+    if isinstance(parsed, int):
+        return parsed
+    args = parsed
 
-    return fail("UNKNOWN_COMMAND", f"unknown lanes subcommand: {args.subcmd}")
+    if args.subcmd != "check":
+        return fail("UNKNOWN_COMMAND", f"unknown lanes subcommand: {args.subcmd}")
+
+    try:
+        lane_check, api_low = _run_lanes_check()
+    except IssuesmithError as exc:
+        return fail(exc.code, exc.message, exc.hint)
+
+    from issuesmith.lanes import check_to_dict
+
+    lane_plan = lane_check.plan
+    apply_enqueue = getattr(args, "apply", False)
+    as_json = args.json
+    check_payload = check_to_dict(lane_check)
+    out_path = getattr(args, "out", None)
+    if out_path:
+        save_report_state(Path(str(out_path)), check_payload)
+    if apply_enqueue and not api_low and not lane_plan.halt:
+        apply(lane_plan, QueueStore())
+    if as_json:
+        print(json.dumps(check_payload, ensure_ascii=False))
+        return 0
+    for entry in lane_plan.enqueue:
+        print(f"enqueue #{entry['issue']} phase={entry['phase']} lane={entry.get('lane')}")
+    for entry in lane_plan.escalations:
+        print(f"escalation {entry['kind']}")
+    return 0
+
+
+def _cmd_mcp(argv: list[str]) -> int:
+    if argv:
+        return fail(
+            "INVALID_VALUE",
+            "mcp takes no arguments",
+            "run: issuesmith mcp",
+        )
+    from issuesmith.mcp import serve
+
+    serve(sys.stdin, sys.stdout)
+    return 0
 
 
 def _read_only_allowed(args: list[str]) -> bool:
@@ -1031,6 +1071,7 @@ _HANDLERS = {
     "metrics": _cmd_metrics,
     "main-health": _cmd_main_health,
     "lanes": _cmd_lanes,
+    "mcp": _cmd_mcp,
 }
 
 

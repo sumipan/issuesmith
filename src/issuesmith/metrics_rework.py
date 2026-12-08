@@ -824,8 +824,45 @@ def format_text(result: Mapping[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def payload(
+    since: str | None,
+    *,
+    issue: int | None = None,
+    audit: Path | None = None,
+) -> dict[str, Any]:
+    from issuesmith.config import get_config
+    from issuesmith.errors import IssuesmithError
+
+    cfg = get_config()
+    metrics_path = cfg.paths.metrics
+    if not metrics_path.exists():
+        raise IssuesmithError(
+            f"metrics file not found: {metrics_path}",
+            code="NOT_FOUND",
+        )
+
+    since_dt: datetime | None = None
+    if since:
+        try:
+            since_dt = parse_since(since, ZoneInfo(cfg.timezone))
+        except ValueError as exc:
+            raise IssuesmithError(str(exc), code="INVALID_VALUE") from exc
+
+    try:
+        return compute(
+            metrics_path,
+            audit_path=audit,
+            config=cfg,
+            since=since_dt,
+            issue_filter=issue,
+        )
+    except ConfigError as exc:
+        raise IssuesmithError(str(exc), code="CONFIG_ERROR") from exc
+
+
 def main(argv: list[str] | None = None) -> int:
     from issuesmith.cli_errors import ContractParser
+    from issuesmith.errors import IssuesmithError
 
     parser = ContractParser(command="metrics rework")
     parser.add_argument("--since", help="Include rows on/after this date (YYYY-MM-DD)")
@@ -834,33 +871,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", dest="as_json", help="JSON output")
     args = parser.parse_args(argv)
 
-    from issuesmith.config import get_config
-
-    cfg = get_config()
-    metrics_path = cfg.paths.metrics
-    if not metrics_path.exists():
-        print(f"metrics rework: metrics file not found: {metrics_path}", file=sys.stderr)
-        return 1
-
-    since_dt: datetime | None = None
-    if args.since:
-        try:
-            since_dt = parse_since(args.since, ZoneInfo(cfg.timezone))
-        except ValueError as exc:
-            print(f"metrics rework: {exc}", file=sys.stderr)
-            return 1
-
     try:
-        result = compute(
-            metrics_path,
-            audit_path=args.audit,
-            config=cfg,
-            since=since_dt,
-            issue_filter=args.issue,
-        )
-    except ConfigError as exc:
-        print(f"metrics rework: {exc}", file=sys.stderr)
-        return 1
+        result = payload(args.since, issue=args.issue, audit=args.audit)
+    except IssuesmithError as exc:
+        print(f"metrics rework: {exc.message}", file=sys.stderr)
+        return int(exc.exit_code)
     if args.as_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:

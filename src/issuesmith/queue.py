@@ -2662,11 +2662,16 @@ def _cmd_tick(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_status(args: argparse.Namespace) -> int:
+def status_payload(
+    *,
+    queue_path: Path | None = None,
+    state_path: Path | None = None,
+    lock_path: Path | None = None,
+) -> dict[str, Any]:
     store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
+        queue_path=queue_path,
+        state_path=state_path,
+        lock_path=lock_path,
     )
     snap = store.snapshot()
     status_client: ForgePort | None = None
@@ -2675,29 +2680,49 @@ def _cmd_status(args: argparse.Namespace) -> int:
     except Exception:
         status_client = None
     stopped_issues = _stopped_issues_from_client(status_client)
+    if status_client is None:
+        queue_plan = QueuePlan(
+            revision=snap.revision, entries=(), halt=_plan_has_global_halt(snap)
+        )
+    else:
+        queue_plan = plan(store, status_client, now=_now_jst())
+    return {
+        "revision": snap.revision,
+        "active": len(snap.active_order),
+        "halt": snap.halt,
+        "halt_reason": snap.halt_reason,
+        "blocks": [b.to_dict() for b in snap.blocks],
+        "in_flight": list(snap.in_flight),
+        "stopped": stopped_issues,
+        "plan": [_plan_entry_to_dict(e) for e in queue_plan.entries],
+    }
+
+
+def _cmd_status(args: argparse.Namespace) -> int:
+    store = QueueStore(
+        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
+        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
+        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
+    )
+    snap = store.snapshot()
     if getattr(args, "json", False):
-        if status_client is None:
-            queue_plan = QueuePlan(
-                revision=snap.revision, entries=(), halt=_plan_has_global_halt(snap)
-            )
-        else:
-            queue_plan = plan(store, status_client, now=_now_jst())
         print(
             json.dumps(
-                {
-                    "revision": snap.revision,
-                    "active": len(snap.active_order),
-                    "halt": snap.halt,
-                    "halt_reason": snap.halt_reason,
-                    "blocks": [b.to_dict() for b in snap.blocks],
-                    "in_flight": list(snap.in_flight),
-                    "stopped": stopped_issues,
-                    "plan": [_plan_entry_to_dict(e) for e in queue_plan.entries],
-                },
+                status_payload(
+                    queue_path=store.queue_path,
+                    state_path=store.state_path,
+                    lock_path=store.lock_path,
+                ),
                 ensure_ascii=False,
             )
         )
         return 0
+    status_client: ForgePort | None = None
+    try:
+        status_client = get_forge(repo=REPO)
+    except Exception:
+        status_client = None
+    stopped_issues = _stopped_issues_from_client(status_client)
     print(
         "issuesmith-queue status: "
         f"revision={snap.revision} "
