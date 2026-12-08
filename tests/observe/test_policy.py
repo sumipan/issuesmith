@@ -183,3 +183,74 @@ def test_dag_terminated_execute_passes_facts_to_andon(tmp_path, monkeypatch):
         "stderr_tail": "tail",
     }
     reset_config_cache()
+
+
+def test_dag_terminated_andon_carries_result_reason():
+    """Refs #9129 AC7."""
+    event = DagTerminatedEvent(
+        issue=20,
+        key="bump:bump:20",
+        failed_step="pin",
+        failed_uuid="u-pin",
+        namespace="bump",
+        result_code="PIN_FAILED",
+        result_reason="REASON: no bump commit",
+    )
+    andon = next(a for a in evaluate([event], ObserveConfig()) if isinstance(a, AndonAction))
+    assert andon.rule_id == "PIN_FAILED"
+    assert andon.summary == (
+        "DAG bump:bump:20 terminated at step pin\nREASON: no bump commit"
+    )
+    assert andon.facts["result_code"] == "PIN_FAILED"
+    assert andon.facts["result_reason"] == "REASON: no bump commit"
+
+
+def test_dag_terminated_andon_without_result_reason_keeps_summary():
+    """Refs #9129 AC8."""
+    event = DagTerminatedEvent(
+        issue=21,
+        key="bump:bump:21",
+        failed_step="typecheck",
+        failed_uuid="u-tc",
+        namespace="bump",
+    )
+    andon = next(a for a in evaluate([event], ObserveConfig()) if isinstance(a, AndonAction))
+    assert andon.summary == "DAG bump:bump:21 terminated at step typecheck"
+    assert andon.rule_id == ""
+    assert "result_code" not in andon.facts
+    assert "result_reason" not in andon.facts
+
+
+def test_dag_terminated_execute_passes_rule_id_to_andon(tmp_path, monkeypatch):
+    """Refs #9129 AC9."""
+    import yaml
+
+    from issuesmith.config import reset_config_cache
+
+    forge_root = tmp_path / "forge"
+    forge_root.mkdir()
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump({"repo": "example/repo"}), encoding="utf-8")
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(forge_root))
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
+        monkeypatch.delenv(key, raising=False)
+    reset_config_cache()
+    client = get_forge()
+    store = _store(tmp_path)
+    issue = client.issue_create("rule id", "body")
+    event = DagTerminatedEvent(
+        issue=issue,
+        key=f"issuesmith:impl:{issue}",
+        failed_step="p1",
+        failed_uuid="u9",
+        namespace="issuesmith",
+        result_code="PIN_FAILED",
+        result_reason="REASON: no bump commit",
+    )
+    execute(evaluate([event], ObserveConfig()), store, sinks=[], client=client)
+    open_andons = list_open(client)
+    assert len(open_andons) == 1
+    assert open_andons[0].rule_id == "PIN_FAILED"
+    reset_config_cache()

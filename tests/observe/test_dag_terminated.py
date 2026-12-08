@@ -391,3 +391,93 @@ def test_sync_dag_terminated_resumes_after_request_leaves_queue(env):
         if isinstance(e, DagTerminatedEvent) and e.sync_only
     ]
     assert len(after) == 1
+
+
+def test_result_reason_reads_reply_code_and_reason_line(tmp_path):
+    """Refs #9129 AC1."""
+    from issuesmith.observe import _result_reason
+
+    path = tmp_path / "result.md"
+    path.write_text(
+        "build failed\n"
+        "REASON: no bump commit\n"
+        "\n"
+        "```ghdag\n"
+        "status: failed\n"
+        "code: PIN_FAILED\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    assert _result_reason(str(path)) == ("PIN_FAILED", "REASON: no bump commit")
+
+
+def test_result_reason_prefers_reply_block_reason(tmp_path):
+    """Refs #9129 AC2."""
+    from issuesmith.observe import _result_reason
+
+    path = tmp_path / "result.md"
+    path.write_text(
+        "REASON: other\n"
+        "\n"
+        "```ghdag\n"
+        "status: failed\n"
+        "code: IMPL\n"
+        "reason: tests broke\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    assert _result_reason(str(path)) == ("IMPL", "tests broke")
+
+
+def test_result_reason_falls_back_to_last_non_empty_line(tmp_path):
+    """Refs #9129 AC3."""
+    from issuesmith.observe import _result_reason
+
+    path = tmp_path / "result.md"
+    path.write_text("checking...\nFound 3 errors in 2 files\n\n", encoding="utf-8")
+    assert _result_reason(str(path)) == ("", "Found 3 errors in 2 files")
+
+
+def test_result_reason_truncates_to_300_chars(tmp_path):
+    """Refs #9129 AC4."""
+    from issuesmith.observe import _result_reason
+
+    path = tmp_path / "result.md"
+    path.write_text("x" * 400 + "\n", encoding="utf-8")
+    assert _result_reason(str(path)) == ("", "x" * 300)
+
+
+def test_result_reason_missing_file_returns_empty(tmp_path):
+    """Refs #9129 AC5."""
+    from issuesmith.observe import _result_reason
+
+    assert _result_reason("") == ("", "")
+    assert _result_reason(str(tmp_path / "missing.md")) == ("", "")
+
+
+def test_observe_fills_result_reason_on_dag_terminated(env, tmp_path):
+    """Refs #9129 AC6."""
+    from issuesmith.observe import observe
+
+    store, client, wt = env
+    done_dir, _running = _make_dirs(wt)
+    exec_path = wt / "exec.jsonl"
+    cfg = get_config()
+    issue = client.issue_create("result reason", "body")
+    seed_time = _NOW
+    patched = _seed_failure_watch(store, client, cfg, exec_path, done_dir, wt, seed_time)
+    fail_time = seed_time + timedelta(seconds=5)
+    failed_uuid = "u-reason"
+    _write_impl_failure(exec_path, done_dir, issue, failed_uuid, fail_time)
+    result_path = done_dir / failed_uuid
+    result_path.write_text(
+        "build failed\nREASON: no bump commit\n1\n",
+        encoding="utf-8",
+    )
+    evts = [
+        e
+        for e in observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=5))
+        if isinstance(e, DagTerminatedEvent) and not e.sync_only
+    ]
+    assert len(evts) == 1
+    assert evts[0].result_reason == "REASON: no bump commit"
