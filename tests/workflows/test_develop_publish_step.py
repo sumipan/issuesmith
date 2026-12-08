@@ -125,7 +125,7 @@ def publish_push_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("issuesmith.ops.publish._ensure_rebased", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._check_commit_diff_gates", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._maybe_bump_version", lambda *a, **k: None)
-    monkeypatch.setattr("issuesmith.ops.publish._push_branch", lambda *a, **k: None)
+    monkeypatch.setattr("issuesmith.ops.publish.push_branch", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._ahead_commit_count", lambda *a, **k: 1)
     lang = get_config().language
     monkeypatch.setattr(

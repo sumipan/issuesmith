@@ -204,7 +204,7 @@ def _build_pr_metadata(
     # Observed: #2852 (host companion side) and #2873 (a regression in da499bf that
     # made cross-repo qualified Closes actually fire) were two premature-close
     # incidents of the same class. "Refs #N" stays as the PR body search marker used
-    # by queue.py (see _closes_issue_marker).
+    # by preconditions.py (see _closes_issue_marker).
     pack = get_config().language
     body = pack.message("publish.pr_body")
     if repo != issue_repo:
@@ -505,7 +505,7 @@ def _push_failed(pushed: subprocess.CompletedProcess[str], what: str) -> Publish
     return PublishResult(status="PUSH_FAILED", stderr=err, exit_code=1)
 
 
-def _push_branch(worktree: Path, branch: str) -> PublishResult | None:
+def push_branch(worktree: Path, branch: str) -> PublishResult | None:
     """Push ``branch`` with rebase-aware ``--force-with-lease`` (#3237).
 
     Plain pushes never raise: a failure after retries is returned as
@@ -605,7 +605,7 @@ def publish(
     if _ahead_commit_count(worktree, base_branch) == 0:
         return PublishResult(status="NO_DIFF", exit_code=1)
 
-    push_result = _push_branch(worktree, branch)
+    push_result = push_branch(worktree, branch)
     if push_result is not None:
         return push_result
 

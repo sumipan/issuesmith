@@ -63,7 +63,7 @@ def test_plan_returns_recover_when_prerequisites_intact(repo_layout: Path, monke
     exec_path = _write_exec(repo_layout, [])
     monkeypatch.setattr(recovery, "_exec_path", lambda: exec_path)
     monkeypatch.setattr(recovery, "_repo_root", lambda: repo_layout)
-    monkeypatch.setattr(recovery, "_generation_keys_available", lambda: False)
+    monkeypatch.setattr(recovery, "generation_keys_available", lambda: False)
 
     plan = recovery.plan(
         issue=issue,
@@ -89,7 +89,7 @@ def test_plan_returns_redispatch_when_worktree_missing(repo_layout: Path, monkey
     exec_path = _write_exec(repo_layout, [])
     monkeypatch.setattr(recovery, "_exec_path", lambda: exec_path)
     monkeypatch.setattr(recovery, "_repo_root", lambda: repo_layout)
-    monkeypatch.setattr(recovery, "_generation_keys_available", lambda: False)
+    monkeypatch.setattr(recovery, "generation_keys_available", lambda: False)
 
     plan = recovery.plan(
         issue=issue,
@@ -121,7 +121,7 @@ def test_plan_blocked_when_idempotency_consumed_and_no_generation(
     )
     monkeypatch.setattr(recovery, "_exec_path", lambda: exec_path)
     monkeypatch.setattr(recovery, "_repo_root", lambda: repo_layout)
-    monkeypatch.setattr(recovery, "_generation_keys_available", lambda: False)
+    monkeypatch.setattr(recovery, "generation_keys_available", lambda: False)
     monkeypatch.setattr(recovery, "_idempotency_consumed", lambda _h, _i: True)
 
     plan = recovery.plan(
@@ -141,7 +141,7 @@ def test_plan_redispatch_when_consumed_and_generation_available(
     issue = 42
     monkeypatch.setattr(recovery, "_exec_path", lambda: _write_exec(repo_layout, []))
     monkeypatch.setattr(recovery, "_repo_root", lambda: repo_layout)
-    monkeypatch.setattr(recovery, "_generation_keys_available", lambda: True)
+    monkeypatch.setattr(recovery, "generation_keys_available", lambda: True)
     monkeypatch.setattr(recovery, "_idempotency_consumed", lambda _h, _i: True)
     monkeypatch.setattr(recovery, "_prerequisites_intact", lambda *_a, **_k: (True, "ok"))
 
@@ -171,7 +171,7 @@ def test_merge_redispatch_blocked_without_open_pr(repo_layout: Path, monkeypatch
     issue = 99
     monkeypatch.setattr(recovery, "_exec_path", lambda: _write_exec(repo_layout, []))
     monkeypatch.setattr(recovery, "_repo_root", lambda: repo_layout)
-    monkeypatch.setattr(recovery, "_generation_keys_available", lambda: False)
+    monkeypatch.setattr(recovery, "generation_keys_available", lambda: False)
     monkeypatch.setattr(recovery, "_idempotency_consumed", lambda _h, _i: False)
     monkeypatch.setattr(recovery, "_prerequisites_intact", lambda *_a, **_k: (False, "worktree missing"))
     monkeypatch.setattr(
@@ -238,7 +238,7 @@ def test_plan_single_develop_skips_closing_pr_check(
     issue = 42
     monkeypatch.setattr(recovery, "_exec_path", lambda: _write_exec(repo_layout, []))
     monkeypatch.setattr(recovery, "_repo_root", lambda: repo_layout)
-    monkeypatch.setattr(recovery, "_generation_keys_available", lambda: False)
+    monkeypatch.setattr(recovery, "generation_keys_available", lambda: False)
     monkeypatch.setattr(recovery, "_idempotency_consumed", lambda _h, _i: False)
     monkeypatch.setattr(
         recovery, "_prerequisites_intact", lambda *_a, **_k: (False, "worktree missing")
@@ -274,7 +274,7 @@ def test_recover_dry_run_lists_steps(repo_layout: Path, monkeypatch) -> None:
     (repo_layout / "jobs" / "done" / uuid).write_text("0", encoding="utf-8")
     monkeypatch.setattr(recovery, "_exec_path", lambda: exec_path)
     monkeypatch.setattr(recovery, "_repo_root", lambda: repo_layout)
-    monkeypatch.setattr(recovery, "_generation_keys_available", lambda: False)
+    monkeypatch.setattr(recovery, "generation_keys_available", lambda: False)
     monkeypatch.setattr(recovery, "_idempotency_consumed", lambda _h, _i: True)
 
     steps = recovery.list_recover_steps(issue=issue, failed_step="cp2", from_step="cp2")

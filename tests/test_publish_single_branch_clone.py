@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 from issuesmith.ops import publish as publish_mod
-from issuesmith.ops.publish import _push_branch
+from issuesmith.ops.publish import push_branch
 
 _BRANCH = "feat/issue-3628"
 
@@ -50,7 +50,7 @@ def test_second_publish_after_rewrite_uses_lease_in_single_branch_clone(tmp_path
     _git(wt, "commit", "--amend", "--no-edit", "-m", "feature (rebased)")  # rewritten tip, same content
     local = _git(wt, "rev-parse", "HEAD").stdout.strip()
 
-    result = _push_branch(wt, _BRANCH)
+    result = push_branch(wt, _BRANCH)
 
     assert result is None, getattr(result, "stderr", result)
     remote_tip = _git(remote, "rev-parse", f"refs/heads/{_BRANCH}").stdout.strip()
@@ -65,5 +65,5 @@ def test_first_publish_in_single_branch_clone_still_plain_push(tmp_path: Path, m
     _git(wt, "add", "c.txt")
     _git(wt, "commit", "-m", "another")
 
-    assert _push_branch(wt, "feat/issue-9999") is None
+    assert push_branch(wt, "feat/issue-9999") is None
     assert _git(remote, "rev-parse", "refs/heads/feat/issue-9999").returncode == 0

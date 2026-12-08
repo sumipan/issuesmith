@@ -55,7 +55,7 @@ def _done_dir() -> Path:
     return _cfg().paths.done_dir
 
 
-def _generation_keys_available() -> bool:
+def generation_keys_available() -> bool:
     try:
         dag_mod = importlib.import_module("ghdag.dag")
     except ImportError:
@@ -89,7 +89,7 @@ def _idempotency_consumed(handler: str, issue: int) -> bool:
     key = _idempotency_key(handler, issue)
     if not exec_jsonl.check_idempotency(_exec_path(), key):
         return True
-    if _generation_keys_available():
+    if generation_keys_available():
         for gen in range(1, 16):
             if not exec_jsonl.check_idempotency(_exec_path(), _idempotency_key(handler, issue, gen)):
                 return True
@@ -277,7 +277,7 @@ def plan(
             blocked_by=blocked,
         )
 
-    if _generation_keys_available():
+    if generation_keys_available():
         blocked = _closing_blocked()
         command = _resume_phase_command(issue, phase)
         return Plan(
@@ -337,26 +337,6 @@ def list_recover_steps(
     return steps
 
 
-def _run_ghdag_recover(
-    issue: int, handler: str, from_step: str | None, workflow: str | None = None
-) -> int:
-    cmd = [
-        sys.executable,
-        "-m",
-        "ghdag",
-        "dag",
-        "recover",
-        "--issue",
-        str(issue),
-        "--handler",
-        handler,
-    ]
-    if workflow:
-        cmd.extend(["--workflow", workflow])
-    if from_step:
-        cmd.extend(["--from", from_step])
-    proc = subprocess.run(cmd, check=False)
-    return int(proc.returncode)
 
 
 def requeue_phase(

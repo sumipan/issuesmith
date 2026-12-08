@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from issuesmith.ops import publish as publish_mod
-from issuesmith.ops.publish import _push_branch
+from issuesmith.ops.publish import push_branch
 
 _BRANCH = "feat/issue-3680"
 
@@ -43,7 +43,7 @@ def test_unreachable_remote_returns_push_failed_after_retries(tmp_path: Path, ca
     _remote, wt = _setup(tmp_path)
     _git(wt, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
 
-    result = _push_branch(wt, _BRANCH)
+    result = push_branch(wt, _BRANCH)
 
     assert result is not None
     assert result.status == "PUSH_FAILED"
@@ -80,7 +80,7 @@ def test_rejection_is_not_retried(tmp_path: Path):
 
     publish_mod._run_git = _inject  # type: ignore[assignment]
     try:
-        result = _push_branch(wt, _BRANCH)
+        result = push_branch(wt, _BRANCH)
     finally:
         publish_mod._run_git = original  # type: ignore[assignment]
 

@@ -1,25 +1,11 @@
-"""__all__ names resolve; private cross-module imports are a fixed, shrinking set."""
+"""__all__ names resolve; cross-module imports must not use private (``_``) names."""
 from __future__ import annotations
 
 import importlib
-from pathlib import Path
 
 import pytest
 
 from tests.conventions._util import SRC, import_froms, module_name, py_files
-
-KNOWN_FILE = Path(__file__).with_name("known_private_imports.txt")
-
-
-def _known_private_imports() -> frozenset[tuple[str, str]]:
-    """Known private cross-module imports (``module name`` per line). Shrink; never grow."""
-    pairs = set()
-    for line in KNOWN_FILE.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            module, name = line.split()
-            pairs.add((module, name))
-    return frozenset(pairs)
 
 
 def _modules_with_all() -> list[str]:
@@ -44,10 +30,8 @@ def _found_private_imports() -> set[tuple[str, str]]:
     return found
 
 
-def test_private_cross_module_imports_do_not_grow():
+def test_no_private_cross_module_imports():
     found = _found_private_imports()
-    known = _known_private_imports()
-    new = found - known
-    assert not new, f"new private cross-module imports (use a public name or add a public API): {sorted(new)}"
-    gone = known - found
-    assert not gone, f"known_private_imports.txt has stale entries, remove them: {sorted(gone)}"
+    assert not found, (
+        f"private cross-module imports (use a public name): {sorted(found)}"
+    )

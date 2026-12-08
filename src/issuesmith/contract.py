@@ -197,7 +197,7 @@ def parse_table_rows(section: str) -> list[list[str]]:
     return rows
 
 
-def _normalize_path(path: str) -> str:
+def normalize_path(path: str) -> str:
     path = path.strip().strip("`").strip()
     # "src/x.py (new)" style annotations
     return re.sub(r"\([^)]*\)", "", path).strip()
@@ -255,7 +255,7 @@ def extract_change_table_rows(text: str) -> list[tuple[str, str, str]]:
             if len(rows[0]) >= 2 and path_col not in rows[0][0].lower():
                 for row in rows:
                     if len(row) >= 2 and path_col not in row[0].lower():
-                        path = _normalize_path(row[0] if "`" in row[0] else row[1])
+                        path = normalize_path(row[0] if "`" in row[0] else row[1])
                         change_type = (
                             row[1] if "`" in row[0] else (row[2] if len(row) > 2 else "")
                         )
@@ -266,7 +266,7 @@ def extract_change_table_rows(text: str) -> list[tuple[str, str, str]]:
             if len(row) <= max(repo_idx, path_idx, type_idx):
                 continue
             repo = row[repo_idx].strip().strip("`")
-            path = _normalize_path(row[path_idx])
+            path = normalize_path(row[path_idx])
             change_type = row[type_idx].strip()
             if path:
                 result.append((repo, path, change_type))

@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from issuesmith.queue import _find_merged_prs_closing_issue, _find_open_prs_closing_issue
+from issuesmith.preconditions import (
+    _find_merged_prs_closing_issue,
+    _find_open_prs_closing_issue,
+)
 
 
 class _RawForge:

@@ -27,7 +27,7 @@ from issuesmith.verbs import (
 def test_publish_branch_raises_on_push_failure(tmp_path: Path) -> None:
     from issuesmith.ops.publish import PublishResult
 
-    with patch("issuesmith.verbs.publish._push_branch") as mock_push:
+    with patch("issuesmith.verbs.publish.push_branch") as mock_push:
         mock_push.return_value = PublishResult(
             status="PUSH_DIVERGED", stderr="rejected", exit_code=1
         )

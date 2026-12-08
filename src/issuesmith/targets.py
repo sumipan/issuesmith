@@ -19,7 +19,7 @@ class Target:
     primary: bool
 
 
-def _normalize_allow_paths(raw: Any) -> tuple[str, ...]:
+def normalize_allow_paths(raw: Any) -> tuple[str, ...]:
     if raw is None:
         return ()
     if isinstance(raw, str):
@@ -117,7 +117,7 @@ def _targets_from_metadata_list(
         if primary:
             primary_count += 1
         target_base = str(item.get("base", base))
-        allow_paths = _normalize_allow_paths(item.get("allow_paths", ()))
+        allow_paths = normalize_allow_paths(item.get("allow_paths", ()))
         built.append(
             Target(
                 repo=repo,
@@ -165,8 +165,8 @@ def targets_from_issue(
     if target_repo and target_repo == issue_repo:
         target_repo = ""
 
-    allow_paths = _normalize_allow_paths(body_metadata.get("allow_paths", []))
-    host_allow_paths = _normalize_allow_paths(
+    allow_paths = normalize_allow_paths(body_metadata.get("allow_paths", []))
+    host_allow_paths = normalize_allow_paths(
         companion_allow_paths_raw(body_metadata)
     )
 

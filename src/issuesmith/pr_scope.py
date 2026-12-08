@@ -12,13 +12,11 @@ from typing import Sequence
 
 from ghdag.forge import ForgePort
 
-from issuesmith.config import _DEFAULT_FORBIDDEN_PR_PATHS, get_config
+from issuesmith.config import DEFAULT_FORBIDDEN_PR_PATHS, get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
 from issuesmith.gate_registry import Violation
-
-DEFAULT_FORBIDDEN_PR_PATHS = _DEFAULT_FORBIDDEN_PR_PATHS
 
 DIFF_LINES_FALLBACK = 9999
 

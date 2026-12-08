@@ -44,14 +44,14 @@ def _sub_plan_in_section(section: str | None) -> bool:
 def fix_label_missing(client: ForgePort, issue: int, *, dry_run: bool = False) -> str:
     """Auto-fix for ``label_missing``: add scope:milestone and ensure milestone object.
 
-    Shares ``convert_to_milestone._ensure_milestone`` so title format stays
+    Shares ``convert_to_milestone.ensure_milestone`` so title format stays
     ``<issue>-<YYYYMMDD>`` (#3130 AC-6).
     """
-    from issuesmith.convert_to_milestone import _ensure_milestone
+    from issuesmith.convert_to_milestone import ensure_milestone
 
     if not dry_run:
         client.issue_update(issue, labels_add=[_MILESTONE_LABEL])
-    return _ensure_milestone(client, issue, dry_run=dry_run)
+    return ensure_milestone(client, issue, dry_run=dry_run)
 
 
 def apply_body_autofixes(body: str) -> tuple[str, list[str]]:

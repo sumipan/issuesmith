@@ -15,10 +15,10 @@ from issuesmith.bump_commits import (
 )
 from issuesmith.ops.publish import (
     PublishResult,
-    _push_branch,
     build_pr_metadata,
     parse_publish_allow_paths,
     publish,
+    push_branch,
     run_version_bump,
 )
 from issuesmith.version_policy import bump_paths, is_bump_only_change
@@ -212,7 +212,7 @@ def rebump_onto_base(worktree: Path, base_branch: str, branch: str) -> RebumpRes
             detail="non-bump diff changed after rebase",
         )
 
-    push_result = _push_branch(worktree, branch)
+    push_result = push_branch(worktree, branch)
     if push_result is not None:
         _reset_hard(worktree, head_before)
         if remote_branch_before:
@@ -237,7 +237,7 @@ def publish_branch(repo_cwd: Path, branch: str, remote: str = "origin") -> None:
     """
     repo_cwd = Path(repo_cwd)
     if remote == "origin":
-        result = _push_branch(repo_cwd, branch)
+        result = push_branch(repo_cwd, branch)
         if result is not None:
             raise RuntimeError(f"push failed [{result.status}]: {result.stderr}")
         return
