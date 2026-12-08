@@ -5,7 +5,6 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from issuesmith.observe import _live_request_issues
 from issuesmith.observe.dag_state import load_dag_states
 from issuesmith.observe.events import (
     AllEnginesPausedEvent,
@@ -599,7 +598,8 @@ def execute(
         # state for the issue is running or succeeded. Missing state or failed/pending/deferred
         # means the condition may have disappeared because execution records were cleaned up.
         deferred: set[str] = set()
-        live_issues = _live_request_issues(store.snapshot())
+        # Same set as observe._live_request_issues (private; not imported across modules).
+        live_issues = {req.issue for req in store.snapshot().active_requests}
         from issuesmith.config import get_config as _get_config
 
         cfg = _get_config()
@@ -623,7 +623,8 @@ def execute(
                     workflow=workflow_arg,
                 )
                 ds = dag_states.get(issue_num) if issue_num is not None else None
-                if issue_num not in live_issues and (
+                held_by_queue = wf is None and issue_num in live_issues
+                if not held_by_queue and (
                     ds is None or ds.status not in ("running", "succeeded")
                 ):
                     logger.debug(

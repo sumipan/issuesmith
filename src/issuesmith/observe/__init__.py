@@ -647,7 +647,11 @@ def _detect_failure_marks(
             mark_seen=True,
         )
 
-        if _wf_ns == config.label_namespace and issue in live_issues:
+        if (
+            _wf_ns == config.label_namespace
+            and state_upper == "OPEN"
+            and issue in live_issues
+        ):
             events.append(dataclass_replace(event, suppress_andon=True))
             continue
 
@@ -1062,7 +1066,7 @@ def _detect_label_drift(
     events: list[ObserveEvent] = []
     ns = _ns()
 
-    queued_issues = {req.issue for req in snapshot.active_requests}
+    queued_issues = _live_request_issues(snapshot)
 
     for issue_num in sorted(_observed_issues(snapshot)):
         issue = obs_snapshot.get_issue(client, issue_num)

@@ -113,7 +113,6 @@ def test_dag_terminated_not_auto_resolved_while_pipeline_andon_open(store, clien
 
 
 def _enqueue_resume(store: QueueStore, issue: int, *, phase: str = 'develop'):
-    from datetime import datetime, timezone
     result = store.enqueue(
         issue=issue,
         phase=phase,
@@ -121,7 +120,7 @@ def _enqueue_resume(store: QueueStore, issue: int, *, phase: str = 'develop'):
         actor_kind='human',
         priority='high',
         requested_by=['resume'],
-        requested_at=datetime.now(timezone.utc).isoformat(),
+        requested_at='2026-12-08T12:13:00+00:00',
     )
     assert result.created
 
@@ -147,3 +146,17 @@ def test_dag_terminated_auto_resolves_for_other_phase_queue_request(store, clien
     _enqueue_resume(store, number, phase='draft')
     execute([], store, sinks=[], client=client)
     assert not any(a.id == dag_id for a in list_open(client))
+
+
+def test_pipeline_andon_stays_open_when_request_queued(store, client, monkeypatch):
+    """Refs #9052 test 6: a stage's own andon is not auto-resolved by a queued request."""
+    number = client.issue_create('stage andon queued', 'body')
+    pipeline_id = f'issuesmith:{number}:cp2:0'
+    raise_andon(
+        client,
+        Andon(id=pipeline_id, kind='blocked', issue=number, step='cp2', summary='cp2 failed'),
+    )
+    _patch_dag_state(monkeypatch, number, 'failed')
+    _enqueue_resume(store, number)
+    execute([], store, sinks=[], client=client)
+    assert any(a.id == pipeline_id for a in list_open(client))
