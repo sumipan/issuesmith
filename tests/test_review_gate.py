@@ -328,11 +328,19 @@ def test_check_does_not_fill_unlisted_variable(tmp_path: Path) -> None:
     assert not any(v.startswith("other_var=") for v in variables)
 
 
-def test_check_without_optional_variables_unchanged(tmp_path: Path, capsys) -> None:
-    passed = {"issue_number": "1", "worktree": "w"}
-    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, passed)
-    variables = _run_check(gate)
-    assert variables == [f"{k}={v}" for k, v in passed.items()]
+def test_check_first_round_passes_empty_previous_findings(
+    tmp_path: Path, capsys
+) -> None:
+    """Refs #9041 AC1 — first review passes empty previous_findings and repair_diff."""
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {"issue_number": "1"})
+    with patch(
+        "issuesmith.engine.run_guarded_output",
+        return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
+    ) as mock_run:
+        assert gate.check("", []) == []
+    variables = mock_run.call_args.args[2]
+    assert "previous_findings=" in variables
+    assert "repair_diff=" in variables
     assert "optional variables missing" not in capsys.readouterr().err
 
 
@@ -546,6 +554,27 @@ def test_check_ok_reply_block_with_problems_returns_reply_block_invalid(
     assert vs[0].rule_id == "review.cp2.engine_error"
     assert "REPLY_BLOCK_INVALID" in vs[0].message
     assert "status: failed" in vs[0].message
+
+
+def test_bundled_review_prompt_uses_rereview_variables() -> None:
+    """Refs #9041 AC5 — bundled review.md substitutes previous_findings and repair_diff."""
+    import string
+
+    import issuesmith.gates.review as review_mod
+
+    review_md = (
+        Path(review_mod.__file__).resolve().parents[1]
+        / "lines/develop/files/workflows/develop/prompts/review.md"
+    )
+    text = review_md.read_text(encoding="utf-8")
+    rendered = string.Template(text).substitute(
+        issue_body="body",
+        diff="full-diff",
+        previous_findings="- X finding",
+        repair_diff="D-marker",
+    )
+    assert "- X finding" in rendered
+    assert "D-marker" in rendered
 
 
 def test_bundled_review_prompt_fail_example_has_problems() -> None:
