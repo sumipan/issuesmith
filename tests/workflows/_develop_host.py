@@ -477,23 +477,6 @@ def _run_dag_once(
     finally:
         _stop_runner(proc)
 
-def _open_andons_diagnostic(client) -> str:
-    """Format open Andons for pytest failures (refs #8596)."""
-    open_andons = list_open(client)
-    if not open_andons:
-        return "open andons: (none)"
-    lines: list[str] = []
-    for andon in open_andons:
-        lines.append(
-            "kind="
-            f"{andon.kind!r} rule_id={andon.rule_id!r} summary={andon.summary!r} "
-            f"evidence={andon.evidence!r}"
-        )
-    return "open andons:\n" + "\n".join(lines)
-
-def _assert_outcome_done(client, outcome: str) -> None:
-    assert outcome == "done", f"expected done, got {outcome!r}\n{_open_andons_diagnostic(client)}"
-
 def _run_until(
     client,
     number: int,
