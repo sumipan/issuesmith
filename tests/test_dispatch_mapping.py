@@ -155,16 +155,21 @@ class TestOldCompatMapping:
 
 
     def test_old_exit1_pipeline_status_exits_one(self, capsys):
-        rc = map_step_result(
-            StepResult(exit_code=1, pipeline_status="MERGE_FAILED"),
-            step_id="m2",
-            context=_make_context(),
-        )
+        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
+            "issuesmith.ops.dispatch._raise_andon"
+        ):
+            mock_forge.return_value = MagicMock()
+            rc = map_step_result(
+                StepResult(exit_code=1, pipeline_status="MERGE_FAILED"),
+                step_id="m2",
+                context=_make_context(),
+            )
         assert rc == 1
 
-
     def test_old_recovery_comment_posted(self):
-        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge:
+        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
+            "issuesmith.ops.dispatch._raise_andon"
+        ):
             client = MagicMock()
             mock_forge.return_value = client
             map_step_result(
@@ -173,6 +178,66 @@ class TestOldCompatMapping:
                 context=_make_context(issue_number="99"),
             )
         client.issue_comment.assert_called_once_with(99, "please check")
+
+
+class TestExitNonzeroAndon:
+    """Refs sumipan/nexus#9128 — nonzero exit_code without andon raises step.exit_nonzero."""
+
+    def test_nonzero_exit_code_raises_blocked_andon(self):
+        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
+            "issuesmith.ops.dispatch._raise_andon"
+        ) as mock_raise:
+            mock_forge.return_value = MagicMock()
+            rc = map_step_result(
+                StepResult(exit_code=2),
+                step_id="p1",
+                context={
+                    "issue_number": "42",
+                    "workflow_name": "issuesmith",
+                },
+            )
+        assert rc == 2
+        mock_raise.assert_called_once()
+        _, full_andon = mock_raise.call_args[0]
+        assert full_andon.id == "issuesmith:42:p1:0"
+        assert full_andon.kind == "blocked"
+        assert full_andon.rule_id == "step.exit_nonzero"
+        assert full_andon.facts["trigger"] == "step_exit"
+        assert full_andon.facts["exit_code"] == 2
+
+    def test_zero_exit_code_does_not_raise_andon(self):
+        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
+            "issuesmith.ops.dispatch._raise_andon"
+        ) as mock_raise:
+            mock_forge.return_value = MagicMock()
+            rc = map_step_result(
+                StepResult(exit_code=0),
+                step_id="p1",
+                context={
+                    "issue_number": "42",
+                    "workflow_name": "issuesmith",
+                },
+            )
+        assert rc == 0
+        mock_raise.assert_not_called()
+
+    def test_explicit_andon_does_not_use_exit_nonzero_rule(self):
+        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
+            "issuesmith.ops.dispatch._raise_andon"
+        ) as mock_raise:
+            mock_forge.return_value = MagicMock()
+            rc = map_step_result(
+                StepResult(status="andon", andon=Andon(kind="broken")),
+                step_id="p1",
+                context={
+                    "issue_number": "42",
+                    "workflow_name": "issuesmith",
+                },
+            )
+        assert rc == 1
+        mock_raise.assert_called_once()
+        _, full_andon = mock_raise.call_args[0]
+        assert full_andon.rule_id != "step.exit_nonzero"
 
 
 # ---------------------------------------------------------------------------

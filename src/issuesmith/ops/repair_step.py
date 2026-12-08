@@ -66,6 +66,16 @@ def _stdout_has_engine_failure(stdout: str) -> bool:
     )
 
 
+def _engine_diagnostic_lines(stdout: str) -> list[str]:
+    """Return ENGINE_FAILURE / ENGINE_STDERR_TAIL lines from stdout in file order."""
+    prefixes = ("ENGINE_FAILURE:", "ENGINE_STDERR_TAIL:")
+    return [
+        line
+        for line in stdout.splitlines()
+        if any(line.startswith(prefix) for prefix in prefixes)
+    ]
+
+
 def _outcome(rc: int, stdout: str) -> _RepairOutcome:
     if rc == 0:
         return "done"
@@ -212,7 +222,19 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             lead=f"repair reply unreadable in step {origin}",
         )
     if repair_outcome == "process_failed":
-        return StepResult(exit_code=rc)
+        origin = ctx.repair_step_origin or "unknown"
+        lines = [f"repair engine process failed in step {origin}", *_engine_diagnostic_lines(stdout)]
+        summary = "\n".join(lines)
+        if len(summary) > _SUMMARY_MAX_LEN:
+            summary = summary[:_SUMMARY_MAX_LEN]
+        return StepResult(
+            status="andon",
+            andon=Andon(
+                kind="blocked",
+                rule_id="engine.process_failed",
+                summary=summary,
+            ),
+        )
 
     origin_id = ctx.repair_step_origin or ""
     origin_step = get_config().steps.get(origin_id)

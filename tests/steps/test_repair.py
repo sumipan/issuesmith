@@ -42,19 +42,23 @@ def test_repair_no_template_returns_andon_broken() -> None:
     assert result.andon.kind == 'broken'
     assert 'template' in result.andon.summary
 
-def test_repair_run_guarded_failure_returns_nonzero_exit() -> None:
-    ctx = _ctx()
-    stdout = "timeout\nENGINE_FAILURE: TIMEOUT\n"
+def test_repair_engine_process_failed_returns_blocked_andon() -> None:
+    """Refs sumipan/nexus#9128 — engine crash maps to engine.process_failed andon."""
+    stdout = "timeout\nENGINE_STDERR_TAIL: boom\nENGINE_FAILURE: TIMEOUT\n"
+    ctx = _ctx(repair_step_origin="p0")
     with patch(
-        'issuesmith.ops.repair_step.run_guarded_output',
+        "issuesmith.ops.repair_step.run_guarded_output",
         return_value=(1, stdout),
     ):
-        with patch('issuesmith.ops.repair_step.get_config') as mock_cfg:
+        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             result = run(ctx, _step())
-    assert result.exit_code == 1
-    assert result.andon is None
-    assert result.status == 'done'
+    assert result.status == "andon"
+    assert result.andon is not None
+    assert result.andon.kind == "blocked"
+    assert result.andon.rule_id == "engine.process_failed"
+    assert "ENGINE_FAILURE: TIMEOUT" in result.andon.summary
+    assert "ENGINE_STDERR_TAIL: boom" in result.andon.summary
 
 def test_repair_active_env_returns_andon_broken(monkeypatch) -> None:
     monkeypatch.setenv('ISSUESMITH_REPAIR_ACTIVE', '1')
