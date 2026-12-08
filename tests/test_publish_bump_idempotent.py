@@ -238,7 +238,7 @@ def test_publish_reports_pr_list_failure_instead_of_crashing(tmp_path: Path):
          patch("issuesmith.ops.publish._check_commit_diff_gates", return_value=None), \
          patch("issuesmith.ops.publish._maybe_bump_version", return_value=None), \
          patch("issuesmith.ops.publish._ahead_commit_count", return_value=2), \
-         patch("issuesmith.ops.publish._push_branch", return_value=None), \
+         patch("issuesmith.ops.publish.push_branch", return_value=None), \
          patch("issuesmith.ops.publish.get_forge", return_value=client):
         result = publish(
             issue_number=3572, branch="feat/issue-3572-b67bdaa4", base_branch="main",

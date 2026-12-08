@@ -6,13 +6,11 @@ import yaml
 
 from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata, validate_issue_metadata
+from issuesmith.contract import extract_change_table_rows
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.gate_rules.ac_format_rules import extract_yaml_block, get_ac_section
 from issuesmith.gate_rules.common import strip_code_regions
-from issuesmith.gate_rules.milestone_subdesign_rules import (
-    _extract_paths_from_change_table,
-    extract_sub_blocks,
-)
+from issuesmith.gate_rules.milestone_subdesign_rules import extract_sub_blocks
 
 _SCOPE_MILESTONE = "scope:" + "milestone"
 
@@ -430,7 +428,7 @@ class DesignLintRules:
 
         mapped_paths: set[str] = set()
         for _, block in extract_sub_blocks(body):
-            for _, path, change_type in _extract_paths_from_change_table(block):
+            for _, path, change_type in extract_change_table_rows(block):
                 if _is_new_or_modify(change_type):
                     mapped_paths.add(path)
 

@@ -380,7 +380,10 @@ def test_phase_preconditions_block_unsatisfied_deps(phase, monkeypatch):
     issue = {"state": "OPEN", "labels": labels, "body": body, "title": "t"}
     client = _DepClient()
     if phase == "merge":
-        monkeypatch.setattr(qmod, "_find_open_prs_closing_issue", lambda *a, **k: [1])
+        monkeypatch.setattr(
+            "issuesmith.preconditions._find_open_prs_closing_issue",
+            lambda *a, **k: [1],
+        )
     ok, why = qmod.phase_preconditions(phase, issue, client, 10)
     assert ok is False
     assert why == "dependencies not satisfied"

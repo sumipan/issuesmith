@@ -140,7 +140,7 @@ def _sync_labels(client: ForgePort, issue: int, *, dry_run: bool) -> None:
         client.issue_update(issue, labels_add=to_add or None, labels_remove=to_remove or None)
 
 
-def _ensure_milestone(client: ForgePort, issue: int, *, dry_run: bool) -> str:
+def ensure_milestone(client: ForgePort, issue: int, *, dry_run: bool) -> str:
     title = f"{issue}-{_today_yyyymmdd()}"
     data = client.issue_get(issue, fields=["milestone"])
     existing = data.get("milestone")
@@ -177,7 +177,7 @@ def convert_to_milestone(issue: int, *, dry_run: bool = False) -> int:
 
     client = _github_client()
     _sync_labels(client, issue, dry_run=dry_run)
-    _ensure_milestone(client, issue, dry_run=dry_run)
+    ensure_milestone(client, issue, dry_run=dry_run)
 
     if dry_run:
         print(f"[dry-run] remove_in_flight({issue})")

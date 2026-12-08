@@ -1190,11 +1190,11 @@ def _detect_label_drift(
     config: "IssuesmithConfig",
     obs_snapshot: "ObserveSnapshot | int",
 ) -> list[ObserveEvent]:
+    from issuesmith.config import get_config
     from issuesmith.ops.labels import (
         ExecRecord,
-        _exec_records_from_labels,
-        _is_managed_label,
-        _ns,
+        exec_records_from_labels,
+        is_managed_label,
     )
     from issuesmith.ops.labels import (
         project as labels_project,
@@ -1202,7 +1202,7 @@ def _detect_label_drift(
 
     obs_snapshot = _as_obs_snapshot(obs_snapshot)
     events: list[ObserveEvent] = []
-    ns = _ns()
+    ns = get_config().label_namespace
 
     queued_issues = _live_request_issues(snapshot)
 
@@ -1223,7 +1223,7 @@ def _detect_label_drift(
             exec_recs: list[ExecRecord] = []
         else:
             queue_state = None
-            exec_recs = _exec_records_from_labels(current_labels, ns)
+            exec_recs = exec_records_from_labels(current_labels, ns)
 
         desired = labels_project(
             issue_num,
@@ -1232,7 +1232,7 @@ def _detect_label_drift(
             andon_inbox=[],
         )
 
-        managed_current = {lbl for lbl in current_labels if _is_managed_label(lbl, ns)}
+        managed_current = {lbl for lbl in current_labels if is_managed_label(lbl, ns)}
         to_add = desired - managed_current
         to_remove = managed_current - desired
         if to_add or to_remove:

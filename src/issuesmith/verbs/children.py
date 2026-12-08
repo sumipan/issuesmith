@@ -18,7 +18,7 @@ from issuesmith.body_editor import (
 )
 from issuesmith.config import get_config
 from issuesmith.contract import parse_issue_metadata
-from issuesmith.convert_to_milestone import _ensure_milestone
+from issuesmith.convert_to_milestone import ensure_milestone
 from issuesmith.dep_extractor import extract_dependencies
 from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
@@ -292,7 +292,7 @@ def plan_children(client: ForgePort, parent_number: int, *, repo: str) -> ChildP
 
     if _milestone_number(parent) is None:
         try:
-            _ensure_milestone(client, parent_number, dry_run=False)
+            ensure_milestone(client, parent_number, dry_run=False)
             parent = client.issue_get(
                 parent_number,
                 fields=["number", "body", "labels", "milestone", "title"],

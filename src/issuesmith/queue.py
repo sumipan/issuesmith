@@ -57,7 +57,7 @@ from issuesmith.queue_triage import (
     seed_extra_sources,
     seed_window,
 )
-from issuesmith.targets import _normalize_allow_paths
+from issuesmith.targets import normalize_allow_paths
 
 logger = logging.getLogger(__name__)
 
@@ -649,7 +649,7 @@ def _issue_target_meta(issue: dict[str, Any]) -> tuple[str, tuple[str, ...]]:
     """Return (target_repo, allow_paths) from issue body YAML."""
     meta = parse_frontmatter_fields(str(issue.get("body") or ""))
     repo = str(meta.get("target_repo") or "").strip()
-    paths = _normalize_allow_paths(meta.get("allow_paths", ()))
+    paths = normalize_allow_paths(meta.get("allow_paths", ()))
     return repo, paths
 
 
@@ -863,7 +863,7 @@ def _allow_paths_conflict(
         if not raw_paths:
             issue = entry.get("issue")
             return int(issue) if isinstance(issue, int) else None
-        entry_paths = _normalize_allow_paths(raw_paths)
+        entry_paths = normalize_allow_paths(raw_paths)
         for cpath in candidate_paths:
             for epath in entry_paths:
                 if fnmatch.fnmatch(cpath, epath) or fnmatch.fnmatch(epath, cpath):
@@ -879,7 +879,7 @@ def _conflict_overlap_path(
     raw_paths = entry.get("allow_paths")
     if not raw_paths:
         return "(legacy in_flight)"
-    entry_paths = _normalize_allow_paths(raw_paths)
+    entry_paths = normalize_allow_paths(raw_paths)
     for cpath in candidate_paths:
         for epath in entry_paths:
             if fnmatch.fnmatch(cpath, epath) or fnmatch.fnmatch(epath, cpath):
@@ -1348,194 +1348,6 @@ def _format_in_flight_status(snap: QueueSnapshot) -> str:
         limit = concurrency.limit(engine)
         parts.append(f"{engine}: {counts.get(engine, 0)}/{limit}")
     return "{" + ", ".join(parts) + "}"
-
-
-def _closes_issue_marker(issue_number: int) -> re.Pattern[str]:
-    # Digit boundary: avoid Closes #12 matching #123.
-    # publish.py no longer emits "Closes" (to avoid GitHub auto-close side effects;
-    # premature closes were observed in #2852 / #2873). Match both "Closes" and "Refs"
-    # so this still finds "the PR linked to this issue" for both old-generation
-    # (Closes) and new-generation (Refs) PRs.
-    return re.compile(rf"(?i)\b(?:closes|refs)\s+#{issue_number}(?!\d)")
-
-
-def _qualified_closes_issue_marker(issue_number: int, issue_repo: str) -> re.Pattern[str]:
-    repo = re.escape(issue_repo)
-    return re.compile(rf"(?i)\b(?:closes|refs)\s+{repo}#{issue_number}(?!\d)")
-
-
-def _feat_issue_head_matches(issue_number: int, head: str) -> bool:
-    if not head:
-        return False
-    pattern = re.compile(rf"^feat/issue-{issue_number}(?:-|$)", re.IGNORECASE)
-    return pattern.match(head) is not None
-
-
-def _pr_head_ref_name(pr: dict[str, Any]) -> str:
-    head_name = pr.get("headRefName")
-    if isinstance(head_name, str) and head_name:
-        return head_name
-    head = pr.get("head")
-    if isinstance(head, dict):
-        ref = head.get("ref")
-        if isinstance(ref, str):
-            return ref
-    return ""
-
-
-def _pr_closes_issue(
-    pr: dict[str, Any],
-    issue_number: int,
-    *,
-    issue_repo: str | None = None,
-) -> bool:
-    if issue_repo is not None:
-        head = _pr_head_ref_name(pr)
-        if _feat_issue_head_matches(issue_number, head):
-            return True
-    marker = _closes_issue_marker(issue_number)
-    title = str(pr.get("title") or "")
-    body = str(pr.get("body") or "")
-    if marker.search(title) or marker.search(body):
-        return True
-    if issue_repo is not None:
-        qmarker = _qualified_closes_issue_marker(issue_number, issue_repo)
-        if qmarker.search(title) or qmarker.search(body):
-            return True
-    return False
-
-
-def _raw_pr_list(client: ForgePort, state: str) -> list[dict[str, Any]] | None:
-    """Raw REST ``pulls?state=...`` (newest 100), or ``None`` when unavailable.
-
-    Unlike the normalized ``pr_list``, raw PRs carry ``body`` and ``merged_at``,
-    so matching needs no per-PR request. The per-PR fallback cost up to ~300
-    calls per Issue and drained the PAT budget on every tick.
-    """
-    try:
-        raw = api_request(client, f"pulls?state={state}&per_page=100")
-    except Exception:
-        return None
-    if not isinstance(raw, list):
-        return None
-    return [pr for pr in raw if isinstance(pr, dict)]
-
-
-def _find_open_prs_closing_issue(
-    client: ForgePort,
-    issue_number: int,
-    *,
-    issue_repo: str | None = None,
-) -> list[dict[str, Any]]:
-    """Find open PRs whose title/body contain ``Closes #N``.
-
-    Uses the raw PR list when the client supports ``api_request``. Otherwise
-    ``pr_list`` (whose ``_normalize_prs`` strips ``body``) plus ``pr_get`` per
-    candidate to read the body.
-    """
-    raw_prs = _raw_pr_list(client, "open")
-    if raw_prs is not None:
-        return [
-            pr
-            for pr in raw_prs
-            if _pr_closes_issue(pr, issue_number, issue_repo=issue_repo)
-        ]
-    try:
-        prs = client.pr_list(state="open", limit=100)
-    except Exception:
-        return []
-    if not isinstance(prs, list):
-        return []
-    matched: list[dict[str, Any]] = []
-    for pr in prs:
-        if not isinstance(pr, dict):
-            continue
-        if _pr_closes_issue(pr, issue_number, issue_repo=issue_repo):
-            matched.append(pr)
-            continue
-        number = pr.get("number")
-        if not isinstance(number, int):
-            continue
-        try:
-            detail = client.pr_get(number)
-        except Exception:
-            continue
-        if not isinstance(detail, dict):
-            continue
-        if _pr_closes_issue(detail, issue_number, issue_repo=issue_repo):
-            matched.append(detail)
-    return matched
-
-
-def _pr_is_merged(pr: dict[str, Any]) -> bool:
-    """True if PR dict looks merged (GraphQL MERGED, REST merged_at, or merged flag)."""
-    if pr.get("merged") is True:
-        return True
-    for key in ("mergedAt", "merged_at"):
-        val = pr.get(key)
-        if isinstance(val, str) and val.strip():
-            return True
-    return str(pr.get("state") or "").upper() == "MERGED"
-
-
-def _find_merged_prs_closing_issue(
-    client: ForgePort,
-    issue_number: int,
-    *,
-    issue_repo: str | None = None,
-) -> list[dict[str, Any]]:
-    """Find merged PRs whose title/body contain ``Closes #N``.
-
-    Uses the raw closed-PR list (``merged_at`` and ``body`` included) when the
-    client supports ``api_request``. Otherwise ``pr_list(state="closed")``, which
-    strips ``body`` and merge metadata, plus ``api_request("pulls/{n}")`` /
-    ``pr_get`` per PR.
-    """
-    raw_prs = _raw_pr_list(client, "closed")
-    if raw_prs is not None:
-        return [
-            pr
-            for pr in raw_prs
-            if _pr_is_merged(pr)
-            and _pr_closes_issue(pr, issue_number, issue_repo=issue_repo)
-        ]
-    try:
-        prs = client.pr_list(state="closed", limit=100)
-    except Exception:
-        return []
-    if not isinstance(prs, list):
-        return []
-    matched: list[dict[str, Any]] = []
-    for pr in prs:
-        if not isinstance(pr, dict):
-            continue
-        number = pr.get("number")
-        if not isinstance(number, int):
-            continue
-
-        detail: dict[str, Any] = dict(pr)
-        if not _pr_is_merged(detail):
-            try:
-                raw = api_request(client, f"pulls/{number}")
-            except Exception:
-                raw = None
-            if isinstance(raw, dict) and _pr_is_merged(raw):
-                detail = {**detail, **raw}
-            else:
-                continue
-
-        if _pr_closes_issue(detail, issue_number, issue_repo=issue_repo):
-            matched.append(detail)
-            continue
-        try:
-            fetched = client.pr_get(number)
-        except Exception:
-            continue
-        if not isinstance(fetched, dict):
-            continue
-        if _pr_closes_issue(fetched, issue_number, issue_repo=issue_repo):
-            matched.append({**detail, **fetched})
-    return matched
 
 
 def _list_open_issues(client: ForgePort) -> list[dict[str, Any]]:

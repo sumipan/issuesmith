@@ -375,7 +375,7 @@ class StepConfig:
 _DEFAULT_STEPS: dict[str, StepConfig] = {}
 
 # PR diff scope gate defaults (#3178). Mirrored in issuesmith.yaml.
-_DEFAULT_FORBIDDEN_PR_PATHS: tuple[str, ...] = (
+DEFAULT_FORBIDDEN_PR_PATHS: tuple[str, ...] = (
     "jobs/**",
     "logs/**",
     ".sessions/**",
@@ -504,7 +504,7 @@ class IssuesmithConfig:
     sections: Mapping[str, str] = field(default_factory=lambda: dict(EN.sections))
     sub_design_subsections: tuple[str, ...] = EN.sub_design_subsections
     steps: Mapping[str, StepConfig] = field(default_factory=lambda: dict(_DEFAULT_STEPS))
-    forbidden_pr_paths: tuple[str, ...] = _DEFAULT_FORBIDDEN_PR_PATHS
+    forbidden_pr_paths: tuple[str, ...] = DEFAULT_FORBIDDEN_PR_PATHS
     forbidden_pr_paths_except: tuple[str, ...] = ()
     scope_gate: ScopeGateConfig = field(default_factory=ScopeGateConfig)
     scope_coupling: ScopeCouplingConfig = field(default_factory=ScopeCouplingConfig)
@@ -1319,7 +1319,7 @@ def _validate_redo_on_conflict_refs(steps: dict[str, StepConfig]) -> None:
 
 def _build_forbidden_pr_paths(raw: Any) -> tuple[str, ...]:
     if raw is None:
-        return _DEFAULT_FORBIDDEN_PR_PATHS
+        return DEFAULT_FORBIDDEN_PR_PATHS
     if not isinstance(raw, list):
         raise ConfigError(
             "forbidden_pr_paths must be a list of strings",

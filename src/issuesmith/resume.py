@@ -377,8 +377,9 @@ def _catch_up_base_before_resume(issue: int, *, caller_step: str) -> int:
 
 
 def _generation_keys_available() -> bool:
-    from issuesmith.recovery import _generation_keys_available as _gka
-    return _gka()
+    from issuesmith.recovery import generation_keys_available
+
+    return generation_keys_available()
 
 
 def _default_workflow_name() -> str:
@@ -388,8 +389,23 @@ def _default_workflow_name() -> str:
 def _run_ghdag_recover(
     issue: int, handler: str, from_step: str | None, workflow: str | None = None
 ) -> int:
-    from issuesmith.recovery import _run_ghdag_recover as _rgr
-    return _rgr(issue, handler, from_step, workflow=workflow)
+    cmd = [
+        sys.executable,
+        "-m",
+        "ghdag",
+        "dag",
+        "recover",
+        "--issue",
+        str(issue),
+        "--handler",
+        handler,
+    ]
+    if workflow:
+        cmd.extend(["--workflow", workflow])
+    if from_step:
+        cmd.extend(["--from", from_step])
+    proc = subprocess.run(cmd, check=False)
+    return int(proc.returncode)
 
 
 def _load_step_statuses(

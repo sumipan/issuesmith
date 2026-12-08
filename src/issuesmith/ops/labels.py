@@ -64,12 +64,12 @@ def _label_names(raw: Any) -> list[str]:
     ]
 
 
-def _is_managed_label(label: str, ns: str) -> bool:
+def is_managed_label(label: str, ns: str) -> bool:
     """True if this label is owned by the phase/attention axes."""
     return projection.is_managed(label, _config(ns))
 
 
-def _exec_records_from_labels(labels: set[str], ns: str) -> list[ExecRecord]:
+def exec_records_from_labels(labels: set[str], ns: str) -> list[ExecRecord]:
     """Derive ExecRecord list from the current phase labels on an issue."""
     return [
         ExecRecord(phase=phase.name, status=status)
@@ -305,9 +305,9 @@ def run_hygiene(
 
     ns = _ns()
     labels_set = {lbl["name"] for lbl in (data.get("labels") or [])}
-    exec_recs = _exec_records_from_labels(labels_set, ns)
+    exec_recs = exec_records_from_labels(labels_set, ns)
     desired = project(0, queue_state=None, exec_records=exec_recs, andon_inbox=[])
-    managed_current = {lbl for lbl in labels_set if _is_managed_label(lbl, ns)}
+    managed_current = {lbl for lbl in labels_set if is_managed_label(lbl, ns)}
     stale = sorted(managed_current - desired)
 
     if stale and not dry_run:

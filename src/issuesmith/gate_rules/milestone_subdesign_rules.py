@@ -11,11 +11,11 @@ from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata, parse_issue_metadata_blocks
 from issuesmith.contract import (  # noqa: F401 — re-exported for legacy importers
     SUB_HEADER_RE,
-    _normalize_path,
     change_paths_for_repo,
     extract_change_table_rows,
     first_section,
     iter_sub_blocks,
+    normalize_path,
     parse_table_rows,
     plan_dep_refs,
     table_cell_spans,
@@ -86,11 +86,6 @@ def _count_sub_plan_rows(body: str) -> int | None:
         if row and row[0].strip().isdigit():
             data_rows += 1
     return data_rows
-
-
-# Canonical extractors live in issuesmith.contract (R1). Aliases keep old names importable.
-_extract_paths_from_table_section = extract_change_table_rows
-_extract_paths_from_change_table = extract_change_table_rows
 
 
 def _extract_parent_change_paths(body: str) -> set[str]:
@@ -410,7 +405,7 @@ def _extract_file_refs_from_text(text: str) -> set[str]:
     for match in _FILE_REF_RE.finditer(text):
         path = match.group(1) or match.group(2)
         if path and not path.startswith("http"):
-            refs.add(_normalize_path(path))
+            refs.add(normalize_path(path))
     return refs
 
 
@@ -449,7 +444,7 @@ def change_rows_with_content(text: str) -> list[tuple[str, str, str, str]]:
         for row in rows[1:]:
             if len(row) <= max(resolved):
                 continue
-            key = (row[repo_i].strip().strip("`"), _normalize_path(row[path_i]))
+            key = (row[repo_i].strip().strip("`"), normalize_path(row[path_i]))
             content.setdefault(key, row[content_i].strip())
     return [
         (repo, path, kind, content.get((repo, path), ""))
@@ -1005,7 +1000,7 @@ class MilestoneSubdesignRules:
         if not allowed:
             return []
         violations: list[Violation] = []
-        for repo, path, _ in _extract_paths_from_change_table(block):
+        for repo, path, _ in extract_change_table_rows(block):
             if repo not in allowed:
                 violations.append(Violation(
                     rule_id="milestone_subdesign.repo_mismatch",
@@ -1111,7 +1106,7 @@ class MilestoneSubdesignRules:
             parent_paths = _allow_paths_union(body)
         sub_paths: list[str] = []
         for _, block in sub_blocks:
-            for _, path, _ in _extract_paths_from_change_table(block):
+            for _, path, _ in extract_change_table_rows(block):
                 sub_paths.append(path)
         sub_set = set(sub_paths)
         violations: list[Violation] = []
@@ -1166,7 +1161,7 @@ class MilestoneSubdesignRules:
             return []
         allowed_paths = _extract_parent_change_paths(body)
         for _, block in sub_blocks:
-            for _, path, _ in _extract_paths_from_change_table(block):
+            for _, path, _ in extract_change_table_rows(block):
                 allowed_paths.add(path)
         refs = _extract_file_refs_from_text(impact)
         violations: list[Violation] = []
@@ -1201,7 +1196,7 @@ class MilestoneSubdesignRules:
         if not any(
             any(word in change_type.lower() for word in keywords)
             for _, block in sub_blocks
-            for _, _, change_type in _extract_paths_from_change_table(block)
+            for _, _, change_type in extract_change_table_rows(block)
         ):
             return []
         try:
