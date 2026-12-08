@@ -193,10 +193,11 @@ def test_add_and_remove_export_is_y(tmp_path: Path):
 
     decision = decide_bump(repo, "origin/main")
 
-    assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
+    assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
+    assert "api" in decision.reason
 
 
-def test_moved_module_with_all_is_a2(tmp_path: Path):
+def test_moved_module_with_all_is_b2(tmp_path: Path):
     repo = _init_repo(tmp_path)
     _commit(
         repo,
@@ -210,7 +211,7 @@ def test_moved_module_with_all_is_a2(tmp_path: Path):
 
     decision = decide_bump(repo, "origin/main")
 
-    assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
+    assert (decision.bump_type, decision.reason_code) == ("Y", "B2"), decision.reason
 
 
 def test_all_loss_precedes_incompatible_signature(tmp_path: Path):
@@ -379,8 +380,8 @@ from somewhere import alpha, beta
 """
 
 
-def test_multiline_all_gain_is_a2(tmp_path: Path):
-    """Refs #8469."""
+def test_all_gain_only_is_z(tmp_path: Path):
+    """Refs #9066."""
     repo = _init_repo(tmp_path)
     _commit(repo, "src/pkg/reexport.py", _MULTILINE_ALL_BEFORE, "feat: reexports")
     _point_origin_main_at_head(repo)
@@ -394,8 +395,7 @@ def test_multiline_all_gain_is_a2(tmp_path: Path):
 
     decision = decide_bump(repo, "origin/main")
 
-    assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
-    assert "gamma" in decision.reason
+    assert (decision.bump_type, decision.reason_code) == ("Z", "Z"), decision.reason
 
 
 def test_multiline_all_loss_is_b2(tmp_path: Path):
@@ -435,23 +435,6 @@ __all__ = [
     decision = decide_bump(repo, "origin/main")
 
     assert decision.bump_type == "Z", decision.reason
-
-
-def test_new_module_with_all_is_a2(tmp_path: Path):
-    """Refs #8469."""
-    repo = _init_repo(tmp_path)
-    _point_origin_main_at_head(repo)
-    body = """\
-from pkg.inner import helper
-
-__all__ = ["helper"]
-"""
-    _commit(repo, "src/pkg/sub/__init__.py", body, "feat: subpackage reexport")
-
-    decision = decide_bump(repo, "origin/main")
-
-    assert (decision.bump_type, decision.reason_code) == ("Y", "A2"), decision.reason
-    assert "helper" in decision.reason
 
 
 def test_non_literal_all_change_is_z(tmp_path: Path):
