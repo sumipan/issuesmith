@@ -23,6 +23,7 @@
 
 Agent-oriented entry points (full command list: `issuesmith` with no args prints hints):
 
+- `issuesmith mcp` — stdio MCP server, read-only tools: `issuesmith_andon_list`, `issuesmith_queue_status`, `issuesmith_lanes_check`, `issuesmith_metrics_rework`, `issuesmith_metrics_leadtime`
 - `issuesmith queue status --json`
 - `issuesmith andon list --json`
 - `issuesmith milestone status`
