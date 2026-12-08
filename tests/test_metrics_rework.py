@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -14,6 +15,10 @@ from issuesmith.config import ConfigError, load_config, reset_config_cache
 from issuesmith.metrics_rework import compute, format_text, load_jsonl, parse_since
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_GHDAG_SRC = REPO_ROOT.parents[2] / "ghdag" / "src"
+_CLI_PYTHONPATH = os.pathsep.join(
+    p for p in (str(REPO_ROOT / "src"), str(_GHDAG_SRC)) if Path(p).is_dir()
+)
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "metrics_rework"
 METRICS_FIXTURE = FIXTURES / "metrics.jsonl"
 AUDIT_FIXTURE = FIXTURES / "audit.jsonl"
@@ -55,7 +60,7 @@ def _run_cli(*args: str, cwd: Path = REPO_ROOT) -> subprocess.CompletedProcess[s
         cwd=str(cwd),
         capture_output=True,
         text=True,
-        env={**dict(__import__("os").environ), "PYTHONPATH": str(REPO_ROOT / "src")},
+        env={**dict(os.environ), "PYTHONPATH": _CLI_PYTHONPATH},
     )
 
 
@@ -158,6 +163,75 @@ class TestHelpers:
         )
         assert "2026-W40" in text
         assert "tests.fail" in text
+
+
+class TestAndonBreakdown:
+    def test_weekly_andon_by_cause_and_trigger_matches_legacy_rows(self, tmp_path, monkeypatch):
+        """Refs #9038 AC-3."""
+        _minimal_config(tmp_path, monkeypatch)
+        from issuesmith.config import get_config
+
+        ts = "2026-09-29T10:00:00+09:00"
+        metrics = tmp_path / "metrics.jsonl"
+        metrics.write_text(
+            "\n".join(
+                json.dumps(row)
+                for row in [
+                    {
+                        "event": "step_started",
+                        "ts": ts,
+                        "parent_uuid": "parent-1",
+                        "issue": 9001,
+                        "step": "p1",
+                    },
+                    {
+                        "uuid": "parent-1",
+                        "engine": "shell",
+                        "status": "success",
+                        "timestamp": ts,
+                        "issue": 9001,
+                    },
+                    {
+                        "event": "andon_raised",
+                        "ts": ts,
+                        "issue": 9001,
+                        "step": "b1",
+                        "kind": "decision",
+                        "andon_id": "wf:9001:b1:0",
+                        "cause": "issue_design",
+                        "trigger": "dag_terminated",
+                    },
+                    {
+                        "event": "andon_raised",
+                        "ts": ts,
+                        "issue": 9001,
+                        "step": "b1",
+                        "kind": "decision",
+                        "andon_id": "wf:9001:b1:1",
+                        "cause": "issue_design",
+                        "trigger": "dag_terminated",
+                    },
+                    {
+                        "event": "andon_raised",
+                        "ts": ts,
+                        "issue": 9001,
+                        "step": "p1",
+                        "kind": "blocked",
+                        "andon_id": "wf:9001:p1:0",
+                    },
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        result = compute(metrics, config=get_config())
+        week = next(w for w in result["weeks"] if w["andon_raised"] == 3)
+        assert week["andon_by_cause"] == {"issue_design": 2, "unknown": 1}
+        assert week["andon_by_trigger"] == {"dag_terminated": 2, "p1": 1}
+        assert sum(week["andon_by_cause"].values()) == week["andon_raised"]
+        assert sum(week["andon_by_trigger"].values()) == week["andon_raised"]
+        text = format_text(result)
+        assert "Andon by cause: issue_design=2 unknown=1" in text
 
 
 class TestCostAttribution:
