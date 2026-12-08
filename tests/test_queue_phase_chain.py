@@ -237,6 +237,88 @@ class TestResolveNextPhase:
 
 
 class TestQueueChainEnqueue:
+    def test_queue_chain_inherits_raised_priority(
+        self, tmp_path, monkeypatch, issuesmith_config
+    ):
+        """Refs sumipan/nexus#9057."""
+        _patch_paths(tmp_path, monkeypatch, issuesmith_config)
+        from issuesmith import queue as qmod
+
+        store = _store(tmp_path)
+        draft = store.enqueue(
+            issue=42,
+            phase="draft",
+            source="skill",
+            actor_kind="human",
+            priority="normal",
+            requested_by=["alice"],
+            requested_at=_NOW,
+        )
+        store.enqueue(
+            issue=42,
+            phase="draft",
+            source="skill",
+            actor_kind="human",
+            priority="high",
+            requested_by=["bob"],
+            requested_at=_NOW,
+        )
+        store.complete(draft.request_id, "dispatched")
+        entry = {
+            "issue": 42,
+            "phase": "draft",
+            "engine": "claude",
+            "role": "design",
+        }
+        issue = {
+            "state": "OPEN",
+            "labels": [{"name": "issuesmith:draft-done"}],
+            "body": _chain_issue_body(),
+        }
+        snap = store.snapshot()
+        result = qmod._try_enqueue_queue_chain(store, entry, snap, issue)
+        assert result is not None
+        chained = store.effective_request(store.snapshot(), result.request_id)
+        assert chained is not None
+        assert chained.phase == "develop"
+        assert chained.priority == "high"
+
+    def test_queue_chain_keeps_high_priority(
+        self, tmp_path, monkeypatch, issuesmith_config
+    ):
+        """Refs sumipan/nexus#9057."""
+        _patch_paths(tmp_path, monkeypatch, issuesmith_config)
+        from issuesmith import queue as qmod
+
+        store = _store(tmp_path)
+        draft = store.enqueue(
+            issue=42,
+            phase="draft",
+            source="skill",
+            actor_kind="human",
+            priority="high",
+            requested_by=["alice"],
+            requested_at=_NOW,
+        )
+        store.complete(draft.request_id, "dispatched")
+        entry = {
+            "issue": 42,
+            "phase": "draft",
+            "engine": "claude",
+            "role": "design",
+        }
+        issue = {
+            "state": "OPEN",
+            "labels": [{"name": "issuesmith:draft-done"}],
+            "body": _chain_issue_body(),
+        }
+        snap = store.snapshot()
+        result = qmod._try_enqueue_queue_chain(store, entry, snap, issue)
+        assert result is not None
+        chained = store.effective_request(store.snapshot(), result.request_id)
+        assert chained is not None
+        assert chained.priority == "high"
+
     def test_fetch_failure_keeps_design_slot_until_successor_is_enqueued(
         self, tmp_path, monkeypatch, issuesmith_config
     ):
