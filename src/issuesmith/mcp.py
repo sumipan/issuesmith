@@ -35,6 +35,7 @@ _USER_TOOL_NAMES = frozenset(
     }
 )
 
+
 def _tool_definitions() -> list[dict[str, Any]]:
     empty_schema = {
         "type": "object",
