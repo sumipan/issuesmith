@@ -337,8 +337,6 @@ def list_recover_steps(
     return steps
 
 
-
-
 def requeue_phase(
     issue: int,
     *,
