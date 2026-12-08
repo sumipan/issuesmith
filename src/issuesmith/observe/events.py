@@ -101,6 +101,8 @@ class DagTerminatedEvent(ObserveEvent):
     closed_at: str | None = None
     # Suppress andon (pipeline andon in time window); still mark seen when True.
     suppress_andon: bool = False
+    # Stage andon id when suppress_andon was set by _pipeline_andon_during_task.
+    suppressed_by: str = ""
     # Closed with not_planned: no comment, reopen, or andon; mark seen only.
     not_planned: bool = False
     # Same issue:step already reopened once; comment only, no reopen/andon.
