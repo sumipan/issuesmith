@@ -54,6 +54,19 @@ def _patch_dispatch_gates(monkeypatch, qmod):
     monkeypatch.setattr(qmod, "_required_engines_paused", lambda *a, **k: [])
 
 
+def _patch_single_tick_plan(monkeypatch, qmod):
+    """One dispatch per tick via max_dispatch_reached, not engine slot_full."""
+    from dataclasses import replace
+
+    from issuesmith.config import ConcurrencyConfig, get_config
+
+    monkeypatch.setattr(qmod, "_serial_concurrency", lambda: True)
+    cfg = get_config()
+    loose = ConcurrencyConfig(default=8, per_engine={}, max_dispatch_per_tick=1)
+    patched = replace(cfg, concurrency=loose)
+    monkeypatch.setattr(qmod, "get_config", lambda: patched)
+
+
 def test_plan_api_brake_returns_all_entries_without_forge_reads(tmp_path, monkeypatch):
     from issuesmith import queue as qmod
 
@@ -147,3 +160,187 @@ def test_empty_plan_apply(tmp_path):
     client = _ready_client(10)
     started = apply(store, client, QueuePlan(revision=0, entries=(), halt=False))
     assert started == []
+
+
+def test_plan_dispatches_high_before_earlier_normal(tmp_path, monkeypatch):
+    """Refs sumipan/nexus#9057 — plan() dispatches high before earlier normal when slot is 1."""
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    store.enqueue(
+        issue=1,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    store.enqueue(
+        issue=2,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="high",
+        requested_by=["bob"],
+        requested_at=_NOW,
+    )
+    client = _ProdShapeClient(
+        issues={
+            1: {
+                "state": "OPEN",
+                "title": "t",
+                "body": _VALID_BODY,
+                "labels": [],
+            },
+            2: {
+                "state": "OPEN",
+                "title": "t",
+                "body": _VALID_BODY,
+                "labels": [],
+            },
+        },
+        open_issue_rows=[
+            {"number": 1, "title": "t", "state": "open", "body": _VALID_BODY, "labels": []},
+            {"number": 2, "title": "t", "state": "open", "body": _VALID_BODY, "labels": []},
+        ],
+    )
+    _patch_dispatch_gates(monkeypatch, qmod)
+    _patch_single_tick_plan(monkeypatch, qmod)
+
+    queue_plan = plan(store, client, now=_FIXED_NOW)
+    by_issue = {entry.issue: entry for entry in queue_plan.entries}
+    assert by_issue[2].decision == "dispatch"
+    assert by_issue[2].reason == "ok"
+    assert by_issue[1].decision == "wait"
+    assert by_issue[1].reason == "max_dispatch_reached"
+
+
+def test_plan_keeps_fifo_within_same_priority(tmp_path, monkeypatch):
+    """Refs sumipan/nexus#9057 — plan() preserves enqueue order within the same priority."""
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    store.enqueue(
+        issue=1,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    store.enqueue(
+        issue=2,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["bob"],
+        requested_at=_NOW,
+    )
+    client = _ProdShapeClient(
+        issues={
+            1: {
+                "state": "OPEN",
+                "title": "t",
+                "body": _VALID_BODY,
+                "labels": [],
+            },
+            2: {
+                "state": "OPEN",
+                "title": "t",
+                "body": _VALID_BODY,
+                "labels": [],
+            },
+        },
+        open_issue_rows=[
+            {"number": 1, "title": "t", "state": "open", "body": _VALID_BODY, "labels": []},
+            {"number": 2, "title": "t", "state": "open", "body": _VALID_BODY, "labels": []},
+        ],
+    )
+    _patch_dispatch_gates(monkeypatch, qmod)
+    _patch_single_tick_plan(monkeypatch, qmod)
+
+    queue_plan = plan(store, client, now=_FIXED_NOW)
+    by_issue = {entry.issue: entry for entry in queue_plan.entries}
+    assert by_issue[1].decision == "dispatch"
+    assert by_issue[1].reason == "ok"
+    assert by_issue[2].decision == "wait"
+    assert by_issue[2].reason == "max_dispatch_reached"
+
+
+_BODY_WITH_OPEN_DEP = (
+    _VALID_BODY
+    + "\n## Dependencies\n\n"
+    + "| # | Issue |\n"
+    + "| --- | --- |\n"
+    + "| 1 | #99 |\n"
+)
+
+
+def test_plan_waiting_high_does_not_block_normal(tmp_path, monkeypatch):
+    """Refs sumipan/nexus#9057 — precondition-blocked high does not block normal dispatch."""
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    store.enqueue(
+        issue=1,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    store.enqueue(
+        issue=2,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="high",
+        requested_by=["bob"],
+        requested_at=_NOW,
+    )
+    client = _ProdShapeClient(
+        issues={
+            1: {
+                "state": "OPEN",
+                "title": "t",
+                "body": _VALID_BODY,
+                "labels": [],
+            },
+            2: {
+                "state": "OPEN",
+                "title": "t",
+                "body": _BODY_WITH_OPEN_DEP,
+                "labels": [],
+            },
+            99: {
+                "state": "OPEN",
+                "title": "t",
+                "body": _VALID_BODY,
+                "labels": [],
+            },
+        },
+        open_issue_rows=[
+            {"number": 1, "title": "t", "state": "open", "body": _VALID_BODY, "labels": []},
+            {
+                "number": 2,
+                "title": "t",
+                "state": "open",
+                "body": _BODY_WITH_OPEN_DEP,
+                "labels": [],
+            },
+            {"number": 99, "title": "t", "state": "open", "body": _VALID_BODY, "labels": []},
+        ],
+    )
+    _patch_dispatch_gates(monkeypatch, qmod)
+    _patch_single_tick_plan(monkeypatch, qmod)
+
+    queue_plan = plan(store, client, now=_FIXED_NOW)
+    by_issue = {entry.issue: entry for entry in queue_plan.entries}
+    assert by_issue[2].decision == "wait"
+    assert by_issue[2].reason == "precondition"
+    assert by_issue[1].decision == "dispatch"
+    assert by_issue[1].reason == "ok"

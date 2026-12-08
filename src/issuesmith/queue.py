@@ -32,6 +32,7 @@ from issuesmith.issue_outcome import issue_outcome
 from issuesmith.milestone import advance_milestone_chains
 from issuesmith.queue_store import (
     DEFAULT_SEED_PATH,
+    PRIORITY_RANK,
     EnqueueResult,
     QueueBlock,
     QueueRequest,
@@ -1108,7 +1109,8 @@ def _try_enqueue_queue_chain(
     ):
         return None
     prior = _completed_phase_request(snap, issue_num, completed_phase)
-    priority = prior.priority if prior is not None else "normal"
+    eff = store.effective_request(snap, prior.request_id) if prior is not None else None
+    priority = eff.priority if eff is not None else "normal"
     requested_by = (
         [f"queue-chain:{prior.request_id}"]
         if prior is not None
@@ -2029,11 +2031,11 @@ def _plan_with_window(
     entries: list[PlanEntry] = []
     high_rids: set[str] = set()
 
-    def _plan_order_is_low(rid: str) -> bool:
+    def _plan_order_rank(rid: str) -> int:
         eff = store.effective_request(snap, rid)
-        return eff is not None and eff.priority == "low"
+        return PRIORITY_RANK.get(eff.priority, 99) if eff is not None else 99
 
-    ordered_rids = sorted(list(snap.active_order), key=_plan_order_is_low)
+    ordered_rids = sorted(list(snap.active_order), key=_plan_order_rank)
 
     for rid in ordered_rids:
         req = store.effective_request(snap, rid)
