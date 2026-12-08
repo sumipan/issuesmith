@@ -875,7 +875,7 @@ def main(argv: list[str] | None = None) -> int:
         result = payload(args.since, issue=args.issue, audit=args.audit)
     except IssuesmithError as exc:
         print(f"metrics rework: {exc.message}", file=sys.stderr)
-        return int(exc.exit_code)
+        return 1
     if args.as_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
