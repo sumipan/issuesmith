@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.4 - 2026-12-08
+
+### Added
+
+- scope_size: drop auto-promotion and validate LLM split plans
+
+### Fixed
+
+- observe: hold dag_terminated monitor while queue request is active
+- scope_size: refuse promotion when slices exceed max_files (#9102)
+
 ## 0.244.3 - 2026-12-08
 
 ### Added
