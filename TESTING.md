@@ -20,6 +20,9 @@ order, source text, bytecode, or documentation wording.
    removal once in review instead of keeping a permanent absence test.
 7. Keep test volume in check: at most one test per contract, new files under
    800 lines, and test lines no greater than source lines.
+8. **Do not tolerate flaky tests.** A test that changes outcome on the same
+   commit without a code change is defective—delete or rewrite it
+   deterministically.
 
 ## Rules
 
@@ -37,6 +40,14 @@ order, source text, bytecode, or documentation wording.
 | T10 | Do not copy complete string constants from external packages; import a public constant or check only a stable distinguishing fragment. |
 | T11 | When removing behaviour, list the tests that pin it and remove or rewrite them in the same PR. |
 | T12 | Keep `--cov-fail-under=72` unchanged and do not add tests only to satisfy coverage. |
+| T17 | Do not fix flaky tests by extending waits, adding retries, or looser timeouts; delete or rewrite with fakes. |
+
+## Flaky tests
+
+A flaky test passes and fails on the same commit. Default action is deletion.
+Do not lengthen waits, add retries, or replace `sleep` with equivalent delays.
+Rewrites must use injected clocks and faked processes so outcomes are
+deterministic.
 
 ## Removing tests
 
