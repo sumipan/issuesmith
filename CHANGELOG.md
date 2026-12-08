@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.3 - 2026-12-08
+
+### Added
+
+- gates: detect out-of-scope flaky tests and open removal issues
+
+### Fixed
+
+- repair: clear mypy unused-ignore and stabilize affected pytest (#8993)
+
 ## 0.244.2 - 2026-12-07
 
 ### Added
