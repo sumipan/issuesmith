@@ -874,6 +874,24 @@ def _violation_fingerprint(v) -> tuple[str, str, str]:
 _WORKTREE_HEAD_UNREADABLE = "\x00"
 
 
+def _repair_diff(worktree_path: str, pre_head: str) -> str:
+    """Return ``git diff <pre_head> HEAD`` for the worktree, or empty on failure."""
+    if not worktree_path or pre_head == _WORKTREE_HEAD_UNREADABLE:
+        return ""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", worktree_path, "diff", pre_head, "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return ""
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout
+
+
 def _worktree_head(worktree_path: str) -> str:
     """Return ``git rev-parse HEAD`` for worktree_path, or an unreadable sentinel."""
     try:
@@ -1390,12 +1408,23 @@ def run_requires_loop(
     )
 
     # Launch repair step — may raise RetrySignal (not counted as repair).
+    worktree_path = (eval_context.get("worktree_path") or "").strip()
+    pre_repair_head = _worktree_head(worktree_path) if worktree_path else ""
     rc = _run_repair_step(result.blocking, step_id, context)
     if rc is not None:
         return rc  # repair step failed
 
+    from issuesmith.gates.review import previous_findings
+
+    next_context = {
+        **context,
+        "previous_findings": previous_findings(result.blocking, step_id),
+    }
+    if worktree_path:
+        next_context["repair_diff"] = _repair_diff(worktree_path, pre_repair_head)
+
     return run_requires_loop(
-        step_cfg, step_id, context,
+        step_cfg, step_id, next_context,
         repair_count=no_progress_count,
         _prev_blocking_fingerprints=current_fingerprints,
         _total_repair_count=_total_repair_count + 1,

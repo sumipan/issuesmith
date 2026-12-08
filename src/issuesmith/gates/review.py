@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Mapping
 
@@ -19,6 +20,13 @@ from issuesmith.pr_scope import DIFF_LINES_FALLBACK
 from issuesmith.step_tier import pr_diff_tier
 
 _DIFF_TIMEOUT_SEC = 30
+
+
+def previous_findings(violations: Iterable[Violation], step_id: str) -> str:
+    """Format prior review findings for the review template (exact ``review.<step_id>`` only)."""
+    target = f"review.{step_id}"
+    lines = [f"- {v.message}" for v in violations if v.rule_id == target]
+    return "\n".join(lines)
 
 
 class ReviewGate:
@@ -58,6 +66,9 @@ class ReviewGate:
                 f"missing from order, filled empty: {', '.join(filled)}",
                 file=sys.stderr,
             )
+        for key in ("previous_findings", "repair_diff"):
+            if key not in merged:
+                merged[key] = ""
         variables = [f"{k}={v}" for k, v in merged.items()]
         engine_tier = self._resolve_tier(body)
         rc, stdout = run_guarded_output(

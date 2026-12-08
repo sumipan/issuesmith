@@ -367,3 +367,204 @@ class TestRequiresLoopAndonFacts:
         if case in {"oscillation", "no_progress_limit", "safety_limit"}:
             assert isinstance(facts["repairs"], int)
             assert isinstance(facts["no_progress"], int)
+
+
+class TestReviewRereviewContext:
+    """Refs #9041 — pass prior review findings and repair diff after repair."""
+
+    def test_requires_loop_passes_review_findings_after_repair(self):
+        from issuesmith.config import StepConfig
+        from issuesmith.ops.dispatch import run_requires_loop
+        from issuesmith.repair import RequiresResult
+
+        finding_a = Violation(
+            rule_id="review.review",
+            severity="fail",
+            message="finding one",
+            location=None,
+            auto_fixable=False,
+            fix_hint=None,
+        )
+        finding_b = Violation(
+            rule_id="review.review",
+            severity="fail",
+            message="finding two",
+            location=None,
+            auto_fixable=False,
+            fix_hint=None,
+        )
+        evaluations: list[dict[str, str]] = []
+
+        def _capture_build(_gate_ids, eval_context, _step_id=""):
+            evaluations.append(dict(eval_context))
+            return {"review": MagicMock()}
+
+        cfg = StepConfig(module="issuesmith.steps.test", requires=("review",))
+        with (
+            patch(
+                "issuesmith.ops.dispatch._build_requires_gates",
+                side_effect=_capture_build,
+            ),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch(
+                "issuesmith.repair.evaluate_requires",
+                side_effect=[
+                    RequiresResult(blocking=[finding_a, finding_b]),
+                    RequiresResult(blocking=[]),
+                ],
+            ),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+            stand_in_repair_step(),
+        ):
+            mock_forge.return_value = _RecordingForge()
+            rc = run_requires_loop(cfg, "review", _make_ctx())
+        assert rc is None
+        assert len(evaluations) == 2
+        assert evaluations[1]["previous_findings"] == "- finding one\n- finding two"
+
+    def test_requires_loop_previous_findings_excludes_other_gates(self):
+        from issuesmith.config import StepConfig
+        from issuesmith.gates.review import previous_findings
+        from issuesmith.ops.dispatch import run_requires_loop
+        from issuesmith.repair import RequiresResult
+
+        review_finding = Violation(
+            rule_id="review.review",
+            severity="fail",
+            message="scope gap",
+            location=None,
+            auto_fixable=False,
+            fix_hint=None,
+        )
+        mixed = [
+            _v(rule_id="lint.E501", auto_fixable=False),
+            review_finding,
+            _v(rule_id="review.review.engine_error", auto_fixable=False),
+        ]
+        assert previous_findings(mixed, "review") == "- scope gap"
+
+        evaluations: list[dict[str, str]] = []
+
+        def _capture_build(_gate_ids, eval_context, _step_id=""):
+            evaluations.append(dict(eval_context))
+            return {"review": MagicMock(), "lint": MagicMock()}
+
+        blocking = [
+            _v(rule_id="lint.E501", auto_fixable=False),
+            review_finding,
+        ]
+        cfg = StepConfig(
+            module="issuesmith.steps.test",
+            requires=("lint", "review"),
+        )
+        with (
+            patch(
+                "issuesmith.ops.dispatch._build_requires_gates",
+                side_effect=_capture_build,
+            ),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch(
+                "issuesmith.repair.evaluate_requires",
+                side_effect=[
+                    RequiresResult(blocking=blocking),
+                    RequiresResult(blocking=[]),
+                ],
+            ),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+            stand_in_repair_step(),
+        ):
+            mock_forge.return_value = _RecordingForge()
+            run_requires_loop(cfg, "review", _make_ctx())
+        assert evaluations[1]["previous_findings"] == "- scope gap"
+
+    def test_requires_loop_passes_repair_diff_after_repair(self, tmp_path):
+        import subprocess
+
+        from issuesmith.config import StepConfig
+        from issuesmith.ops.dispatch import run_requires_loop
+
+        repo = tmp_path / "wt"
+        repo.mkdir()
+        subprocess.run(
+            ["git", "init", "-b", "main"], cwd=repo, capture_output=True, check=True
+        )
+        subprocess.run(
+            ["git", "config", "user.email", "t@example.com"],
+            cwd=repo,
+            capture_output=True,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "T"],
+            cwd=repo,
+            capture_output=True,
+            check=True,
+        )
+        (repo / "README.md").write_text("hello\n", encoding="utf-8")
+        subprocess.run(["git", "add", "README.md"], cwd=repo, capture_output=True, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "init"],
+            cwd=repo,
+            capture_output=True,
+            check=True,
+        )
+        (repo / "legacy.txt").write_text("old\n", encoding="utf-8")
+        subprocess.run(["git", "add", "legacy.txt"], cwd=repo, capture_output=True, check=True)
+        subprocess.run(
+            ["git", "commit", "-m", "legacy"],
+            cwd=repo,
+            capture_output=True,
+            check=True,
+        )
+
+        evaluations: list[dict[str, str]] = []
+
+        def _capture_build(_gate_ids, eval_context, _step_id=""):
+            evaluations.append(dict(eval_context))
+            return {"review": MagicMock()}
+
+        def _repair_with_commit(_violations, _step_id, _context):
+            (repo / "repair.txt").write_text("fixed\n", encoding="utf-8")
+            subprocess.run(["git", "add", "repair.txt"], cwd=repo, capture_output=True, check=True)
+            subprocess.run(
+                ["git", "commit", "-m", "repair"],
+                cwd=repo,
+                capture_output=True,
+                check=True,
+            )
+            return None
+
+        from issuesmith.repair import RequiresResult
+
+        cfg = StepConfig(module="issuesmith.steps.test", requires=("review",))
+        ctx = {**_make_ctx(), "worktree_path": str(repo)}
+        with (
+            patch(
+                "issuesmith.ops.dispatch._build_requires_gates",
+                side_effect=_capture_build,
+            ),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch(
+                "issuesmith.repair.evaluate_requires",
+                side_effect=[
+                    RequiresResult(
+                        blocking=[_v(rule_id="review.review", auto_fixable=False)]
+                    ),
+                    RequiresResult(blocking=[]),
+                ],
+            ),
+            patch(
+                "issuesmith.ops.dispatch._run_repair_step",
+                side_effect=_repair_with_commit,
+            ),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+        ):
+            mock_forge.return_value = _RecordingForge()
+            rc = run_requires_loop(cfg, "review", ctx)
+        assert rc is None
+        repair_diff = evaluations[1]["repair_diff"]
+        assert "repair.txt" in repair_diff
+        assert "legacy.txt" not in repair_diff
