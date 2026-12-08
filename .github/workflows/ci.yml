@@ -25,6 +25,8 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Ruff
         run: ruff check src/ tests/
+      - name: Import boundaries
+        run: lint-imports
       - name: Mypy
         run: mypy src/issuesmith/
       - name: Pytest (coverage floor from CHANGELOG 0.53.0)

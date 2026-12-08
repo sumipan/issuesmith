@@ -31,6 +31,7 @@ dev = [
   "setuptools>=64",
   "wheel",
   "ghdag>=0.160.2",
+  "import-linter>=2.17",
 ]
 
 [project.scripts]
@@ -78,6 +79,28 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["issuesmith.ops.label_hygiene"]
 ignore_missing_imports = true
+
+[tool.importlinter]
+root_packages = ["issuesmith"]
+
+[[tool.importlinter.contracts]]
+name = "Only the entry point reads the reference lines"
+type = "protected"
+protected_modules = ["issuesmith.lines"]
+allowed_importers = ["issuesmith.cli"]
+
+[[tool.importlinter.contracts]]
+name = "Gates do not directly import execution or entry points"
+type = "forbidden"
+source_modules = ["issuesmith.gates", "issuesmith.gate_rules"]
+forbidden_modules = ["issuesmith.ops", "issuesmith.cli", "issuesmith.mcp"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Entry points are imported only by entry points"
+type = "protected"
+protected_modules = ["issuesmith.cli", "issuesmith.mcp"]
+allowed_importers = ["issuesmith.__main__", "issuesmith.cli", "issuesmith.mcp"]
 
 [tool.coverage.run]
 source = ["issuesmith"]
