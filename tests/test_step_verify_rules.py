@@ -317,17 +317,14 @@ def _oversized_body() -> str:
 
 
 
-def test_verify_b1_cli_applies_deterministic_recovery_by_default(
-    tmp_path, monkeypatch, capsys
-):
-    """The production ``verify b1`` path runs helpers before LLM recovery."""
+def test_verify_b1_leaves_oversized_issue_unchanged(tmp_path, monkeypatch, capsys):
+    """Issue #9104: verify b1 does not auto-promote oversized Issues to milestones."""
     import sys
 
     import yaml
 
     from issuesmith.cli import _cmd_verify
     from issuesmith.config import reset_config_cache
-    from tests.legacy_text import SUB
 
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(
@@ -343,7 +340,8 @@ def test_verify_b1_cli_applies_deterministic_recovery_by_default(
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
 
-    client = _FakeForge(body=_oversized_body())
+    original = _oversized_body()
+    client = _FakeForge(body=original)
     monkeypatch.setattr("ghdag.forge.get_forge", lambda: client)
     monkeypatch.setattr(sys, "argv", list(sys.argv))
     try:
@@ -352,42 +350,11 @@ def test_verify_b1_cli_applies_deterministic_recovery_by_default(
         reset_config_cache()
 
     output = capsys.readouterr().out
-    assert "DETERMINISTIC_APPLIED:" in output
-    assert "scope_size.promote_to_milestone" in output
-    assert "scope:milestone" in client.labels
-    assert client.issue_milestone is not None
-    assert f"#### {SUB}" in client.body
-    assert "#### Sub " not in client.body
-
-
-
-
-def test_deterministic_recovery_skips_normal_sized_issue(tmp_path, monkeypatch):
-    """AC (#4191): scope_size-ineligible Issues are unchanged by promotion."""
-    import yaml
-
-    from issuesmith.config import reset_config_cache
-    from issuesmith.step_verify import apply_deterministic_recovery
-
-    cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump({"repo": "example/host", "scope_gate": {"enabled": False}}),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-
-    client = _FakeForge(body=_VALID_BODY)
-    try:
-        result = apply_deterministic_recovery(
-            client, 4191, _VALID_BODY, [], persist=True
-        )
-    finally:
-        reset_config_cache()
-
-    assert "scope_size.promote_to_milestone" not in result.applied
-    assert result.body == _VALID_BODY
-    assert "scope:milestone" not in result.labels
+    assert client.body == original
+    assert "scope:milestone" not in client.labels
+    assert client.issue_milestone is None
+    assert "scope_size.too_many_files" in output
+    assert "promote_to_milestone" not in output
 
 
 
