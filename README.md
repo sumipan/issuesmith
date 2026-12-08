@@ -257,23 +257,9 @@ Commands routed through `issuesmith.cli` print usage errors to **stderr** in a m
 - The first line is `error[<CODE>]: <message>` where `<CODE>` is one of the [CLI error codes](#cli-error-codes).
 - When a fix is obvious, following lines use `hint: <text>` (for example a list of valid commands or options).
 - Invalid user input must not print a Python traceback.
-- `issuesmith` with no arguments, or `issuesmith --help` / `issuesmith -h`, prints `_USAGE` on stdout and exits **0**.
+- `issuesmith --help` / `issuesmith -h` prints `_USAGE` on stdout and exits **0**. `issuesmith` with no arguments fails with `error[MISSING_ARGUMENT]` and a `hint:` listing the commands (exit **2**).
 
-`IssuesmithError` (`issuesmith.errors`) carries a `code` from the same vocabulary; handlers map it through `fail()` so stderr matches the table below.
-
-### CLI error codes
-
-| Code | Exit | When |
-|---|---|---|
-| `UNKNOWN_COMMAND` | 2 | Unknown command or subcommand name |
-| `UNKNOWN_ARGUMENT` | 2 | Undeclared option or extra positional argument |
-| `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted subcommand) |
-| `INVALID_VALUE` | 2 | Value shape is wrong (for example a non-integer Issue number) |
-| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, queue entry, …) |
-| `CONFIG_ERROR` | 1 | Resolved configuration fails validation |
-| `CONFIG_UNKNOWN_KEY` | 1 | Unknown key in a strict config section |
-| `FAILED` | 1 | External failure (for example forge API error) |
-| `CONFLICT` | 1 | Target exists but the operation is not allowed in the current state |
+`IssuesmithError` (`issuesmith.errors`) carries a `code` from the same vocabulary; handlers map it through `fail()` so stderr matches the [CLI error codes](#cli-error-codes) table.
 
 Module-level parsers under `issuesmith.cli` and dedicated modules (`queue`, `engine`, `metrics rework`, `metrics leadtime`, `publish`, `version-bump`, `labels`, `andon`, `config`, `lanes`, `observe`, `doctor`, …) use this contract on usage mistakes. `gh`, `dispatch`, `tier`, `verify`, and `convert-to-milestone` still use their legacy argparse stderr shapes. When `ISSUESMITH_READ_ONLY` is set, disallowed commands fail with `error[READ_ONLY]` (exit **1**).
 
@@ -653,9 +639,22 @@ Logs, exception messages, CLI help and violation text stay English and are not p
 
 ## Error Reference
 
-### CLI error codes (`issuesmith.cli_errors.ERROR_EXIT`)
+### CLI error codes
 
-See the [CLI error codes](#cli-error-codes) table in Output contract (nine codes, exit **1** or **2**). Runtime failures raised as `IssuesmithError` use the same `code` values where applicable.
+Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes exit **2**, failures exit **1**. Runtime failures raised as `IssuesmithError` use the same `code` values where applicable.
+
+| Code | Exit | When |
+|---|---|---|
+| `UNKNOWN_COMMAND` | 2 | Unknown command or subcommand name |
+| `UNKNOWN_ARGUMENT` | 2 | Undeclared option or extra positional argument |
+| `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted subcommand) |
+| `INVALID_VALUE` | 2 | Value shape is wrong (for example a non-integer Issue number) |
+| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, queue entry, …) |
+| `CONFIG_ERROR` | 1 | Resolved configuration fails validation |
+| `CONFIG_UNKNOWN_KEY` | 1 | Unknown key in a strict config section |
+| `FAILED` | 1 | External failure (for example forge API error) |
+| `CONFLICT` | 1 | Target exists but the operation is not allowed in the current state |
+| `READ_ONLY` | 1 | `ISSUESMITH_READ_ONLY` is set and the command is not read-only (registered into `ERROR_EXIT` by `issuesmith.cli`) |
 
 ### Exception types
 
