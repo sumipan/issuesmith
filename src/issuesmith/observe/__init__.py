@@ -106,6 +106,11 @@ class ObserveSnapshot:
         return self.comments.get(issue_num)
 
 
+def _live_request_issues(snapshot: "QueueSnapshot") -> set[int]:
+    """Issues that still have at least one active queue request (any phase)."""
+    return {req.issue for req in snapshot.active_requests}
+
+
 def _observed_issues(snapshot: "QueueSnapshot") -> list[int]:
     """in_flight issues first (sorted), then queued-only issues (sorted)."""
     in_flight = {
@@ -113,7 +118,7 @@ def _observed_issues(snapshot: "QueueSnapshot") -> list[int]:
         for entry in snapshot.in_flight
         if isinstance(entry, dict) and isinstance(entry.get("issue"), int)
     }
-    queued = {req.issue for req in snapshot.active_requests} - in_flight
+    queued = _live_request_issues(snapshot) - in_flight
     return sorted(in_flight) + sorted(queued)
 
 
@@ -586,6 +591,7 @@ def _detect_failure_marks(
     if stale:
         events.append(ObserveLedgerPatchEvent(seen_remove=tuple(sorted(stale))))
 
+    live_issues = _live_request_issues(snapshot)
     for _wf_ns, issue, st in sorted(failed_rows, key=lambda r: (r[1], r[0])):
         if not isinstance(st, DagState) or not st.failed_uuid:
             continue
@@ -641,6 +647,14 @@ def _detect_failure_marks(
             mark_seen=True,
         )
 
+        if (
+            _wf_ns == config.label_namespace
+            and state_upper == "OPEN"
+            and issue in live_issues
+        ):
+            events.append(dataclass_replace(event, suppress_andon=True))
+            continue
+
         if _pipeline_andon_near_failure(
             comments, mtime, config.observe.task_timeout_minutes,
         ):
@@ -682,9 +696,12 @@ def _detect_dag_terminated_sync(
     seen = set(snapshot.observe_failure_seen)
     if not seen:
         return []
+    live_issues = _live_request_issues(snapshot)
     events: list[ObserveEvent] = []
     for _wf_ns, issue, st in _collect_failed_by_namespace(config):
         if st.failed_uuid not in seen or st.status != "failed":
+            continue
+        if _wf_ns == config.label_namespace and issue in live_issues:
             continue
         namespace = _namespace_for_key(st.key, config)
         events.append(
@@ -1010,8 +1027,11 @@ def _detect_dag_terminated_local(
         for entry in snapshot.in_flight
         if isinstance(entry, dict) and isinstance(entry.get("issue"), int)
     })
+    live_issues = _live_request_issues(snapshot)
     events: list[ObserveEvent] = []
     for issue_num in candidates:
+        if issue_num in live_issues:
+            continue
         state = dag_states.get(issue_num)
         if not isinstance(state, DagState) or state.status != "failed":
             continue
@@ -1046,7 +1066,7 @@ def _detect_label_drift(
     events: list[ObserveEvent] = []
     ns = _ns()
 
-    queued_issues = {req.issue for req in snapshot.active_requests}
+    queued_issues = _live_request_issues(snapshot)
 
     for issue_num in sorted(_observed_issues(snapshot)):
         issue = obs_snapshot.get_issue(client, issue_num)

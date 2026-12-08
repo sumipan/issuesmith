@@ -598,6 +598,8 @@ def execute(
         # state for the issue is running or succeeded. Missing state or failed/pending/deferred
         # means the condition may have disappeared because execution records were cleaned up.
         deferred: set[str] = set()
+        # Same set as observe._live_request_issues (private; not imported across modules).
+        live_issues = {req.issue for req in store.snapshot().active_requests}
         from issuesmith.config import get_config as _get_config
 
         cfg = _get_config()
@@ -621,7 +623,10 @@ def execute(
                     workflow=workflow_arg,
                 )
                 ds = dag_states.get(issue_num) if issue_num is not None else None
-                if ds is None or ds.status not in ("running", "succeeded"):
+                held_by_queue = wf is None and issue_num in live_issues
+                if not held_by_queue and (
+                    ds is None or ds.status not in ("running", "succeeded")
+                ):
                     logger.debug(
                         "defer auto-resolve: dag_terminated %s, dag status=%s",
                         resolved_id,
