@@ -450,25 +450,29 @@ def _record_flaky_from_gates(
 
     from datetime import datetime, timezone
 
-    issue_num = int(context.get("issue_number") or "0")
-    target_repo = (context.get("target_repo") or "").strip()
-    if not target_repo:
-        from issuesmith.config import get_config
+    # Best-effort: recording must never change the requires outcome (AC-12).
+    try:
+        issue_num = int(context.get("issue_number") or "0")
+        target_repo = (context.get("target_repo") or "").strip()
+        if not target_repo:
+            from issuesmith.config import get_config
 
-        target_repo = get_config().repo
-    base_branch = context.get("base_branch", "main")
-    source_sha = _worktree_head_sha(context)
-    occurred_at = datetime.now(timezone.utc)
-    errors = record_flaky_tests(
-        cases,
-        source_issue=issue_num,
-        source_step=step_id,
-        source_sha=source_sha,
-        target_repo=target_repo,
-        base_branch=base_branch,
-        occurred_at=occurred_at,
-        forge=get_forge(),
-    )
+            target_repo = get_config().repo
+        base_branch = context.get("base_branch", "main")
+        source_sha = _worktree_head_sha(context)
+        occurred_at = datetime.now(timezone.utc)
+        errors = record_flaky_tests(
+            cases,
+            source_issue=issue_num,
+            source_step=step_id,
+            source_sha=source_sha,
+            target_repo=target_repo,
+            base_branch=base_branch,
+            occurred_at=occurred_at,
+            forge=get_forge(),
+        )
+    except Exception as exc:
+        errors = [f"recording failed: {exc}"]
     for message in errors:
         print(f"[issuesmith-dispatch] flaky_tests: {message}", file=sys.stderr)
 
