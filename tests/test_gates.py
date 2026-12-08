@@ -205,6 +205,9 @@ def test_gate_registry_all_entries_build_successfully(tmp_path: Path) -> None:
                    capture_output=True, check=False)
     subprocess.run(["git", "-C", str(git_root), "commit", "--allow-empty", "-m", "init"],
                    capture_output=True, check=False)
+    # Worktree gates read .issuesmith/checks.yaml from origin/<base_branch>.
+    subprocess.run(["git", "-C", str(git_root), "update-ref", "refs/remotes/origin/main", "HEAD"],
+                   capture_output=True, check=True)
 
     ctx_worktree = GateBuildContext(
         worktree_path=git_root,

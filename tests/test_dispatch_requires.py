@@ -484,6 +484,12 @@ class TestWorktreePathResolution:
         elsewhere.mkdir()
         assert elsewhere.resolve() != config_root.resolve()
         monkeypatch.chdir(elsewhere)
+        from issuesmith.target_checks import load_target_checks
+
+        monkeypatch.setattr(
+            "issuesmith.gates.worktree._load_declared_checks",
+            lambda worktree_path, _base_branch: load_target_checks(worktree_path),
+        )
         try:
             gates = _build_requires_gates(
                 ("tests",),
@@ -511,6 +517,12 @@ class TestWorktreePathResolution:
         (checks_dir / "checks.yaml").write_text(
             yaml.safe_dump({"test": {"command": ["true"]}}),
             encoding="utf-8",
+        )
+        from issuesmith.target_checks import load_target_checks
+
+        monkeypatch.setattr(
+            "issuesmith.gates.worktree._load_declared_checks",
+            lambda worktree_path, _base_branch: load_target_checks(worktree_path),
         )
         gates = _build_requires_gates(
             ("tests",),

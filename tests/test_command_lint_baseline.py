@@ -209,7 +209,11 @@ def test_sarif_baseline_unavailable_fails_closed(
     tools = _install_sarif_writer(tmp_path)
     _load_config(tmp_path, monkeypatch)
     _write_checks(clone, _checks_with_sarif([str(tools / "sarif.sh")]))
-    gate = WORKTREE_GATES["lint"](clone, [], "no-such-remote-branch")
+    monkeypatch.setattr(
+        "issuesmith.gates.command._baseline_ref",
+        lambda _root, _base: "no-such-baseline-ref-for-test",
+    )
+    gate = WORKTREE_GATES["lint"](clone, [], "main")
     violations = gate.check("", [])
     assert len(violations) == 1
     assert violations[0].rule_id == "lint.command_failure"

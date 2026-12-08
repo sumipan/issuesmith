@@ -11,7 +11,7 @@ import yaml
 
 from issuesmith.config import reset_config_cache
 from issuesmith.gates import GateBuildError
-from issuesmith.gates.command import CommandLintGate
+from issuesmith.gates.command import CommandLintGate, CommandTestsGate
 from issuesmith.gates.worktree import WORKTREE_GATES
 from issuesmith.target_checks import (
     CHECKS_RELPATH,
@@ -49,6 +49,13 @@ def _write_checks(worktree: Path, data: dict) -> None:
     path = worktree / CHECKS_RELPATH
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _commit_checks_on_origin(origin: Path, clone: Path, data: dict) -> None:
+    _write_checks(origin, data)
+    _git(origin, "add", CHECKS_RELPATH.as_posix())
+    _git(origin, "commit", "-m", "checks on origin")
+    _git(clone, "fetch", "origin")
 
 
 def _load_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: dict) -> None:
@@ -313,3 +320,48 @@ def test_invalid_lint_report_declaration_raises(
     with pytest.raises(TargetChecksError) as exc_info:
         load_target_checks(declared_worktree)
     assert exc_info.value.code == "CONFIG_ERROR"
+
+
+def test_lint_gate_uses_origin_checks_when_worktree_differs(tmp_path: Path) -> None:
+    """Refs #9037 — lint gate command comes from origin/main when worktree declaration differs."""
+    origin = tmp_path / "origin"
+    clone = _setup_repo(tmp_path)
+    _commit_checks_on_origin(
+        origin,
+        clone,
+        {"lint": {"command": ["sh", "-c", "exit 1"]}},
+    )
+    _write_checks(clone, {"lint": {"command": ["sh", "-c", "exit 0"]}})
+    gate = WORKTREE_GATES["lint"](clone, [], "main")
+    assert isinstance(gate, CommandLintGate)
+    assert gate._command == ("sh", "-c", "exit 1")
+
+
+def test_tests_gate_uses_worktree_when_origin_has_no_declaration(tmp_path: Path) -> None:
+    """Refs #9037 — tests gate uses worktree declaration when origin/main has none."""
+    clone = _setup_repo(tmp_path)
+    cmd = ["/bin/sh", "-c", "exit 0"]
+    _write_checks(clone, {"test": {"command": cmd}})
+    gate = WORKTREE_GATES["tests"](clone, [], "main")
+    assert isinstance(gate, CommandTestsGate)
+    assert gate._command == tuple(cmd)
+
+
+def test_lint_gate_skips_when_no_declaration_anywhere(
+    declared_worktree: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Refs #9037 — SkippedGate no_declaration when origin and worktree lack checks."""
+    gate = WORKTREE_GATES["lint"](declared_worktree, [], "main")
+    assert isinstance(gate, SkippedGate)
+    gate.check("", [])
+    assert "[lint] skipped (reason=no_declaration)" in capsys.readouterr().err
+
+
+def test_tests_gate_build_fails_when_origin_ref_unreadable(
+    declared_worktree: Path,
+) -> None:
+    """Refs #9037 — GateBuildError when origin base branch cannot be resolved."""
+    _write_checks(declared_worktree, {"test": {"command": ["true"]}})
+    with pytest.raises(GateBuildError):
+        WORKTREE_GATES["tests"](declared_worktree, [], "no-such-remote-branch")
