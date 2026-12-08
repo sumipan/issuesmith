@@ -188,7 +188,14 @@ def observe(
     events.extend(_detect_orphan_exec(snapshot, config, dag_states))
     obs_snapshot = ObserveSnapshot(max_api_calls=obs.max_api_calls)
     events.extend(
-        _detect_failure_marks(snapshot, client, config, obs_snapshot, now),
+        _detect_failure_marks(
+            snapshot,
+            client,
+            config,
+            obs_snapshot,
+            now,
+            metrics_path or config.paths.metrics,
+        ),
     )
     events.extend(
         _detect_unstarted_tasks(snapshot, client, config, obs_snapshot, now),
@@ -518,14 +525,37 @@ def _parse_issue_time(raw: str | None) -> datetime | None:
     return dt
 
 
-def _pipeline_andon_near_failure(
+def _task_started_at(
+    metrics_rows: list[dict],
+    task_uuid: str,
+    before: datetime,
+) -> datetime | None:
+    latest: datetime | None = None
+    for row in metrics_rows:
+        if str(row.get("event", "")) != "step_started":
+            continue
+        if str(row.get("parent_uuid", "")) != task_uuid:
+            continue
+        ts = _parse_issue_time(row.get("ts"))
+        if ts is None or ts > before:
+            continue
+        if latest is None or ts > latest:
+            latest = ts
+    return latest
+
+
+def _pipeline_andon_during_task(
     comments: list[dict],
+    started_at: datetime | None,
     failed_at: datetime,
     timeout_minutes: int,
-) -> bool:
+) -> str | None:
     from issuesmith.andon import from_comment
 
-    window_start = failed_at - timedelta(minutes=timeout_minutes)
+    if started_at is not None:
+        window_start = started_at
+    else:
+        window_start = failed_at - timedelta(minutes=timeout_minutes)
     window_end = failed_at + timedelta(minutes=5)
     for comment in comments:
         body = str(comment.get("body") or "")
@@ -536,8 +566,8 @@ def _pipeline_andon_near_failure(
         if created is None:
             continue
         if window_start <= created <= window_end:
-            return True
-    return False
+            return parsed.id
+    return None
 
 
 def _closed_reason(issue_data: dict | None) -> str | None:
@@ -557,7 +587,9 @@ def _detect_failure_marks(
     config: "IssuesmithConfig",
     obs_snapshot: ObserveSnapshot,
     now: datetime,
+    metrics_path: Path,
 ) -> list[ObserveEvent]:
+    from issuesmith.metrics_rework import load_jsonl
     from issuesmith.observe.dag_state import DagState
 
     done_dir, _, _ = _done_dir_paths(config)
@@ -592,6 +624,7 @@ def _detect_failure_marks(
         events.append(ObserveLedgerPatchEvent(seen_remove=tuple(sorted(stale))))
 
     live_issues = _live_request_issues(snapshot)
+    metrics_rows: list[dict] | None = None
     for _wf_ns, issue, st in sorted(failed_rows, key=lambda r: (r[1], r[0])):
         if not isinstance(st, DagState) or not st.failed_uuid:
             continue
@@ -655,12 +688,20 @@ def _detect_failure_marks(
             events.append(dataclass_replace(event, suppress_andon=True))
             continue
 
-        if _pipeline_andon_near_failure(
-            comments, mtime, config.observe.task_timeout_minutes,
-        ):
+        if metrics_rows is None:
+            metrics_rows = load_jsonl(metrics_path)
+        started_at = _task_started_at(metrics_rows, st.failed_uuid, mtime)
+        suppressed_by = _pipeline_andon_during_task(
+            comments,
+            started_at,
+            mtime,
+            config.observe.task_timeout_minutes,
+        )
+        if suppressed_by is not None:
             event = dataclass_replace(
                 event,
                 suppress_andon=True,
+                suppressed_by=suppressed_by,
             )
             events.append(event)
             continue
@@ -684,8 +725,9 @@ def _detect_failure_marks(
 
 
 def dataclass_replace(obj: DagTerminatedEvent, **changes: Any) -> DagTerminatedEvent:
-  from dataclasses import replace
-  return replace(obj, **changes)
+    from dataclasses import replace
+
+    return replace(obj, **changes)
 
 
 def _detect_dag_terminated_sync(

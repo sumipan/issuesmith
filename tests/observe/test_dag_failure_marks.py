@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -105,6 +105,53 @@ def _write_failed_bump(exec_path: Path, done_dir: Path, issue: int, *, when: dat
     ts = (when or _now()).timestamp()
     os.utime(done_dir / "b2", (ts, ts))
     return "b2"
+
+
+def _metrics_path(tmp_path: Path) -> Path:
+    return tmp_path / "metrics.jsonl"
+
+
+def _append_metrics(path: Path, *rows: dict) -> None:
+    with path.open("a", encoding="utf-8") as fh:
+        for row in rows:
+            fh.write(json.dumps(row) + "\n")
+
+
+def _patch_comment_times(monkeypatch, client, created_at: str) -> None:
+    original = client.get_issue_comments
+
+    def _comments(issue_num: int) -> list[dict]:
+        return [{**row, "created_at": created_at} for row in original(issue_num)]
+
+    monkeypatch.setattr(client, "get_issue_comments", _comments)
+
+
+def _write_failed_exec_only(exec_path: Path, done_dir: Path, issue: int) -> str:
+    key = f"issuesmith:impl:{issue}"
+    rows = [
+        {"uuid": "u1", "idempotency_key": key, "depends": [], "annotations": {"step_name": "p1"}},
+        {"uuid": "u2", "idempotency_key": key, "depends": ["u1"], "annotations": {"step_name": "p2"}},
+    ]
+    exec_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    (done_dir / "u1").write_text("0", encoding="utf-8")
+    return "u2"
+
+
+def _finish_failed_marker(done_dir: Path, failed_uuid: str, when: datetime) -> None:
+    (done_dir / failed_uuid).write_text("1", encoding="utf-8")
+    ts = when.timestamp()
+    os.utime(done_dir / failed_uuid, (ts, ts))
+
+
+def _dag_events(client, cfg, store, when: datetime, metrics: Path | None = None):
+    kwargs = {"now": when}
+    if metrics is not None:
+        kwargs["metrics_path"] = metrics
+    return [
+        e
+        for e in observe(store.snapshot(), client, cfg, **kwargs)
+        if isinstance(e, DagTerminatedEvent) and not e.sync_only
+    ]
 
 
 def _seed(store, client, cfg, when: datetime | None = None):
@@ -409,6 +456,208 @@ def test_unstarted_tracks_latest_generation_per_workflow(env):
     unstarted = [event for event in timeout_events if event.kind == "unstarted_task"]
     assert {event.uuid for event in unstarted} == {"main", "bump"}
     assert {event.namespace for event in unstarted} == {"", "bump"}
+
+
+def test_stage_andon_during_task_suppresses_even_after_timeout_window(env, monkeypatch):
+    """Refs #9127 AC1."""
+    store, client, tmp_path = env
+    exec_path, done_dir, _running, _quota = _dirs(tmp_path)
+    cfg = _patch_cfg(tmp_path, exec_path, done_dir)
+    metrics = _metrics_path(tmp_path)
+    issue = client.issue_create("late marker", "body")
+    failed_uuid = _write_failed_exec_only(exec_path, done_dir, issue)
+    seed_time = _seed(store, client, cfg)
+    task_start = seed_time + timedelta(minutes=1)
+    _append_metrics(
+        metrics,
+        {
+            "event": "step_started",
+            "parent_uuid": failed_uuid,
+            "ts": task_start.isoformat(),
+        },
+    )
+    stage = Andon(
+        id=f"issuesmith:{issue}:repair:0",
+        kind="decision",
+        issue=issue,
+        step="repair",
+        summary="repair stopped",
+    )
+    andon_at = task_start + timedelta(minutes=10)
+    client.issue_comment(issue, to_comment(stage))
+    _patch_comment_times(monkeypatch, client, andon_at.isoformat().replace("+00:00", "Z"))
+    fail_time = (
+        task_start
+        + timedelta(minutes=10)
+        + timedelta(minutes=cfg.observe.task_timeout_minutes)
+        + timedelta(minutes=60)
+    )
+    _finish_failed_marker(done_dir, failed_uuid, fail_time)
+    evts = _dag_events(client, cfg, store, fail_time + timedelta(seconds=5), metrics)
+    assert len(evts) == 1
+    assert evts[0].suppress_andon
+    execute(evaluate(evts, cfg.observe), store, sinks=[], client=client)
+    assert not list_open(client)
+
+
+def test_stage_andon_before_task_start_does_not_suppress(env, monkeypatch):
+    """Refs #9127 AC2."""
+    store, client, tmp_path = env
+    exec_path, done_dir, _running, _quota = _dirs(tmp_path)
+    cfg = _patch_cfg(tmp_path, exec_path, done_dir)
+    metrics = _metrics_path(tmp_path)
+    issue = client.issue_create("stale stage andon", "body")
+    failed_uuid = _write_failed_exec_only(exec_path, done_dir, issue)
+    seed_time = _seed(store, client, cfg)
+    task_start = seed_time + timedelta(minutes=5)
+    _append_metrics(
+        metrics,
+        {
+            "event": "step_started",
+            "parent_uuid": failed_uuid,
+            "ts": task_start.isoformat(),
+        },
+    )
+    stale = Andon(
+        id=f"issuesmith:{issue}:repair:0",
+        kind="decision",
+        issue=issue,
+        step="repair",
+        summary="previous run",
+    )
+    andon_at = task_start - timedelta(minutes=1)
+    client.issue_comment(issue, to_comment(stale))
+    _patch_comment_times(monkeypatch, client, andon_at.isoformat().replace("+00:00", "Z"))
+    fail_time = task_start + timedelta(seconds=30)
+    _finish_failed_marker(done_dir, failed_uuid, fail_time)
+    evts = _dag_events(client, cfg, store, fail_time + timedelta(seconds=5), metrics)
+    assert len(evts) == 1
+    assert not evts[0].suppress_andon
+    execute(evaluate(evts, cfg.observe), store, sinks=[], client=client)
+    assert any(a.facts.get("trigger") == "dag_terminated" for a in list_open(client))
+
+
+def test_no_stage_andon_raises_observe_andon(env, monkeypatch):
+    """Refs #9127 AC3."""
+    store, client, tmp_path = env
+    exec_path, done_dir, _running, _quota = _dirs(tmp_path)
+    cfg = _patch_cfg(tmp_path, exec_path, done_dir)
+    metrics = _metrics_path(tmp_path)
+    issue = client.issue_create("observe only", "body")
+    failed_uuid = _write_failed_exec_only(exec_path, done_dir, issue)
+    seed_time = _seed(store, client, cfg)
+    task_start = seed_time + timedelta(minutes=1)
+    _append_metrics(
+        metrics,
+        {
+            "event": "step_started",
+            "parent_uuid": failed_uuid,
+            "ts": task_start.isoformat(),
+        },
+    )
+    watch = Andon(
+        id=f"issuesmith:{issue}:observe:0",
+        kind="blocked",
+        issue=issue,
+        step="observe",
+        summary="already watching",
+    )
+    client.issue_comment(issue, to_comment(watch))
+    _patch_comment_times(monkeypatch, client, task_start.isoformat().replace("+00:00", "Z"))
+    fail_time = task_start + timedelta(minutes=2)
+    _finish_failed_marker(done_dir, failed_uuid, fail_time)
+    evts = _dag_events(client, cfg, store, fail_time + timedelta(seconds=5), metrics)
+    assert len(evts) == 1
+    assert not evts[0].suppress_andon
+
+    bare_issue = client.issue_create("no stage andon", "body")
+    bare_failed = _write_failed_exec_only(exec_path, done_dir, bare_issue)
+    bare_start = fail_time + timedelta(minutes=5)
+    _append_metrics(
+        metrics,
+        {
+            "event": "step_started",
+            "parent_uuid": bare_failed,
+            "ts": bare_start.isoformat(),
+        },
+    )
+    bare_fail = bare_start + timedelta(minutes=2)
+    _finish_failed_marker(done_dir, bare_failed, bare_fail)
+    bare_evts = _dag_events(client, cfg, store, bare_fail + timedelta(seconds=5), metrics)
+    assert len(bare_evts) == 1
+    assert not bare_evts[0].suppress_andon
+    execute(evaluate(bare_evts, cfg.observe), store, sinks=[], client=client)
+    assert any(a.facts.get("trigger") == "dag_terminated" for a in list_open(client))
+
+
+def test_suppressed_event_records_stage_andon_id(env, monkeypatch):
+    """Refs #9127 AC4."""
+    store, client, tmp_path = env
+    exec_path, done_dir, _running, _quota = _dirs(tmp_path)
+    cfg = _patch_cfg(tmp_path, exec_path, done_dir)
+    metrics = _metrics_path(tmp_path)
+    issue = client.issue_create("record id", "body")
+    failed_uuid = _write_failed_exec_only(exec_path, done_dir, issue)
+    seed_time = _seed(store, client, cfg)
+    task_start = seed_time + timedelta(minutes=1)
+    stage_id = f"issuesmith:{issue}:repair:0"
+    _append_metrics(
+        metrics,
+        {
+            "event": "step_started",
+            "parent_uuid": failed_uuid,
+            "ts": task_start.isoformat(),
+        },
+    )
+    stage = Andon(
+        id=stage_id,
+        kind="decision",
+        issue=issue,
+        step="repair",
+        summary="repair stopped",
+    )
+    andon_at = task_start + timedelta(minutes=10)
+    client.issue_comment(issue, to_comment(stage))
+    _patch_comment_times(monkeypatch, client, andon_at.isoformat().replace("+00:00", "Z"))
+    fail_time = (
+        task_start
+        + timedelta(minutes=10)
+        + timedelta(minutes=cfg.observe.task_timeout_minutes)
+        + timedelta(minutes=60)
+    )
+    _finish_failed_marker(done_dir, failed_uuid, fail_time)
+    evts = _dag_events(client, cfg, store, fail_time + timedelta(seconds=5), metrics)
+    assert evts[0].suppressed_by == stage_id
+    assert asdict(evts[0])["suppressed_by"] == stage_id
+
+
+def test_missing_step_started_falls_back_to_timeout_window(env, monkeypatch):
+    """Refs #9127 AC5."""
+    store, client, tmp_path = env
+    exec_path, done_dir, _running, _quota = _dirs(tmp_path)
+    cfg = _patch_cfg(tmp_path, exec_path, done_dir)
+    metrics = _metrics_path(tmp_path)
+    issue = client.issue_create("fallback window", "body")
+    seed_time = _seed(store, client, cfg)
+    fail_time = seed_time + timedelta(seconds=5)
+    failed = _write_failed_main(exec_path, done_dir, issue, when=fail_time)
+    stage = Andon(
+        id=f"issuesmith:{issue}:p1:0",
+        kind="blocked",
+        issue=issue,
+        step="p1",
+        summary="step failed",
+    )
+    client.issue_comment(issue, to_comment(stage))
+    posted_at = fail_time.isoformat().replace("+00:00", "Z")
+    _patch_comment_times(monkeypatch, client, posted_at)
+    later = fail_time + timedelta(seconds=5)
+    evts = _dag_events(client, cfg, store, later, metrics)
+    assert len(evts) == 1
+    assert evts[0].suppress_andon
+    execute(evaluate(evts, cfg.observe), store, sinks=[], client=client)
+    assert failed in store.snapshot().observe_failure_seen
+    assert not any(a.issue == issue for a in list_open(client))
 
 
 def test_closed_unstarted_task_comment_uses_timeout_time_and_no_marker(env):
