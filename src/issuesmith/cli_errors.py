@@ -3,9 +3,62 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
+import re
 import sys
+from collections.abc import Sequence
 from typing import Any, NoReturn
+
+
+def _mistake_key(prog: str, word: str) -> str:
+    return f"{prog} {word}"
+
+
+def _common_mistakes() -> dict[str, tuple[str, ...]]:
+    andon = "andon"
+    return {
+        _mistake_key("issuesmith", "status"): (
+            "issuesmith queue status",
+            "issuesmith milestone status <parent>",
+        ),
+        _mistake_key(f"issuesmith {andon}", "show"): ("issuesmith andon list",),
+        _mistake_key(f"issuesmith {andon}", "status"): ("issuesmith andon list",),
+        _mistake_key("issuesmith engine", "status"): ("issuesmith engine show",),
+    }
+
+
+_COMMON_MISTAKES: dict[str, tuple[str, ...]] = _common_mistakes()
+
+_INVALID_CHOICE_RE = re.compile(r"invalid choice: '([^']*)'")
+
+
+def unknown_command_hint(prog: str, word: str, choices: Sequence[str]) -> str | None:
+    key = f"{prog} {word}"
+    if key in _COMMON_MISTAKES:
+        candidates = _COMMON_MISTAKES[key]
+    elif word.isdigit() and len(choices) == 1:
+        candidates = (f"{prog} {choices[0]} {word}",)
+    else:
+        matches = difflib.get_close_matches(word, list(choices), n=2, cutoff=0.6)
+        if not matches:
+            return None
+        candidates = tuple(f"{prog} {match}" for match in matches)
+    if len(candidates) == 1:
+        return f"did you mean: {candidates[0]}"
+    return f"did you mean: {candidates[0]} or {candidates[1]}"
+
+
+def _extract_invalid_choice_word(message: str) -> str | None:
+    match = _INVALID_CHOICE_RE.search(message)
+    return match.group(1) if match else None
+
+
+def _subparser_choice_names(parser: argparse.ArgumentParser) -> list[str] | None:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return sorted(action.choices or [])
+    return None
 
 ERROR_EXIT: dict[str, int] = {
     "UNKNOWN_COMMAND": 2,
@@ -75,5 +128,13 @@ class ContractParser(argparse.ArgumentParser):
 
     def error(self, message: str) -> NoReturn:  # noqa: ARG002 — argparse API
         code = _classify_error(message, frozenset(self._subcommand_dests))
-        rc = fail(code, message, self.format_usage())
+        hint: str | None = self.format_usage()
+        if code == "UNKNOWN_COMMAND":
+            word = _extract_invalid_choice_word(message)
+            choices = _subparser_choice_names(self)
+            if word is not None and choices:
+                near = unknown_command_hint(self.prog or "issuesmith", word, choices)
+                if near is not None:
+                    hint = near
+        rc = fail(code, message, hint)
         raise SystemExit(rc)
