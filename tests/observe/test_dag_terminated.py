@@ -17,7 +17,13 @@ from issuesmith.andon import list_open
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.observe.dag_state import DagState
 from issuesmith.observe.events import DagTerminatedEvent
-from issuesmith.observe.policy import evaluate, execute
+from issuesmith.observe.policy import (
+    AndonAction,
+    ObserveLedgerPatchAction,
+    RemoveRunningLabelAction,
+    evaluate,
+    execute,
+)
 from issuesmith.queue_store import QueueStore
 from issuesmith.task_failure import format_record
 
@@ -65,11 +71,12 @@ def test_observe_releases_failed_dag_from_done_markers(env):
     exec_path = tmp_path / 'exec.jsonl'
     issue_num = client.issue_create('title6', 'body')
     client.issue_update(issue_num, labels_add=[f'{ns}:draft-done', f'{ns}:develop-running'])
+    seed_time = _NOW
     store.add_in_flight(issue_num, 'claude', role='implementation')
+    _set_in_flight_dispatched_at(store, issue_num, seed_time)
     key = f'issuesmith:impl:{issue_num}'
     patched_cfg = replace(cfg, paths=replace(cfg.paths, exec_jsonl=exec_path, done_dir=done_dir))
     exec_path.write_text('', encoding='utf-8')
-    seed_time = _NOW
     seed_evts = observe(store.snapshot(), client, patched_cfg, now=seed_time)
     execute(evaluate(seed_evts, cfg.observe), store, sinks=[], client=client)
     fail_time = seed_time + timedelta(seconds=5)
@@ -250,6 +257,18 @@ def test_failure_mark_detection_fetches_comments_once_per_issue(env, monkeypatch
     monkeypatch.setattr(client, "get_issue_comments", _counting)
     observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=5))
     assert calls["n"] == 1
+
+
+def _set_in_flight_dispatched_at(
+    store: QueueStore,
+    issue: int,
+    when: datetime,
+) -> None:
+    state = json.loads(store.state_path.read_text(encoding="utf-8"))
+    for entry in state.get("in_flight") or []:
+        if entry.get("issue") == issue:
+            entry["dispatched_at"] = when.isoformat()
+    store.state_path.write_text(json.dumps(state), encoding="utf-8")
 
 
 def _enqueue_issue(store: QueueStore, issue: int, *, phase: str = "develop") -> str:
@@ -481,3 +500,143 @@ def test_observe_fills_result_reason_on_dag_terminated(env, tmp_path):
     ]
     assert len(evts) == 1
     assert evts[0].result_reason == "REASON: no bump commit"
+
+
+def test_sync_dag_terminated_holds_issue_redispatched_after_failure(env):
+    """Refs sumipan/nexus#9361 AC1."""
+    from issuesmith.observe import observe
+
+    store, client, tmp_path = env
+    done_dir, _running = _make_dirs(tmp_path)
+    exec_path = tmp_path / "exec.jsonl"
+    cfg = get_config()
+    issue = client.issue_create("sync hold redispatch", "body")
+    seed_time = _NOW
+    patched = _seed_failure_watch(store, client, cfg, exec_path, done_dir, tmp_path, seed_time)
+    fail_time = seed_time + timedelta(seconds=5)
+    failed_uuid = "u-hold-sync"
+    _write_impl_failure(exec_path, done_dir, issue, failed_uuid, fail_time)
+    first = observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=5))
+    execute(evaluate(first, cfg.observe), store, sinks=[], client=client)
+    redispatch_time = fail_time + timedelta(seconds=10)
+    store.add_in_flight(issue, "claude", role="implementation")
+    _set_in_flight_dispatched_at(store, issue, redispatch_time)
+    tick_time = redispatch_time + timedelta(seconds=5)
+    second = observe(store.snapshot(), client, patched, now=tick_time)
+    assert not any(
+        isinstance(e, DagTerminatedEvent) and e.issue == issue for e in second
+    )
+    actions = evaluate(second, cfg.observe)
+    assert not any(isinstance(a, AndonAction) for a in actions)
+    assert not any(isinstance(a, RemoveRunningLabelAction) for a in actions)
+
+
+def test_sync_dag_terminated_still_fires_when_dispatch_predates_failure(env):
+    """Refs sumipan/nexus#9361 AC2."""
+    from issuesmith.observe import observe
+
+    store, client, tmp_path = env
+    done_dir, _running = _make_dirs(tmp_path)
+    exec_path = tmp_path / "exec.jsonl"
+    cfg = get_config()
+    issue = client.issue_create("sync old dispatch", "body")
+    seed_time = _NOW
+    patched = _seed_failure_watch(store, client, cfg, exec_path, done_dir, tmp_path, seed_time)
+    fail_time = seed_time + timedelta(seconds=5)
+    failed_uuid = "u-old-sync"
+    store.add_in_flight(issue, "claude", role="implementation")
+    _set_in_flight_dispatched_at(store, issue, seed_time)
+    _write_impl_failure(exec_path, done_dir, issue, failed_uuid, fail_time)
+    first = observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=5))
+    execute(evaluate(first, cfg.observe), store, sinks=[], client=client)
+    second = [
+        e
+        for e in observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=10))
+        if isinstance(e, DagTerminatedEvent) and e.sync_only
+    ]
+    assert len(second) == 1
+    actions = evaluate(second, cfg.observe)
+    assert any(isinstance(a, RemoveRunningLabelAction) for a in actions)
+    assert any(
+        isinstance(a, AndonAction) and a.key.startswith("dag_terminated:")
+        for a in actions
+    )
+
+
+def test_reduced_dag_terminated_holds_issue_redispatched_after_failure(env, monkeypatch):
+    """Refs sumipan/nexus#9361 AC3."""
+    from dataclasses import replace
+
+    from issuesmith.observe import observe
+
+    store, client, tmp_path = env
+    done_dir, _running = _make_dirs(tmp_path)
+    exec_path = tmp_path / "exec.jsonl"
+    cfg = get_config()
+    issue = client.issue_create("reduced hold", "body")
+    key = f"issuesmith:impl:{issue}"
+    fail_time = _NOW + timedelta(seconds=5)
+    failed_uuid = "u-reduced-hold"
+    exec_path.write_text(
+        json.dumps({"uuid": failed_uuid, "idempotency_key": key, "depends": []}) + "\n",
+        encoding="utf-8",
+    )
+    (done_dir / failed_uuid).write_text("1", encoding="utf-8")
+    os.utime(done_dir / failed_uuid, (fail_time.timestamp(), fail_time.timestamp()))
+    patched = replace(cfg, paths=replace(cfg.paths, exec_jsonl=exec_path, done_dir=done_dir))
+    monkeypatch.setattr(
+        "issuesmith.observe.load_dag_states",
+        lambda *_a, **_k: {
+            issue: DagState(
+                issue=issue,
+                key=key,
+                status="failed",
+                failed_step="p2",
+                failed_uuid=failed_uuid,
+                failed_result_path=str(done_dir / failed_uuid),
+            )
+        },
+    )
+    store.add_in_flight(issue, "claude", role="implementation")
+    _set_in_flight_dispatched_at(store, issue, fail_time + timedelta(seconds=10))
+    events = observe(
+        store.snapshot(),
+        client,
+        patched,
+        now=fail_time + timedelta(seconds=20),
+        github_api_low=True,
+    )
+    assert not any(isinstance(e, DagTerminatedEvent) and e.issue == issue for e in events)
+
+
+def test_failure_mark_redispatched_after_failure_marks_seen_without_andon(env):
+    """Refs sumipan/nexus#9361 AC4."""
+    from issuesmith.observe import observe
+
+    store, client, tmp_path = env
+    done_dir, _running = _make_dirs(tmp_path)
+    exec_path = tmp_path / "exec.jsonl"
+    cfg = get_config()
+    ns = cfg.label_namespace
+    issue = client.issue_create("mark seen hold", "body")
+    client.issue_update(issue, labels_add=[f"{ns}:develop-running"])
+    seed_time = _NOW
+    patched = _seed_failure_watch(store, client, cfg, exec_path, done_dir, tmp_path, seed_time)
+    fail_time = seed_time + timedelta(seconds=5)
+    failed_uuid = "u-mark-hold"
+    _write_impl_failure(exec_path, done_dir, issue, failed_uuid, fail_time)
+    store.add_in_flight(issue, "claude", role="implementation")
+    _set_in_flight_dispatched_at(store, issue, fail_time + timedelta(seconds=10))
+    evts = observe(store.snapshot(), client, patched, now=fail_time + timedelta(seconds=15))
+    dag = [
+        e
+        for e in evts
+        if isinstance(e, DagTerminatedEvent) and not e.sync_only
+    ]
+    assert len(dag) == 1
+    assert dag[0].suppress_andon
+    assert dag[0].mark_seen
+    actions = evaluate(dag, cfg.observe)
+    assert actions
+    assert all(isinstance(a, ObserveLedgerPatchAction) for a in actions)
+    assert not any(isinstance(a, AndonAction) for a in actions)

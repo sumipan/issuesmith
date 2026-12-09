@@ -111,6 +111,83 @@ def _live_request_issues(snapshot: "QueueSnapshot") -> set[int]:
     return {req.issue for req in snapshot.active_requests}
 
 
+def _redispatched_after(
+    snapshot: "QueueSnapshot",
+    issue: int,
+    failed_at: datetime | None,
+) -> bool:
+    """True when an in_flight row was dispatched after the failed-task marker mtime."""
+    if failed_at is None:
+        return False
+    for entry in snapshot.in_flight:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("issue") != issue:
+            continue
+        dispatched_raw = entry.get("dispatched_at")
+        if not dispatched_raw:
+            continue
+        dispatched = _parse_issue_time(str(dispatched_raw))
+        if dispatched is None:
+            continue
+        if dispatched > failed_at:
+            return True
+    return False
+
+
+def _issue_awaits_redispatch(
+    snapshot: "QueueSnapshot",
+    issue: int,
+    failed_at: datetime | None,
+) -> bool:
+    if issue in _live_request_issues(snapshot):
+        return True
+    return _redispatched_after(snapshot, issue, failed_at)
+
+
+def _failed_marker_time(
+    config: "IssuesmithConfig",
+    failed_uuid: str,
+) -> datetime | None:
+    if not failed_uuid:
+        return None
+    done_dir, _, _ = _done_dir_paths(config)
+    return _marker_mtime(done_dir / failed_uuid)
+
+
+def _hold_dag_terminated(
+    events: list[ObserveEvent],
+    snapshot: "QueueSnapshot",
+    config: "IssuesmithConfig",
+) -> list[ObserveEvent]:
+    """Suppress or drop dag_terminated events while a redispatch is in progress (#9361)."""
+    held: list[ObserveEvent] = []
+    for event in events:
+        if not isinstance(event, DagTerminatedEvent):
+            held.append(event)
+            continue
+        if event.namespace != "":
+            held.append(event)
+            continue
+
+        failed_at: datetime | None = None
+        if event.failed_at:
+            failed_at = _parse_issue_time(event.failed_at)
+        if failed_at is None and event.failed_uuid:
+            failed_at = _failed_marker_time(config, event.failed_uuid)
+        if not _issue_awaits_redispatch(snapshot, event.issue, failed_at):
+            held.append(event)
+            continue
+
+        if event.mark_seen and event.issue_state == "OPEN":
+            held.append(dataclass_replace(event, suppress_andon=True))
+            continue
+        if event.mark_seen:
+            held.append(event)
+            continue
+    return held
+
+
 def _observed_issues(snapshot: "QueueSnapshot") -> list[int]:
     """in_flight issues first (sorted), then queued-only issues (sorted)."""
     in_flight = {
@@ -176,7 +253,9 @@ def observe(
         reduced.extend(_detect_orphan_exec(snapshot, config, dag_states))
         reduced.extend(_detect_main_health(snapshot, config))
         reduced.extend(transition_events)
-        return _enrich_dag_terminated_events(reduced)
+        return _enrich_dag_terminated_events(
+            _hold_dag_terminated(reduced, snapshot, config),
+        )
 
     obs = config.observe
     events: list[ObserveEvent] = []
@@ -216,7 +295,9 @@ def observe(
     events.extend(_detect_main_health(snapshot, config))
     events.extend(transition_events)
 
-    return _enrich_dag_terminated_events(events)
+    return _enrich_dag_terminated_events(
+        _hold_dag_terminated(events, snapshot, config),
+    )
 
 
 def github_api_status(
@@ -719,7 +800,6 @@ def _detect_failure_marks(
     if stale:
         events.append(ObserveLedgerPatchEvent(seen_remove=tuple(sorted(stale))))
 
-    live_issues = _live_request_issues(snapshot)
     metrics_rows: list[dict] | None = None
     for _wf_ns, issue, st in sorted(failed_rows, key=lambda r: (r[1], r[0])):
         if not isinstance(st, DagState) or not st.failed_uuid:
@@ -776,14 +856,6 @@ def _detect_failure_marks(
             mark_seen=True,
         )
 
-        if (
-            _wf_ns == config.label_namespace
-            and state_upper == "OPEN"
-            and issue in live_issues
-        ):
-            events.append(dataclass_replace(event, suppress_andon=True))
-            continue
-
         if metrics_rows is None:
             metrics_rows = load_jsonl(metrics_path)
         started_at = _task_started_at(metrics_rows, st.failed_uuid, mtime)
@@ -834,12 +906,9 @@ def _detect_dag_terminated_sync(
     seen = set(snapshot.observe_failure_seen)
     if not seen:
         return []
-    live_issues = _live_request_issues(snapshot)
     events: list[ObserveEvent] = []
     for _wf_ns, issue, st in _collect_failed_by_namespace(config):
         if st.failed_uuid not in seen or st.status != "failed":
-            continue
-        if _wf_ns == config.label_namespace and issue in live_issues:
             continue
         namespace = _namespace_for_key(st.key, config)
         events.append(
@@ -1010,75 +1079,6 @@ def dataclass_replace_unstarted(obj: UnstartedTaskEvent, **changes: Any) -> Unst
     return replace(obj, **changes)
 
 
-def _detect_dag_terminated(
-    snapshot: "QueueSnapshot",
-    client: "ForgePort",
-    config: "IssuesmithConfig",
-    obs_snapshot: "ObserveSnapshot | int",
-    dag_states: "dict",
-) -> list[ObserveEvent]:
-    from issuesmith.observe.dag_state import DagState
-
-    obs_snapshot = _as_obs_snapshot(obs_snapshot)
-    ns = config.label_namespace
-
-    # Candidate issues: in_flight union impl-phase running open issues (same set as _find_untracked_running)
-    from issuesmith.queue_triage import RUNNING_LABEL
-
-    candidates: set[int] = {
-        entry["issue"]
-        for entry in snapshot.in_flight
-        if isinstance(entry, dict) and isinstance(entry.get("issue"), int)
-    }
-    # list_issues and issue_get share the max_api_calls budget (obs_snapshot).
-    try:
-        running_issues = (
-            client.list_issues(RUNNING_LABEL["develop"], state="open")
-            if obs_snapshot.take_api_call()
-            else []
-        )
-        if isinstance(running_issues, list):
-            for issue in running_issues:
-                if isinstance(issue, dict):
-                    num = issue.get("number")
-                    if isinstance(num, int):
-                        candidates.add(num)
-    except Exception:
-        pass
-
-    events: list[ObserveEvent] = []
-
-    for issue_num in sorted(candidates):
-        state = dag_states.get(issue_num)
-        if not isinstance(state, DagState) or state.status != "failed":
-            continue
-        issue_data = obs_snapshot.get_issue(client, issue_num)
-        if issue_data is None:
-            continue
-
-        current_labels = {
-            lbl["name"] if isinstance(lbl, dict) else str(lbl)
-            for lbl in issue_data.get("labels", [])
-        }
-        phase = ""
-        for p in config.phases:
-            running_label = f"{ns}:{p.name}-running"
-            if running_label in current_labels:
-                phase = p.name
-                break
-
-        events.append(DagTerminatedEvent(
-            issue=issue_num,
-            key=state.key,
-            phase=phase,
-            failed_step=state.failed_step,
-            failed_uuid=state.failed_uuid,
-            result_path=state.failed_result_path,
-        ))
-
-    return events
-
-
 def _phase_from_running_labels(labels: set[str], ns: str) -> str:
     prefix = f"{ns}:"
     for lbl in labels:
@@ -1153,7 +1153,7 @@ def _detect_dag_terminated_local(
     config: "IssuesmithConfig",
     dag_states: "dict",
 ) -> list[ObserveEvent]:
-    """API-free ``_detect_dag_terminated`` for the github_api_low reduced mode (#3769).
+    """API-free dag_terminated detection for the github_api_low reduced mode (#3769).
 
     Candidates are in_flight only (no ``list_issues``); ``phase`` is empty because the
     running label is not read from the forge.
@@ -1165,11 +1165,8 @@ def _detect_dag_terminated_local(
         for entry in snapshot.in_flight
         if isinstance(entry, dict) and isinstance(entry.get("issue"), int)
     })
-    live_issues = _live_request_issues(snapshot)
     events: list[ObserveEvent] = []
     for issue_num in candidates:
-        if issue_num in live_issues:
-            continue
         state = dag_states.get(issue_num)
         if not isinstance(state, DagState) or state.status != "failed":
             continue
