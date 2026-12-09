@@ -2,21 +2,21 @@
 
 from __future__ import annotations
 
-pytest_plugins = ("tests.test_queue_phase_chain",)
-
 from argparse import Namespace
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from issuesmith.queue_store import (
+pytest_plugins = ("tests.test_queue_phase_chain",)
+
+from issuesmith.queue_store import (  # noqa: E402
     QueueRequest,
     QueueSnapshot,
     QueueStore,
     WaitingDepsEntry,
     waiting_deps_transition,
 )
-from tests.test_queue import _NOW, _store
-from tests.test_queue_phase_chain import _patch_paths
+from tests.test_queue import _NOW, _store  # noqa: E402
+from tests.test_queue_phase_chain import _patch_paths  # noqa: E402
 
 _FIXED_NOW = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
 _JST = ZoneInfo("Asia/Tokyo")
