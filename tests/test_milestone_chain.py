@@ -322,6 +322,9 @@ class TestChainRules:
         assert len(sub_requests) == 1
 
 
+_FIXED_NOW = datetime(2026, 9, 1, 1, 0, tzinfo=timezone.utc)
+
+
 def test_parked_milestone_sub_request_is_not_reenqueued(tmp_path):
     """Refs sumipan/nexus#9258 AC14."""
     from issuesmith.queue_store import waiting_deps_transition
@@ -338,7 +341,7 @@ def test_parked_milestone_sub_request_is_not_reenqueued(tmp_path):
         requested_at="2026-09-01T00:00:00+00:00",
     )
     store.apply_waiting_deps(
-        waiting_deps_transition(store.snapshot(), {sub.request_id: True}, now=datetime.now(timezone.utc))
+        waiting_deps_transition(store.snapshot(), {sub.request_id: True}, now=_FIXED_NOW)
     )
     stage_before = store.get_milestone_chain(100).get("stage")
     client = FakeClient(
@@ -362,7 +365,7 @@ def test_parked_milestone_sub_request_is_not_reenqueued(tmp_path):
     assert len(sub_requests) == 1
     assert store.get_milestone_chain(100).get("stage") == stage_before
     store.apply_waiting_deps(
-        waiting_deps_transition(store.snapshot(), {sub.request_id: False}, now=datetime.now(timezone.utc))
+        waiting_deps_transition(store.snapshot(), {sub.request_id: False}, now=_FIXED_NOW)
     )
     assert sub.request_id in store.snapshot().active_order
 
