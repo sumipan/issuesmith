@@ -23,7 +23,7 @@ def _clear_task_uuid(monkeypatch) -> None:
 _MALFORMED_OK = (
     "```ghdag\n"
     "status: ok\n"
-    "Work is complete but this line is not a YAML key.\n"
+    "The p1 repair for issue #8289 is complete.\n"
     "code: REPAIR_DONE\n"
     "```\n"
 )
