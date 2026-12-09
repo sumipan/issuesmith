@@ -9,12 +9,15 @@ from __future__ import annotations
 import fnmatch
 import os
 import subprocess
+import sys
+from pathlib import Path
 from typing import Literal
 
 import issuesmith.engine as engine
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import run_guarded_output
+from issuesmith.gates.worktree import count_commits_excluding_wip
 
 _REPAIR_ACTIVE_ENV = "ISSUESMITH_REPAIR_ACTIVE"
 _SUMMARY_MAX_LEN = 600
@@ -76,7 +79,70 @@ def _engine_diagnostic_lines(stdout: str) -> list[str]:
     ]
 
 
-def _outcome(rc: int, stdout: str) -> _RepairOutcome:
+def _pre_head(worktree_path: str) -> str:
+    if not worktree_path:
+        return ""
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=worktree_path,
+        )
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+    except OSError:
+        return ""
+
+
+def _repair_facts(worktree_path: str, pre_head: str) -> tuple[bool, bool]:
+    """Return (head_advanced, dirty) from git state after a repair run."""
+    if not pre_head:
+        return (False, False)
+    if not worktree_path:
+        return (False, False)
+
+    rev_range = f"{pre_head}..HEAD"
+    wt = Path(worktree_path)
+    non_wip = count_commits_excluding_wip(wt, rev_range)
+    head_advanced = non_wip > 0
+
+    try:
+        status_proc = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=worktree_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        if status_proc.returncode != 0 or status_proc.stdout.strip():
+            return (head_advanced, True)
+
+        total_proc = subprocess.run(
+            ["git", "rev-list", "--count", rev_range],
+            cwd=worktree_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        if total_proc.returncode != 0:
+            return (head_advanced, True)
+        total = int(total_proc.stdout.strip() or "0")
+        dirty = total > non_wip
+        return (head_advanced, dirty)
+    except (OSError, ValueError):
+        return (head_advanced, True)
+
+
+def _outcome(
+    rc: int,
+    stdout: str,
+    *,
+    head_advanced: bool,
+    dirty: bool,
+) -> _RepairOutcome:
     if rc == 0:
         return "done"
     statuses = engine.extract_status_values(stdout)
@@ -85,6 +151,8 @@ def _outcome(rc: int, stdout: str) -> _RepairOutcome:
         return "gave_up"
     if _stdout_has_engine_failure(stdout):
         return "process_failed"
+    if head_advanced and not dirty:
+        return "done"
     return "unreadable"
 
 
@@ -194,6 +262,8 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
         f"previous_commits={previous_commits}",
     ]
 
+    pre_head = _pre_head(worktree_path)
+
     old_env = os.environ.get(_REPAIR_ACTIVE_ENV)
     os.environ[_REPAIR_ACTIVE_ENV] = "1"
     try:
@@ -211,7 +281,26 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
         else:
             os.environ[_REPAIR_ACTIVE_ENV] = old_env
 
-    repair_outcome = _outcome(rc, stdout)
+    head_advanced = False
+    dirty = False
+    if rc != 0:
+        statuses = engine.extract_status_values(stdout)
+        final_status = statuses[-1] if statuses else None
+        if final_status != "REPAIR_FAILED" and not _stdout_has_engine_failure(stdout):
+            head_advanced, dirty = _repair_facts(worktree_path, pre_head)
+
+    repair_outcome = _outcome(
+        rc,
+        stdout,
+        head_advanced=head_advanced,
+        dirty=dirty,
+    )
+    if repair_outcome == "done" and rc != 0 and pre_head:
+        post_head = _pre_head(worktree_path)
+        print(
+            f"repair reply unreadable; HEAD advanced {pre_head}..{post_head}, treating as done",
+            file=sys.stderr,
+        )
     if repair_outcome == "gave_up":
         return _repair_gave_up_andon(ctx, stdout)
     if repair_outcome == "unreadable":

@@ -5,13 +5,25 @@ AC-3: repair step runs engine once, no self-recursion, empty violations → ando
 from __future__ import annotations
 
 import os
+import subprocess
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from issuesmith.config import StepConfig
 from issuesmith.contract import StepContext
-from issuesmith.ops.repair_step import run
+from issuesmith.ops.repair_step import _outcome, _repair_facts, run
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
 
 
 def _ctx(**kwargs) -> StepContext:
@@ -256,3 +268,58 @@ def test_repair_widen_excludes_allowed_and_invalid_paths(tmp_path) -> None:
 
     options = _decision_options(ctx)
     assert options == ["split", "reject"]
+
+
+def test_outcome_unreadable_with_clean_commit_is_done() -> None:
+    """Refs sumipan/issuesmith#9200 — unreadable reply with a clean commit is success."""
+    stdout = "garbled reply with no status\n"
+    assert _outcome(1, stdout, head_advanced=True, dirty=False) == "done"
+
+
+def test_outcome_unreadable_without_commit_stays_unreadable() -> None:
+    """Refs sumipan/issuesmith#9200 — no commit keeps repair gave-up path."""
+    stdout = "garbled reply with no status\n"
+    assert _outcome(1, stdout, head_advanced=False, dirty=False) == "unreadable"
+
+
+def test_outcome_unreadable_with_dirty_tree_stays_unreadable() -> None:
+    """Refs sumipan/issuesmith#9200 — dirty tree after advance stays unreadable."""
+    stdout = "garbled reply with no status\n"
+    assert _outcome(1, stdout, head_advanced=True, dirty=True) == "unreadable"
+
+
+def test_outcome_repair_failed_ignores_head() -> None:
+    """Refs sumipan/issuesmith#9200 — explicit REPAIR_FAILED beats HEAD facts."""
+    stdout = "```ghdag\nstatus: failed\ncode: REPAIR\n```\n"
+    assert _outcome(1, stdout, head_advanced=True, dirty=False) == "gave_up"
+
+
+def test_outcome_engine_failure_ignores_head() -> None:
+    """Refs sumipan/issuesmith#9200 — ENGINE_FAILURE beats HEAD facts."""
+    stdout = "ENGINE_FAILURE: TIMEOUT\n"
+    assert _outcome(1, stdout, head_advanced=True, dirty=False) == "process_failed"
+
+
+def test_repair_facts_wip_commit_counts_as_dirty(tmp_path: Path) -> None:
+    """Refs sumipan/issuesmith#9200 — wip commits in range mark the tree dirty."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.email", "t@t.com")
+    _git(repo, "config", "user.name", "T")
+    (repo / "README.md").write_text("init\n", encoding="utf-8")
+    _git(repo, "add", "README.md")
+    _git(repo, "commit", "-m", "init")
+    pre_head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "n1.txt").write_text("1\n", encoding="utf-8")
+    _git(repo, "add", "n1.txt")
+    _git(repo, "commit", "-m", "normal fix")
+    (repo / "n2.txt").write_text("2\n", encoding="utf-8")
+    _git(repo, "add", "n2.txt")
+    _git(repo, "commit", "-m", "wip\n\nIssuesmith-Wip: true\n")
+    assert _repair_facts(str(repo), pre_head) == (True, True)
+
+
+def test_repair_facts_unreadable_head_is_not_advanced() -> None:
+    """Refs sumipan/issuesmith#9200 — missing pre_head yields no advance."""
+    assert _repair_facts("/any/path", "") == (False, False)
