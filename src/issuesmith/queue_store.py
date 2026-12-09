@@ -9,11 +9,12 @@ import os
 import re
 import sys
 import uuid
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator, Literal, Mapping
+from typing import Any, Iterator, Literal
 
 from issuesmith.config import get_config
 from issuesmith.errors import IssuesmithError
@@ -280,6 +281,123 @@ class EnqueueResult:
     created: bool
     merged: bool = False
     message: str = ""
+    waiting_deps: bool = False
+
+
+@dataclass(frozen=True)
+class WaitingDepsEntry:
+    request_id: str
+    issue: int
+    phase: str
+    priority: str
+    source: str
+    parked_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "request_id": self.request_id,
+            "issue": self.issue,
+            "phase": self.phase,
+            "priority": self.priority,
+            "source": self.source,
+            "parked_at": self.parked_at,
+        }
+
+
+@dataclass(frozen=True)
+class WaitingDepsTransition:
+    park: tuple[WaitingDepsEntry, ...]
+    restore: tuple[WaitingDepsEntry, ...]
+    label_add: tuple[int, ...]
+    label_remove: tuple[int, ...]
+
+
+def _waiting_deps_entry_from_dict(data: Mapping[str, Any]) -> WaitingDepsEntry | None:
+    rid = data.get("request_id")
+    issue = data.get("issue")
+    phase = data.get("phase")
+    priority = data.get("priority")
+    source = data.get("source")
+    parked_at = data.get("parked_at")
+    if (
+        not isinstance(rid, str)
+        or not isinstance(issue, int)
+        or isinstance(issue, bool)
+        or not isinstance(phase, str)
+        or not isinstance(priority, str)
+        or not isinstance(source, str)
+        or not isinstance(parked_at, str)
+    ):
+        return None
+    return WaitingDepsEntry(
+        request_id=rid,
+        issue=issue,
+        phase=phase,
+        priority=priority,
+        source=source,
+        parked_at=parked_at,
+    )
+
+
+def _waiting_deps_from_state(state: Mapping[str, Any]) -> tuple[WaitingDepsEntry, ...]:
+    raw = state.get("waiting_deps") or []
+    if not isinstance(raw, list):
+        return ()
+    out: list[WaitingDepsEntry] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        entry = _waiting_deps_entry_from_dict(item)
+        if entry is not None:
+            out.append(entry)
+    return tuple(out)
+
+
+def waiting_deps_transition(
+    snap: QueueSnapshot,
+    blocked: Mapping[str, bool],
+    *,
+    now: datetime,
+) -> WaitingDepsTransition:
+    parked_at = now.astimezone(timezone.utc).isoformat()
+    park: list[WaitingDepsEntry] = []
+    for rid in snap.active_order:
+        if blocked.get(rid) is not True:
+            continue
+        req = snap.requests.get(rid)
+        if req is None:
+            continue
+        meta = snap.request_meta.get(rid) or {}
+        priority = meta.get("priority")
+        eff_priority = priority if priority in PRIORITIES else req.priority
+        park.append(
+            WaitingDepsEntry(
+                request_id=rid,
+                issue=req.issue,
+                phase=req.phase,
+                priority=eff_priority,
+                source=req.source,
+                parked_at=parked_at,
+            )
+        )
+
+    restore: list[WaitingDepsEntry] = [
+        entry for entry in snap.waiting_deps if blocked.get(entry.request_id) is False
+    ]
+    restore.sort(key=lambda e: (e.parked_at, e.request_id))
+
+    before_issues = {entry.issue for entry in snap.waiting_deps}
+    after_issues = (before_issues - {entry.issue for entry in restore}) | {
+        entry.issue for entry in park
+    }
+    label_add = tuple(sorted(after_issues - before_issues))
+    label_remove = tuple(sorted(before_issues - after_issues))
+    return WaitingDepsTransition(
+        park=tuple(park),
+        restore=tuple(restore),
+        label_add=label_add,
+        label_remove=label_remove,
+    )
 
 
 @dataclass
@@ -302,6 +420,7 @@ class QueueSnapshot:
     observe_failure_seen: tuple[str, ...] = ()
     observe_reopened: tuple[str, ...] = ()
     observe_unstarted_first_seen: tuple[tuple[str, str], ...] = ()
+    waiting_deps: tuple[WaitingDepsEntry, ...] = ()
 
     @property
     def active_requests(self) -> list[QueueRequest]:
@@ -439,6 +558,7 @@ def default_state() -> dict[str, Any]:
         "observe_failure_seen": [],
         "observe_reopened": [],
         "observe_unstarted_first_seen": {},
+        "waiting_deps": [],
     }
 
 
@@ -674,12 +794,14 @@ class QueueStore:
     def _snapshot_unlocked(self) -> QueueSnapshot:
         state = self._load_state_unlocked()
         completed = set(state.get("completed_request_ids") or [])
+        waiting_deps = _waiting_deps_from_state(state)
+        waiting_ids = {entry.request_id for entry in waiting_deps}
         requests = self._read_requests_unlocked(completed)
         active_order = [
             rid for rid in (state.get("active_order") or []) if rid in requests and rid not in completed
         ]
         for rid, req in requests.items():
-            if rid not in completed and rid not in active_order:
+            if rid not in completed and rid not in active_order and rid not in waiting_ids:
                 active_order.append(rid)
         now = datetime.now(timezone.utc)
         raw_blocks = _ensure_blocks_in_state(state)
@@ -707,7 +829,120 @@ class QueueStore:
                 (str(k), str(v))
                 for k, v in (state.get("observe_unstarted_first_seen") or {}).items()
             ),
+            waiting_deps=waiting_deps,
         )
+
+    def apply_waiting_deps(self, transition: WaitingDepsTransition) -> WaitingDepsTransition:
+        with self.lock():
+            state = self._load_state_unlocked()
+            before_waiting = _waiting_deps_from_state(state)
+            before_issues = {entry.issue for entry in before_waiting}
+            waiting_by_id = {entry.request_id: entry for entry in before_waiting}
+            active_order = list(state.get("active_order") or [])
+
+            applied_park: list[WaitingDepsEntry] = []
+            for entry in transition.park:
+                rid = entry.request_id
+                if rid not in active_order:
+                    continue
+                while rid in active_order:
+                    active_order.remove(rid)
+                waiting_by_id[rid] = entry
+                applied_park.append(entry)
+
+            applied_restore: list[WaitingDepsEntry] = []
+            for entry in transition.restore:
+                rid = entry.request_id
+                if rid not in waiting_by_id:
+                    continue
+                del waiting_by_id[rid]
+                if rid not in active_order:
+                    active_order.append(rid)
+                applied_restore.append(entry)
+
+            if not applied_park and not applied_restore:
+                return WaitingDepsTransition((), (), (), ())
+
+            after_issues = {entry.issue for entry in waiting_by_id.values()}
+            label_add = tuple(sorted(after_issues - before_issues))
+            label_remove = tuple(sorted(before_issues - after_issues))
+
+            state["active_order"] = active_order
+            state["waiting_deps"] = [
+                waiting_by_id[rid].to_dict()
+                for rid in sorted(
+                    waiting_by_id,
+                    key=lambda rid: (waiting_by_id[rid].parked_at, rid),
+                )
+            ]
+            state["revision"] = int(state.get("revision", 0)) + 1
+            self._save_state_unlocked(state)
+            return WaitingDepsTransition(
+                park=tuple(applied_park),
+                restore=tuple(applied_restore),
+                label_add=label_add,
+                label_remove=label_remove,
+            )
+
+    def _merge_waiting_enqueue(
+        self,
+        state: dict[str, Any],
+        snap: QueueSnapshot,
+        *,
+        issue: int,
+        phase: str,
+        requested_by: list[str],
+        priority: str,
+        force: bool,
+        resume_payload: ResumePayload | None,
+        seed_key: str | None,
+    ) -> EnqueueResult | None:
+        for entry in snap.waiting_deps:
+            if entry.issue != issue or entry.phase != phase:
+                continue
+            rid = entry.request_id
+            req = snap.requests.get(rid)
+            if req is None:
+                continue
+            meta = dict(state.get("request_meta") or {})
+            entry_meta = dict(meta.get(rid) or {})
+            by = list(dict.fromkeys([*req.requested_by, *requested_by]))
+            if isinstance(entry_meta.get("requested_by"), list):
+                by = list(dict.fromkeys([*entry_meta["requested_by"], *by]))
+            merge_priority = priority
+            if resume_payload is not None:
+                merge_priority = "high"
+            new_priority = higher_priority(
+                str(entry_meta.get("priority") or entry.priority or req.priority),
+                merge_priority,
+            )
+            entry_meta["requested_by"] = by
+            entry_meta["priority"] = new_priority
+            if force:
+                entry_meta["force"] = True
+            if resume_payload is not None:
+                prior_raw = entry_meta.get(RESUME_PAYLOAD_META_KEY)
+                prior = prior_raw if isinstance(prior_raw, dict) else None
+                entry_meta[RESUME_PAYLOAD_META_KEY] = merge_resume_payload_dict(
+                    prior, resume_payload
+                )
+            meta[rid] = entry_meta
+            state["request_meta"] = meta
+            state["revision"] = int(state.get("revision", 0)) + 1
+            if seed_key:
+                seeded = list(state.get("seeded_keys") or [])
+                if seed_key not in seeded:
+                    seeded.append(seed_key)
+                    state["seeded_keys"] = seeded
+            self._save_state_unlocked(state)
+            return EnqueueResult(
+                request_id=rid,
+                created=False,
+                merged=True,
+                message="merged into waiting-deps request",
+                waiting_deps=True,
+            )
+        return None
 
     def enqueue(
         self,
@@ -757,6 +992,19 @@ class QueueStore:
                     )
 
             snap = self._snapshot_unlocked()
+            merged_waiting = self._merge_waiting_enqueue(
+                state,
+                snap,
+                issue=issue,
+                phase=phase,
+                requested_by=requested_by,
+                priority=priority,
+                force=force,
+                resume_payload=resume_payload,
+                seed_key=seed_key,
+            )
+            if merged_waiting is not None:
+                return merged_waiting
             for rid in snap.active_order:
                 existing = snap.requests[rid]
                 if existing.issue == issue and existing.phase == phase:
@@ -862,6 +1110,14 @@ class QueueStore:
             state["completed_request_ids"] = completed
             order = [rid for rid in (state.get("active_order") or []) if rid != request_id]
             state["active_order"] = order
+            waiting = list(state.get("waiting_deps") or [])
+            state["waiting_deps"] = [
+                item
+                for item in waiting
+                if not (
+                    isinstance(item, dict) and str(item.get("request_id")) == request_id
+                )
+            ]
             meta = dict(state.get("request_meta") or {})
             entry = dict(meta.get(request_id) or {})
             entry["outcome"] = outcome
@@ -1208,6 +1464,9 @@ class QueueStore:
                 return []
             state = self._load_state_unlocked()
             active_order = set(state.get("active_order") or [])
+            waiting_order = {
+                entry.request_id for entry in _waiting_deps_from_state(state)
+            }
             in_flight_issues = {
                 entry.get("issue")
                 for entry in (state.get("in_flight") or [])
@@ -1239,6 +1498,8 @@ class QueueStore:
                 protected: str | None = None
                 if rid in active_order:
                     protected = "active_order"
+                elif rid in waiting_order:
+                    protected = "waiting_deps"
                 elif isinstance(issue, int) and issue in in_flight_issues:
                     protected = f"in_flight issue #{issue}"
                 if protected:

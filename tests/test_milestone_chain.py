@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
 from issuesmith.config import MilestoneChainConfig, reset_config_cache
@@ -318,6 +320,51 @@ class TestChainRules:
             if rid in snap.requests and snap.requests[rid].phase == "sub"
         ]
         assert len(sub_requests) == 1
+
+
+def test_parked_milestone_sub_request_is_not_reenqueued(tmp_path):
+    """Refs sumipan/nexus#9258 AC14."""
+    from issuesmith.queue_store import waiting_deps_transition
+
+    store = _store(tmp_path)
+    store.update_milestone_chain(100, {"stage": "active"})
+    sub = store.enqueue(
+        issue=100,
+        phase="sub",
+        source="milestone-chain",
+        actor_kind="automation",
+        priority="normal",
+        requested_by=["milestone-chain"],
+        requested_at="2026-09-01T00:00:00+00:00",
+    )
+    store.apply_waiting_deps(
+        waiting_deps_transition(store.snapshot(), {sub.request_id: True}, now=datetime.now(timezone.utc))
+    )
+    stage_before = store.get_milestone_chain(100).get("stage")
+    client = FakeClient(
+        issues={
+            100: {
+                "number": 100,
+                "state": "OPEN",
+                "labels": [
+                    {"name": "scope:milestone"},
+                    {"name": DONE_LABEL["draft"]},
+                ],
+                "body": _PARENT_BODY,
+                "milestone": {"number": 1},
+            }
+        },
+    )
+    advance_milestone_chains(store, client, _chain_config())
+    advance_milestone_chains(store, client, _chain_config())
+    snap = store.snapshot()
+    sub_requests = [req for req in snap.requests.values() if req.phase == "sub"]
+    assert len(sub_requests) == 1
+    assert store.get_milestone_chain(100).get("stage") == stage_before
+    store.apply_waiting_deps(
+        waiting_deps_transition(store.snapshot(), {sub.request_id: False}, now=datetime.now(timezone.utc))
+    )
+    assert sub.request_id in store.snapshot().active_order
 
 
 def test_dependency_table_bare_plan_ref_is_still_unresolved():
