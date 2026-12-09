@@ -1101,11 +1101,8 @@ def _waiting_deps_verdicts(
     only: set[str] | None = None,
 ) -> dict[str, bool]:
     blocked: dict[str, bool] = {}
-    candidates: list[str] = []
-    for rid in snap.active_order:
-        candidates.append(rid)
-    for entry in snap.waiting_deps:
-        candidates.append(entry.request_id)
+    waiting_ids = {entry.request_id for entry in snap.waiting_deps}
+    candidates: list[str] = [*snap.active_order, *(e.request_id for e in snap.waiting_deps)]
     if only is not None:
         candidates = [rid for rid in candidates if rid in only]
     seen: set[str] = set()
@@ -1115,6 +1112,10 @@ def _waiting_deps_verdicts(
         seen.add(rid)
         meta = snap.request_meta.get(rid) or {}
         if request_has_resume_payload(meta):
+            # Resume requests skip precondition checks (same as plan()); a
+            # parked request that gained a resume payload via merge goes back.
+            if rid in waiting_ids:
+                blocked[rid] = False
             continue
         req = store.effective_request(snap, rid)
         if req is None:
@@ -1128,7 +1129,7 @@ def _waiting_deps_verdicts(
         ok, why = phase_preconditions(req.phase, issue, client, req.issue)
         if not ok and why == _DEPS_NOT_SATISFIED:
             blocked[rid] = True
-        elif rid in {entry.request_id for entry in snap.waiting_deps}:
+        elif rid in waiting_ids:
             blocked[rid] = False
     return blocked
 

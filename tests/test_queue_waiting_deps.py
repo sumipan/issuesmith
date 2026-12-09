@@ -554,3 +554,50 @@ def test_dequeue_parked_request_removes_label(tmp_path, monkeypatch, issuesmith_
     assert any(
         upd[2] and "issuesmith:waiting-deps" in upd[2] for upd in client.updates
     )
+
+
+def test_parked_request_with_merged_resume_payload_is_restored(
+    tmp_path, monkeypatch, issuesmith_config
+):
+    """Refs sumipan/nexus#9258 (resume requests are never kept parked)."""
+    from issuesmith import queue as qmod
+    from issuesmith.queue_store import ResumePayload
+
+    _patch_paths(tmp_path, monkeypatch, issuesmith_config)
+    store = _store(tmp_path)
+    rid = store.enqueue(
+        issue=10,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    ).request_id
+    store.apply_waiting_deps(
+        waiting_deps_transition(store.snapshot(), {rid: True}, now=_FIXED_NOW)
+    )
+    merged = store.enqueue(
+        issue=10,
+        phase="draft",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["bob"],
+        requested_at=_NOW,
+        resume_payload=ResumePayload(
+            from_step="p2", handler="develop", workflow="develop", force=False
+        ),
+    )
+    assert merged.request_id == rid
+    client = _TrackingClient(
+        {
+            10: {"state": "OPEN", "title": "t", "body": _deps_body(99), "labels": []},
+            99: {"state": "OPEN", "title": "dep", "labels": []},
+        }
+    )
+    applied = qmod._sync_waiting_deps(store, client, now=_FIXED_NOW)
+    assert [e.request_id for e in applied.restore] == [rid]
+    snap = store.snapshot()
+    assert rid in snap.active_order
+    assert snap.waiting_deps == ()
