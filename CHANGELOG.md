@@ -7,6 +7,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.5 - 2026-12-09
+
+### Added
+
+- queue: honor effective priority in plan and phase chain
+- metrics: enrich andon_raised rows for weekly breakdown
+- review: pass prior findings and repair diff on re-review (#9041)
+- mcp: add read-only stdio MCP server for line observability
+- gates: load lint and tests checks from origin base
+- observe: suppress dag_terminated by stage andon during task run
+- dispatch: raise andon when steps exit nonzero without reason
+- observe: surface task result reason on dag_terminated andons
+
+### Changed
+
+- testing: add flaky-test principle, T17, and section
+- conventions: eliminate cross-module private import ledger (#9164)
+- readme: rewrite for v0.244.4 CLI, MCP, and gates
+
+### Fixed
+
+- version-bump: stop Y bump for __all__ additions only (#9066)
+- errors: surface code and hint for CLI-facing failures (#9168)
+
 ## 0.244.4 - 2026-12-08
 
 ### Added
