@@ -800,6 +800,80 @@ class TestPhasePassThrough:
         ]
 
 
+class TestWaitingDepsQueueChain:
+    def test_queue_chain_request_parked_and_restored_chains_once(
+        self, tmp_path, monkeypatch, issuesmith_config
+    ):
+        """Refs sumipan/nexus#9258 AC13."""
+
+        from issuesmith.queue_store import waiting_deps_transition
+
+        _patch_paths(tmp_path, monkeypatch, issuesmith_config)
+        from issuesmith import queue as qmod
+
+        store = _store(tmp_path)
+        draft = store.enqueue(
+            issue=42,
+            phase="draft",
+            source="skill",
+            actor_kind="human",
+            priority="high",
+            requested_by=["alice"],
+            requested_at=_NOW,
+        )
+        store.complete(draft.request_id, "dispatched")
+        store.add_in_flight(42, "claude", role="design", phase="draft")
+        chain = store.enqueue(
+            issue=42,
+            phase="develop",
+            source="queue-chain",
+            actor_kind="automation",
+            priority="high",
+            requested_by=["queue-chain"],
+            requested_at=_NOW,
+        )
+        store.apply_waiting_deps(
+            waiting_deps_transition(
+                store.snapshot(), {chain.request_id: True}, now=_FIXED_NOW
+            )
+        )
+        client = _Client(
+            {
+                42: {
+                    "state": "OPEN",
+                    "labels": [{"name": "issuesmith:draft-done"}],
+                    "body": _chain_issue_body(),
+                }
+            }
+        )
+        for _ in range(2):
+            qmod._release_finished_in_flight(store, client, [])
+        develop_requests = [
+            req
+            for req in store.snapshot().requests.values()
+            if req.phase == "develop" and req.source == "queue-chain"
+        ]
+        assert len(develop_requests) == 1
+
+        store.apply_waiting_deps(
+            waiting_deps_transition(store.snapshot(), {chain.request_id: False}, now=_FIXED_NOW)
+        )
+        store.complete(chain.request_id, "dispatched")
+        store.add_in_flight(42, "cursor", role="implementation", phase="develop")
+        client.issues[42]["labels"] = [
+            {"name": "issuesmith:draft-done"},
+            {"name": "issuesmith:develop-done"},
+        ]
+        for _ in range(2):
+            qmod._release_finished_in_flight(store, client, [])
+        merge_requests = [
+            req
+            for req in store.snapshot().requests.values()
+            if req.phase == "merge" and req.source == "queue-chain"
+        ]
+        assert len(merge_requests) == 1
+
+
 class TestTerminalLabelsUseNamespace:
     def test_rejected_uses_label_namespace(
         self, tmp_path, monkeypatch, issuesmith_config

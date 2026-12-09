@@ -40,9 +40,11 @@ from issuesmith.queue_store import (
     QueueSnapshot,
     QueueStore,
     QueueValidationError,
+    WaitingDepsTransition,
     in_flight_by_engine,
     parse_resume_payload,
     request_has_resume_payload,
+    waiting_deps_transition,
 )
 from issuesmith.queue_triage import (
     READY_LABEL,
@@ -68,6 +70,8 @@ REPO = _cfg.repo
 
 REPO_ROOT = _cfg.root
 JOBS_DIR = _cfg.paths.exec_jsonl.parent
+
+_DEPS_NOT_SATISFIED = "dependencies not satisfied"
 DONE_DIR = _cfg.paths.done_dir
 EXEC_PATH = _cfg.paths.exec_jsonl
 QUOTA_STATE_PATH = _cfg.paths.quota_state
@@ -1051,12 +1055,98 @@ def _issue_has_phase_request(snap: QueueSnapshot, issue: int, phase: str) -> boo
         if (snap.request_meta.get(rid) or {}).get("outcome")
         not in _QUEUE_CHAIN_NEGATIVE_OUTCOMES
     }
-    seen: set[str] = set(snap.active_order) | positive_completed
+    seen: set[str] = (
+        set(snap.active_order)
+        | positive_completed
+        | {entry.request_id for entry in snap.waiting_deps}
+    )
     for rid in seen:
         req = snap.requests.get(rid)
         if req is not None and req.issue == issue and req.phase == phase:
             return True
     return False
+
+
+def _waiting_deps_label() -> str:
+    return f"{get_config().label_namespace}:waiting-deps"
+
+
+def _apply_waiting_deps_labels(
+    client: ForgePort, transition: WaitingDepsTransition
+) -> None:
+    label = _waiting_deps_label()
+    for issue in transition.label_add:
+        try:
+            client.issue_update(issue, labels_add=[label], labels_remove=[])
+        except Exception as exc:
+            print(
+                f"warning: failed to add waiting-deps label on #{issue}: {exc}",
+                file=sys.stderr,
+            )
+    for issue in transition.label_remove:
+        try:
+            client.issue_update(issue, labels_add=[], labels_remove=[label])
+        except Exception as exc:
+            print(
+                f"warning: failed to remove waiting-deps label from #{issue}: {exc}",
+                file=sys.stderr,
+            )
+
+
+def _waiting_deps_verdicts(
+    store: QueueStore,
+    client: ForgePort,
+    snap: QueueSnapshot,
+    *,
+    only: set[str] | None = None,
+) -> dict[str, bool]:
+    blocked: dict[str, bool] = {}
+    waiting_ids = {entry.request_id for entry in snap.waiting_deps}
+    candidates: list[str] = [*snap.active_order, *(e.request_id for e in snap.waiting_deps)]
+    if only is not None:
+        candidates = [rid for rid in candidates if rid in only]
+    seen: set[str] = set()
+    for rid in candidates:
+        if rid in seen:
+            continue
+        seen.add(rid)
+        meta = snap.request_meta.get(rid) or {}
+        if request_has_resume_payload(meta):
+            # Resume requests skip precondition checks (same as plan()); a
+            # parked request that gained a resume payload via merge goes back.
+            if rid in waiting_ids:
+                blocked[rid] = False
+            continue
+        req = store.effective_request(snap, rid)
+        if req is None:
+            continue
+        try:
+            issue = client.issue_get(
+                req.issue, fields=["state", "labels", "body", "number"]
+            )
+        except Exception:
+            continue
+        ok, why = phase_preconditions(req.phase, issue, client, req.issue)
+        if not ok and why == _DEPS_NOT_SATISFIED:
+            blocked[rid] = True
+        elif rid in waiting_ids:
+            blocked[rid] = False
+    return blocked
+
+
+def _sync_waiting_deps(
+    store: QueueStore,
+    client: ForgePort,
+    *,
+    now: datetime,
+    only: set[str] | None = None,
+) -> WaitingDepsTransition:
+    snap = store.snapshot()
+    verdicts = _waiting_deps_verdicts(store, client, snap, only=only)
+    transition = waiting_deps_transition(snap, verdicts, now=now)
+    applied = store.apply_waiting_deps(transition)
+    _apply_waiting_deps_labels(client, applied)
+    return applied
 
 
 def _completed_phase_request(
@@ -2252,6 +2342,10 @@ def dispatch_one(
 
     advance_milestone_chains(store, client, get_config())
 
+    snap = store.snapshot()
+    if snap.active_order or snap.waiting_deps:
+        _sync_waiting_deps(store, client, now=now)
+
     # Fetch issues for active requests.
     snap = store.snapshot()
     issues: dict[int, dict[str, Any]] = {}
@@ -2450,13 +2544,28 @@ def _cmd_enqueue(args: argparse.Namespace) -> int:
         )
     except QueueValidationError as exc:
         return fail("INVALID_VALUE", str(exc))
+    parked = bool(result.waiting_deps)
+    message = result.message
+    try:
+        forge = get_forge(repo=REPO)
+    except Exception:
+        forge = None
+    if forge is not None and result.request_id:
+        applied = _sync_waiting_deps(
+            store, forge, now=_now_jst(), only={result.request_id}
+        )
+        if any(entry.request_id == result.request_id for entry in applied.park):
+            parked = True
+            if not result.merged:
+                message = "parked: dependencies not satisfied"
     print(
         json.dumps(
             {
                 "request_id": result.request_id,
                 "created": result.created,
                 "merged": result.merged,
-                "message": result.message,
+                "message": message,
+                "waiting_deps": parked,
             },
             ensure_ascii=False,
         )
@@ -2507,6 +2616,7 @@ def status_payload(
         )
     else:
         queue_plan = plan(store, status_client, now=_now_jst())
+    waiting = sorted(snap.waiting_deps, key=lambda e: (e.parked_at, e.request_id))
     return {
         "revision": snap.revision,
         "active": len(snap.active_order),
@@ -2516,6 +2626,7 @@ def status_payload(
         "in_flight": list(snap.in_flight),
         "stopped": stopped_issues,
         "plan": [_plan_entry_to_dict(e) for e in queue_plan.entries],
+        "waiting_deps": [entry.to_dict() for entry in waiting],
     }
 
 
@@ -2551,6 +2662,10 @@ def _cmd_status(args: argparse.Namespace) -> int:
         f"blocks={len(snap.blocks)}"
     )
     print(f"  in_flight: {_format_in_flight_status(snap)}")
+    if snap.waiting_deps:
+        ordered = sorted(snap.waiting_deps, key=lambda e: (e.parked_at, e.request_id))
+        nums = ", ".join(f"#{entry.issue}" for entry in ordered)
+        print(f"  waiting_deps: {len(ordered)} ({nums})")
     for entry in snap.in_flight:
         issue_num = entry.get("issue")
         engine = entry.get("engine", "")
@@ -2744,15 +2859,33 @@ def _cmd_dequeue(args: argparse.Namespace) -> int:
     request_id = str(args.request_id)
     reason = str(args.reason) if args.reason else ""
     snap = store.snapshot()
-    if request_id not in snap.active_order:
-        return fail("NOT_FOUND", f"request {request_id} is not in active_order")
+    waiting_ids = {entry.request_id for entry in snap.waiting_deps}
+    if request_id not in snap.active_order and request_id not in waiting_ids:
+        return fail("NOT_FOUND", f"request {request_id} is not queued")
 
     req = store.effective_request(snap, request_id)
+    issue_num = req.issue if req is not None else None
     store.complete(request_id, "dequeued", extra_meta={"reason": reason})
 
     if req is not None:
-        client = get_forge(repo=REPO)
         try:
+            client = get_forge(repo=REPO)
+        except Exception:
+            client = None
+        if client is not None and issue_num is not None:
+            snap_after = store.snapshot()
+            if not any(entry.issue == issue_num for entry in snap_after.waiting_deps):
+                label = _waiting_deps_label()
+                try:
+                    client.issue_update(issue_num, labels_add=[], labels_remove=[label])
+                except Exception as exc:
+                    print(
+                        f"warning: failed to remove waiting-deps label from #{issue_num}: {exc}",
+                        file=sys.stderr,
+                    )
+        try:
+            if client is None:
+                client = get_forge(repo=REPO)
             client.issue_get(req.issue, fields=["number", "state"])
         except GitHubApiError as exc:
             if exc.status_code == 404:

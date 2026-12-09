@@ -610,7 +610,11 @@ def _has_request(
         for rid in snap.completed_request_ids
         if (snap.request_meta.get(rid) or {}).get("outcome") not in _TERMINAL_NEGATIVE_OUTCOMES
     }
-    seen: set[str] = set(snap.active_order) | positive_completed
+    seen: set[str] = (
+        set(snap.active_order)
+        | positive_completed
+        | {entry.request_id for entry in snap.waiting_deps}
+    )
     for rid in seen:
         req = snap.requests.get(rid)
         if req is not None and req.issue == issue and req.phase == phase:
