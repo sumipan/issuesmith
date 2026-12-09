@@ -7,6 +7,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.6 - 2026-12-09
+
+### Added
+
+- queue: park dependency-blocked requests in waiting_deps
+- cli: suggest near-miss commands on UNKNOWN_COMMAND hints
+
+### Fixed
+
+- repair: treat unreadable LLM reply as done when git shows a clean commit
+- align malformed reply fixture wording with design
+- repair: resolve E402 import order in waiting_deps tests (#9258)
+- test: use fixed timestamp in parked milestone sub test
+- restore parked request once it carries a resume payload
+- checks: pass junit_family=xunit1 so failed cases include file attrs
+
 ## 0.244.5 - 2026-12-09
 
 ### Added
