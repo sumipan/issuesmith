@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.7 - 2026-12-10
+
+### Fixed
+
+- observe: hold dag_terminated while redispatch is in flight
+
 ## 0.244.6 - 2026-12-09
 
 ### Added
