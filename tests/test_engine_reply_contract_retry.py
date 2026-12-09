@@ -1,4 +1,4 @@
-"""Guarded orders retry malformed reply blocks once (#8302)."""
+"""Guarded orders retry malformed reply blocks once (#8302, #9275)."""
 
 from __future__ import annotations
 
@@ -7,9 +7,13 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from ghdag.dag import REPLY_BLOCK_INFO, parse_reply_block
+from ghdag.dag import REPLY_BLOCK_INFO, ReplyBlockError, parse_reply_block
 
-from issuesmith.engine import _run_guarded_order, extract_status_values
+from issuesmith.engine import (
+    PIPELINE_REPLY_BLOCK_FAILED,
+    _run_guarded_order,
+    extract_status_values,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -19,8 +23,9 @@ def _clear_task_uuid(monkeypatch) -> None:
 _MALFORMED_OK = (
     "```ghdag\n"
     "status: ok\n"
+    "Work is complete but this line is not a YAML key.\n"
     "code: REPAIR_DONE\n"
-    "```Issue #8289 の p1 修復は完了しています。\n"
+    "```\n"
 )
 _WELLFORMED_REPAIR = "```ghdag\nstatus: ok\ncode: REPAIR_DONE\n```\n"
 _WELLFORMED_IMPL = "```ghdag\nstatus: ok\ncode: IMPL_DONE\n```\n"
@@ -42,8 +47,15 @@ def _make_proc(
     return proc
 
 
+def test_malformed_reply_fixture_is_rejected_by_parser() -> None:
+    """Refs #9275 AC2 — prose inside the fence is rejected by reply-block parsing."""
+    with pytest.raises(ReplyBlockError):
+        parse_reply_block(_MALFORMED_OK)
+    assert extract_status_values(_MALFORMED_OK) == [PIPELINE_REPLY_BLOCK_FAILED]
+
+
 def test_malformed_reply_is_retried_and_succeeds(tmp_path: Path, capsys) -> None:
-    """Refs #8302 AC1 — one malformed ok reply is re-ordered once and can succeed."""
+    """Refs #9275 AC1 — one unparseable reply is re-ordered once and can succeed."""
     calls: list[dict[str, object]] = []
 
     def fake_execute(role, content, **kwargs):
@@ -71,7 +83,7 @@ def test_malformed_reply_is_retried_and_succeeds(tmp_path: Path, capsys) -> None
     assert calls[1]["role"] == "implementation"
     assert calls[1]["cwd"] == str(tmp_path)
     assert calls[1]["engine"] == "cursor"
-    assert "found 0 standalone status lines" in str(calls[1]["content"])
+    assert "reply block could not be parsed" in str(calls[1]["content"])
     assert _MALFORMED_OK[-80:] in str(calls[1]["content"])
     err = capsys.readouterr().err
     assert "[issuesmith-engine] reply contract retry:" in err
@@ -167,7 +179,7 @@ def test_single_failure_status_is_not_retried() -> None:
 
 
 def test_retry_writes_only_retry_stdout_to_sink() -> None:
-    """Refs #8302 AC6 — sink keeps only the retried stdout on success."""
+    """Refs #9275 AC3 — sink keeps only the retried stdout on success."""
     sink = io.StringIO()
     with (
         patch("issuesmith.engine._render_template", return_value="order"),
