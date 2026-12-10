@@ -194,12 +194,15 @@ def _try_python_step(step_id: str, context: dict[str, str]) -> int | None:
         summary = (
             f"step {step_id}: module {step.module} could not be imported: {exc}"
         )
-        broken = StepResult(status="andon", andon=Andon(kind="broken", summary=summary))
+        broken = StepResult(
+            status="andon",
+            andon=Andon(kind="broken", rule_id="step.module_import_failed", summary=summary),
+        )
         return map_step_result(broken, step_id=step_id, context=context)
 
     if not hasattr(mod, "run"):
         summary = f"step {step_id}: module {step.module} has no run()"
-        broken = StepResult(status="andon", andon=Andon(kind="broken", summary=summary))
+        broken = StepResult(status="andon", andon=Andon(kind="broken", rule_id="step.module_no_run", summary=summary))
         return map_step_result(broken, step_id=step_id, context=context)
 
     print(
@@ -212,7 +215,10 @@ def _try_python_step(step_id: str, context: dict[str, str]) -> int | None:
         with guard_step_forge(step_id, get_config().label_write_guard):
             result = _call_step_run(mod, _context_to_step(context), step)
     except LabelWriteForbidden as exc:
-        result = StepResult(status="andon", andon=Andon(kind="broken", summary=str(exc)))
+        result = StepResult(
+            status="andon",
+            andon=Andon(kind="broken", rule_id="step.label_write_forbidden", summary=str(exc)),
+        )
     return map_step_result(result, step_id=step_id, context=context)
 
 
@@ -306,7 +312,7 @@ def map_step_result(
 
     # Gate check for irreversible steps
     if irreversible and verdicts and not all(v.passed for v in verdicts):
-        andon = Andon(kind="broken")
+        andon = Andon(kind="broken", rule_id="step.irreversible_gate_failed")
         status = "andon"
 
     if status == "retry":
@@ -1326,6 +1332,7 @@ def run_requires_loop(
     ]
     if non_repairable:
         resume_step: str | None = None
+        issue_gate_rule_ids: set[str] = set()
         for v in non_repairable:
             src = _violation_source_gate(v, result, gates)
             if src is None:
@@ -1334,8 +1341,9 @@ def run_requires_loop(
                 from issuesmith.gates import resolve_gate
 
                 if resolve_gate(src).input_kind == "issue":
-                    resume_step = _design_step_id()
-                    break
+                    issue_gate_rule_ids.add(v.rule_id)
+                    if resume_step is None:
+                        resume_step = _design_step_id()
             except Exception:
                 continue
         options = _build_andon_options(
@@ -1358,6 +1366,9 @@ def run_requires_loop(
                 context=eval_context,
                 trigger="non_repairable",
                 rule_ids=blocking_ids,
+                extra={
+                    "issue_gate_rule_ids": _rule_ids_sorted(issue_gate_rule_ids) or None,
+                },
             ),
         )
         _raise_andon(get_forge(), full_andon)
@@ -1581,14 +1592,17 @@ def main(argv: list[str]) -> int:
             f"step {step_id} has no module; run it via engine run-guarded "
             f"--requires-step {step_id}"
         )
-        broken = StepResult(status="andon", andon=Andon(kind="broken", summary=summary))
+        broken = StepResult(status="andon", andon=Andon(kind="broken", rule_id="step.no_module", summary=summary))
         return map_step_result(broken, step_id=step_id, context=context)
 
     # Repair recursion guard: if ISSUESMITH_REPAIR_ACTIVE is set and we are asked to
     # run the repair step again, stop immediately with andon(broken).
     if step_id == _REPAIR_STEP_ID and os.environ.get("ISSUESMITH_REPAIR_ACTIVE"):
         summary = "repair step re-entered itself (ISSUESMITH_REPAIR_ACTIVE is set)"
-        broken = StepResult(status="andon", andon=Andon(kind="broken", summary=summary))
+        broken = StepResult(
+            status="andon",
+            andon=Andon(kind="broken", rule_id="step.repair_reentered", summary=summary),
+        )
         return map_step_result(broken, step_id=step_id, context=context)
 
     try:
@@ -1612,7 +1626,7 @@ def main(argv: list[str]) -> int:
                 )
             else:
                 summary = str(exc)
-            broken = StepResult(status="andon", andon=Andon(kind="broken", summary=summary))
+            broken = StepResult(status="andon", andon=Andon(kind="broken", rule_id="step.not_found", summary=summary))
             return map_step_result(broken, step_id=step_id, context=context)
     except RetrySignal as sig:
         _handle_retry_signal(sig, step_id, issue_number)

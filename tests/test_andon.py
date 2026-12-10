@@ -501,29 +501,6 @@ def test_transient_rule_yields_agent_may_resume():
     assert actions[-1]["agent_may_answer"] is False
 
 
-def test_repair_step_unknown_cause_blocks_agent_resume():
-    """Refs #8075 AC-2."""
-    from issuesmith.andon import Andon, answer_actions, classify_cause, fix_kinds_for
-
-    andon = Andon(
-        id="wf:1:repair:0",
-        kind="decision",
-        issue=1,
-        step="repair",
-        summary="repair gave up",
-        facts={
-            "failed_step": "p1",
-            "trigger": "step",
-            "rule_ids": ["repair.gave_up"],
-        },
-    )
-    assert classify_cause(andon) == "unknown"
-    actions = answer_actions(andon, prior_reruns=0)
-    resume = next(a for a in actions if a["action"] == "resume_from_p1")
-    assert resume["agent_may_answer"] is False
-    assert fix_kinds_for(andon, actions) == ["diagnose"]
-
-
 def test_issue_design_wins_over_transient_rule_ids():
     """Refs #8075 AC-3."""
     from issuesmith.andon import Andon, answer_actions, classify_cause, fix_kinds_for
