@@ -1380,10 +1380,10 @@ class QueueStore:
                 state["observe_reopened"] = sorted(reopened_known)
             if unstarted_set or unstarted_remove:
                 raw = dict(state.get("observe_unstarted_first_seen") or {})
-                for uuid, ts in unstarted_set:
-                    raw[str(uuid)] = str(ts)
-                for uuid in unstarted_remove:
-                    raw.pop(str(uuid), None)
+                for task_uuid, ts in unstarted_set:
+                    raw[str(task_uuid)] = str(ts)
+                for task_uuid in unstarted_remove:
+                    raw.pop(str(task_uuid), None)
                 state["observe_unstarted_first_seen"] = raw
             self._save_state_unlocked(state)
 
