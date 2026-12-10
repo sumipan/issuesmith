@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.8 - 2026-12-11
+
+### Fixed
+
+- andon: classify rule_ids that fell into the unknown cause
+
 ## 0.244.7 - 2026-12-10
 
 ### Fixed
