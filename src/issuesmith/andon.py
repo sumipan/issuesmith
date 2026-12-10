@@ -71,6 +71,37 @@ _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("allow_paths_forbidden", "issue_design"),
     ("merge.redo_failed", "line_defect"),
     ("review.", "review_failed"),
+    ("repair.gave_up", "issue_design"),
+    ("step.exit_nonzero", "transient"),
+    ("engine.process_failed", "transient"),
+    ("merge.redo_lease_failed", "contention"),
+    ("prepare.milestone_parent", "issue_design"),
+    ("implement.pre_llm_gate", "issue_design"),
+    ("implement.render_failed", "line_defect"),
+    ("implement.engine_exit_nonzero", "transient"),
+    ("merge.pr_checks_error", "transient"),
+    ("merge.pr_checks_timeout", "transient"),
+    ("merge.merge_tree_unexpected", "line_defect"),
+    ("merge.required_check_pending", "transient"),
+    ("merge.merge_pr_failed", "transient"),
+    ("merge.not_mergeable", "contention"),
+    ("merge.close_issue_failed", "transient"),
+    ("merge.result_write_failed", "environment"),
+    ("merge.comment_failed", "transient"),
+    ("merge.pr_create_failed", "transient"),
+    ("merge.pr_not_found", "transient"),
+    ("merge.result_read_failed", "environment"),
+    ("merge.worktree_missing", "environment"),
+    ("merge.autofix_commit_failed", "environment"),
+    ("merge.count_commits_failed", "environment"),
+    ("prepare.labels_fetch_failed", "transient"),
+    ("prepare.worktree_failed", "environment"),
+    ("step.module_import_failed", "line_defect"),
+    ("step.module_no_run", "line_defect"),
+    ("step.label_write_forbidden", "line_defect"),
+    ("step.no_module", "line_defect"),
+    ("step.repair_reentered", "line_defect"),
+    ("step.not_found", "line_defect"),
 )
 
 
@@ -134,10 +165,17 @@ def classify_cause(andon: Andon) -> str:
         if failure_class in _ENVIRONMENT_FAILURE_CLASSES:
             return "environment"
     rule_ids = _rule_ids_from_andon(andon)
+    issue_gate_rule_ids: set[str] = set()
+    if facts.get("trigger") == "non_repairable":
+        raw_issue_gate = facts.get("issue_gate_rule_ids")
+        if isinstance(raw_issue_gate, list):
+            issue_gate_rule_ids = {str(r) for r in raw_issue_gate if r}
     if rule_ids:
         agg = "unknown"
         for rid in rule_ids:
             mapped = _rule_id_cause(rid)
+            if mapped is None and rid in issue_gate_rule_ids:
+                mapped = "issue_design"
             if mapped is not None:
                 agg = _stronger_cause(agg, mapped)
         if agg != "unknown":

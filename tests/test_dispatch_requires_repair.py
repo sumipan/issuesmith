@@ -290,6 +290,32 @@ class TestIssueInputViolationAndon:
         raised = _raised_andons(forge)[0]
         assert raised.options == ["resume_from_b1", "split", "reject"]
 
+    def test_decision_andon_facts_list_issue_gate_rule_ids(self):
+        """Refs #9452 AC-6."""
+        from issuesmith.config import StepConfig
+        from issuesmith.ops.dispatch import run_requires_loop
+
+        cfg = StepConfig(module="", requires=("deps",))
+        gate = _fail_gate(
+            "deps.unparsed_dependency_section",
+            auto_fixable=False,
+        )
+        with (
+            patch(
+                "issuesmith.ops.dispatch._build_requires_gates",
+                return_value={"deps": gate},
+            ),
+            patch("issuesmith.ops.dispatch._design_step_id", return_value="b1"),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+            stand_in_repair_step(RepairStepBoundary()),
+        ):
+            forge = _RecordingForge()
+            mock_forge.return_value = forge
+            run_requires_loop(cfg, "p0", _make_ctx())
+        facts = _raised_andons(forge)[0].facts
+        assert facts["trigger"] == "non_repairable"
+        assert facts["issue_gate_rule_ids"] == ["deps.unparsed_dependency_section"]
+
 
 class TestRequiresLoopAndonFacts:
     """Refs #8075 AC-9 — requires-loop andon facts by stop trigger."""

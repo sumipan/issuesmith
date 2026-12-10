@@ -81,6 +81,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
             status="andon",
             andon=Andon(
                 kind="broken",
+                rule_id="prepare.labels_fetch_failed",
                 summary=f"failed to fetch issue labels: {exc}",
             ),
         )
@@ -107,5 +108,8 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                 Path(ctx.worktree_path),
             )
     except WorktreeError as exc:
-        return StepResult(status="andon", andon=Andon(kind="broken", summary=str(exc)))
+        return StepResult(
+            status="andon",
+            andon=Andon(kind="broken", rule_id="prepare.worktree_failed", summary=str(exc)),
+        )
     return StepResult(status="done", markers=["PREPARE_DONE"])

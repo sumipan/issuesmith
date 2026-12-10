@@ -289,7 +289,7 @@ def _wait_pr_checks(
             return (
                 StepResult(
                     status="andon",
-                    andon=Andon(kind="broken", summary=f"pr_checks failed: {exc}"),
+                    andon=Andon(kind="broken", rule_id="merge.pr_checks_error", summary=f"pr_checks failed: {exc}"),
                 ),
                 polls_left,
             )
@@ -309,6 +309,7 @@ def _wait_pr_checks(
                     status="andon",
                     andon=Andon(
                         kind="blocked",
+                        rule_id="merge.pr_checks_failed",
                         summary=f"PR #{pr} checks failed: {parts}",
                     ),
                 ),
@@ -322,6 +323,7 @@ def _wait_pr_checks(
                         status="andon",
                         andon=Andon(
                             kind="blocked",
+                            rule_id="merge.pr_checks_timeout",
                             summary=(
                                 f"PR #{pr} checks not completed after {max_wait_seconds}s: {names}"
                             ),
@@ -337,6 +339,7 @@ def _wait_pr_checks(
             status="andon",
             andon=Andon(
                 kind="blocked",
+                rule_id="merge.pr_checks_timeout",
                 summary=f"PR #{pr} checks not completed after {max_wait_seconds}s",
             ),
         ),
@@ -349,7 +352,7 @@ def _resolve_unknown_merge_state(worktree: Path, base: str, branch: str) -> tupl
     if verify.result == "SKIPPED":
         return None, StepResult(
             status="andon",
-            andon=Andon(kind="blocked", summary="merge-tree skipped"),
+            andon=Andon(kind="blocked", rule_id="merge.merge_tree_skipped", summary="merge-tree skipped"),
         )
     if verify.result == "CLEAN":
         return {"mergeable": "MERGEABLE"}, None
@@ -357,7 +360,11 @@ def _resolve_unknown_merge_state(worktree: Path, base: str, branch: str) -> tupl
         return {"mergeable": "CONFLICTING"}, None
     return None, StepResult(
         status="andon",
-        andon=Andon(kind="broken", summary=f"unexpected merge-tree result: {verify.result!r}"),
+        andon=Andon(
+            kind="broken",
+            rule_id="merge.merge_tree_unexpected",
+            summary=f"unexpected merge-tree result: {verify.result!r}",
+        ),
     )
 
 
@@ -408,6 +415,7 @@ def _merge_via_pr(
                         status="andon",
                         andon=Andon(
                             kind="blocked",
+                            rule_id="merge.required_check_pending",
                             summary=(
                                 f"PR #{pr} required status check not satisfied: {exc}"
                             ),
@@ -427,7 +435,7 @@ def _merge_via_pr(
                 continue
             return StepResult(
                 status="andon",
-                andon=Andon(kind="broken", summary=f"merge failed: {exc}"),
+                andon=Andon(kind="broken", rule_id="merge.merge_pr_failed", summary=f"merge failed: {exc}"),
             )
         return None
 
@@ -447,7 +455,7 @@ def _blocked_andon(pr: int, state: dict, extra: str = "") -> StepResult:
         summary = f"{summary}; {extra}"
     return StepResult(
         status="andon",
-        andon=Andon(kind="blocked", summary=summary),
+        andon=Andon(kind="blocked", rule_id="merge.not_mergeable", summary=summary),
     )
 
 
@@ -683,6 +691,7 @@ def _cleanup_and_close_issue(
             status="andon",
             andon=Andon(
                 kind="broken",
+                rule_id="merge.close_issue_failed",
                 summary=f"merge: could not clean up or close issue: {exc}",
             ),
         )
@@ -710,7 +719,11 @@ def _complete_no_diff_merge(
     except Exception as exc:  # noqa: BLE001
         return StepResult(
             status="andon",
-            andon=Andon(kind="broken", summary=f"merge: could not write result: {exc}"),
+            andon=Andon(
+                kind="broken",
+                rule_id="merge.result_write_failed",
+                summary=f"merge: could not write result: {exc}",
+            ),
         )
     err = _cleanup_and_close_issue(ctx, worktree, issue_client=issue_client, issue=issue, cross=cross)
     if err is not None:
@@ -766,7 +779,7 @@ def _merge_without_pr_flow(
     except Exception as exc:  # noqa: BLE001
         return StepResult(
             status="andon",
-            andon=Andon(kind="broken", summary=f"merge failed: {exc}"),
+            andon=Andon(kind="broken", rule_id="merge.direct_merge_failed", summary=f"merge failed: {exc}"),
         )
 
     stat_proc = _git(worktree, "diff", "--stat", f"{old_sha}..{new_sha}")
@@ -779,7 +792,7 @@ def _merge_without_pr_flow(
     except Exception as exc:  # noqa: BLE001
         return StepResult(
             status="andon",
-            andon=Andon(kind="broken", summary=f"merge failed: {exc}"),
+            andon=Andon(kind="broken", rule_id="merge.comment_failed", summary=f"merge failed: {exc}"),
         )
 
     if cross:
@@ -838,7 +851,7 @@ def _merge_pr_path(
         except Exception as exc:  # noqa: BLE001
             return StepResult(
                 status="andon",
-                andon=Andon(kind="broken", summary=f"publish failed: {exc}"),
+                andon=Andon(kind="broken", rule_id="merge.publish_failed", summary=f"publish failed: {exc}"),
             )
 
     create_url = ""
@@ -858,7 +871,7 @@ def _merge_pr_path(
         except Exception as exc:  # noqa: BLE001
             return StepResult(
                 status="andon",
-                andon=Andon(kind="broken", summary=f"pr_create failed: {exc}"),
+                andon=Andon(kind="broken", rule_id="merge.pr_create_failed", summary=f"pr_create failed: {exc}"),
             )
         pr = _locate_pr(
             pr_client,
@@ -871,7 +884,7 @@ def _merge_pr_path(
         if pr is None:
             return StepResult(
                 status="andon",
-                andon=Andon(kind="broken", summary="PR not found after create"),
+                andon=Andon(kind="broken", rule_id="merge.pr_not_found", summary="PR not found after create"),
             )
 
     merge_result = _merge_via_pr(worktree, pr_client, pr_repo, pr, branch, base)
@@ -921,12 +934,20 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
         except Exception as exc:  # noqa: BLE001
             return StepResult(
                 status="andon",
-                andon=Andon(kind="broken", summary=f"merge: could not read existing result: {exc}"),
+                andon=Andon(
+                    kind="broken",
+                    rule_id="merge.result_read_failed",
+                    summary=f"merge: could not read existing result: {exc}",
+                ),
             )
         if existing_result is None or any(existing_result.get(key) != "-" for key in ("pr", "merge_commit", "version")):
             return StepResult(
                 status="andon",
-                andon=Andon(kind="broken", summary=f"merge: worktree does not exist: {worktree}"),
+                andon=Andon(
+                    kind="broken",
+                    rule_id="merge.worktree_missing",
+                    summary=f"merge: worktree does not exist: {worktree}",
+                ),
             )
         err = _cleanup_and_close_issue(
             ctx,
@@ -955,6 +976,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                 status="andon",
                 andon=Andon(
                     kind="broken",
+                    rule_id="merge.autofix_commit_failed",
                     summary=f"merge: could not commit gate auto-fixes: {autofix_err}",
                 ),
             )
@@ -966,6 +988,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                 status="andon",
                 andon=Andon(
                     kind="broken",
+                    rule_id="merge.version_bump_failed",
                     summary=f"version bump failed: {bump_err}",
                 ),
             )
@@ -974,7 +997,11 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
         if ahead is None:
             return StepResult(
                 status="andon",
-                andon=Andon(kind="broken", summary="merge: could not count commits ahead of base"),
+                andon=Andon(
+                    kind="broken",
+                    rule_id="merge.count_commits_failed",
+                    summary="merge: could not count commits ahead of base",
+                ),
             )
         if ahead == 0:
             return _complete_no_diff_merge(

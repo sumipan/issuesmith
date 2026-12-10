@@ -304,6 +304,7 @@ def main(argv: list[str] | None = None) -> int:
                 status="andon",
                 andon=Andon(
                     kind="broken",
+                    rule_id="review.autofix_commit_failed",
                     summary=f"review: could not commit gate auto-fixes: {err}",
                 ),
             ),

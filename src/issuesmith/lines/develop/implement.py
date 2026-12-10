@@ -71,6 +71,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
             status="andon",
             andon=Andon(
                 kind="decision",
+                rule_id="implement.pre_llm_gate",
                 summary=summary,
                 options=["split", "reject"],
             ),
@@ -85,7 +86,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
             Path(issue_body_path).unlink(missing_ok=True)
         return StepResult(
             status="andon",
-            andon=Andon(kind="broken", summary=render_err),
+            andon=Andon(kind="broken", rule_id="implement.render_failed", summary=render_err),
         )
     assert order is not None
     template_name = step.template or "implement.md"
@@ -108,6 +109,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
             status="andon",
             andon=Andon(
                 kind="broken",
+                rule_id="implement.order_reported",
                 summary=f"implementation order reported {reported}",
             ),
         )
@@ -118,6 +120,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
             status="andon",
             andon=Andon(
                 kind="broken",
+                rule_id="implement.engine_exit_nonzero",
                 summary=f"implementation engine exited {run_result.returncode}",
             ),
         )
@@ -126,6 +129,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
             status="andon",
             andon=Andon(
                 kind="blocked",
+                rule_id="implement.no_commit",
                 summary="implementation produced no commit",
             ),
         )
