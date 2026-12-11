@@ -32,6 +32,8 @@ issuesmith andon list --json    # add --all for answered items
 
 **Options** (action strings): `resume`, `resume_from_<step>`, `widen:<files>`, `split`, `reject`.
 
+`reject` stops work on that Issue: issuesmith closes any open PR for the Issue (with an andon-id comment), closes the Issue as `not_planned`, removes `*-running` and `andon-*` labels, and drops the Issue from queue in_flight and waiting.
+
 Read each item's `cause`, `fix_kinds`, and `actions[]` before answering.
 
 ```bash
