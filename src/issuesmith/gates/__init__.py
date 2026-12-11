@@ -13,6 +13,7 @@ from issuesmith.errors import IssuesmithError
 NON_REPAIRABLE_RULE_IDS: frozenset[str] = frozenset({
     "pr_diff_scope.forbidden_path",
     "base_freshness.fetch_transient_exhausted",
+    "tests.base_broken",
 })
 
 ENVIRONMENT_RULE_IDS: frozenset[str] = frozenset({

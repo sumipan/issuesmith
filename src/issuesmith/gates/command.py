@@ -225,12 +225,39 @@ def _baseline_ref(root: Path, base_branch: str) -> str:
     return remote
 
 
+def _file_exists_at_ref(root: Path, ref: str, rel: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(root), "cat-file", "-e", f"{ref}:{rel}"],
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def _junit_all_testcase_ids(path: Path) -> set[str] | None:
+    try:
+        root = ET.fromstring(path.read_text(encoding="utf-8"))
+    except (OSError, ET.ParseError):
+        return None
+    seen: set[str] = set()
+    for elem in root.iter("testcase"):
+        name = (elem.get("name") or "").strip()
+        if not name:
+            continue
+        classname = (elem.get("classname") or "").strip()
+        test_id = f"{classname}::{name}" if classname else name
+        seen.add(test_id)
+    return seen
+
+
 def _run_on_baseline(
     root: Path,
     base_branch: str,
     command: Sequence[str],
     report_path: str,
     worker: Callable[[Path], T | None],
+    *,
+    extra_env: Mapping[str, str] | None = None,
 ) -> T | None:
     """Run ``command`` on a detached baseline worktree; pass its root to ``worker``."""
     tmp = tempfile.mkdtemp(dir=str(root.parent))
@@ -247,7 +274,9 @@ def _run_on_baseline(
         wt = Path(tmp)
         _prepare_report(wt, report_path)
         try:
-            rc, _ = run_command(wt, command, python_root=root)
+            rc, _ = run_command(
+                wt, command, python_root=root, extra_env=extra_env
+            )
         except CommandStartError:
             return None
         if rc in _INTERRUPTED_RC:
@@ -274,17 +303,57 @@ def _baseline_junit_failed(
     base_branch: str,
     command: Sequence[str],
     report_path: str,
+    *,
+    head_cases: Sequence[FlakyTestCase] = (),
 ) -> set[str] | None:
     """Return func-level IDs failing on the baseline ref, or None when unavailable."""
 
+    baseline_ref = _baseline_ref(root, base_branch)
+    on_base = [
+        case
+        for case in head_cases
+        if _file_exists_at_ref(root, baseline_ref, case.file)
+    ]
+    if head_cases and not on_base:
+        return set()
+
+    if not head_cases:
+        def worker_legacy(wt: Path) -> set[str] | None:
+            report = wt / report_path
+            ids = read_junit_failed_ids(report)
+            if ids is None:
+                return None
+            return {_func_id(i) for i in ids}
+
+        return _run_on_baseline(
+            root, base_branch, command, report_path, worker_legacy
+        )
+
+    requested_ids = {case.test_id for case in on_base}
+    extra_env = {
+        "ISSUESMITH_FAILED_JUNIT_CASES": diagnostic_cases_json(on_base),
+    }
+
     def worker(wt: Path) -> set[str] | None:
         report = wt / report_path
+        ran_ids = _junit_all_testcase_ids(report)
+        if ran_ids is None:
+            return None
+        if not requested_ids <= ran_ids:
+            return None
         ids = read_junit_failed_ids(report)
         if ids is None:
             return None
         return {_func_id(i) for i in ids}
 
-    return _run_on_baseline(root, base_branch, command, report_path, worker)
+    return _run_on_baseline(
+        root,
+        base_branch,
+        command,
+        report_path,
+        worker,
+        extra_env=extra_env,
+    )
 
 
 def _sarif_normalize_uri(uri: str, root: Path) -> str:
@@ -652,8 +721,23 @@ class CommandTestsGate:
                 fix_hint="Fix failing tests before proceeding",
             )]
 
+        from issuesmith.flaky_tests import file_in_change_scope, normalize_junit_file
+        from issuesmith.gates.worktree import changed_files
+
+        id_to_file = read_junit_failed_files(report) or {}
+        head_cases: list[FlakyTestCase] = []
+        for test_id in ids:
+            raw_file = id_to_file.get(test_id)
+            norm = normalize_junit_file(self._root, raw_file)
+            if norm is not None:
+                head_cases.append(FlakyTestCase(test_id=test_id, file=norm))
+
         baseline_failed = _baseline_junit_failed(
-            self._root, self._base, self._command, self._report_path
+            self._root,
+            self._base,
+            self._command,
+            self._report_path,
+            head_cases=head_cases,
         )
         baseline_unavailable = baseline_failed is None
 
@@ -671,11 +755,6 @@ class CommandTestsGate:
 
         if not new_ids:
             return []
-
-        from issuesmith.flaky_tests import file_in_change_scope, normalize_junit_file
-        from issuesmith.gates.worktree import changed_files
-
-        id_to_file = read_junit_failed_files(report) or {}
         try:
             changed = changed_files(self._root, self._base)
         except Exception:
@@ -707,14 +786,21 @@ class CommandTestsGate:
                 c for c in out_of_scope_cases if c.test_id in flaky_ids
             ]
 
-        confirmed_failures = sorted(
-            set(in_scope_failures) | set(diagnostic_failed)
-        )
-        if not confirmed_failures and not flaky_ids:
+        out_scope_failed = set(diagnostic_failed)
+        if baseline_unavailable:
+            base_broken_ids = sorted(out_scope_failed)
+            junit_failure_ids = sorted(set(in_scope_failures))
+        else:
+            base_broken_ids = []
+            junit_failure_ids = sorted(
+                set(in_scope_failures) | out_scope_failed
+            )
+
+        if not junit_failure_ids and not base_broken_ids and not flaky_ids:
             return []
 
-        if confirmed_failures:
-            self.derived_allow_paths = self._derive(confirmed_failures)
+        if junit_failure_ids:
+            self.derived_allow_paths = self._derive(junit_failure_ids)
 
         fix_hint = "Fix failing tests before proceeding"
         if preexisting_ids:
@@ -722,6 +808,9 @@ class CommandTestsGate:
                 f"; preexisting on origin/{self._base} (non-blocking):"
                 f" {', '.join(preexisting_ids)}"
             )
+        base_broken_hint = (
+            "Fix the base branch first, then resume the stopped step"
+        )
 
         violations: list[Violation] = []
         for test_id in flaky_ids:
@@ -736,9 +825,24 @@ class CommandTestsGate:
                 auto_fixable=False,
                 fix_hint=None,
             ))
-        for test_id in confirmed_failures:
+        case_by_id = {c.test_id: c for c in out_of_scope_cases}
+        for test_id in base_broken_ids:
+            case = case_by_id[test_id]
+            violations.append(Violation(
+                rule_id="tests.base_broken",
+                severity="fail",
+                message=(
+                    f"{test_id} (out of change scope; still failing on rerun;"
+                    " could not be checked on base, base is likely broken;"
+                    f" file={case.file})"
+                ),
+                location=test_id,
+                auto_fixable=False,
+                fix_hint=base_broken_hint,
+            ))
+        for test_id in junit_failure_ids:
             message = test_id
-            if baseline_unavailable:
+            if baseline_unavailable and test_id in in_scope_failures:
                 message += " baseline unavailable"
             violations.append(Violation(
                 rule_id="tests.junit_failure",

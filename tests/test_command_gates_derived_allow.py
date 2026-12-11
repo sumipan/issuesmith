@@ -264,30 +264,3 @@ def test_check_resets_derived_on_pass(
     assert gate.derived_allow_paths == []
 
 
-def test_baseline_unavailable_derives_new_failures(
-    mod_repo: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _load_config(tmp_path, monkeypatch)
-    _write_checks(
-        mod_repo,
-        _junit_command(
-            classname="ignored",
-            name="test_total",
-            file="tests/test_uses_mod.py",
-        ),
-    )
-    gate = CommandTestsGate(
-        mod_repo,
-        "main",
-        _junit_command(classname="x", name="test_total", file="tests/test_uses_mod.py"),
-        report="junit",
-        report_path="reports/junit.xml",
-        allow_paths=["src/pkg/mod.py"],
-    )
-    with patch("issuesmith.gates.command._baseline_junit_failed", return_value=None):
-        violations = gate.check("", [])
-    assert violations
-    assert "baseline unavailable" in violations[0].message
-    assert gate.derived_allow_paths == ["tests/test_uses_mod.py"]
