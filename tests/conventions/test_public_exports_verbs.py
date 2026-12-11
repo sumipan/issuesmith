@@ -21,6 +21,7 @@ from issuesmith.engine import (
 from issuesmith.gates.worktree import line_has_cjk
 from issuesmith.ops.dispatch import map_step_result as dispatch_map_step_result
 from issuesmith.ops.publish import PublishResult as ops_publish_result
+from issuesmith.step_tier import determine_tier as step_tier_determine_tier
 from issuesmith.verbs import acceptance as acceptance_mod
 from issuesmith.verbs import children as children_mod
 from issuesmith.verbs import publish as publish_mod
@@ -44,6 +45,7 @@ VERBS_PUBLIC_NAMES = frozenset(
         "close_issue",
         "read_result",
         "create_child",
+        "determine_tier",
         "ensure_base_included",
         "exec_file",
         "extract_contract",
@@ -95,6 +97,7 @@ def test_verbs_public_exports():
     assert issuesmith_verbs.check_acceptance is acceptance_mod.check_acceptance
     assert issuesmith_verbs.AcceptanceError is acceptance_mod.AcceptanceError
     assert issuesmith_verbs.plan_children is children_mod.plan_children
+    assert issuesmith_verbs.determine_tier is step_tier_determine_tier
     assert issuesmith_verbs.ChildPlanError is children_mod.ChildPlanError
     assert issuesmith_verbs.PublishResult is ops_publish_result
     assert issuesmith_verbs.publish_pr is publish_mod.publish_pr

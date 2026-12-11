@@ -264,6 +264,20 @@ def test_redo_on_conflict_rejects_invalid_values_and_references(tmp_path, monkey
         load_config()
 
 
+def test_recover_template_rejects_non_string(tmp_path, monkeypatch):
+    """Refs #9454 — recover_template must be a non-empty string."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "steps": {"design": {"recover_template": 1}},
+        },
+    )
+    with pytest.raises(ConfigError, match="recover_template"):
+        load_config()
+
+
 def test_step_without_module_returns_andon_broken(tmp_path, monkeypatch):
     _write_config(
         tmp_path,
