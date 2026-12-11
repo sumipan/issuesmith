@@ -566,7 +566,7 @@ def _cmd_andon(argv: list[str]) -> int:
                 f"answered {args.andon_id} but resume failed: {resume_failure}",
                 (
                     f"issuesmith resume {issue_s} --from {from_step} --workflow {workflow} "
-                    f"--handler {handler} で手動再開"
+                    f"--handler {handler} to resume manually"
                 ),
             )
         print(f"answered {args.andon_id} with: {args.action}")
