@@ -641,6 +641,91 @@ def _write_metrics(
     append_event(path, row)
 
 
+def _close_rejected(client: Any, andon: Andon) -> None:
+    """Best-effort cleanup after an andon is answered ``reject``."""
+    from issuesmith.forge_api import api_request
+
+    pr_num: int | None = None
+    try:
+        from issuesmith.queue import _open_pr_issue_refs
+
+        for issue_num, pr in _open_pr_issue_refs(client):
+            if issue_num == andon.issue:
+                pr_num = pr
+                break
+    except Exception:
+        logger.warning(
+            "reject cleanup: failed to list open PRs for issue #%s (%s)",
+            andon.issue,
+            andon.id,
+            exc_info=True,
+        )
+
+    if pr_num is not None:
+        try:
+            client.issue_comment(
+                pr_num,
+                f"Closed: andon `{andon.id}` was answered `reject`.",
+            )
+        except Exception:
+            logger.warning(
+                "reject cleanup: failed to comment on PR #%s for issue #%s (%s)",
+                pr_num,
+                andon.issue,
+                andon.id,
+                exc_info=True,
+            )
+        try:
+            api_request(
+                client,
+                f"pulls/{pr_num}",
+                method="PATCH",
+                fields={"state": "closed"},
+            )
+        except Exception:
+            logger.warning(
+                "reject cleanup: failed to close PR #%s for issue #%s (%s)",
+                pr_num,
+                andon.issue,
+                andon.id,
+                exc_info=True,
+            )
+
+    def change(st: IssueState) -> IssueState:
+        phases = {k: v for k, v in st.phases.items() if v != "running"}
+        return replace(st, phases=phases, andon_kinds=frozenset())
+
+    try:
+        project_issue(client, andon.issue, change)
+    except Exception:
+        logger.warning(
+            "reject cleanup: failed to clear labels on issue #%s (%s)",
+            andon.issue,
+            andon.id,
+            exc_info=True,
+        )
+
+    try:
+        QueueStore().drop_stopped_issue(andon.issue, f"rejected: andon {andon.id}")
+    except Exception:
+        logger.warning(
+            "reject cleanup: failed to drop issue #%s from queue (%s)",
+            andon.issue,
+            andon.id,
+            exc_info=True,
+        )
+
+    try:
+        client.issue_close(andon.issue, reason="not_planned")
+    except Exception:
+        logger.warning(
+            "reject cleanup: failed to close issue #%s (%s)",
+            andon.issue,
+            andon.id,
+            exc_info=True,
+        )
+
+
 def _call_resume_hook(client: Any, andon_id: str, action: str) -> None:
     """Handle post-answer hooks for 'resume' and 'widen:<files>' actions.
 
@@ -898,6 +983,8 @@ def answer(
         {"action": action, "answered_by": answered_by},
     )
     _call_resume_hook(client, andon_id, action)
+    if action == "reject":
+        _close_rejected(client, target)
 
 
 def answer_if_open(
