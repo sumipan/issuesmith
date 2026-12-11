@@ -645,44 +645,60 @@ def _write_metrics(
     append_event(path, row)
 
 
-def _call_resume_hook(client: Any, andon_id: str, action: str) -> None:
+def _resume_hook_failure_message(step: str, issue_num: int, exc: BaseException) -> str:
+    return f"resume from {step} for #{issue_num} raised {type(exc).__name__}: {exc}"
+
+
+def _resume_hook_rc_failure_message(step: str, issue_num: int, rc: int) -> str:
+    return f"resume from {step} for #{issue_num} returned {rc}"
+
+
+def _call_resume_hook(client: Any, andon_id: str, action: str) -> str | None:
     """Handle post-answer hooks for 'resume' and 'widen:<files>' actions.
 
     - resume: call resume() directly
     - widen:<files>: update allow_paths in issue body and call resume()
     - other actions: no-op
+
+    Returns a one-line failure reason when resume / resume_from_* fails, else None.
     """
     try:
         parts = andon_id.split(":")
         # format: <workflow>:<issue>:<step>:<gen>
         if len(parts) < 3:
-            return
+            return None
         issue_num = int(parts[1])
         step = parts[2]
     except Exception:
-        return
+        return None
 
     if action == "resume":
         try:
-            resume(issue_num, from_step=step)
-        except Exception:
-            pass
-        return
+            rc = resume(issue_num, from_step=step)
+        except Exception as exc:
+            return _resume_hook_failure_message(step, issue_num, exc)
+        if rc != 0:
+            return _resume_hook_rc_failure_message(step, issue_num, rc)
+        return None
 
     if action.startswith("resume_from_"):
         from_step = action[len("resume_from_") :]
         if from_step:
             try:
-                resume(issue_num, from_step=from_step, force=True)
-            except Exception:
-                pass
-        return
+                rc = resume(issue_num, from_step=from_step, force=True)
+            except Exception as exc:
+                return _resume_hook_failure_message(from_step, issue_num, exc)
+            if rc != 0:
+                return _resume_hook_rc_failure_message(from_step, issue_num, rc)
+        return None
 
     if action.startswith("widen:"):
         files_str = action[len("widen:"):]
         new_files = [f.strip() for f in files_str.split(",") if f.strip()]
         _handle_widen_action(client, issue_num, step, new_files)
-        return
+        return None
+
+    return None
 
 
 def _handle_widen_action(
@@ -872,7 +888,7 @@ def answer(
     *,
     metrics_path: Path | None = None,
     answered_by: str = "human",
-) -> None:
+) -> str | None:
     """Post answer comment, drop the andon kind from the projected labels, call resume hook."""
     _validate_answered_by(answered_by)
 
@@ -901,7 +917,7 @@ def answer(
         target,
         {"action": action, "answered_by": answered_by},
     )
-    _call_resume_hook(client, andon_id, action)
+    return _call_resume_hook(client, andon_id, action)
 
 
 def answer_if_open(

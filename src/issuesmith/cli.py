@@ -544,9 +544,31 @@ def _cmd_andon(argv: list[str]) -> int:
 
     if args.subcmd == "answer":
         try:
-            answer(client, args.andon_id, args.action, answered_by=args.by)
+            resume_failure = answer(client, args.andon_id, args.action, answered_by=args.by)
         except ValueError as exc:
             return fail("INVALID_VALUE", str(exc))
+        if resume_failure is not None:
+            from issuesmith.config import get_config
+            from issuesmith.queue import handler_for_failed_step
+
+            parts = args.andon_id.split(":")
+            issue_s = parts[1] if len(parts) > 1 else "?"
+            if args.action.startswith("resume_from_"):
+                from_step = args.action[len("resume_from_") :]
+            elif args.action == "resume" and len(parts) > 2:
+                from_step = parts[2]
+            else:
+                from_step = parts[2] if len(parts) > 2 else "?"
+            workflow = get_config().workflow_name()
+            handler = handler_for_failed_step(from_step, set())
+            return fail(
+                "FAILED",
+                f"answered {args.andon_id} but resume failed: {resume_failure}",
+                (
+                    f"issuesmith resume {issue_s} --from {from_step} --workflow {workflow} "
+                    f"--handler {handler} で手動再開"
+                ),
+            )
         print(f"answered {args.andon_id} with: {args.action}")
         return 0
 
