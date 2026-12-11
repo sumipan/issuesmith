@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.9 - 2026-12-12
+
+### Added
+
+- gates: detect base-broken tests and surface base_broken andon
+
+### Fixed
+
+- resume: use workflow YAML name and surface andon resume failures
+
 ## 0.244.8 - 2026-12-11
 
 ### Fixed
