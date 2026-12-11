@@ -219,7 +219,7 @@ def resume(
     from_step: resume from a specific DAG step (ghdag dag recover equivalent)
     phase: redispatch to phase (label reset + queue re-enqueue)
     workflow: ghdag workflow name passed to ``dag recover --workflow``; defaults to the
-        stem of ``paths.workflow`` so hosts with several workflows resolve (#3590)
+        YAML ``name`` (``Config.workflow_name()``) (#3590, #9577)
     handler: ghdag handler name; defaults to the handler owning ``from_step``
     mark_done: steps to mark as success before recovering (requires from_step)
     force: with from_step, re-run the step and everything downstream even if they succeeded
@@ -360,7 +360,7 @@ def _catch_up_base_before_resume(issue: int, *, caller_step: str) -> int:
         )
 
     spec = step_result.andon
-    workflow = cfg.paths.workflow.stem
+    workflow = cfg.workflow_name()
     raise_andon(
         client,
         FullAndon(
@@ -380,10 +380,6 @@ def _generation_keys_available() -> bool:
     from issuesmith.recovery import generation_keys_available
 
     return generation_keys_available()
-
-
-def _default_workflow_name() -> str:
-    return get_config().paths.workflow.stem
 
 
 def _run_ghdag_recover(
@@ -886,7 +882,7 @@ def _resume_from_step(
         if inferred and inferred != table:
             print(f"handler inferred from exec: {inferred} (table said {table})", file=sys.stderr)
         handler = inferred or table
-    workflow = workflow or _default_workflow_name()
+    workflow = workflow or get_config().workflow_name()
     if not _generation_keys_available():
         print(
             f"ghdag dag recover is not available; cannot resume from step {from_step!r}",

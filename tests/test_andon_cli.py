@@ -57,15 +57,6 @@ def test_call_resume_hook_handoff_no_dispatch_event():
     client.dispatch_event.assert_not_called()
 
 
-def test_call_resume_hook_resume_exception_suppressed():
-    """Exceptions inside resume must not propagate (same contract as before)."""
-    from issuesmith.andon import _call_resume_hook
-    client = MagicMock()
-    with patch("issuesmith.andon.resume", side_effect=RuntimeError("oops")):
-        # Should not raise
-        _call_resume_hook(client, "issuesmith:42:cp2:0", "resume")
-
-
 def test_call_resume_hook_bad_andon_id_graceful():
     """Malformed andon_id must not raise."""
     from issuesmith.andon import _call_resume_hook
@@ -198,6 +189,73 @@ def test_andon_list_json_all_keeps_order(capsys):
     assert [r["id"] for r in json.loads(capsys.readouterr().out)] == [r["id"] for r in records]
 
 
+def test_cli_answer_resume_nonzero_exits_1(capsys):
+    """Refs #9577 AC3."""
+    from issuesmith.cli import _cmd_andon
+
+    andon = _make_andon(andon_id="issuesmith:42:p1:0", step="p1")
+    client = _fake_client_with_andon(andon)
+    with (
+        patch("ghdag.forge.get_forge", return_value=client),
+        patch("issuesmith.andon.project_issue"),
+        patch("issuesmith.andon._write_metrics"),
+        patch("issuesmith.andon.resume", return_value=1),
+        patch(
+            "issuesmith.andon._iter_open_andon_issues",
+            return_value=iter([{"number": andon.issue}]),
+        ),
+    ):
+        rc = _cmd_andon(["answer", andon.id, "resume_from_p1"])
+    assert rc == 1
+    out, err = capsys.readouterr()
+    assert "answered" not in out
+    assert "resume failed" in err
+
+
+def test_cli_answer_resume_exception_exits_1(capsys):
+    """Refs #9577 AC4."""
+    from issuesmith.cli import _cmd_andon
+
+    andon = _make_andon(andon_id="issuesmith:42:p1:0", step="p1")
+    client = _fake_client_with_andon(andon)
+    with (
+        patch("ghdag.forge.get_forge", return_value=client),
+        patch("issuesmith.andon.project_issue"),
+        patch("issuesmith.andon._write_metrics"),
+        patch("issuesmith.andon.resume", side_effect=RuntimeError("boom")),
+        patch(
+            "issuesmith.andon._iter_open_andon_issues",
+            return_value=iter([{"number": andon.issue}]),
+        ),
+    ):
+        rc = _cmd_andon(["answer", andon.id, "resume_from_p1"])
+    assert rc == 1
+    out, err = capsys.readouterr()
+    assert "answered" not in out
+    assert "RuntimeError: boom" in err
+
+
+def test_cli_answer_resume_ok_prints_answered(capsys):
+    """Refs #9577 AC5."""
+    from issuesmith.cli import _cmd_andon
+
+    andon = _make_andon(andon_id="issuesmith:42:p1:0", step="p1")
+    client = _fake_client_with_andon(andon)
+    with (
+        patch("ghdag.forge.get_forge", return_value=client),
+        patch("issuesmith.andon.project_issue"),
+        patch("issuesmith.andon._write_metrics"),
+        patch("issuesmith.andon.resume", return_value=0),
+        patch(
+            "issuesmith.andon._iter_open_andon_issues",
+            return_value=iter([{"number": andon.issue}]),
+        ),
+    ):
+        rc = _cmd_andon(["answer", andon.id, "resume_from_p1"])
+    assert rc == 0
+    assert capsys.readouterr().out.strip() == f"answered {andon.id} with: resume_from_p1"
+
+
 def test_cli_answer_by_agent_records_agent(tmp_path_factory):
     """Refs sumipan/nexus#6611."""
     from issuesmith.cli import _cmd_andon
@@ -208,7 +266,7 @@ def test_cli_answer_by_agent_records_agent(tmp_path_factory):
     with (
         patch("ghdag.forge.get_forge", return_value=client),
         patch("issuesmith.andon.project_issue"),
-        patch("issuesmith.andon._call_resume_hook"),
+        patch("issuesmith.andon._call_resume_hook", return_value=None),
     ):
         assert _cmd_andon(["answer", andon.id, "handoff", "--by", "agent"]) == 0
     line = json.loads(metrics.read_text().strip().splitlines()[-1])
