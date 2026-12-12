@@ -41,6 +41,7 @@ from ghdag.dag import (
     ReplyBlockError,
     find_reply_block,
     parse_reply_block,
+    split_reply_block,
 )
 from ghdag.forge import get_forge
 from ghdag.llm import DANGEROUS_FULL_ACCESS, Permission, call
@@ -1799,22 +1800,6 @@ class VerifiedFailure:
     detail: str
 
 
-def _ghdag_fence_line_indices(lines: list[str]) -> set[int]:
-    """Indices of lines inside the last top-level ```ghdag fence."""
-    start: int | None = None
-    for idx, line in enumerate(lines):
-        if line.strip().startswith("```ghdag"):
-            start = idx
-    if start is None:
-        return set()
-    blocked: set[int] = set()
-    for idx in range(start, len(lines)):
-        blocked.add(idx)
-        if idx > start and lines[idx].strip() == "```":
-            break
-    return blocked
-
-
 def _last_reason_colon_line(text: str) -> str:
     last = ""
     for line in text.splitlines():
@@ -1835,15 +1820,15 @@ def _is_excluded_failure_reason_line(line: str) -> bool:
 
 
 def _last_nonempty_failure_reason_line(text: str) -> str:
-    lines = text.splitlines()
-    blocked = _ghdag_fence_line_indices(lines)
-    for idx in range(len(lines) - 1, -1, -1):
-        line = lines[idx]
-        if _is_excluded_failure_reason_line(line):
-            continue
-        if idx in blocked:
-            continue
-        return line
+    try:
+        body, _ = split_reply_block(text)
+    except ReplyBlockError:
+        # Unreadable YAML inside a closed top-level fence: leave its lines out as well.
+        fence_body = find_reply_block(text)
+        body = "".join(text.rsplit(fence_body, 1)) if fence_body else text
+    for line in reversed(body.splitlines()):
+        if not _is_excluded_failure_reason_line(line):
+            return line
     return ""
 
 
