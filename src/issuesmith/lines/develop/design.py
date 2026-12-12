@@ -25,7 +25,11 @@ def _resolve_step_id(step: StepConfig) -> str | None:
 def _broken() -> StepResult:
     return StepResult(
         status="andon",
-        andon=Andon(kind="broken", summary=_BROKEN_SUMMARY),
+        andon=Andon(
+            kind="broken",
+            rule_id="design.config_invalid",
+            summary=_BROKEN_SUMMARY,
+        ),
     )
 
 
@@ -82,6 +86,7 @@ def run(
         status="andon",
         andon=Andon(
             kind="blocked",
+            rule_id="design.verify_failed",
             summary=(
                 f"design: order failed or verify still failing after {max_loops} "
                 f"recovery attempts (exit {rc})"
