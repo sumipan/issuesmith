@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -94,7 +95,7 @@ _EXPECTED_EXTRACT_PATHS = frozenset(
 
 
 @pytest.fixture(autouse=True)
-def _reset_config_between_tests() -> None:
+def _reset_config_between_tests() -> Iterator[None]:
     reset_config_cache()
     yield
     reset_config_cache()
