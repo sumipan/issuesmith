@@ -42,6 +42,14 @@ def _make_proc(returncode: int, stdout: str, *, stderr: str = "") -> MagicMock:
             "```ghdag\nstatus: failed\ncode: DESIGN\n```\n",
             "",
         ),
+        (
+            "cause: x\n```ghdag\nstatus: failed\ncode: DESIGN\n```\n",
+            "cause: x",
+        ),
+        (
+            "summary\n```ghdag\nstatus: failed\ncode: DESIGN\n```\nsample:\n```text\n```ghdag\nquoted line\n```\n",
+            "quoted line",
+        ),
     ],
     ids=[
         "reply_block_reason",
@@ -49,6 +57,8 @@ def _make_proc(returncode: int, stdout: str, *, stderr: str = "") -> MagicMock:
         "legacy_line_before_status",
         "unparseable_block_reason",
         "no_reason",
+        "line_before_reply_block_without_reason",
+        "nested_fence_after_reply_block",
     ],
 )
 def test_main_order_failure_invokes_on_failure_as_declined_with_reason(
