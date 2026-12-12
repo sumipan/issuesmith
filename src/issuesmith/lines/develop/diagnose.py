@@ -21,7 +21,7 @@ from issuesmith.diagnose import (
     persist_diagnosis_failure,
     persist_diagnosis_success,
 )
-from issuesmith.engine import run_guarded_output
+from issuesmith.engine import RetrySignal, run_guarded_output
 from issuesmith.forge import get_forge
 
 _UUID_RE = re.compile(r"\buuid=([0-9a-f-]{36})\b", re.IGNORECASE)
@@ -387,6 +387,8 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             cwd=worktree,
             extra_env={"ISSUESMITH_READ_ONLY": "1"},
         )
+    except RetrySignal:
+        raise
     except Exception as exc:
         try:
             persist_diagnosis_failure(client, andon_record=record, reason=str(exc))
