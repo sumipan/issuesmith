@@ -251,14 +251,18 @@ def _issue_number(context: dict[str, str]) -> int | None:
 
 
 def _project_step_start(issue_number: int, step_id: str) -> None:
-    """Clear andon / waiting and mark the step's phase running before the step runs.
+    """Clear waiting; clear andon only when a phased step starts; mark that phase running.
 
-    A re-run after ``dag recover`` (andon set, running gone) converges here as well.
+    Steps outside any phase (for example diagnosis) keep andon labels so open andons
+    stay visible while non-phase work runs. A re-run after ``dag recover`` (andon set,
+    running gone) converges here as well.
     """
     phase = phase_for_step(step_id, get_config())
 
     def change(st: IssueState) -> IssueState:
-        phases = {**st.phases, phase: "running"} if phase is not None else st.phases
+        if phase is None:
+            return replace(st, waiting=False)
+        phases = {**st.phases, phase: "running"}
         return replace(st, phases=phases, andon_kinds=frozenset(), waiting=False)
 
     project_issue(get_forge(), issue_number, change)
@@ -1581,7 +1585,7 @@ def main(argv: list[str]) -> int:
 
     issue_number = _issue_number(context)
 
-    # Step start: andon / waiting cleared, the step's phase running (#4807).
+    # Step start: waiting cleared; andon cleared only for phased steps (#4807 / #9647).
     if issue_number is not None and step_id != _REPAIR_STEP_ID:
         _project_step_start(issue_number, step_id)
 

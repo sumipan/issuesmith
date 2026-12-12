@@ -135,12 +135,12 @@ class TestStepStartProjection:
         self._start(forge, "cp2")
         assert forge.labels == {f"{ns}:develop-running", f"{ns}:draft-done", "scope:milestone"}
 
-    def test_step_outside_phases_only_clears_andon_and_waiting(self, phased):
+    def test_step_outside_phases_keeps_andon_and_clears_waiting(self, phased):
         phased()
         ns = _ns()
         forge = _LabelForge({f"{ns}:merge-ready", f"{ns}:andon-blocked", f"{ns}:waiting"})
         self._start(forge, "p3")
-        assert forge.labels == {f"{ns}:merge-ready"}
+        assert forge.labels == {f"{ns}:merge-ready", f"{ns}:andon-blocked"}
 
     def test_aligned_issue_is_not_written(self, phased):
         phased()

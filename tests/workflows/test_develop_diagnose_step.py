@@ -13,7 +13,9 @@ import yaml
 from issuesmith.andon import Andon, list_open_records, raise_andon
 from issuesmith.config import StepConfig, reset_config_cache
 from issuesmith.contract import StepContext
+from issuesmith.engine import RetryReason, RetrySignal
 from issuesmith.lines.develop import diagnose as develop_diagnose
+from issuesmith.ops import dispatch as dispatch_mod
 
 
 def _write_config(
@@ -78,7 +80,14 @@ def _write_config(
             "engine_state": str(engine_state),
         },
         "engines": {"design": {"heavy": [["shell", "bash"]], "timeout_sec": 10}},
-        "steps": {"p1": {"module": "x"}, "implement": {"module": "x"}},
+        "steps": {
+            "p1": {"module": "x"},
+            "implement": {"module": "x"},
+            "diagnose": {
+                "module": "issuesmith.lines.develop.diagnose",
+                "template": "diagnose.md",
+            },
+        },
     }
     cfg_path = tmp_path / "issuesmith.yaml"
     cfg_path.write_text(yaml.safe_dump(data), encoding="utf-8")
@@ -255,6 +264,28 @@ def _raise_blocked(client, number: int, metrics: Path) -> Andon:
     return andon
 
 
+def _diagnose_dispatch_args(tmp_path: Path, issue_number: int) -> list[str]:
+    worktree = tmp_path / "worktree"
+    worktree.mkdir(exist_ok=True)
+    return [
+        "diagnose",
+        f"issue_number={issue_number}",
+        "workflow_name=issuesmith",
+        f"worktree_path={worktree}",
+        "base_branch=main",
+        "handler_name=develop",
+        "is_cross_repo=false",
+    ]
+
+
+def _andon_awaiting_diagnosis(client, number: int, metrics: Path):
+    andon = _raise_blocked(client, number, metrics)
+    from issuesmith.andon import note
+
+    note(client, andon.id, "diagnosis_requested", andon.id)
+    return andon
+
+
 @pytest.fixture
 def forge_client(tmp_path, monkeypatch):
     from ghdag.forge import get_forge
@@ -263,6 +294,62 @@ def forge_client(tmp_path, monkeypatch):
     client = get_forge()
     yield client
     reset_config_cache()
+
+
+def test_failed_diagnosis_keeps_original_andon_open(tmp_path, forge_client, monkeypatch):
+    """Refs #9647 AC1."""
+    _engine_state_dir(tmp_path).joinpath("diagnose-engine-mode.txt").write_text(
+        "engine_fail", encoding="utf-8"
+    )
+    metrics = tmp_path / "m.jsonl"
+    number = forge_client.issue_create("body", "body")
+    andon = _andon_awaiting_diagnosis(forge_client, number, metrics)
+    dispatch_mod.main(_diagnose_dispatch_args(tmp_path, number))
+    records = list_open_records(forge_client)
+    assert len(records) == 1
+    assert records[0]["id"] == andon.id
+    assert records[0]["notes"]["diagnosis"] == "failed"
+
+
+def test_successful_diagnosis_attaches_proposal_to_open_andon(tmp_path, forge_client):
+    """Refs #9647 AC3."""
+    metrics = tmp_path / "m.jsonl"
+    number = forge_client.issue_create("body", "body")
+    andon = _andon_awaiting_diagnosis(forge_client, number, metrics)
+    dispatch_mod.main(_diagnose_dispatch_args(tmp_path, number))
+    records = list_open_records(forge_client)
+    assert len(records) == 1
+    assert records[0]["id"] == andon.id
+    assert records[0]["notes"]["diagnosis"] == "edit_issue"
+
+
+def test_paused_engine_defers_diagnosis_and_keeps_andon_open(
+    tmp_path, forge_client, monkeypatch, capsys
+):
+    """Refs #9647 AC4."""
+    calls = {"n": 0}
+    shell_guarded = develop_diagnose.run_guarded_output
+
+    def guarded(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RetrySignal(reason=RetryReason.QUOTA_PAUSED, after=None, role="design")
+        return shell_guarded(*args, **kwargs)
+
+    monkeypatch.setattr(develop_diagnose, "run_guarded_output", guarded)
+    metrics = tmp_path / "m.jsonl"
+    number = forge_client.issue_create("body", "body")
+    andon = _andon_awaiting_diagnosis(forge_client, number, metrics)
+    rc = dispatch_mod.main(_diagnose_dispatch_args(tmp_path, number))
+    assert rc == 0
+    assert "status: wait_quota" in capsys.readouterr().out
+    records = list_open_records(forge_client)
+    assert len(records) == 1
+    assert records[0]["id"] == andon.id
+    assert "diagnosis" not in records[0]["notes"]
+    dispatch_mod.main(_diagnose_dispatch_args(tmp_path, number))
+    records = list_open_records(forge_client)
+    assert records[0]["notes"]["diagnosis"] == "edit_issue"
 
 
 def test_diagnose_builds_input_from_andon_and_artifacts(tmp_path, forge_client, monkeypatch):
