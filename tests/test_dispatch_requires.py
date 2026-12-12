@@ -433,6 +433,110 @@ class TestDerivedAllowPaths:
             "- tests.pytest_failure: test violation"
         )
 
+    def test_repair_lists_allow_paths_before_violations(self):
+        """Refs #9741 AC1 — allow_paths block in repair_violations."""
+        text = self._repair_text(
+            {"issue_number": "42", "allow_paths": "- src/pkg/**\n- tests/test_x.py"},
+        )
+        assert text == (
+            "Fix only the violations below with the smallest possible diff. "
+            "Do not touch files outside allow_paths.\n"
+            "allow_paths:\n"
+            "- src/pkg/**\n"
+            "- tests/test_x.py\n"
+            "- tests.pytest_failure: test violation"
+        )
+
+    def test_repair_lists_allow_paths_and_derived_allow_paths(self):
+        """Refs #9741 AC2 — both path blocks precede violations."""
+        text = self._repair_text(
+            {
+                "issue_number": "42",
+                "allow_paths": "- src/pkg/**",
+                "derived_allow_paths": "tests/test_y.py",
+            },
+        )
+        assert text == (
+            "Fix only the violations below with the smallest possible diff. "
+            "Do not touch files outside allow_paths and derived_allow_paths.\n"
+            "allow_paths:\n"
+            "- src/pkg/**\n"
+            "derived_allow_paths:\n"
+            "- tests/test_y.py\n"
+            "- tests.pytest_failure: test violation"
+        )
+
+    def test_repair_omits_allow_paths_for_unrestricted_marker(self):
+        """Refs #9741 AC3 — unrestricted placeholder yields no allow_paths block."""
+        from issuesmith.ops.publish import _UNRESTRICTED_ALLOW_PATHS
+
+        text = self._repair_text(
+            {"issue_number": "42", "allow_paths": _UNRESTRICTED_ALLOW_PATHS},
+        )
+        assert text == (
+            "Fix only the violations below with the smallest possible diff. "
+            "Do not touch files outside allow_paths.\n"
+            "- tests.pytest_failure: test violation"
+        )
+
+    def test_repair_uses_fresh_allow_paths_from_issue_body(self):
+        """Refs #9741 AC4 — repair sees widened allow_paths; caller context unchanged."""
+        from issuesmith.config import StepConfig
+        from issuesmith.ops.dispatch import run_requires_loop
+
+        issue_body = """```yaml
+allow_paths:
+  - src/old.py
+  - src/new.py
+```
+"""
+        context = {
+            "issue_number": "42",
+            "workflow_name": "issuesmith",
+            "base_branch": "main",
+            "allow_paths": "- src/old.py",
+        }
+        cfg = StepConfig(module="issuesmith.steps.test", requires=("scope",))
+        result = RequiresResult(blocking=[_v(rule_id="lint.E501")])
+        repair_texts: list[str] = []
+
+        def _capture_repair(ctx):
+            repair_texts.append(ctx.repair_violations)
+
+        repair = RepairStepBoundary()
+
+        def _on_repair(ctx):
+            _capture_repair(ctx)
+
+        repair.on_run = _on_repair
+
+        with (
+            patch(
+                "issuesmith.ops.dispatch._build_requires_gates",
+                return_value={"scope": _fail_gate(rule_id="lint.E501")},
+            ),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=issue_body),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            stand_in_repair_step(repair),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+        ):
+            mock_forge.return_value = _RecordingForge()
+            state = {"repaired": False}
+
+            def _second_pass(*_args, **_kwargs):
+                if not state["repaired"]:
+                    state["repaired"] = True
+                    return result
+                return RequiresResult(blocking=[])
+
+            with patch("issuesmith.repair.evaluate_requires", side_effect=_second_pass):
+                rc = run_requires_loop(cfg, "p1", context)
+
+        assert rc is None
+        assert context["allow_paths"] == "- src/old.py"
+        assert len(repair_texts) == 1
+        assert "- src/new.py\n" in repair_texts[0]
+
 
 def test_map_step_result_prints_derived_allow_paths_block(capsys) -> None:
     """Refs sumipan/issuesmith#7401 AC4 — derived block precedes done marker."""
