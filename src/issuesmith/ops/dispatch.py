@@ -47,6 +47,7 @@ from issuesmith.forge_guard import guard_step_forge
 from issuesmith.gate_registry import Violation
 from issuesmith.ops.labels import project_issue
 from issuesmith.projection import IssueState, is_final_step, phase_for_step
+from issuesmith.scope_gate import parse_allow_paths_from_ctx
 
 _cfg = get_config()
 REPO_ROOT = _cfg.root
@@ -722,14 +723,18 @@ def _run_repair_step(
     )
     repair_ctx["repair_widen_candidates"] = "\n".join(widen_locs)
     repair_ctx["derived_allow_paths"] = context.get("derived_allow_paths", "")
+    allow_paths = parse_allow_paths_from_ctx(context.get("allow_paths", ""))
     derived = _derived_allow_paths(context)
     if derived:
         scope_line = (
             "Do not touch files outside allow_paths and derived_allow_paths.\n"
-            "derived_allow_paths:\n" + "".join(f"- {p}\n" for p in derived)
         )
     else:
         scope_line = "Do not touch files outside allow_paths.\n"
+    if allow_paths:
+        scope_line += "allow_paths:\n" + "".join(f"- {p}\n" for p in allow_paths)
+    if derived:
+        scope_line += "derived_allow_paths:\n" + "".join(f"- {p}\n" for p in derived)
     repair_ctx["repair_violations"] = (
         "Fix only the violations below with the smallest possible diff. "
         + scope_line
@@ -1446,7 +1451,10 @@ def run_requires_loop(
     # Launch repair step — may raise RetrySignal (not counted as repair).
     worktree_path = (eval_context.get("worktree_path") or "").strip()
     pre_repair_head = _worktree_head(worktree_path) if worktree_path else ""
-    rc = _run_repair_step(result.blocking, step_id, context)
+    repair_context = dict(context)
+    if fresh_allow_paths is not None:
+        repair_context["allow_paths"] = fresh_allow_paths
+    rc = _run_repair_step(result.blocking, step_id, repair_context)
     if rc is not None:
         return rc  # repair step failed
 
