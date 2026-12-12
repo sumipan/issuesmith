@@ -27,12 +27,12 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any, Literal, TextIO
 
 from ghdag.dag import (
     PIPELINE_REPLY_BLOCK_FAILED,
@@ -1785,6 +1785,93 @@ def extract_status_values(stdout: str) -> list[str]:
 _extract_status_values = extract_status_values
 
 
+@dataclass(frozen=True)
+class VerifiedFailure:
+    kind: Literal["declined", "process_failed", "verify_failed"]
+    detail: str
+
+
+def _ghdag_fence_line_indices(lines: list[str]) -> set[int]:
+    """Indices of lines inside the last top-level ```ghdag fence."""
+    start: int | None = None
+    for idx, line in enumerate(lines):
+        if line.strip().startswith("```ghdag"):
+            start = idx
+    if start is None:
+        return set()
+    blocked: set[int] = set()
+    for idx in range(start, len(lines)):
+        blocked.add(idx)
+        if idx > start and lines[idx].strip() == "```":
+            break
+    return blocked
+
+
+def _last_reason_colon_line(text: str) -> str:
+    last = ""
+    for line in text.splitlines():
+        if line.lstrip().startswith("REASON:"):
+            last = line
+    return last
+
+
+def _is_excluded_failure_reason_line(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped:
+        return True
+    if stripped.startswith("```"):
+        return True
+    if stripped.startswith("PIPELINE_STATUS:"):
+        return True
+    return False
+
+
+def _last_nonempty_failure_reason_line(text: str) -> str:
+    lines = text.splitlines()
+    blocked = _ghdag_fence_line_indices(lines)
+    for idx in range(len(lines) - 1, -1, -1):
+        line = lines[idx]
+        if _is_excluded_failure_reason_line(line):
+            continue
+        if idx in blocked:
+            continue
+        return line
+    return ""
+
+
+def failure_reason(text: str) -> str:
+    """Extract human-readable failure text from order output (refs #9643)."""
+    try:
+        block = parse_reply_block(text)
+    except ReplyBlockError:
+        block = None
+    if block is not None and block.status == "failed" and block.reason:
+        return str(block.reason).strip()
+
+    reason_line = _last_reason_colon_line(text)
+    if reason_line:
+        return reason_line.strip()
+
+    fallback = _last_nonempty_failure_reason_line(text)
+    if fallback:
+        return fallback.strip()
+    return ""
+
+
+def _verified_main_order_failure(stdout: str) -> VerifiedFailure:
+    if extract_status_values(stdout):
+        return VerifiedFailure("declined", failure_reason(stdout))
+    return VerifiedFailure("process_failed", failure_reason(stdout))
+
+
+def _notify_verified_failure(
+    on_failure: Callable[[VerifiedFailure], None] | None,
+    failure: VerifiedFailure,
+) -> None:
+    if on_failure is not None:
+        on_failure(failure)
+
+
 def _has_inline_marker(stdout: str, statuses: list[str]) -> bool:
     """Whether a marker string is embedded somewhere other than a standalone line (diagnostics)."""
     standalone = set(extract_status_values(stdout))
@@ -2363,6 +2450,7 @@ def run_verified(
     recover_tier: str = "light",
     skip_verify_statuses: list[str] | None = None,
     emit_status: str | None = None,
+    on_failure: Callable[[VerifiedFailure], None] | None = None,
 ) -> int:
     """Run an LLM step under the Verify -> Recover -> Re-verify contract (#2541).
 
@@ -2383,16 +2471,22 @@ def run_verified(
     the single `PIPELINE_STATUS: {emit_status}`.
     """
     if emit_status:
-        emit_rc, _stdout = _run_emit_order(
+        emit_rc, emit_stdout = _run_emit_order(
             role, template_path, variables, failure_status, cwd, tier
         )
         if emit_rc != 0:
+            _notify_verified_failure(
+                on_failure, _verified_main_order_failure(emit_stdout)
+            )
             return 1
     else:
         rc, stdout = _run_guarded_order(
             role, template_path, variables, success_statuses, failure_status, cwd, tier
         )
         if rc != 0:
+            _notify_verified_failure(
+                on_failure, _verified_main_order_failure(stdout)
+            )
             return rc
         for status in skip_verify_statuses or []:
             if status in extract_status_values(stdout):
@@ -2437,6 +2531,9 @@ def run_verified(
                 finished_at=now,
                 usage=None,
             )
+            _notify_verified_failure(
+                on_failure, VerifiedFailure("verify_failed", report)
+            )
             return 1
         attempts += 1
         report_file = tempfile.NamedTemporaryFile(
@@ -2458,6 +2555,13 @@ def run_verified(
         if rproc.returncode != 0:
             emit_pipeline_reply(failure_status)
             print(f"REASON: recovery process exited with code {rproc.returncode}")
+            _notify_verified_failure(
+                on_failure,
+                VerifiedFailure(
+                    "process_failed",
+                    f"recovery process exited with code {rproc.returncode}",
+                ),
+            )
             return 1
 
 

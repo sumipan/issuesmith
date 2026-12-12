@@ -4,6 +4,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 import issuesmith
 from issuesmith.andon import Andon, answer_actions, classify_cause
 
@@ -89,6 +91,18 @@ def _andon_calls_without_rule_id(path: Path) -> list[int]:
         if not any(kw.arg == "rule_id" for kw in node.keywords):
             missing.append(node.lineno)
     return missing
+
+
+@pytest.mark.parametrize(
+    "rule_id",
+    ["design.declined", "design.verify_failed", "design.misconfigured"],
+)
+def test_design_failure_rule_ids_classify_cause_and_block_agent_resume(rule_id: str):
+    """Refs #9643 AC-7 — design failure andons are not agent-resumable."""
+    expected_cause = "line_defect" if rule_id == "design.misconfigured" else "issue_design"
+    andon = _andon({"failed_step": "design", "trigger": "step", "rule_ids": [rule_id]})
+    assert classify_cause(andon) == expected_cause
+    assert _resume_may_answer(andon, "design", prior_reruns=0) is False
 
 
 def test_reference_line_and_dispatch_andons_carry_rule_id():

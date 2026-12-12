@@ -522,45 +522,6 @@ def _truncate_result_reason(reason: str) -> str:
     return stripped
 
 
-def _ghdag_fence_line_indices(lines: list[str]) -> set[int]:
-    """Indices of lines inside the last top-level ```ghdag fence."""
-    start: int | None = None
-    for idx, line in enumerate(lines):
-        if line.strip().startswith("```ghdag"):
-            start = idx
-    if start is None:
-        return set()
-    blocked: set[int] = set()
-    for idx in range(start, len(lines)):
-        blocked.add(idx)
-        if idx > start and lines[idx].strip() == "```":
-            break
-    return blocked
-
-
-def _last_reason_colon_line(text: str) -> str:
-    last = ""
-    for line in text.splitlines():
-        if line.lstrip().startswith("REASON:"):
-            last = line
-    return last
-
-
-def _last_nonempty_result_line(text: str) -> str:
-    lines = text.splitlines()
-    blocked = _ghdag_fence_line_indices(lines)
-    for idx in range(len(lines) - 1, -1, -1):
-        line = lines[idx]
-        if not line.strip():
-            continue
-        if line.lstrip().startswith("```"):
-            continue
-        if idx in blocked:
-            continue
-        return line
-    return ""
-
-
 def _result_reason(result_path: str) -> tuple[str, str]:
     """Read failure code and reason text from a task result file (refs #9129)."""
     if not result_path:
@@ -578,19 +539,14 @@ def _result_reason(result_path: str) -> tuple[str, str]:
         block = parse_reply_block(text)
     except ReplyBlockError:
         block = None
-    if block is not None and block.status == "failed":
-        if block.code:
-            code = str(block.code)
-        if block.reason:
-            return code, _truncate_result_reason(str(block.reason))
+    if block is not None and block.status == "failed" and block.code:
+        code = str(block.code)
 
-    reason_line = _last_reason_colon_line(text)
-    if reason_line:
-        return code, _truncate_result_reason(reason_line)
+    from issuesmith.engine import failure_reason
 
-    fallback = _last_nonempty_result_line(text)
-    if fallback:
-        return code, _truncate_result_reason(fallback)
+    reason = failure_reason(text)
+    if reason:
+        return code, _truncate_result_reason(reason)
     return code, ""
 
 

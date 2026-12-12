@@ -178,6 +178,13 @@ _EN_MESSAGES: dict[str, str] = {
         "The reference develop line does not run implementation on milestone parents; "
         "use the SUB phase and child Issues instead."
     ),
+    # lines/develop/design (#9643)
+    "design.declined": "Design LLM stopped: {reason}",
+    "design.declined_no_reason": (
+        "Design LLM stopped without returning a reason in the failure reply."
+    ),
+    "design.verify_failed": "Design verify still failing: {report}",
+    "design.process_failed": "Design order process failed: {detail}",
     # ops/repair_step
     "repair_step.reentered": "repair step re-entered itself (ISSUESMITH_REPAIR_ACTIVE is set)",
     "repair_step.no_violations": "repair launched without violations",
