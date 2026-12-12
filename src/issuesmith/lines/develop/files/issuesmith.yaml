@@ -7,6 +7,9 @@ paths:
   template_dir: workflows/develop/prompts
   worktrees_dir: .worktrees
 engines:
+  design:
+    heavy: [[cursor, auto]]
+    timeout_sec: 1800
   implementation:
     heavy: [[cursor, auto]]
     timeout_sec: 3600
@@ -14,6 +17,15 @@ engines:
     heavy: [[cursor, auto]]
     timeout_sec: 1800
 phases:
+  # phases[].repos: omit to run design for every target; list repos to run design only
+  # for those targets (others pass through to develop). Remove this phase if unused.
+  - name: design
+    role: design
+    entry_step: design
+    handler: design
+    steps: [design]
+    writes_files: false
+    advance_when: [deps_terminal]
   - name: develop
     role: implementation
     entry_step: prepare
@@ -22,6 +34,13 @@ phases:
     advance_when: [deps_terminal]
 terminal_labels: [issuesmith:develop-done]
 steps:
+  design:
+    module: issuesmith.lines.develop.design
+    template: design.md
+    recover_template: design-recover.md
+    tier: {kind: design_doc}
+    verify: design_doc
+    requires: [deps]
   prepare:
     module: issuesmith.lines.develop.prepare
     requires: [deps, design_lint, ac_format, scope_coupling, allow_paths_forbidden, scope_breadth]
