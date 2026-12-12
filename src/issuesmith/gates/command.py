@@ -787,16 +787,11 @@ class CommandTestsGate:
             ]
 
         out_scope_failed = set(diagnostic_failed)
-        if baseline_unavailable:
-            base_broken_ids = sorted(out_scope_failed)
-            junit_failure_ids = sorted(set(in_scope_failures))
-        else:
-            base_broken_ids = []
-            junit_failure_ids = sorted(
-                set(in_scope_failures) | out_scope_failed
-            )
+        junit_failure_ids = sorted(
+            set(in_scope_failures) | out_scope_failed
+        )
 
-        if not junit_failure_ids and not base_broken_ids and not flaky_ids:
+        if not junit_failure_ids and not flaky_ids:
             return []
 
         if junit_failure_ids:
@@ -808,9 +803,6 @@ class CommandTestsGate:
                 f"; preexisting on origin/{self._base} (non-blocking):"
                 f" {', '.join(preexisting_ids)}"
             )
-        base_broken_hint = (
-            "Fix the base branch first, then resume the stopped step"
-        )
 
         violations: list[Violation] = []
         for test_id in flaky_ids:
@@ -826,24 +818,16 @@ class CommandTestsGate:
                 fix_hint=None,
             ))
         case_by_id = {c.test_id: c for c in out_of_scope_cases}
-        for test_id in base_broken_ids:
-            case = case_by_id[test_id]
-            violations.append(Violation(
-                rule_id="tests.base_broken",
-                severity="fail",
-                message=(
-                    f"{test_id} (out of change scope; still failing on rerun;"
-                    " could not be checked on base, base is likely broken;"
-                    f" file={case.file})"
-                ),
-                location=test_id,
-                auto_fixable=False,
-                fix_hint=base_broken_hint,
-            ))
         for test_id in junit_failure_ids:
             message = test_id
             if baseline_unavailable and test_id in in_scope_failures:
                 message += " baseline unavailable"
+            elif baseline_unavailable and test_id in out_scope_failed:
+                case = case_by_id[test_id]
+                message = (
+                    f"{test_id} (out of change scope; still failing on rerun;"
+                    f" base could not be checked; file={case.file})"
+                )
             violations.append(Violation(
                 rule_id="tests.junit_failure",
                 severity="fail",

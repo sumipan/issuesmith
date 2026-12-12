@@ -30,14 +30,12 @@ _CAUSES = (
     "contention",
     "environment",
     "issue_design",
-    "base_broken",
     "line_defect",
     "review_failed",
     "unknown",
 )
 
 _CAUSE_STRENGTH: dict[str, int] = {
-    "base_broken": 7,
     "issue_design": 6,
     "environment": 5,
     "line_defect": 4,
@@ -74,7 +72,6 @@ _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("merge.redo_failed", "line_defect"),
     ("review.", "review_failed"),
     ("repair.gave_up", "issue_design"),
-    ("tests.base_broken", "base_broken"),
     ("step.exit_nonzero", "transient"),
     ("engine.process_failed", "transient"),
     ("merge.redo_lease_failed", "contention"),
@@ -289,7 +286,6 @@ def fix_kinds_for(andon: Andon, actions: list[dict[str, Any]], cause: str | None
         return []
     cause = cause if cause is not None else classify_cause(andon)
     mapping: dict[str, list[str]] = {
-        "base_broken": ["fix_base"],
         "issue_design": ["edit_issue"],
         "environment": ["clean_env"],
         "line_defect": ["fix_line"],

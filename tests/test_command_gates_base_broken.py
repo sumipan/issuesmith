@@ -1,4 +1,4 @@
-"""CommandTestsGate baseline broken detection (Refs #9575)."""
+"""CommandTestsGate junit failures when baseline is unavailable (Refs #9575, #9645)."""
 
 from __future__ import annotations
 
@@ -14,9 +14,21 @@ import yaml
 
 from issuesmith.config import reset_config_cache
 from issuesmith.flaky_tests import FlakyTestCase
-from issuesmith.gates import is_non_repairable_rule_id
 from issuesmith.gates.command import CommandTestsGate, _baseline_junit_failed
-from tests.test_derived_allow_paths import _commit_all, _make_repo, _write
+from issuesmith.gates.worktree import WORKTREE_GATES
+from tests.test_command_gates_derived_allow import (
+    _junit_command,
+    _write_checks,
+)
+from tests.test_command_gates_derived_allow import _load_config as _load_derived_config
+from tests.test_derived_allow_paths import (
+    _MOD_BASE,
+    _MOD_CHANGED,
+    _TEST_USES_MOD,
+    _commit_all,
+    _make_repo,
+    _write,
+)
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -188,21 +200,45 @@ def test_baseline_unavailable_when_requested_case_not_run(
     assert result is None
 
 
-def test_out_of_scope_unverified_failure_is_base_broken(tmp_path: Path) -> None:
-    """Refs #9575 AC-3 — out-of-scope rerun failure with baseline None is base_broken."""
-    root = tmp_path
-    gate = _gate(root, _junit_writer(cases=[("C", "t", "tests/out_scope.py")]))
+@pytest.fixture()
+def mod_repo(tmp_path: Path) -> Path:
+    clone = _make_repo(tmp_path, {
+        "src/pkg/__init__.py": "",
+        "src/pkg/mod.py": _MOD_BASE,
+        "tests/test_uses_mod.py": _TEST_USES_MOD,
+    })
+    _write(clone, {"src/pkg/mod.py": _MOD_CHANGED})
+    _commit_all(clone, "change mod")
+    return clone
+
+
+def test_out_of_scope_unverified_failure_is_junit_failure(
+    mod_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9645 AC1 — unverified out-of-scope failure is junit_failure with derived path."""
+    _load_derived_config(tmp_path, monkeypatch)
+    _write_checks(
+        mod_repo,
+        _junit_command(
+            classname="ignored",
+            name="test_total",
+            file="tests/test_uses_mod.py",
+        ),
+    )
+    gate = WORKTREE_GATES["tests"](mod_repo, ["src/pkg/mod.py"], "main")
+    assert isinstance(gate, CommandTestsGate)
     with (
         patch("issuesmith.gates.command._baseline_junit_failed", return_value=None),
-        patch("issuesmith.gates.worktree.changed_files", return_value=["src/in_scope.py"]),
-        patch.object(gate, "_diagnose_out_of_scope", return_value=["C::t"]),
+        patch.object(gate, "_diagnose_out_of_scope", return_value=["ignored::test_total"]),
     ):
         violations = gate.check("", [])
 
-    assert [v.rule_id for v in violations] == ["tests.base_broken"]
-    assert "tests/out_scope.py" in violations[0].message
-    assert gate.derived_allow_paths == []
-    assert not [v for v in violations if v.rule_id == "tests.junit_failure"]
+    assert [v.rule_id for v in violations] == ["tests.junit_failure"]
+    assert "base could not be checked" in violations[0].message
+    assert "file=tests/test_uses_mod.py" in violations[0].message
+    assert gate.derived_allow_paths == ["tests/test_uses_mod.py"]
 
 
 def test_out_of_scope_failure_passing_on_base_is_junit_failure(tmp_path: Path) -> None:
@@ -232,8 +268,10 @@ def test_out_of_scope_failure_failing_on_base_is_not_counted(tmp_path: Path) -> 
     assert violations == []
 
 
-def test_in_scope_and_base_broken_both_reported(tmp_path: Path) -> None:
-    """Refs #9575 AC-6 — in-scope junit_failure and out-of-scope base_broken together."""
+def test_in_scope_and_unverified_out_of_scope_are_both_junit_failure(
+    tmp_path: Path,
+) -> None:
+    """Refs #9645 AC2 — in-scope and unverified out-of-scope failures are junit_failure."""
     root = tmp_path
     gate = _gate(
         root,
@@ -249,16 +287,16 @@ def test_in_scope_and_base_broken_both_reported(tmp_path: Path) -> None:
         patch("issuesmith.gates.command._baseline_junit_failed", return_value=None),
         patch("issuesmith.gates.worktree.changed_files", return_value=[]),
         patch.object(gate, "_diagnose_out_of_scope", return_value=["C::out"]),
-        patch.object(gate, "_derive", return_value=["tests/in_scope.py"]) as derive,
+        patch.object(
+            gate,
+            "_derive",
+            return_value=["tests/in_scope.py", "tests/out_scope.py"],
+        ) as derive,
     ):
         violations = gate.check("", [])
 
-    rule_ids = sorted(v.rule_id for v in violations)
-    assert rule_ids == ["tests.base_broken", "tests.junit_failure"]
-    assert derive.call_args[0][0] == ["C::in"]
-    assert gate.derived_allow_paths == ["tests/in_scope.py"]
-
-
-def test_base_broken_is_non_repairable() -> None:
-    """Refs #9575 AC-7 — tests.base_broken is non-repairable."""
-    assert is_non_repairable_rule_id("tests.base_broken") is True
+    assert [v.rule_id for v in violations] == ["tests.junit_failure", "tests.junit_failure"]
+    messages = {v.location: v.message for v in violations}
+    assert "baseline unavailable" in messages["C::in"]
+    assert "base could not be checked" in messages["C::out"]
+    assert sorted(derive.call_args[0][0]) == ["C::in", "C::out"]

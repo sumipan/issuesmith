@@ -5,7 +5,7 @@ import ast
 from pathlib import Path
 
 import issuesmith
-from issuesmith.andon import Andon, answer_actions, classify_cause, fix_kinds_for
+from issuesmith.andon import Andon, answer_actions, classify_cause
 
 
 def _andon(facts: dict) -> Andon:
@@ -89,33 +89,6 @@ def _andon_calls_without_rule_id(path: Path) -> list[int]:
         if not any(kw.arg == "rule_id" for kw in node.keywords):
             missing.append(node.lineno)
     return missing
-
-
-def test_base_broken_cause_fix_kinds_and_actions():
-    """Refs #9575 AC-8."""
-    andon = _andon(
-        {
-            "failed_step": "p1",
-            "trigger": "non_repairable",
-            "rule_ids": ["tests.base_broken"],
-        }
-    )
-    assert classify_cause(andon) == "base_broken"
-    actions = answer_actions(andon, prior_reruns=0)
-    assert fix_kinds_for(andon, actions) == ["fix_base"]
-    assert _resume_may_answer(andon, "p1", prior_reruns=0) is False
-
-
-def test_base_broken_outranks_issue_design():
-    """Refs #9575 AC-9."""
-    andon = _andon(
-        {
-            "failed_step": "p1",
-            "trigger": "non_repairable",
-            "rule_ids": ["tests.base_broken", "repair.gave_up"],
-        }
-    )
-    assert classify_cause(andon) == "base_broken"
 
 
 def test_reference_line_and_dispatch_andons_carry_rule_id():
