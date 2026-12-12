@@ -11,6 +11,7 @@ import yaml
 
 from issuesmith.config import StepConfig, get_config, reset_config_cache
 from issuesmith.contract import StepContext
+from issuesmith.engine import VerifiedFailure
 from issuesmith.lines.develop import design as develop_design
 
 
@@ -120,24 +121,100 @@ def test_design_step_passes_tier_from_issue_body(
     assert captured["tier"] == expected_tier
 
 
-def test_design_step_blocked_when_verifier_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("detail", "expect_in_summary"),
+    [
+        ("x" * 1001, "x" * 1000),
+        ("", "stopped without returning a reason"),
+    ],
+    ids=["truncates_reason", "no_reason_summary"],
+)
+def test_design_step_declined_andon_includes_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    detail: str,
+    expect_in_summary: str,
 ) -> None:
-    """Refs #9454 — non-zero verifier yields blocked andon mentioning verify failure."""
+    """Refs #9643 AC-4 — declined decision andon summarizes LLM reason."""
     _write_design_config(tmp_path, monkeypatch)
     fake_forge = MagicMock()
     fake_forge.issue_get.return_value = {"body": ""}
     monkeypatch.setattr(develop_design, "get_forge", lambda **_k: fake_forge)
 
+    def fake_verifier(*_args, **kwargs):
+        on_failure = kwargs.get("on_failure")
+        if on_failure is not None:
+            on_failure(VerifiedFailure("declined", detail))
+        return 1
+
     result = develop_design.run(
         _design_ctx(),
         _design_step(),
-        verifier=lambda *_a, **_k: 1,
+        verifier=fake_verifier,
+    )
+    assert result.status == "andon"
+    assert result.andon is not None
+    assert result.andon.kind == "decision"
+    assert result.andon.rule_id == "design.declined"
+    assert expect_in_summary in result.andon.summary
+    assert result.andon.options == ["resume_from_design", "reject"]
+
+
+def test_design_step_verify_failed_andon_includes_violations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9643 AC-5 — verify_failed blocked andon cites gate rule ids."""
+    _write_design_config(tmp_path, monkeypatch)
+    fake_forge = MagicMock()
+    fake_forge.issue_get.return_value = {"body": ""}
+    monkeypatch.setattr(develop_design, "get_forge", lambda **_k: fake_forge)
+    report = "rule_id: design_lint\nmessage: invalid heading\n"
+
+    def fake_verifier(*_args, **kwargs):
+        on_failure = kwargs.get("on_failure")
+        if on_failure is not None:
+            on_failure(VerifiedFailure("verify_failed", report))
+        return 1
+
+    result = develop_design.run(
+        _design_ctx(),
+        _design_step(),
+        verifier=fake_verifier,
     )
     assert result.status == "andon"
     assert result.andon is not None
     assert result.andon.kind == "blocked"
-    assert "verify still failing" in result.andon.summary
+    assert result.andon.rule_id == "design.verify_failed"
+    assert "design_lint" in result.andon.summary
+    assert result.andon.options == ["resume_from_design"]
+
+
+def test_design_step_process_failed_andon_uses_engine_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9643 AC-6 — process failure yields engine.process_failed blocked andon."""
+    _write_design_config(tmp_path, monkeypatch)
+    fake_forge = MagicMock()
+    fake_forge.issue_get.return_value = {"body": ""}
+    monkeypatch.setattr(develop_design, "get_forge", lambda **_k: fake_forge)
+
+    def fake_verifier(*_args, **kwargs):
+        on_failure = kwargs.get("on_failure")
+        if on_failure is not None:
+            on_failure(VerifiedFailure("process_failed", "role process exited with code 9"))
+        return 1
+
+    result = develop_design.run(
+        _design_ctx(),
+        _design_step(),
+        verifier=fake_verifier,
+    )
+    assert result.status == "andon"
+    assert result.andon is not None
+    assert result.andon.kind == "blocked"
+    assert result.andon.rule_id == "engine.process_failed"
+    assert "code 9" in result.andon.summary
+    assert result.andon.options == ["resume_from_design"]
 
 
 def test_design_step_without_recover_template_skips_recovery_loops(
