@@ -5,12 +5,23 @@ label_namespace: issuesmith
 reset_label: "issuesmith:reset"
 
 triggers:
+  - label: "issuesmith:design-ready"
+    handler: design
   - label: "issuesmith:develop-ready"
     handler: develop
   - label: "issuesmith:reset"
     handler: reset
 
 handlers:
+  design:
+    context_hook: "python3 -m issuesmith context"
+    steps:
+      - id: design
+        template: design
+        engine: shell
+        model: bash
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+
   develop:
     context_hook: "python3 -m issuesmith context"
     steps:

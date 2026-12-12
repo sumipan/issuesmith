@@ -11,7 +11,9 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
+from issuesmith.config import load_config, reset_config_cache
 from issuesmith.lines import LINES, extract_line
 from tests.workflows._develop_host import _PACKAGE_FILES, _REPO_ROOT
 
@@ -71,7 +73,7 @@ def test_reference_config_passes_config_show() -> None:
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
     steps = set(payload.get("steps") or {})
-    assert steps == {"verify", "prepare", "review", "merge", "implement", "repair"}
+    assert steps == {"verify", "prepare", "review", "merge", "implement", "repair", "design"}
 
 _EXPECTED_EXTRACT_PATHS = frozenset(
     {
@@ -84,8 +86,61 @@ _EXPECTED_EXTRACT_PATHS = frozenset(
         "workflows/develop/templates/merge.md",
         "workflows/develop/prompts/implement.md",
         "workflows/develop/prompts/review.md",
+        "workflows/develop/templates/design.md",
+        "workflows/develop/prompts/design.md",
+        "workflows/develop/prompts/design-recover.md",
     }
 )
+
+
+@pytest.fixture(autouse=True)
+def _reset_config_between_tests() -> None:
+    reset_config_cache()
+    yield
+    reset_config_cache()
+
+
+def test_extracted_reference_line_declares_design_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """refs #9450 AC1: extracted reference line runs design before develop."""
+    extract_line("develop", tmp_path)
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(tmp_path / "issuesmith.yaml"))
+    cfg = load_config()
+    assert [ph.name for ph in cfg.phases] == ["design", "develop"]
+    assert cfg.steps["design"].recover_template == "design-recover.md"
+    assert cfg.steps["design"].verify == "design_doc"
+
+
+def test_design_phase_repos_controls_pass_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """refs #9450 AC2: design phase repos list skips targets outside the list."""
+    dest = tmp_path / "host"
+    extract_line("develop", dest)
+    cfg_path = dest / "issuesmith.yaml"
+    data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    for phase in data["phases"]:
+        if phase["name"] == "design":
+            phase["repos"] = ["example/reference-host"]
+            break
+    data["supported_repos"] = ["example/reference-host", "example/other"]
+    cfg_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    cfg = load_config()
+    assert cfg.phase_passes_through("design", "example/other") is True
+    assert cfg.phase_passes_through("design", "example/reference-host") is False
+
+
+def test_extracted_reference_line_includes_design_wiring(tmp_path: Path) -> None:
+    """refs #9450 AC3: extracted line ships design shell, prompts, and workflow trigger."""
+    dest = tmp_path / "host"
+    extract_line("develop", dest)
+    for rel in (
+        "workflows/develop/templates/design.md",
+        "workflows/develop/prompts/design.md",
+        "workflows/develop/prompts/design-recover.md",
+    ):
+        assert (dest / rel).is_file(), rel
+    workflow = yaml.safe_load((dest / "workflows/issuesmith.yml").read_text(encoding="utf-8"))
+    triggers = {entry["label"]: entry["handler"] for entry in workflow["triggers"]}
+    assert triggers.get("issuesmith:design-ready") == "design"
 
 @pytest.fixture(scope="module")
 def built_wheel_site(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -156,7 +211,7 @@ def test_built_wheel_imports_reference_line_modules(tmp_path: Path, built_wheel_
     assert probe.returncode == 0, probe.stderr + probe.stdout
 
 def test_built_wheel_extract_line_writes_all_files(tmp_path: Path, built_wheel_site: Path) -> None:
-    """refs #7197 AC2: extract-line from wheel writes nine wiring files."""
+    """refs #7197 AC2: extract-line from wheel writes all packaged wiring files."""
     install_root = built_wheel_site
     dest = tmp_path / "extracted"
     (tmp_path / "cwd").mkdir()
