@@ -1509,7 +1509,7 @@ def _handle_retry_signal(
 
     uuid = (task_uuid if task_uuid is not None else os.environ.get("GHDAG_TASK_UUID", "")).strip()
     role = getattr(sig, "role", "") or ""
-    engines = _wait_quota_engines(role, ROLE_ENGINES)
+    engines = _wait_quota_engines(role, ROLE_ENGINES, sig.engines)
     after = _wait_quota_after(sig.after)
     if issue_number:
         project_issue(get_forge(), issue_number, lambda st: replace(st, waiting=True))
@@ -1526,12 +1526,16 @@ def _handle_retry_signal(
 
 
 def _wait_quota_engines(
-    role: str, role_engines: Mapping[str, Collection[str]]
+    role: str,
+    role_engines: Mapping[str, Collection[str]],
+    engines: Collection[str] = (),
 ) -> list[str]:
-    """Engines to pause: the role's engines, or every configured engine when the role is unknown.
+    """Engines to pause: explicit list, else the role's engines, else all configured.
 
     ghdag rejects an empty engine list as ``WAIT_QUOTA_INVALID``.
     """
+    if engines:
+        return sorted(engines)
     if role and role_engines.get(role):
         return sorted(role_engines[role])
     return sorted({engine for engines in role_engines.values() for engine in engines})

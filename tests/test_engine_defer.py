@@ -128,6 +128,82 @@ class TestExecuteAllEnginesPaused:
 
         assert exc_info.value.after == soon
 
+    def _patch_design_routes(self, monkeypatch, heavy, light):
+        monkeypatch.setattr("issuesmith.engine.HEAVY_ROUTES", {"design": heavy})
+        monkeypatch.setattr("issuesmith.engine.LIGHT_ROUTES", {"design": light})
+        monkeypatch.setattr(
+            "issuesmith.engine.ROLE_ENGINES",
+            {"design": tuple(engine for engine, _ in heavy)},
+        )
+        monkeypatch.setattr(
+            "issuesmith.engine.load_state",
+            lambda: {"design": {"engine": "claude", "model": "m2", "light_model": ""}},
+        )
+
+    def test_light_tier_wait_pauses_only_light_route_engines(
+        self, exe_mocks, monkeypatch
+    ):
+        """Issue #9694 — light wait pauses only light-route engines, not heavy-only ones."""
+        soon = _T0 + timedelta(hours=1)
+        later = _T0 + timedelta(hours=2)
+        heavy = (("codex", "m1"), ("claude", "m2"), ("cursor", "m3"))
+        light = (("codex", "m4"), ("claude", "m5"))
+        self._patch_design_routes(monkeypatch, heavy, light)
+        snap = _snap(
+            {
+                "codex": _paused(soon),
+                "claude": _paused(later),
+                "cursor": _available(),
+            }
+        )
+        exe_mocks["quota_gate"].snapshot.return_value = snap
+
+        with pytest.raises(RetrySignal) as exc_info:
+            _execute("design", "prompt", tier="light")
+
+        sig = exc_info.value
+        assert set(sig.engines) == {"codex", "claude"}
+        assert "cursor" not in sig.engines
+        assert sig.after == soon
+
+    def test_heavy_tier_wait_pauses_heavy_route_engines(self, exe_mocks, monkeypatch):
+        """Issue #9694 — heavy-tier wait pauses all heavy-route engines."""
+        soon = _T0 + timedelta(hours=1)
+        later = _T0 + timedelta(hours=2)
+        even_later = _T0 + timedelta(hours=3)
+        heavy = (("codex", "m1"), ("claude", "m2"), ("cursor", "m3"))
+        light = (("codex", "m4"), ("claude", "m5"))
+        self._patch_design_routes(monkeypatch, heavy, light)
+        snap = _snap(
+            {
+                "codex": _paused(soon),
+                "claude": _paused(later),
+                "cursor": _paused(even_later),
+            }
+        )
+        exe_mocks["quota_gate"].snapshot.return_value = snap
+
+        with pytest.raises(RetrySignal) as exc_info:
+            _execute("design", "prompt")
+
+        assert set(exc_info.value.engines) == {"codex", "claude", "cursor"}
+
+    def test_light_tier_without_light_route_pauses_heavy_engines(
+        self, exe_mocks, monkeypatch
+    ):
+        """Issue #9694 — no light route falls back to heavy candidates for light tier."""
+        soon = _T0 + timedelta(hours=1)
+        later = _T0 + timedelta(hours=2)
+        heavy = (("codex", "m1"), ("claude", "m2"))
+        self._patch_design_routes(monkeypatch, heavy, None)
+        snap = _snap({"codex": _paused(soon), "claude": _paused(later)})
+        exe_mocks["quota_gate"].snapshot.return_value = snap
+
+        with pytest.raises(RetrySignal) as exc_info:
+            _execute("design", "prompt", tier="light")
+
+        assert set(exc_info.value.engines) == {"codex", "claude"}
+
 
 # ==================== 3 adapter × RetrySignal (parent AC-7) ====================
 
