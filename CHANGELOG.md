@@ -7,6 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.244.10 - 2026-12-13
+
+### Added
+
+- develop: add design step module and recover_template config
+- develop-line: add design phase wiring to reference line
+- engine: split design step failures via run_verified on_failure
+
+### Fixed
+
+- dispatch: keep andons open during diagnosis (#9647)
+- gates: route unverified out-of-scope failures to repair
+- develop: add rule_id to design step andons
+- quota: pause only tier route engines on WAIT_QUOTA (#9694)
+- dispatch: include allow_paths in repair violation text
+- engine: align failure_reason fallback with ghdag reply splitting
+
 ## 0.244.9 - 2026-12-12
 
 ### Added
