@@ -1327,8 +1327,16 @@ def _execute(
     paused = _paused_engines(role, quota_snap)
     llm_route = _build_role_route(role, selection, tier, paused)
     if not llm_route:
-        after = _earliest_paused_resume_at(list(ROLE_ENGINES[role]), quota_snap)
-        raise RetrySignal(reason=RetryReason.QUOTA_PAUSED, after=after, role=role)
+        candidates = tuple(
+            engine for engine, _ in _build_role_route(role, selection, tier, ())
+        )
+        after = _earliest_paused_resume_at(list(candidates), quota_snap)
+        raise RetrySignal(
+            reason=RetryReason.QUOTA_PAUSED,
+            after=after,
+            role=role,
+            engines=candidates,
+        )
 
     remaining_timeout = total_deadline - time.monotonic()
     if remaining_timeout < 1.0:

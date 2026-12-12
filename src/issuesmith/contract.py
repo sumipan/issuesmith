@@ -392,10 +392,12 @@ class RetrySignal(RuntimeError):
         reason: RetryReason,
         after: datetime | None = None,
         role: str = "",
+        engines: tuple[str, ...] = (),
     ) -> None:
         self.reason = reason
         self.after = after
         self.role = role
+        self.engines = tuple(engines)
         if reason == RetryReason.QUOTA_PAUSED and role:
             msg = f"All engines paused for role {role}"
         else:
