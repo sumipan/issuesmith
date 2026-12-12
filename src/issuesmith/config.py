@@ -139,6 +139,7 @@ _STEP_CONFIG_KEYS = frozenset({
     "input_kind",
     "module",
     "recheck",
+    "recover_template",
     "redo_on_conflict",
     "repair",
     "requires",
@@ -370,6 +371,7 @@ class StepConfig:
     review: ReviewConfig | None = None
     tier: TierConfig | None = None
     verify: Literal["design_doc"] | None = None
+    recover_template: str | None = None
 
 
 _DEFAULT_STEPS: dict[str, StepConfig] = {}
@@ -1263,6 +1265,15 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
         if "verify" in conf:
             verify = _build_step_verify(conf.get("verify"), str(step_id))
 
+        recover_template: str | None = None
+        if "recover_template" in conf:
+            recover_raw = conf["recover_template"]
+            if not isinstance(recover_raw, str) or not recover_raw.strip():
+                raise ConfigError(
+                    f"steps.{step_id}.recover_template must be a non-empty string"
+                )
+            recover_template = str(recover_raw)
+
         redo_on_conflict: str | None = None
         if "redo_on_conflict" in conf:
             redo_raw = conf["redo_on_conflict"]
@@ -1291,6 +1302,7 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
             review=review,
             tier=tier,
             verify=verify,
+            recover_template=recover_template,
         )
     _validate_redo_on_conflict_refs(steps)
     return steps

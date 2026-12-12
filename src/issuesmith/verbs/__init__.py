@@ -14,6 +14,7 @@ from issuesmith.engine import (
 )
 from issuesmith.ops.dispatch import map_step_result
 from issuesmith.ops.publish import PublishResult
+from issuesmith.step_tier import determine_tier
 from issuesmith.verbs.acceptance import (
     AcceptanceError,
     AcceptanceVerdict,
@@ -72,6 +73,7 @@ __all__ = [
     "close_issue",
     "read_result",
     "create_child",
+    "determine_tier",
     "ensure_base_included",
     "exec_file",
     "extract_contract",

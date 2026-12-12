@@ -393,6 +393,9 @@
               "type": "string"
             }
           },
+          "recover_template": {
+            "description": "issuesmith.yaml key 'recover_template'."
+          },
           "review": {
             "type": "object",
             "additionalProperties": false,
