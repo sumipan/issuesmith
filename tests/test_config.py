@@ -526,9 +526,11 @@ def test_milestone_label_defaults_to_none(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
     reset_config_cache()
-    from issuesmith.config import get_config
+    from issuesmith.config import _build_milestone_label, get_config
 
     assert get_config().milestone_label is None
+    # conftest injects milestone_label when the key is absent, so check omission directly.
+    assert _build_milestone_label({"repo": _LEGACY_REPO}) is None
 
 
 def test_milestone_label_rejects_non_string(tmp_path, monkeypatch):
