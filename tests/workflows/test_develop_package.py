@@ -29,8 +29,6 @@ _ALLOWED_ISSMITH_IMPORTS = frozenset(
         "issuesmith.config",
         "issuesmith.andon",
         "issuesmith.forge",
-        "issuesmith.bump_commits",
-        "issuesmith.version_policy",
         "issuesmith.merge",
         "issuesmith.diagnose",
         "issuesmith.engine",

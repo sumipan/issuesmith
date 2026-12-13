@@ -351,14 +351,6 @@ def _git(cwd: Path, *args: str) -> str:
     ).stdout
 
 
-def test_publish_exports_bump_helpers() -> None:
-    from issuesmith.ops import publish
-
-    assert "_run_version_bump" in publish.__all__
-    assert "_bump_versions_in_range" in publish.__all__
-    assert publish.run_version_bump is publish._run_version_bump
-
-
 def test_allow_paths_forbidden_registry_entry() -> None:
     from issuesmith.gates import GATE_REGISTRY
 
@@ -411,8 +403,8 @@ def _pr_scope_pyproject_repo(tmp_path: Path) -> Path:
     return wt
 
 
-def test_pr_scope_gate_allows_publish_bump_only_pyproject(tmp_path: Path) -> None:
-    """#6177: publish bump-only pyproject diff is in scope without allow_paths entry."""
+def test_pr_scope_gate_rejects_publish_bump_only_pyproject(tmp_path: Path) -> None:
+    """Refs #9042 — publish bump-only pyproject is out of allow without allow_paths entry."""
     from issuesmith.gates.pr_scope import PrScopeGate
 
     wt = _pr_scope_pyproject_repo(tmp_path)
@@ -421,7 +413,10 @@ def test_pr_scope_gate_allows_publish_bump_only_pyproject(tmp_path: Path) -> Non
     )
     _git(wt, "commit", "-q", "-am", "chore: bump version to 0.2.0 (Z: Z)")
     gate = PrScopeGate(wt, ["src/**"], "main")
-    assert gate.check("", []) == []
+    violations = gate.check("", [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "pr_scope.out_of_allow"
+    assert violations[0].location == "pyproject.toml"
 
 
 def test_pr_scope_gate_rejects_pyproject_non_version_change_after_bump(tmp_path: Path) -> None:

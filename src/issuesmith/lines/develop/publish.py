@@ -20,7 +20,6 @@ _PUBLISH_FAILURE_MAP: dict[str, tuple[Literal["blocked", "broken"], str]] = {
     "DIRTY_WORKTREE": ("broken", "publish.dirty_worktree"),
     "FETCH_FAILED": ("broken", "publish.fetch_failed"),
     "DIFF_GATE_FAILED": ("broken", "publish.diff_gate_failed"),
-    "BUMP_FAILED": ("broken", "publish.bump_failed"),
     "PUSH_FAILED": ("broken", "publish.push_failed"),
     "PR_LIST_FAILED": ("broken", "publish.pr_list_failed"),
     "PR_CREATE_FAILED": ("broken", "publish.pr_create_failed"),

@@ -43,11 +43,9 @@ from issuesmith.verbs.finalize import (
 )
 from issuesmith.verbs.merge import find_pr, merge_pr, merge_state
 from issuesmith.verbs.publish import (
-    RebumpResult,
     pr_title_and_body,
     publish_branch,
     publish_pr,
-    rebump_onto_base,
 )
 from issuesmith.verbs.worktree import (
     WorktreeError,
@@ -86,11 +84,9 @@ __all__ = [
     "pre_llm_violations",
     "prepare_worktree",
     "PublishResult",
-    "RebumpResult",
     "pr_title_and_body",
     "publish_branch",
     "publish_pr",
-    "rebump_onto_base",
     "resolve",
     "resolve_base_ref",
     "route",

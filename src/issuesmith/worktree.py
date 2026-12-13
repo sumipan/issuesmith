@@ -590,19 +590,6 @@ def ensure_base_included(
     if ancestor.returncode == 0:
         return None
 
-    from issuesmith.bump_commits import BumpCommitsError, drop_bump_commits_before_rebase
-
-    try:
-        drop_bump_commits_before_rebase(worktree_dir, base_branch)
-    except BumpCommitsError as exc:
-        return _stale_base_rebase_conflict_andon(
-            worktree_dir,
-            base_branch,
-            issue_number,
-            caller_step,
-            f"bump commit removal failed: {exc}",
-        )
-
     ancestor = subprocess.run(
         ["git", "-C", str(worktree_dir), "merge-base", "--is-ancestor", base_sha, "HEAD"],
         capture_output=True,
