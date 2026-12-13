@@ -600,7 +600,10 @@ def _queue_env_base() -> Path | None:
     # (…/pytest-N). Per-test fixtures use …/pytest-N/test_* /queue instead.
     pytest_test = os.environ.get("PYTEST_CURRENT_TEST")
     if pytest_test and re.fullmatch(r"pytest-\d+", base.name):
-        digest = hashlib.sha256(pytest_test.encode()).hexdigest()[:16]
+        # Drop the " (setup)" / " (call)" / " (teardown)" suffix so fixtures and the
+        # test body of the same test share one directory.
+        node_id = pytest_test.rsplit(" (", 1)[0]
+        digest = hashlib.sha256(node_id.encode()).hexdigest()[:16]
         base = base / digest
     return base
 
