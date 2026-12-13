@@ -623,7 +623,7 @@ class ExternalLeakGate:
 
 
 class BaseFreshnessGate:
-    """Check that the worktree branch is up-to-date with origin/<base>; fix via ff-merge."""
+    """Check origin/<base> is merged in without merge commits; rebase fixes lag."""
 
     def __init__(self, worktree_path: Path, base_branch: str) -> None:
         self._root = worktree_path
@@ -654,6 +654,40 @@ class BaseFreshnessGate:
                 auto_fixable=False,
                 fix_hint=f"Manually fetch origin/{self._base}",
             )]
+        rebase_hint = f"git rebase origin/{self._base}"
+        proc_merges = subprocess.run(
+            [
+                "git",
+                "rev-list",
+                "--merges",
+                "--abbrev-commit",
+                f"origin/{self._base}..HEAD",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=str(self._root),
+        )
+        if proc_merges.returncode == 0:
+            merge_shas = [
+                line.strip() for line in proc_merges.stdout.splitlines() if line.strip()
+            ]
+            if merge_shas:
+                shas = ", ".join(merge_shas)
+                base_ref = f"origin/{self._base}"
+                return [Violation(
+                    rule_id="base_freshness.merge_commit",
+                    severity="fail",
+                    message=(
+                        f"Work branch contains merge commit(s): {shas}. "
+                        f"Do not merge {base_ref} into the work branch. "
+                        f"Run `{rebase_hint}` and resolve conflicts commit by "
+                        "commit; the rebase drops the merge commits."
+                    ),
+                    location=None,
+                    auto_fixable=False,
+                    fix_hint=rebase_hint,
+                )]
         proc2 = subprocess.run(
             ["git", "rev-list", "--count", f"HEAD..origin/{self._base}"],
             capture_output=True, text=True, check=False,
