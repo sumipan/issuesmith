@@ -420,11 +420,6 @@ def _result_target_repo(ctx: StepContext, issue_repo: str) -> str:
     return target or issue_repo
 
 
-def _result_version(worktree: Path, base: str) -> str:
-    del worktree, base
-    return "-"
-
-
 def _result_merge_commit_after_pr(worktree: Path, base: str) -> str:
     head_proc = _git(worktree, "rev-parse", "HEAD")
     if head_proc.returncode != 0:
@@ -707,7 +702,6 @@ def _merge_without_pr_flow(
 ) -> StepResult:
     base = ctx.base_branch.strip() or "main"
     target_repo = ctx.target_repo.strip()
-    version = _result_version(worktree, base)
     try:
         old_sha, new_sha = _merge_without_pr(worktree, base)
     except _RebaseConflict as exc:
@@ -766,7 +760,7 @@ def _merge_without_pr_flow(
         target_repo=_result_target_repo(ctx, issue_repo),
         pr="-",
         merge_commit=new_sha,
-        version=version,
+        version="-",
     )
     close_issue(issue_client, issue)
     return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
@@ -844,7 +838,6 @@ def _merge_pr_path(
     if merge_result is not None:
         return merge_result
 
-    version = _result_version(worktree, base)
     merge_commit = _result_merge_commit_after_pr(worktree, base)
     pr_url = _result_pr_url(pr_client, pr_repo, pr)
 
@@ -866,7 +859,7 @@ def _merge_pr_path(
         target_repo=_result_target_repo(ctx, issue_repo),
         pr=pr_url,
         merge_commit=merge_commit,
-        version=version,
+        version="-",
     )
     close_issue(issue_client, issue)
     return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)

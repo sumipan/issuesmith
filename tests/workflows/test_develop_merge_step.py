@@ -88,7 +88,6 @@ def test_same_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> N
     monkeypatch.setattr(develop_merge, "_locate_pr", lambda *_a, **_k: next(locate))
     monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: client)
     monkeypatch.setattr(develop_merge, "_merge_via_pr", lambda *_a, **_k: None)
-    monkeypatch.setattr(develop_merge, "_result_version", lambda *_a, **_k: "1.0.0")
     monkeypatch.setattr(develop_merge, "_result_merge_commit_after_pr", lambda *_a, **_k: "sha")
     monkeypatch.setattr(develop_merge, "_result_pr_url", lambda *_a, **_k: "url")
     monkeypatch.setattr(develop_merge, "cleanup_worktrees", lambda *_a, **_k: None)
@@ -157,7 +156,6 @@ def test_cross_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(develop_merge, "_locate_pr", lambda *_a, **_k: next(locate))
     monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: client)
     monkeypatch.setattr(develop_merge, "_merge_via_pr", lambda *_a, **_k: None)
-    monkeypatch.setattr(develop_merge, "_result_version", lambda *_a, **_k: "1.0.0")
     monkeypatch.setattr(develop_merge, "_result_merge_commit_after_pr", lambda *_a, **_k: "sha")
     monkeypatch.setattr(develop_merge, "_result_pr_url", lambda *_a, **_k: "url")
     monkeypatch.setattr(develop_merge, "cleanup_worktrees", lambda *_a, **_k: None)
@@ -232,7 +230,6 @@ def test_merge_step_result_comment_not_duplicated_on_rerun(
     monkeypatch.setattr(develop_merge, "merge_pr", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_result_pr_url", lambda *_a, **_k: "https://example/pull/1")
     monkeypatch.setattr(develop_merge, "_result_merge_commit_after_pr", lambda *_a, **_k: "abc")
-    monkeypatch.setattr(develop_merge, "_result_version", lambda *_a, **_k: "1.0.0")
     ctx = _merge_step_ctx(worktree, str(number))
     assert develop_merge.run(ctx, StepConfig()).status == "done"
     assert develop_merge.run(ctx, StepConfig()).status == "done"
@@ -274,7 +271,6 @@ def test_merge_step_writes_result_before_close(
     monkeypatch.setattr(develop_merge, "merge_pr", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_result_pr_url", lambda *_a, **_k: "-")
     monkeypatch.setattr(develop_merge, "_result_merge_commit_after_pr", lambda *_a, **_k: "-")
-    monkeypatch.setattr(develop_merge, "_result_version", lambda *_a, **_k: "-")
     ctx = _merge_step_ctx(worktree, str(number))
     assert develop_merge.run(ctx, StepConfig()).status == "done"
     assert states == ["OPEN"]
