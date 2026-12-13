@@ -231,25 +231,20 @@ class DevelopLineHooks(AuditHooks):
                 from dataclasses import replace
 
                 from issuesmith.ops.labels import project_issue
-                from issuesmith.projection import phase_for_step, state_from_labels
+                from issuesmith.projection import phase_for_step
 
-                client = get_forge()
-                labels = client.issue_get(issue_num, fields=["labels"]).get("labels", [])
-                label_names = [
-                    lbl["name"] if isinstance(lbl, dict) else str(lbl) for lbl in labels
-                ]
                 phase = phase_for_step(step, cfg)
-                if phase is not None and state_from_labels(label_names, cfg).andon_kinds:
-
+                if phase is not None:
+                    # project_issue reads the labels once; andon_kinds come from those labels.
                     def change(st):
-                        if st.phases.get(phase) != "running":
+                        if not st.andon_kinds or st.phases.get(phase) != "running":
                             return st
                         return replace(
                             st,
                             phases={k: v for k, v in st.phases.items() if k != phase},
                         )
 
-                    project_issue(client, issue_num, change, config=cfg)
+                    project_issue(get_forge(), issue_num, change, config=cfg)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors
             print(f"[develop_hooks] failure phase record failed: {exc}", file=sys.stderr)
         namespaces = self._comment_namespaces(runner)
