@@ -9,7 +9,7 @@ from typing import Literal
 
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
-from issuesmith.verbs import PublishResult, publish_pr
+from issuesmith.verbs.publish import PublishResult, publish_pr
 
 _AUTO_FIX_COMMIT_MESSAGE = "Apply gate auto-fixes"
 

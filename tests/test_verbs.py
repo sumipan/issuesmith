@@ -8,13 +8,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from issuesmith import verbs
-from issuesmith.verbs import (
-    cleanup_worktrees,
-    find_pr,
-    merge_pr,
-    merge_state,
-    publish_branch,
-)
+from issuesmith.verbs.finalize import cleanup_worktrees
+from issuesmith.verbs.merge import find_pr, merge_pr, merge_state
+from issuesmith.verbs.publish import publish_branch
 
 # prepare_worktree contract tests live in tests/test_verbs_worktree.py (#6581).
 

@@ -32,23 +32,11 @@ def is_non_repairable_rule_id(rule_id: str) -> bool:
 
 
 __all__ = [
-    "Verdict",
     "GateBuildContext",
     "GateBuildError",
     "GateEntry",
     "RequiresGate",
-    "GATE_REGISTRY",
-    "NON_REPAIRABLE_RULE_IDS",
-    "ENVIRONMENT_RULE_IDS",
-    "is_non_repairable_rule_id",
-    "resolve_gate",
-    "validate_step_requires",
-    "check_scope",
-    "check_pr_scope",
-    "check_ac_complete",
-    "check_deps",
     "Violation",
-    "Gate",
     "PreconditionContext",
     "normalize_allow_path",
     "external_target_state",
@@ -287,11 +275,6 @@ def resolve_gate(gate_id: str) -> GateEntry:
 
 # Import after registry is built to avoid circular-import issues.
 from issuesmith.gate_registry import Violation  # noqa: E402
-from issuesmith.gates.ac_complete import check_ac_complete  # noqa: E402
-from issuesmith.gates.base import Gate  # noqa: E402
-from issuesmith.gates.dep import check_deps  # noqa: E402
-from issuesmith.gates.pr_scope import check_pr_scope  # noqa: E402
-from issuesmith.gates.scope import check_scope  # noqa: E402
 from issuesmith.gates.worktree import external_target_state  # noqa: E402
 from issuesmith.pr_scope import normalize_allow_path  # noqa: E402
 from issuesmith.preconditions import PreconditionContext  # noqa: E402

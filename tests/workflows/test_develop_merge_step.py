@@ -60,7 +60,7 @@ def _issue_comments(client, number: int) -> list[str]:
 def test_same_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> None:
     """refs sumipan/nexus#8011 — merge pr_create uses publish metadata (same repo)."""
     from issuesmith.lines.develop import merge as develop_merge
-    from issuesmith.verbs import pr_title_and_body
+    from issuesmith.verbs.publish import pr_title_and_body
 
     worktree = tmp_path / "wt"
     subprocess.run(
@@ -128,7 +128,7 @@ def test_same_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> N
 def test_cross_repo_merge_uses_publish_metadata(tmp_path: Path, monkeypatch) -> None:
     """refs sumipan/nexus#8011 — merge pr_create uses publish metadata (cross repo)."""
     from issuesmith.lines.develop import merge as develop_merge
-    from issuesmith.verbs import pr_title_and_body
+    from issuesmith.verbs.publish import pr_title_and_body
 
     worktree = tmp_path / "wt"
     subprocess.run(

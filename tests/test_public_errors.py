@@ -19,8 +19,6 @@ from issuesmith.merge import MergeStateInfo, MergeStateTimeoutError, wait_merge_
 from issuesmith.observe.main_health import MainHealthError, _ensure_worktree
 from issuesmith.pr_scope import DerivedAllowPathsError, derived_allow_paths_from_result
 from issuesmith.queue_store import QueueBlock, QueueStore, QueueValidationError
-from issuesmith.verbs.acceptance import AcceptanceError, check_acceptance
-from issuesmith.verbs.children import ChildPlanError, plan_children
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -29,8 +27,6 @@ _STDILIB_BASE: dict[str, type[BaseException]] = {
     "QueueValidationError": ValueError,
     "DerivedAllowPathsError": ValueError,
     "ProposalError": ValueError,
-    "AcceptanceError": RuntimeError,
-    "ChildPlanError": RuntimeError,
     "GateBuildError": ValueError,
     "CommandStartError": RuntimeError,
     "LabelWriteForbidden": RuntimeError,
@@ -45,8 +41,6 @@ _ERROR_CODES = {
     "QueueValidationError": "INVALID_VALUE",
     "DerivedAllowPathsError": "INVALID_VALUE",
     "ProposalError": "INVALID_VALUE",
-    "AcceptanceError": "INVALID_VALUE",
-    "ChildPlanError": "INVALID_VALUE",
     "GateBuildError": "CONFIG_ERROR",
     "CommandStartError": "FAILED",
     "LabelWriteForbidden": "CONFLICT",
@@ -67,8 +61,6 @@ def test_public_error_classes_preserve_contract(name: str) -> None:
         "QueueValidationError": QueueValidationError,
         "DerivedAllowPathsError": DerivedAllowPathsError,
         "ProposalError": ProposalError,
-        "AcceptanceError": AcceptanceError,
-        "ChildPlanError": ChildPlanError,
         "GateBuildError": GateBuildError,
         "CommandStartError": CommandStartError,
         "LabelWriteForbidden": LabelWriteForbidden,
@@ -89,7 +81,6 @@ def test_public_error_classes_preserve_contract(name: str) -> None:
         QueueValidationError("bad queue value"),
         DerivedAllowPathsError("bad derived path"),
         ProposalError("bad proposal"),
-        AcceptanceError("bad acceptance contract"),
         GateBuildError("bad gate config"),
         CommandStartError("bad command"),
         GateMaterializationError("bad gate worktree"),
@@ -142,33 +133,6 @@ def test_proposal_error_hint() -> None:
             issue_body="",
             config=MagicMock(),
         )
-    assert exc.value.hint
-
-
-def test_acceptance_error_hint() -> None:
-    from unittest.mock import patch
-
-    with patch(
-        "issuesmith.verbs.acceptance.materialize_gate_root",
-        side_effect=GateMaterializationError(
-            "fetch failed",
-            hint="git fetch -q origin main in /path/to/repo",
-        ),
-    ):
-        with pytest.raises(AcceptanceError) as exc:
-            check_acceptance("", [], repos={"x/y": REPO_ROOT}, base_branch="main")
-    assert exc.value.hint
-
-
-def test_child_plan_error_hint() -> None:
-    client = MagicMock()
-    client.issue_get.return_value = {
-        "body": "```yaml\ntarget_repo: sumipan/issuesmith\n```\n",
-        "labels": [],
-        "milestone": {"number": 1},
-    }
-    with pytest.raises(ChildPlanError) as exc:
-        plan_children(client, 1, repo="sumipan/issuesmith")
     assert exc.value.hint
 
 

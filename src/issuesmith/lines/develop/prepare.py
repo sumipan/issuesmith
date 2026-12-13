@@ -8,7 +8,7 @@ from pathlib import Path
 from issuesmith.config import get_config
 from issuesmith.contract import Andon, StepConfig, StepContext, StepResult
 from issuesmith.forge import get_forge
-from issuesmith.verbs import WorktreeError, prepare_worktree
+from issuesmith.verbs.worktree import WorktreeError, prepare_worktree
 
 _MILESTONE_LABEL = "scope:milestone"
 

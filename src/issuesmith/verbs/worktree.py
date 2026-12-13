@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable
 from pathlib import Path
 
 from ghdag.forge import ForgePort
@@ -13,7 +12,6 @@ from issuesmith.worktree import (
     WorktreeError,
     clone_if_missing,
     fetch_base_or_raise,
-    handle_milestone,
     resolve_base_ref,
     validate_branch,
 )
@@ -23,7 +21,6 @@ from issuesmith.worktree import prepare_worktree as _prepare_worktree
 
 __all__ = [
     "WorktreeError",
-    "block_design_only_issue",
     "ensure_base_included",
     "prepare_worktree",
     "resolve_base_ref",
@@ -138,29 +135,4 @@ def ensure_base_included(
         issue_number,
         stale_base_comment_template=stale_base_comment_template,
         caller_step=caller_step,
-    )
-
-
-def block_design_only_issue(
-    client: ForgePort,
-    issue_number: int,
-    *,
-    comment: str,
-    on_transition: Callable[[int], None] | None = None,
-    stderr_error: str | None = None,
-) -> StepResult:
-    """Block milestone-scoped issues from entering implementation."""
-    if stderr_error is None:
-        return handle_milestone(
-            client,
-            issue_number,
-            comment=comment,
-            on_transition=on_transition,
-        )
-    return handle_milestone(
-        client,
-        issue_number,
-        comment=comment,
-        on_transition=on_transition,
-        stderr_error=stderr_error,
     )

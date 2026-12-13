@@ -8,7 +8,9 @@ from unittest.mock import patch
 import pytest
 
 import issuesmith.gates as gates_mod
-from issuesmith.gates import Verdict, check_ac_complete, check_deps, check_pr_scope, check_scope
+from issuesmith.gates import Verdict
+from issuesmith.gates.dep import check_deps
+from issuesmith.gates.scope import check_scope
 
 # ---------------------------------------------------------------------------
 # Verdict dataclass
@@ -71,43 +73,6 @@ def test_check_scope_returns_verdict_failed_when_exceeded(tmp_path: Path) -> Non
     assert "files: 20 > 5" in result.reasons
 
 
-# ---------------------------------------------------------------------------
-# check_pr_scope
-# ---------------------------------------------------------------------------
-
-
-def test_check_pr_scope_returns_verdict_passed_when_in_scope() -> None:
-    with patch("issuesmith.gates.pr_scope.check_pr_diff_scope", return_value=[]):
-        result = check_pr_scope(["src/foo.py"], ["src/**"])
-    assert isinstance(result, Verdict)
-    assert result.passed is True
-    assert result.reasons == []
-
-
-def test_check_pr_scope_returns_verdict_failed_when_out_of_scope() -> None:
-    from issuesmith.gate_registry import Violation
-
-    violation = Violation(
-        rule_id="pr_diff_scope.out_of_scope",
-        severity="fail",
-        message="out of scope: docs/README.md (not in allow_paths)",
-        location="docs/README.md",
-        auto_fixable=False,
-        fix_hint=None,
-    )
-    with patch("issuesmith.gates.pr_scope.check_pr_diff_scope", return_value=[violation]):
-        result = check_pr_scope(["docs/README.md"], ["src/**"])
-    assert isinstance(result, Verdict)
-    assert result.passed is False
-    assert any("out of scope" in r for r in result.reasons)
-
-
-def test_check_pr_scope_dot_slash_allow_path_passes() -> None:
-    """#4813: ``./`` prefixed allow_paths match diff filenames without the prefix."""
-    result = check_pr_scope(["README.md"], ["./README.md"], [])
-    assert result.passed is True
-
-
 def test_pr_scope_gate_allows_dot_slash_allow_path(tmp_path: Path) -> None:
     """#4813: PrScopeGate treats ``./README.md`` as allowing ``README.md``."""
     from issuesmith.gates.pr_scope import PrScopeGate
@@ -115,39 +80,6 @@ def test_pr_scope_gate_allows_dot_slash_allow_path(tmp_path: Path) -> None:
     gate = PrScopeGate(tmp_path, ["./README.md"], "main")
     with patch("issuesmith.gates.worktree.changed_files", return_value=["README.md"]):
         assert gate.check("", []) == []
-
-
-# ---------------------------------------------------------------------------
-# check_ac_complete
-# ---------------------------------------------------------------------------
-
-
-def test_check_ac_complete_returns_verdict_passed_on_proceed() -> None:
-    gate_result = {"action": "proceed", "unchecked_count": 0, "has_section": True,
-                   "has_migration_label": False, "contract_failures": []}
-    with patch("issuesmith.gates.ac_complete.check_gate", return_value=gate_result):
-        result = check_ac_complete("## Acceptance Criteria\n- [x] done\n", [])
-    assert isinstance(result, Verdict)
-    assert result.passed is True
-
-
-def test_check_ac_complete_returns_verdict_failed_on_retry_with_contract_failures() -> None:
-    gate_result = {"action": "retry", "unchecked_count": 0, "has_section": True,
-                   "has_migration_label": False, "contract_failures": ["path missing: src/x.py"]}
-    with patch("issuesmith.gates.ac_complete.check_gate", return_value=gate_result):
-        result = check_ac_complete("body text", [])
-    assert isinstance(result, Verdict)
-    assert result.passed is False
-    assert "path missing: src/x.py" in result.reasons
-
-
-def test_check_ac_complete_returns_verdict_failed_on_migrate() -> None:
-    gate_result = {"action": "migrate", "unchecked_count": 1, "has_section": True,
-                   "has_migration_label": True, "contract_failures": []}
-    with patch("issuesmith.gates.ac_complete.check_gate", return_value=gate_result):
-        result = check_ac_complete("body text", ["scope:migration"])
-    assert isinstance(result, Verdict)
-    assert result.passed is False
 
 
 # ---------------------------------------------------------------------------

@@ -13,18 +13,15 @@ from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
 from issuesmith.merge import verify_local_merge
-from issuesmith.verbs import (
+from issuesmith.verbs.finalize import (
     cleanup_branches,
     cleanup_worktrees,
     close_issue,
-    find_pr,
-    merge_pr,
-    merge_state,
-    pr_title_and_body,
-    publish_branch,
     read_result,
     write_result,
 )
+from issuesmith.verbs.merge import find_pr, merge_pr, merge_state
+from issuesmith.verbs.publish import pr_title_and_body, publish_branch
 
 
 def _repo_slug(ctx: StepContext) -> str:

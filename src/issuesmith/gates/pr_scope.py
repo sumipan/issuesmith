@@ -3,25 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Sequence
 
 from issuesmith.gate_registry import Violation
-from issuesmith.gates import Verdict
 from issuesmith.gates.base import ContractInput
 from issuesmith.pr_scope import check_pr_diff_scope
-
-
-def check_pr_scope(
-    filenames: list[str],
-    allow_paths: list[str],
-    forbidden_patterns: list[str] | None = None,
-    file_entries: Sequence[dict] | None = None,
-) -> Verdict:
-    """Check PR file scope and return Verdict."""
-    violations = check_pr_diff_scope(filenames, allow_paths, forbidden_patterns, file_entries)
-    if violations:
-        return Verdict(passed=False, reasons=[v.message for v in violations])
-    return Verdict(passed=True, reasons=[])
 
 
 class PrScopeGate:
@@ -159,4 +144,4 @@ class PrScopeGate:
         return inp
 
 
-__all__ = ["check_pr_scope", "PrScopeGate"]
+__all__ = ["PrScopeGate"]
