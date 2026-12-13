@@ -15,6 +15,7 @@ from issuesmith.engine import OrderRun
 from issuesmith.forge_guard import guard_step_forge
 from issuesmith.language import EN
 from issuesmith.lines.develop import split as develop_split
+from issuesmith.queue_store import QueueStore
 
 _REPO = "sumipan/issuesmith"
 
@@ -294,6 +295,7 @@ def test_split_records_design_done_under_label_guard(split_client, monkeypatch, 
         for item in child.get("labels", [])
     }
     assert labels == {"issuesmith:design-done", "scope:migration"}
+    assert QueueStore().issue_phases(child["number"]) == {"design": "done"}
 
 
 def test_split_not_milestone_without_label(split_client) -> None:
