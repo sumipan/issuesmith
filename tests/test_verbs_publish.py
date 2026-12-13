@@ -101,10 +101,6 @@ def _stub_publish_deps(monkeypatch: pytest.MonkeyPatch, forge: LocalForge) -> No
         lambda *args, **kwargs: None,
     )
     monkeypatch.setattr(
-        "issuesmith.ops.publish._maybe_bump_version",
-        lambda *args, **kwargs: None,
-    )
-    monkeypatch.setattr(
         "issuesmith.ops.publish.push_branch",
         lambda *args, **kwargs: None,
     )
