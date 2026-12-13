@@ -159,10 +159,12 @@ def _sync_labels(client: ForgePort, issue: int, *, dry_run: bool) -> None:
 
     cfg = _cfg()
     data = client.issue_get(issue, fields=["labels"])
-    current = {
-        lab.get("name")
+    current: set[str] = {
+        name
         for lab in (data.get("labels") or [])
-        if isinstance(lab, dict) and lab.get("name")
+        if isinstance(lab, dict)
+        for name in [lab.get("name")]
+        if isinstance(name, str)
     }
     design_phase = cfg.design_phase()
     phase_record = {design_phase.name: "done"} if design_phase is not None else {}
