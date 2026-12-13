@@ -255,6 +255,7 @@ def observe(
         reduced.extend(transition_events)
         return _enrich_dag_terminated_events(
             _hold_dag_terminated(reduced, snapshot, config),
+            config,
         )
 
     obs = config.observe
@@ -297,6 +298,7 @@ def observe(
 
     return _enrich_dag_terminated_events(
         _hold_dag_terminated(events, snapshot, config),
+        config,
     )
 
 
@@ -522,43 +524,43 @@ def _truncate_result_reason(reason: str) -> str:
     return stripped
 
 
-def _result_reason(result_path: str) -> tuple[str, str]:
-    """Read failure code and reason text from a task result file (refs #9129)."""
-    if not result_path:
-        return "", ""
-    try:
-        text = Path(result_path).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return "", ""
-
-    from ghdag.dag import ReplyBlockError, parse_reply_block
-
-    code = ""
-    block = None
-    try:
-        block = parse_reply_block(text)
-    except ReplyBlockError:
-        block = None
-    if block is not None and block.status == "failed" and block.code:
-        code = str(block.code)
+def _result_reason(done_dir: Path, jobs_dir: Path, uuid: str) -> tuple[str, str]:
+    """Return the failure code and reason text of a finished ghdag task."""
+    from ghdag.pipeline import read_result
 
     from issuesmith.engine import failure_reason
 
-    reason = failure_reason(text)
-    if reason:
-        return code, _truncate_result_reason(reason)
-    return code, ""
+    try:
+        result = read_result(done_dir, jobs_dir, uuid)
+    except OSError:
+        return "", ""
+    if result is None:
+        return "", ""
+    code = reason = ""
+    if result.reply is not None and result.reply.status == "failed":
+        code = result.reply.code or ""
+        reason = result.reply.reason or ""
+    reason = reason or failure_reason(result.body) or result.done
+    return code, _truncate_result_reason(reason)
 
 
-def _enrich_dag_terminated_events(events: list[ObserveEvent]) -> list[ObserveEvent]:
+def _enrich_dag_terminated_events(
+    events: list[ObserveEvent],
+    config: "IssuesmithConfig",
+) -> list[ObserveEvent]:
     enriched: list[ObserveEvent] = []
+    jobs_dir = config.paths.exec_jsonl.parent
     for event in events:
-        if isinstance(event, DagTerminatedEvent) and event.result_path:
-            result_code, result_reason = _result_reason(event.result_path)
+        if isinstance(event, DagTerminatedEvent) and event.failed_uuid:
+            result_code, result_reason_text = _result_reason(
+                config.paths.done_dir,
+                jobs_dir,
+                event.failed_uuid,
+            )
             event = dataclass_replace(
                 event,
                 result_code=result_code,
-                result_reason=result_reason,
+                result_reason=result_reason_text,
             )
         enriched.append(event)
     return enriched
