@@ -452,9 +452,8 @@ class StepVerdict:
     reason: str = ""
 
 
-@dataclass
+@dataclass(frozen=True)
 class StepResult:
-    # New primary contract (3-value status)
     status: Literal["done", "retry", "andon"] = "done"
     markers: list[str] = field(default_factory=list)
     retry: RetrySignal | None = None
@@ -462,17 +461,7 @@ class StepResult:
     artifacts: dict = field(default_factory=dict)
     irreversible: bool = False
 
-    # 1-release compat: old-style fields (removed next release)
-    exit_code: int | None = None
-    pipeline_status: str | None = None
-    recovery: str | None = None
-
     def __post_init__(self) -> None:
-        # Compat: old exit_code=0 / pipeline_status → new markers
-        if self.exit_code == 0 and self.pipeline_status:
-            if self.pipeline_status not in self.markers:
-                self.markers = [*self.markers, self.pipeline_status]
-
         if self.status not in ("done", "retry", "andon"):
             raise ValueError(f"invalid status {self.status!r}")
         if self.retry is not None and self.status != "retry":

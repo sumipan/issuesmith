@@ -19,6 +19,7 @@ import pytest
 
 from issuesmith.andon import from_comment as _andon_from_comment_body
 from issuesmith.config import RepairConfig, StepConfig, reset_config_cache
+from issuesmith.contract import Andon
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
 from issuesmith.repair import (
@@ -85,7 +86,7 @@ class RepairStepBoundary:
 
     def __init__(self) -> None:
         self.launches: list = []
-        self.exit_code: int | None = None
+        self.andon: Andon | None = None
         self.side_effect: BaseException | None = None
         self.on_run = None
 
@@ -100,8 +101,8 @@ class RepairStepBoundary:
             boundary.launches.append(ctx)
             if boundary.on_run is not None:
                 boundary.on_run(ctx)
-            if boundary.exit_code is not None and boundary.exit_code != 0:
-                return StepResult(status="done", exit_code=boundary.exit_code)
+            if boundary.andon is not None:
+                return StepResult.from_andon(boundary.andon)
             return StepResult(status="done", markers=["REPAIR_DONE"])
 
         mod = types.ModuleType(_REPAIR_BOUNDARY_MODULE)
@@ -116,8 +117,8 @@ def stand_in_repair_step(boundary: RepairStepBoundary | None = None, **kwargs):
     from issuesmith.ops import dispatch as dispatch_mod
 
     b = boundary if boundary is not None else RepairStepBoundary()
-    if "exit_code" in kwargs:
-        b.exit_code = kwargs["exit_code"]
+    if "andon" in kwargs:
+        b.andon = kwargs["andon"]
     if "side_effect" in kwargs:
         b.side_effect = kwargs["side_effect"]
     b._install_module()
