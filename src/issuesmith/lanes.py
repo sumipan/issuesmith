@@ -215,7 +215,9 @@ def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig
         since = since.replace(tzinfo=timezone.utc)
     since_param = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + "Z"
     try:
-        issues = client.api_request("issues?state=closed&since=" + since_param, paginate=True)
+        issues = client.api_request(
+            "issues?state=closed&per_page=100&since=" + since_param, paginate=True
+        )
     except Exception:
         return None
     count = 0
@@ -597,7 +599,9 @@ def plan(
             if number in snapshot.issue_phases
             else None
         )
-        ok, why = phase_preconditions(phase, payload, client, number, recorded)
+        ok, why = phase_preconditions(
+            phase, payload, client, number, recorded=recorded
+        )
         if not ok:
             lane_plan.waits.append(
                 _lane_wait_row(

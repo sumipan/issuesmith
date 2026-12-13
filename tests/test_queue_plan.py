@@ -339,7 +339,7 @@ def test_plan_waits_when_record_empty_but_label_shows_draft_done(tmp_path, monke
         open_issue_rows=[{**issue, "number": 10, "state": "open", "labels": [done]}],
     )
     _patch_dispatch_gates(monkeypatch, qmod)
-    ok, detail = qmod.phase_preconditions("develop", issue, client, 10, {})
+    ok, detail = qmod.phase_preconditions("develop", issue, client, 10, recorded={})
     assert ok is False
     assert "draft-done" in detail
 
@@ -424,7 +424,7 @@ def test_plan_advance_when_predicate_labels_from_record_not_issue(tmp_path, monk
             "labels": [{"name": merge_ready}],
         }
         client = _ProdShapeClient(issues={10: issue}, open_issue_rows=[])
-        qmod.phase_preconditions("merge", issue, client, 10, recorded)
+        qmod.phase_preconditions("merge", issue, client, 10, recorded=recorded)
         assert captured
         labels = captured[-1]
         assert f"{ns}:develop-running" in labels

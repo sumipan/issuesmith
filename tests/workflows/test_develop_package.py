@@ -19,7 +19,7 @@ import yaml
 from issuesmith.config import load_config, reset_config_cache
 from issuesmith.lines import LINES, extract_line
 from issuesmith.lines.develop.split import _ALLOWED_TEMPLATE_VARS
-from issuesmith.queue import next_phase
+from issuesmith.projection import issue_progress
 from tests.workflows._develop_host import _PACKAGE_FILES, _REPO_ROOT
 
 _LINE_DEV_DIR = _REPO_ROOT / "src" / "issuesmith" / "lines" / "develop"
@@ -241,9 +241,9 @@ def test_extracted_reference_line_queue_next_phase(tmp_path: Path, monkeypatch: 
     design_done = cfg.phase_labels("design")[2]
     milestone = cfg.milestone_label
     split_done = cfg.phase_labels("split")[2]
-    assert next_phase([design_done]) == "develop"
-    assert next_phase([design_done, milestone]) == "split"
-    assert next_phase([design_done, milestone, split_done]) is None
+    assert issue_progress([design_done], None, cfg).next_phase() == "develop"
+    assert issue_progress([design_done, milestone], None, cfg).next_phase() == "split"
+    assert issue_progress([design_done, milestone, split_done], None, cfg).next_phase() is None
 
 
 def test_extracted_line_workflow_resolves_templates(tmp_path: Path) -> None:

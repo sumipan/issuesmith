@@ -230,7 +230,7 @@ def _closing_redispatch_blocked(
     recorded = snap.issue_phases.get(issue) if issue in snap.issue_phases else None
     issue_data = client.issue_get(issue, fields=["state", "labels"])
     ok, reason = phase_preconditions(
-        phase_name, issue_data, client, issue, recorded
+        phase_name, issue_data, client, issue, recorded=recorded
     )
     if not ok and "PR" in reason:
         return reason

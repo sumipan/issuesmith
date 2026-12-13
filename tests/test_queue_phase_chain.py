@@ -418,6 +418,35 @@ class TestQueueChainEnqueue:
         ]
         assert len(chained) == 1
 
+    def test_rejected_terminal_record_draft_done_does_not_chain_develop(
+        self, tmp_path, monkeypatch, issuesmith_config
+    ):
+        """refs #9446 AC13 — rejected terminal blocks develop enqueue from phase record."""
+        _patch_paths(tmp_path, monkeypatch, issuesmith_config)
+        from issuesmith import queue as qmod
+        from issuesmith.config import get_config
+
+        store = _store(tmp_path)
+        store.set_issue_phases(42, {"draft": "done"})
+        store.add_in_flight(42, "claude", role="design", phase="draft")
+        ns = get_config().label_namespace
+        client = _Client(
+            {
+                42: {
+                    "state": "OPEN",
+                    "labels": [{"name": f"{ns}:rejected"}],
+                    "body": _chain_issue_body(),
+                }
+            }
+        )
+        qmod._release_finished_in_flight(store, client, [])
+        chained = [
+            req
+            for req in store.snapshot().requests.values()
+            if req.phase == "develop" and req.source == "queue-chain"
+        ]
+        assert chained == []
+
     def test_terminal_issue_does_not_chain(self, tmp_path, monkeypatch, issuesmith_config):
         _patch_paths(tmp_path, monkeypatch, issuesmith_config)
         from issuesmith import queue as qmod

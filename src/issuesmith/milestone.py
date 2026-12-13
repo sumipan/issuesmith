@@ -134,12 +134,12 @@ def _issue_is_terminal(client: ForgePort, issue_number: int) -> bool:
     return _classify_child_terminal(client, issue_number) != "open"
 
 
-def _closing_done_label() -> str:
+def _closing_done_token() -> str:
     cfg = get_config()
     closing = cfg.closing_phase()
     if closing is None:
         return ""
-    return f"{cfg.label_namespace}:{closing.name}-done"
+    return f"{closing.name}-done"
 
 
 def _classify_child_terminal(client: ForgePort, issue_number: int) -> str:
@@ -904,8 +904,7 @@ def advance_milestone_chains(
         without_merge = [num for num, status in statuses if status == "closed_without_merge"]
         if without_merge:
             first = without_merge[0]
-            _md_label = _closing_done_label()
-            _end_lbl = _md_label.split(":")[-1] if _md_label else "closed"
+            _end_lbl = _closing_done_token() or "closed"
             _ensure_parent_comment(
                 client,
                 parent_num,
@@ -1026,7 +1025,7 @@ def _format_chain_waiting_line(
         rid = _active_req(parent, split_phase)
         if rid:
             return (
-                f"chain: {stage} ({split_phase} request {rid} active, waiting for deps {deps_txt})"
+                f"chain: {stage} (sub request {rid} active, waiting for deps {deps_txt})"
             )
         return f"chain: {stage} (waiting for deps {deps_txt})"
     if pending_develop:

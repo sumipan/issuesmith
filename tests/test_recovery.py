@@ -164,7 +164,7 @@ def test_required_labels_satisfy_phase_preconditions(phase: str) -> None:
     client = FakeClient(
         prs=[{"number": 1, "title": "feat", "body": "Closes #99"}] if phase == "merge" else []
     )
-    ok, reason = phase_preconditions(phase, issue, client, 99, None)
+    ok, reason = phase_preconditions(phase, issue, client, 99, recorded=None)
     assert ok, f"phase={phase} labels={labels} reason={reason}"
 
 

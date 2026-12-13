@@ -36,7 +36,7 @@ class TestCp2MergePrDetection:
             {"state": "OPEN", "labels": [{"name": "issuesmith:develop-done"}]},
             client,
             2825,
-            None,
+            recorded=None,
         )
         assert ok is True
         assert why == "already_merged"

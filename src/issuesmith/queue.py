@@ -1077,7 +1077,7 @@ def _waiting_deps_verdicts(
             continue
         recorded = _recorded_phases(snap, req.issue)
         ok, why = phase_preconditions(
-            req.phase, issue, client, req.issue, recorded
+            req.phase, issue, client, req.issue, recorded=recorded
         )
         if not ok and why == _DEPS_NOT_SATISFIED:
             blocked[rid] = True
@@ -1586,6 +1586,7 @@ def phase_preconditions(
     issue: dict[str, Any],
     client: ForgePort,
     issue_number: int,
+    *,
     recorded: Mapping[str, str] | None,
 ) -> tuple[bool, str]:
     from issuesmith.preconditions import PreconditionContext, evaluate
@@ -1986,7 +1987,7 @@ def _plan_with_window(
                 continue
 
             ok, why = phase_preconditions(
-                req.phase, issue, client, req.issue, recorded
+                req.phase, issue, client, req.issue, recorded=recorded
             )
             if not ok:
                 entries.append(
