@@ -320,6 +320,25 @@ _EN_MESSAGES: dict[str, str] = {
         " dependency update that pins that version reach merge-done"
     ),
     "milestone.child_dependency_row": "| {index} | #{issue} ({title}) | {state} |",
+    # develop line split step
+    "split.not_milestone": (
+        "Split step requires the configured milestone label on the parent Issue."
+    ),
+    "split.plan_invalid": (
+        "Split plan could not be validated:\n\n{violations}"
+    ),
+    "split.children_failed": (
+        "Some split-plan rows could not create children:\n\n{failures}\n\n"
+        "Created or reused children:\n\n{created}"
+    ),
+    "split.validation_failed": (
+        "Post-create child validation failed:\n\n{violations}"
+    ),
+    "split.misconfigured": "Split step is misconfigured: {detail}",
+    "split.row_skipped": "- row {row} ({title}): {reason}",
+    "split.child_created": "- row {row}: #{issue} {title}",
+    "split.child_reused": "- row {row}: existing #{issue} {title}",
+    "split.done": "Split step finished.\n\n{created}",
 }
 
 

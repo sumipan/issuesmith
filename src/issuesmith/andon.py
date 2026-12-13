@@ -75,6 +75,8 @@ _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("design.declined", "issue_design"),
     ("design.verify_failed", "issue_design"),
     ("design.misconfigured", "line_defect"),
+    ("split", "issue_design"),
+    ("split.misconfigured", "line_defect"),
     ("step.exit_nonzero", "transient"),
     ("engine.process_failed", "transient"),
     ("merge.redo_lease_failed", "contention"),
