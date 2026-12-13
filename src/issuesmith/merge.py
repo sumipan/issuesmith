@@ -142,7 +142,7 @@ def find_pr(
     branch: str,
     issue_number: int,
 ) -> PrSearchResult:
-    """Progressive PR search: branch -> title -> body Refs #N -> draft -> closed."""
+    """Progressive PR search: branch -> title -> body Refs #N -> closed."""
     branch = branch.strip()
     refs_marker = f"Refs #{issue_number}"
     title_markers = (f"#{issue_number}", f"Issue #{issue_number}")
@@ -173,18 +173,6 @@ def find_pr(
         body = p.get("body") or ""
         if refs_marker in body:
             return PrSearchResult(p["number"], str(p.get("state") or ""), "body_refs")
-
-    for p in open_pulls:
-        if not isinstance(p, dict) or not isinstance(p.get("number"), int):
-            continue
-        if p.get("draft") is not True:
-            continue
-        head_ref = (p.get("head") or {}).get("ref") or ""
-        title = p.get("title") or ""
-        if (branch and (head_ref == branch or branch in title)) or any(
-            m in title for m in title_markers
-        ):
-            return PrSearchResult(p["number"], str(p.get("state") or ""), "draft")
 
     all_pulls = list_pulls(client, repo, state="all")
     for p in all_pulls:

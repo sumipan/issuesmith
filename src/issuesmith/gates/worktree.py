@@ -672,24 +672,17 @@ class BaseFreshnessGate:
             message=f"Branch is {behind} commit(s) behind origin/{self._base}",
             location=None,
             auto_fixable=True,
-            fix_hint=f"git merge --ff-only origin/{self._base}",
+            fix_hint=f"git rebase origin/{self._base}",
         )]
 
     def fix(self, inp: ContractInput) -> ContractInput:
-        """Catch up with origin/<base>: fast-forward, else rebase our commits on top.
+        """Rebase onto origin/<base> after dropping publish bump commits when needed.
 
-        A silent ``--ff-only`` failure used to leave the branch behind while the loop
+        A silent fast-forward failure path used to leave the branch behind while the loop
         believed the fix succeeded; with a base that moves every few seconds the
         requires loop then re-ran every gate until the task timeout. A rebase
         that conflicts is aborted and reported.
         """
-        ff = subprocess.run(
-            ["git", "merge", "--ff-only", f"origin/{self._base}"],
-            capture_output=True, text=True, check=False,
-            cwd=str(self._root),
-        )
-        if ff.returncode == 0:
-            return inp
         from issuesmith.bump_commits import BumpCommitsError, drop_bump_commits_before_rebase
 
         try:
@@ -712,7 +705,7 @@ class BaseFreshnessGate:
         )
         detail = (rebase.stderr or rebase.stdout or "").strip()[-400:]
         raise RuntimeError(
-            f"base_freshness auto-fix failed: ff-only and rebase onto origin/{self._base} both failed: {detail}"
+            f"base_freshness auto-fix failed: rebase onto origin/{self._base} failed: {detail}"
         )
 
 

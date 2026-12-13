@@ -131,9 +131,9 @@ def _step_from_record(rec: dict[str, Any]) -> str | None:
             order_path = _repo_root() / order_path
         if order_path.exists():
             text = order_path.read_text(encoding="utf-8")
-            m2 = _STEP_FROM_DISPATCH_RE.search(text)
-            if m2:
-                step = m2.group(1)
+            order_step_match = _STEP_FROM_DISPATCH_RE.search(text)
+            if order_step_match:
+                step = order_step_match.group(1)
                 return step.replace("-conditional", "").replace("-role-dispatch", "")
     return None
 

@@ -38,7 +38,7 @@ def merge_state(client: ForgePort, repo: str, pr: int) -> dict:
 
 def merge_pr(client: ForgePort, repo: str, pr: int, *, delete_branch: bool = True) -> None:
     """Merge PR *pr* in *repo* using a merge commit."""
-    client.pr_merge(pr, method="merge", delete_branch=delete_branch, repo=repo or None)
+    client.pr_merge(pr, delete_branch=delete_branch, repo=repo or None)
 
 
 __all__ = ["find_pr", "merge_state", "merge_pr"]

@@ -123,7 +123,7 @@ def test_diff_gate_still_rejects_llm_version_edit_without_bump_commit():
         "issuesmith.ops.publish._run_git", side_effect=router
     ):
         result = _check_commit_diff_gates(Path("/tmp/wt"), "main")
-    assert result is not None and result.status == "P3_GATE_FAILED"
+    assert result is not None and result.status == "DIFF_GATE_FAILED"
 
 
 def test_maybe_bump_version_skips_when_bump_commit_in_range(tmp_path: Path):

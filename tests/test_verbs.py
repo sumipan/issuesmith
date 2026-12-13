@@ -95,19 +95,19 @@ def test_merge_state_delegates_to_get_merge_state() -> None:
 def test_merge_pr_calls_client_pr_merge() -> None:
     client = MagicMock()
     merge_pr(client, "owner/repo", 42)
-    client.pr_merge.assert_called_once_with(42, method="merge", delete_branch=True, repo="owner/repo")
+    client.pr_merge.assert_called_once_with(42, delete_branch=True, repo="owner/repo")
 
 
 def test_merge_pr_respects_delete_branch_flag() -> None:
     client = MagicMock()
     merge_pr(client, "owner/repo", 42, delete_branch=False)
-    client.pr_merge.assert_called_once_with(42, method="merge", delete_branch=False, repo="owner/repo")
+    client.pr_merge.assert_called_once_with(42, delete_branch=False, repo="owner/repo")
 
 
 def test_merge_pr_passes_none_repo_for_empty_string() -> None:
     client = MagicMock()
     merge_pr(client, "", 42)
-    client.pr_merge.assert_called_once_with(42, method="merge", delete_branch=True, repo=None)
+    client.pr_merge.assert_called_once_with(42, delete_branch=True, repo=None)
 
 
 # ---------------------------------------------------------------------------
