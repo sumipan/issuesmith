@@ -299,11 +299,11 @@ def test_apply_request_is_at_most_once_when_trigger_fails(local_client, tmp_path
     )
     exec_path = tmp_path / "exec.jsonl"
     exec_path.write_text("", encoding="utf-8")
-    workflows = tmp_path / "workflows"
-    templates = workflows / "templates"
+    workflow_dir = tmp_path / "workflows" / "issuesmith"
+    templates = workflow_dir / "templates"
     templates.mkdir(parents=True)
     (templates / "other.md").write_text("other ${issue_number}\n", encoding="utf-8")
-    (workflows / "issuesmith.yml").write_text(
+    (workflow_dir / "workflow.yml").write_text(
         """name: issuesmith
 template_dir: templates
 triggers:

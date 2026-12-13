@@ -539,11 +539,11 @@ def test_andon_diagnose_cli_dry_run_and_apply_json(tmp_path, monkeypatch):
     cfg_path = tmp_path / "issuesmith.yaml"
     exec_path = tmp_path / "exec.jsonl"
     exec_path.write_text("", encoding="utf-8")
-    workflows = tmp_path / "workflows"
-    templates = workflows / "templates"
+    workflow_dir = tmp_path / "workflows" / "issuesmith"
+    templates = workflow_dir / "templates"
     templates.mkdir(parents=True)
     (templates / "diagnose.md").write_text("diagnose ${issue_number}\n", encoding="utf-8")
-    (workflows / "issuesmith.yml").write_text(
+    (workflow_dir / "workflow.yml").write_text(
         """name: issuesmith
 template_dir: templates
 triggers:
