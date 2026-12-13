@@ -20,8 +20,10 @@ def _blocked_ready_label_in_argv(
             label = argv[i + 1]
         elif arg.startswith("--add-label="):
             label = arg[len("--add-label=") :]
-        if label and label in ready_labels:
-            return label
+        if label:
+            for part in label.split(","):
+                if part.strip() in ready_labels:
+                    return part.strip()
     return None
 
 

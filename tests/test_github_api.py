@@ -60,6 +60,21 @@ def test_ready_label_guard_uses_configured_namespace(capsys):
             assert "other:develop-ready" in err
 
 
+def test_ready_label_guard_checks_comma_separated_labels():
+    """Refs #9818 — a ready label inside a comma-separated value is still blocked."""
+    with _mock_config_namespace("other"):
+        with patch("issuesmith.github_api.subprocess.run") as mock_run:
+            with patch.object(
+                sys,
+                "argv",
+                ["github_api", "issue", "edit", "1", "--add-label=bug, other:merge-ready"],
+            ):
+                with pytest.raises(SystemExit) as exc_info:
+                    github_api_module.main()
+            assert exc_info.value.code == 2
+            mock_run.assert_not_called()
+
+
 def test_main_passes_subprocess_exit_code():
     """Refs: nexus#6571."""
     with patch("issuesmith.github_api.subprocess.run") as mock_run:

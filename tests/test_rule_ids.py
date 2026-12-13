@@ -17,5 +17,6 @@ from issuesmith.rule_ids import normalize_rule_id, rule_id_matches
 def test_normalize_rule_id_maps_legacy_prefixes(before: str, after: str) -> None:
     assert normalize_rule_id(before) == after
 
+
 def test_rule_id_matches_accepts_legacy_or_concept_name() -> None:
     assert rule_id_matches("b1_ac_format.missing_section", "ac_format.missing_section")
