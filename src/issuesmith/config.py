@@ -18,6 +18,11 @@ from typing import Any, Literal, Mapping
 import yaml
 
 from issuesmith.errors import IssuesmithError
+from issuesmith.gate_registry import (
+    BUILTIN_GATE_RULE_PREFIXES,
+    EXTERNAL_GATE_REF_RE,
+    unknown_gate_hint,
+)
 from issuesmith.language import EN, LanguagePack, load_language_pack
 from issuesmith.rule_ids import normalize_rule_id
 
@@ -1216,6 +1221,85 @@ def _build_tier(raw: Any, step_id: str) -> TierConfig | None:
     return TierConfig(kind=tier_kind, light_max_diff_lines=light_max)
 
 
+_UNKNOWN_GATE_HINT_SUFFIX = "; or module.path:ATTR"
+
+
+def _unknown_gate_hint_full() -> str:
+    return f"{unknown_gate_hint()}{_UNKNOWN_GATE_HINT_SUFFIX}"
+
+
+def _validate_step_gate_ref(gate_id: str, key_path: str) -> None:
+    if gate_id in BUILTIN_GATE_RULE_PREFIXES:
+        return
+    if EXTERNAL_GATE_REF_RE.fullmatch(gate_id):
+        return
+    raise ConfigError(
+        f"{key_path}: unknown gate id {gate_id!r}",
+        code="CONFIG_UNKNOWN_GATE",
+        hint=_unknown_gate_hint_full(),
+    )
+
+
+def _validate_step_gate_list(
+    gate_ids: Sequence[str], step_id: str, field: str
+) -> None:
+    for gate_id in gate_ids:
+        _validate_step_gate_ref(gate_id, f"steps.{step_id}.{field}")
+
+
+def _merged_rule_prefixes_for_step(
+    requires: tuple[str, ...],
+    recheck: tuple[str, ...],
+    accepts: tuple[str, ...],
+) -> frozenset[str]:
+    prefixes: set[str] = set()
+    for gate_id in (*requires, *recheck, *accepts):
+        if ":" in gate_id:
+            continue
+        gate_prefixes = BUILTIN_GATE_RULE_PREFIXES.get(gate_id)
+        if gate_prefixes is not None:
+            prefixes.update(gate_prefixes)
+    return frozenset(prefixes)
+
+
+def _validate_andon_when(
+    step_id: str,
+    andon_when: tuple[str, ...],
+    requires: tuple[str, ...],
+    recheck: tuple[str, ...],
+    accepts: tuple[str, ...],
+) -> None:
+    if not andon_when:
+        return
+    all_gates = (*requires, *recheck, *accepts)
+    has_external = any(":" in gate_id for gate_id in all_gates)
+    allowed = _merged_rule_prefixes_for_step(requires, recheck, accepts)
+
+    for rule_id in andon_when:
+        dot = rule_id.find(".")
+        if dot <= 0 or dot == len(rule_id) - 1:
+            raise ConfigError(
+                f"steps.{step_id}.andon_when: invalid rule id {rule_id!r}",
+                hint="rule ids must be PREFIX.name with non-empty prefix and name",
+            )
+        if has_external:
+            continue
+        prefix = rule_id[:dot]
+        if not all_gates:
+            raise ConfigError(
+                f"steps.{step_id}.andon_when: rule id {rule_id!r} does not match"
+                " any gate on this step",
+                hint="rule id prefixes this step can report: (none, the step declares no gates)",
+            )
+        if prefix not in allowed:
+            sorted_allowed = ", ".join(sorted(allowed))
+            raise ConfigError(
+                f"steps.{step_id}.andon_when: rule id {rule_id!r} does not match"
+                " any gate on this step",
+                hint=f"rule id prefixes this step can report: {sorted_allowed}",
+            )
+
+
 def _build_step_verify(raw: Any, step_id: str) -> Literal["design_doc"] | None:
     if raw is None:
         return None
@@ -1245,12 +1329,10 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
         template_raw = conf.get("template")
         template = None if template_raw is None else str(template_raw)
 
-        # requires / input_kind are optional (backward compat). Only the shape is checked here:
-        # gate ids and gate/step input_kind compatibility are validated by
+        # requires / input_kind are optional (backward compat). Builtin gate ids, external
+        # refs (shape only), and andon_when prefixes are validated here without importing
+        # ``issuesmith.gates``. Registry resolution and input_kind pairing stay in
         # ``issuesmith.gates.validate_step_requires`` (doctor / dispatch / config show).
-        # Loading the config must not import the gate registry: the registry pulls in every
-        # gate rule, some of which call ``get_config()`` at import time, which re-enters this
-        # loader while ``issuesmith.gates`` is half-initialised.
         requires: tuple[str, ...] = ()
         requires_declared: bool = False
         input_kind: str = "issue"
@@ -1288,6 +1370,13 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
                 _normalize_config_rule_id(str(x), field=f"steps.{step_id}.andon_when")
                 for x in andon_raw
             )
+
+        _validate_step_gate_list(requires, str(step_id), "requires")
+        _validate_step_gate_list(recheck, str(step_id), "recheck")
+        _validate_step_gate_list(accepts, str(step_id), "accepts")
+        _validate_andon_when(
+            str(step_id), andon_when, requires, recheck, accepts
+        )
 
         repair = _build_repair(conf.get("repair"), str(step_id))
         review = _build_review(conf.get("review"), str(step_id))

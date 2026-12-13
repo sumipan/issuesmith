@@ -223,3 +223,62 @@ def test_removed_keys_absent_from_schema_and_show(tmp_path, monkeypatch, capsys)
     assert "pause_ttl_sec" not in show["engines"]["design"]
     assert set(show["andon"]["auto_answer"][0]["match"]) == {"rule_id"}
     assert "tier" not in show["steps"]["cp2"]["review"]
+
+
+@pytest.mark.parametrize(
+    "step_requires",
+    [["lnit"], ["no_such_pkg.mod:GATE"]],
+)
+def test_config_show_invalid_gates_empty_stdout(
+    tmp_path, monkeypatch, capsys, step_requires: list[str]
+) -> None:
+    """Refs #9825 AC9 — config show validates before printing JSON."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": list(_MINIMAL_PHASES),
+            "steps": {
+                "s1": {
+                    "module": "issuesmith.worktree",
+                    "requires": step_requires,
+                    "input_kind": "issue",
+                }
+            },
+        },
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(["config", "show"])
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "error[CONFIG_UNKNOWN_GATE]" in captured.err
+    assert "hint:" in captured.err
+
+
+def test_dispatch_unknown_external_gate_reports_code(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Refs #9825 AC10 — dispatch surfaces CONFIG_UNKNOWN_GATE from validate."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": list(_MINIMAL_PHASES),
+            "steps": {
+                "s1": {
+                    "module": "issuesmith.worktree",
+                    "requires": ["no_such_pkg.mod:GATE"],
+                    "input_kind": "issue",
+                }
+            },
+        },
+    )
+    from issuesmith.ops import dispatch
+
+    rc = dispatch.main(["s1"])
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "error[CONFIG_UNKNOWN_GATE]" in captured.err

@@ -224,7 +224,7 @@ def test_step_runs_issue_gates_in_order_and_skips_others(tmp_path, monkeypatch):
     def on_check(gate_id, _body, _labels):
         calls.append(gate_id)
 
-    for gate_id in ("_test_issue_a", "_test_issue_b"):
+    for gate_id in ("ac_format", "design_lint"):
         monkeypatch.setitem(
             gates_mod.GATE_REGISTRY,
             gate_id,
@@ -232,8 +232,8 @@ def test_step_runs_issue_gates_in_order_and_skips_others(tmp_path, monkeypatch):
         )
     monkeypatch.setitem(
         gates_mod.GATE_REGISTRY,
-        "_test_worktree",
-        _worktree_gate_factory("_test_worktree"),
+        "scope",
+        _worktree_gate_factory("scope"),
     )
     _write_config(
         tmp_path,
@@ -242,7 +242,7 @@ def test_step_runs_issue_gates_in_order_and_skips_others(tmp_path, monkeypatch):
             "repo": "example/app",
             "steps": {
                 "preflight_probe": {
-                    "requires": ["_test_issue_a", "_test_worktree", "deps", "_test_issue_b"],
+                    "requires": ["ac_format", "scope", "deps", "design_lint"],
                 }
             },
         },
@@ -254,23 +254,23 @@ def test_step_runs_issue_gates_in_order_and_skips_others(tmp_path, monkeypatch):
     assert rc == 0
     payload = json.loads(output)
     assert payload["step"] == "preflight_probe"
-    assert calls == ["_test_issue_a", "_test_issue_b"]
-    assert payload["skipped"] == ["_test_worktree", "deps"]
+    assert calls == ["ac_format", "design_lint"]
+    assert payload["skipped"] == ["scope", "deps"]
 
 
 def test_step_exit_1_on_fail_violation(tmp_path, monkeypatch):
     """refs #8224 AC-2: exit 1 when any violation has severity fail."""
     monkeypatch.setitem(
         gates_mod.GATE_REGISTRY,
-        "_test_fail_gate",
-        _violating_gate_factory("_test_fail_gate", severity="fail"),
+        "ac_format",
+        _violating_gate_factory("ac_format", severity="fail"),
     )
     _write_config(
         tmp_path,
         monkeypatch,
         {
             "repo": "example/app",
-            "steps": {"s1": {"requires": ["_test_fail_gate"]}},
+            "steps": {"s1": {"requires": ["ac_format"]}},
         },
     )
     _, rc = run_preflight_direct(
@@ -283,15 +283,15 @@ def test_step_exit_0_without_fail_violation(tmp_path, monkeypatch):
     """refs #8224 AC-3: warn-only violations keep exit 0."""
     monkeypatch.setitem(
         gates_mod.GATE_REGISTRY,
-        "_test_warn_gate",
-        _violating_gate_factory("_test_warn_gate", severity="warn"),
+        "design_lint",
+        _violating_gate_factory("design_lint", severity="warn"),
     )
     _write_config(
         tmp_path,
         monkeypatch,
         {
             "repo": "example/app",
-            "steps": {"s1": {"requires": ["_test_warn_gate"]}},
+            "steps": {"s1": {"requires": ["design_lint"]}},
         },
     )
     output, rc = run_preflight_direct(
@@ -305,7 +305,7 @@ def test_step_exit_0_without_fail_violation(tmp_path, monkeypatch):
 
 def test_step_violation_has_gate(tmp_path, monkeypatch):
     """refs #8224 AC-4: each violation includes the gate id that produced it."""
-    for gate_id in ("_test_gate_one", "_test_gate_two"):
+    for gate_id in ("lint", "tests"):
         monkeypatch.setitem(
             gates_mod.GATE_REGISTRY,
             gate_id,
@@ -316,7 +316,13 @@ def test_step_violation_has_gate(tmp_path, monkeypatch):
         monkeypatch,
         {
             "repo": "example/app",
-            "steps": {"s1": {"requires": ["_test_gate_one", "_test_gate_two"]}},
+            "steps": {
+                "s1": {
+                    "module": "issuesmith.steps.foo",
+                    "input_kind": "worktree",
+                    "requires": ["lint", "tests"],
+                }
+            },
         },
     )
     output, _rc = run_preflight_direct(
@@ -324,8 +330,8 @@ def test_step_violation_has_gate(tmp_path, monkeypatch):
     )
     payload = json.loads(output)
     assert {v["gate"] for v in payload["violations"]} == {
-        "_test_gate_one",
-        "_test_gate_two",
+        "lint",
+        "tests",
     }
 
 
@@ -335,20 +341,20 @@ def test_step_gate_error_becomes_violation(tmp_path, monkeypatch):
 
     monkeypatch.setitem(
         gates_mod.GATE_REGISTRY,
-        "_test_bad_build",
+        "ac_format",
         _exploding_build_gate(),
     )
     monkeypatch.setitem(
         gates_mod.GATE_REGISTRY,
-        "_test_after",
-        _issue_gate_factory("_test_after", on_check=lambda gid, *_a: calls.append(gid)),
+        "design_lint",
+        _issue_gate_factory("design_lint", on_check=lambda gid, *_a: calls.append(gid)),
     )
     _write_config(
         tmp_path,
         monkeypatch,
         {
             "repo": "example/app",
-            "steps": {"s1": {"requires": ["_test_bad_build", "_test_after"]}},
+            "steps": {"s1": {"requires": ["ac_format", "design_lint"]}},
         },
     )
     output, rc = run_preflight_direct(
@@ -358,8 +364,8 @@ def test_step_gate_error_becomes_violation(tmp_path, monkeypatch):
     payload = json.loads(output)
     errors = [v for v in payload["violations"] if v["rule_id"] == "step_verify.host_gate_error"]
     assert len(errors) == 1
-    assert errors[0]["gate"] == "_test_bad_build"
-    assert calls == ["_test_after"]
+    assert errors[0]["gate"] == "ac_format"
+    assert calls == ["design_lint"]
 
 
 def test_step_and_gate_together_is_usage_error(tmp_path):

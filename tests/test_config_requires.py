@@ -184,6 +184,79 @@ def test_validate_requires_chain_missing_gate_id_is_violation() -> None:
     assert any("missing gate ids" in v for v in violations)
 
 
+_MINIMAL_PHASES = [
+    {"name": "draft", "role": "design", "entry_step": "b1", "handler": "brushup"},
+]
+
+
+@pytest.mark.parametrize(
+    ("field", "gate_id"),
+    [
+        ("requires", "lnit"),
+        ("recheck", "lnit"),
+        ("accepts", "lnit"),
+        ("requires", "not a ref:"),
+    ],
+)
+def test_load_config_rejects_unknown_builtin_gate_ids(
+    tmp_path, monkeypatch, field: str, gate_id: str
+) -> None:
+    """Refs #9825 AC1 — unknown gate ids fail at load with CONFIG_UNKNOWN_GATE."""
+    step = {"module": "issuesmith.steps.foo", field: [gate_id], "input_kind": "worktree"}
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {"repo": "example/app", "phases": _MINIMAL_PHASES, "steps": {"s1": step}},
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_config()
+    exc = exc_info.value
+    assert exc.code == "CONFIG_UNKNOWN_GATE"
+    assert f"steps.s1.{field}" in exc.message
+    assert gate_id in exc.message
+    assert "Known gate ids:" in (exc.hint or "")
+    assert "lint" in (exc.hint or "")
+
+
+def test_validate_step_requires_external_missing_module(tmp_path, monkeypatch) -> None:
+    """Refs #9825 AC2 — external gate refs load, then fail resolve."""
+    ref = "no_such_pkg.mod:GATE"
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": _MINIMAL_PHASES,
+            "steps": {"s1": {"module": "issuesmith.worktree", "requires": [ref], "input_kind": "issue"}},
+        },
+    )
+    cfg = load_config()
+    with pytest.raises(ConfigError) as exc_info:
+        validate_step_requires(cfg.steps)
+    exc = exc_info.value
+    assert exc.code == "CONFIG_UNKNOWN_GATE"
+    assert "steps.s1.requires" in exc.message
+    assert "no_such_pkg" in exc.message
+    assert exc.hint
+
+
+def test_validate_step_requires_external_not_gate_entry() -> None:
+    """Refs #9825 AC3 — resolved attribute must be GateEntry."""
+    steps = {
+        "s1": StepConfig(
+            module="issuesmith.steps.foo",
+            requires=("json:loads",),
+            input_kind="issue",
+            requires_declared=True,
+        ),
+    }
+    with pytest.raises(ConfigError) as exc_info:
+        validate_step_requires(steps)
+    exc = exc_info.value
+    assert exc.code == "CONFIG_UNKNOWN_GATE"
+    assert "GateEntry" in exc.message
+
+
 # ---------------------------------------------------------------------------
 # accepts column — unknown gate ids and input_kind (#4804 / sub3)
 # ---------------------------------------------------------------------------
@@ -250,7 +323,7 @@ def test_validate_step_requires_unknown_recheck_gate_raises() -> None:
             input_kind="worktree",
         ),
     }
-    with pytest.raises(ConfigError, match=r"steps\.wt-step\.recheck contains unknown gate ids"):
+    with pytest.raises(ConfigError, match=r"steps\.wt-step\.recheck: unknown gate id"):
         validate_step_requires(steps)
 
 

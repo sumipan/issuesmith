@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping, Protocol
@@ -224,31 +223,31 @@ def _step_bound_gates() -> dict[str, GateEntry]:
 STEP_BOUND_GATES: dict[str, GateEntry] = _step_bound_gates()
 
 
-def _known_gate_ids() -> list[str]:
-    return sorted(set(GATE_REGISTRY) | set(STEP_BOUND_GATES))
-
-
-_EXTERNAL_GATE_REF_RE = re.compile(r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
-
-
 def resolve_gate(gate_id: str) -> GateEntry:
     """Resolve a registry id or module.path:attr to a GateEntry."""
     from issuesmith.config import ConfigError  # noqa: PLC0415 - config must not import gates
+    from issuesmith.gate_registry import EXTERNAL_GATE_REF_RE, unknown_gate_hint  # noqa: PLC0415
+
+    hint = f"{unknown_gate_hint()}; or module.path:ATTR"
 
     if ":" not in gate_id:
         entry = GATE_REGISTRY.get(gate_id)
         if entry is None:
             entry = STEP_BOUND_GATES.get(gate_id)
         if entry is None:
-            known = _known_gate_ids()
             raise ConfigError(
-                f"unknown gate id {gate_id!r} (missing gate ids: [{gate_id!r}])."
-                f" Known ids: {known}"
+                f"unknown gate id {gate_id!r}",
+                code="CONFIG_UNKNOWN_GATE",
+                hint=hint,
             )
         return entry
 
-    if not _EXTERNAL_GATE_REF_RE.fullmatch(gate_id):
-        raise ConfigError(f"invalid external gate reference {gate_id!r}")
+    if not EXTERNAL_GATE_REF_RE.fullmatch(gate_id):
+        raise ConfigError(
+            f"invalid external gate reference {gate_id!r}",
+            code="CONFIG_UNKNOWN_GATE",
+            hint=hint,
+        )
 
     module_path, attr = gate_id.split(":", 1)
     try:
@@ -256,19 +255,25 @@ def resolve_gate(gate_id: str) -> GateEntry:
     except ImportError as exc:
         mod_name = getattr(exc, "name", module_path)
         raise ConfigError(
-            f"cannot resolve gate {gate_id!r}: module {mod_name!r} not found"
+            f"cannot resolve gate {gate_id!r}: module {mod_name!r} not found",
+            code="CONFIG_UNKNOWN_GATE",
+            hint=hint,
         ) from exc
 
     try:
         obj = getattr(mod, attr)
     except AttributeError:
         raise ConfigError(
-            f"cannot resolve gate {gate_id!r}: attribute {attr!r} not found"
+            f"cannot resolve gate {gate_id!r}: attribute {attr!r} not found",
+            code="CONFIG_UNKNOWN_GATE",
+            hint=hint,
         )
 
     if not isinstance(obj, GateEntry):
         raise ConfigError(
-            f"cannot resolve gate {gate_id!r}: attribute {attr!r} is not a GateEntry"
+            f"cannot resolve gate {gate_id!r}: attribute {attr!r} is not a GateEntry",
+            code="CONFIG_UNKNOWN_GATE",
+            hint=hint,
         )
     return obj
 
@@ -290,24 +295,21 @@ def validate_step_requires(steps: "Mapping[str, Any]") -> None:
     """
     from issuesmith.config import ConfigError  # noqa: PLC0415 - config must not import gates
 
-    known = _known_gate_ids()
     for step_id, step in steps.items():
         input_kind = getattr(step, "input_kind", "issue")
         for field_name in ("requires", "recheck", "accepts"):
             gate_ids = tuple(getattr(step, field_name, ()) or ())
             if not gate_ids:
                 continue
-            unknown: list[str] = []
-            for g in gate_ids:
+            for gate_id in gate_ids:
                 try:
-                    resolve_gate(g)
-                except ConfigError:
-                    unknown.append(g)
-            if unknown:
-                raise ConfigError(
-                    f"steps.{step_id}.{field_name} contains unknown gate ids"
-                    f" (missing gate ids: {unknown}). Known ids: {known}"
-                )
+                    resolve_gate(gate_id)
+                except ConfigError as exc:
+                    raise ConfigError(
+                        f"steps.{step_id}.{field_name}: {exc.message}",
+                        code=exc.code,
+                        hint=exc.hint,
+                    ) from exc
             loc = (
                 f"steps.{step_id}"
                 if field_name == "requires"
