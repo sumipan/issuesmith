@@ -53,13 +53,19 @@ class RecordingForgeClient:
         comments: list[dict] | None = None,
         issues: list[dict] | None = None,
         labels: list | None = None,
+        open_prs: list[dict] | None = None,
     ) -> None:
         self.issue_comments: list[tuple[int, str]] = []
         self.issue_updates: list[tuple[int, dict]] = []
         self.get_issue_comments_calls: list[int] = []
+        self.api_requests: list[tuple[str, dict]] = []
+        self.issue_closes: list[tuple[int, str]] = []
+        self.pr_list_calls: list[dict] = []
         self._stored_comments = comments or []
         self._issues = issues or []
+        self._open_prs = open_prs or []
         self.issue_get = MagicMock(return_value={"labels": labels or []})
+        self._api_request_raises: BaseException | None = None
 
     def issue_comment(self, issue: int, body: str) -> dict:
         self.issue_comments.append((issue, body))
@@ -75,6 +81,19 @@ class RecordingForgeClient:
     def issue_update(self, issue: int, **kwargs) -> dict:
         self.issue_updates.append((issue, kwargs))
         return {}
+
+    def pr_list(self, **kwargs):
+        self.pr_list_calls.append(kwargs)
+        return list(self._open_prs)
+
+    def api_request(self, path: str, **kwargs):
+        if self._api_request_raises is not None:
+            raise self._api_request_raises
+        self.api_requests.append((path, kwargs))
+        return {}
+
+    def issue_close(self, number: int, *, reason: str = "completed") -> None:
+        self.issue_closes.append((number, reason))
 
 
 class RecordingSink:
@@ -667,3 +686,153 @@ def test_prior_reruns_and_answer_markers(local_client, tmp_path):
     legacy_roundtrip = from_comment(ignore + "\ncause: stale\nfix_kinds: [stale]")
     assert legacy_roundtrip is not None
     assert legacy_roundtrip.facts == second.facts
+
+
+# ---------------------------------------------------------------------------
+# answer reject cleanup (#9558)
+# ---------------------------------------------------------------------------
+
+
+def _client_with_open_andon(
+    *,
+    issue: int = 100,
+    andon_id: str | None = None,
+    open_prs: list[dict] | None = None,
+) -> tuple[RecordingForgeClient, Andon]:
+    andon_id = andon_id or f"wf:{issue}:p1:0"
+    andon = _make_andon(
+        andon_id=andon_id,
+        issue=issue,
+        step="p1",
+        kind="blocked",
+        options=["reject"],
+    )
+    comment_body = to_comment(andon)
+    client = RecordingForgeClient(
+        comments=[{"body": comment_body, "id": 1}],
+        issues=[{"number": issue}],
+        open_prs=open_prs,
+    )
+    return client, andon
+
+
+def test_answer_reject_closes_open_pr_with_andon_comment(tmp_path):
+    """refs #9558 — open PR is PATCH-closed with an andon id comment."""
+    pr_number = 9
+    client, andon = _client_with_open_andon(
+        open_prs=[{"number": pr_number, "headRefName": "feat/issue-100-abc"}],
+    )
+    with (
+        patch("issuesmith.andon.project_issue"),
+        patch("issuesmith.andon.QueueStore", return_value=MagicMock()),
+    ):
+        answer(client, andon.id, "reject", metrics_path=tmp_path / "m.jsonl")
+    pr_comments = [body for num, body in client.issue_comments if num == pr_number]
+    assert any(andon.id in body and "reject" in body for body in pr_comments)
+    assert ("pulls/9", {"method": "PATCH", "fields": {"state": "closed"}}) in client.api_requests
+
+
+def test_answer_reject_closes_issue_not_planned(tmp_path):
+    """refs #9558 — Issue closes with not_planned."""
+    client, andon = _client_with_open_andon()
+    with (
+        patch("issuesmith.andon.project_issue"),
+        patch("issuesmith.andon.QueueStore", return_value=MagicMock()),
+    ):
+        answer(client, andon.id, "reject", metrics_path=tmp_path / "m.jsonl")
+    assert client.issue_closes == [(100, "not_planned")]
+
+
+def test_answer_reject_removes_running_and_andon_labels(tmp_path):
+    """refs #9558 — running phases and andon kinds are cleared on reject."""
+    from issuesmith.projection import IssueState
+
+    client, andon = _client_with_open_andon()
+    label_changes: list = []
+
+    def capture(_client, issue_number, change):
+        label_changes.append(change)
+        return ([], [])
+
+    before = IssueState(
+        phases={"p1": "running", "cp2": "done"},
+        andon_kinds=frozenset({"blocked", "decision"}),
+    )
+    with (
+        patch("issuesmith.andon.project_issue", side_effect=capture),
+        patch("issuesmith.andon.QueueStore", return_value=MagicMock()),
+    ):
+        answer(client, andon.id, "reject", metrics_path=tmp_path / "m.jsonl")
+    cleanup_change = label_changes[-1]
+    after = cleanup_change(before)
+    assert "p1" not in after.phases
+    assert after.phases.get("cp2") == "done"
+    assert after.andon_kinds == frozenset()
+
+
+def test_answer_reject_drops_issue_from_queue(tmp_path):
+    """refs #9558 — queue in_flight and pending requests for the issue are dropped."""
+    client, andon = _client_with_open_andon(issue=55)
+    store = _tmp_store(tmp_path)
+    store.add_in_flight(55, "claude")
+    store.enqueue(
+        issue=55,
+        phase="develop",
+        source="test",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["test"],
+    )
+    with patch("issuesmith.andon.project_issue"):
+        with patch("issuesmith.andon.QueueStore", return_value=store):
+            answer(client, andon.id, "reject", metrics_path=tmp_path / "m.jsonl")
+    snap = store.snapshot()
+    assert snap.in_flight == []
+    assert not any(r.issue == 55 for r in snap.active_requests)
+
+
+def test_answer_reject_without_open_pr_closes_issue(tmp_path):
+    """refs #9558 — no open PR still closes Issue and clears labels."""
+    client, andon = _client_with_open_andon(open_prs=[])
+    with (
+        patch("issuesmith.andon.project_issue") as mock_project,
+        patch("issuesmith.andon.QueueStore", return_value=MagicMock()),
+    ):
+        answer(client, andon.id, "reject", metrics_path=tmp_path / "m.jsonl")
+    assert client.api_requests == []
+    assert client.issue_closes == [(100, "not_planned")]
+    assert mock_project.called
+
+
+def test_answer_reject_continues_when_pr_close_fails(tmp_path):
+    """refs #9558 — PR close failure does not block Issue close."""
+    client, andon = _client_with_open_andon(
+        open_prs=[{"number": 3, "headRefName": "feat/issue-100-x"}],
+    )
+    client._api_request_raises = RuntimeError("api down")
+    with (
+        patch("issuesmith.andon.project_issue"),
+        patch("issuesmith.andon.QueueStore", return_value=MagicMock()),
+    ):
+        answer(client, andon.id, "reject", metrics_path=tmp_path / "m.jsonl")
+    assert client.issue_closes == [(100, "not_planned")]
+
+
+@pytest.mark.parametrize(
+    "action",
+    ["resume", "resume_from_p1", "widen:src/foo.py", "split"],
+)
+def test_answer_non_reject_does_not_close_pr_or_issue(tmp_path, action):
+    """refs #9558 — other andon answers do not run reject cleanup."""
+    client, andon = _client_with_open_andon(
+        open_prs=[{"number": 7, "headRefName": "feat/issue-100-z"}],
+    )
+    with (
+        patch("issuesmith.andon.project_issue"),
+        patch("issuesmith.andon._call_resume_hook"),
+        patch("issuesmith.andon._close_rejected") as mock_close,
+    ):
+        answer(client, andon.id, action, metrics_path=tmp_path / "m.jsonl")
+    mock_close.assert_not_called()
+    assert client.api_requests == []
+    assert client.issue_closes == []
