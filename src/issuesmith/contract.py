@@ -505,12 +505,14 @@ class LabelWriteForbidden(IssuesmithError, RuntimeError):
         )
 
 
+from issuesmith.body_editor import get_section  # noqa: E402
 from issuesmith.config import StepConfig  # noqa: E402
 from issuesmith.context_hook import (  # noqa: E402
     MetadataViolation,
     parse_issue_metadata,
     validate_issue_metadata,
 )
+from issuesmith.scope_gate import parse_allow_paths_from_ctx  # noqa: E402
 
 __all__ = [
     "StepContext",
@@ -522,4 +524,6 @@ __all__ = [
     "parse_issue_metadata",
     "validate_issue_metadata",
     "MetadataViolation",
+    "parse_allow_paths_from_ctx",
+    "get_section",
 ]

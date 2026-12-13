@@ -10,23 +10,11 @@ from issuesmith import queue as issuesmith_queue
 ANDON_PUBLIC_NAMES = frozenset(
     {
         "Andon",
-        "AndonSink",
-        "AutoAnswerPlan",
         "raise_andon",
-        "list_open",
-        "list_open_records",
-        "answer",
-        "from_comment",
-        "to_comment",
-        "plan_auto_answers",
-        "apply_auto_answers",
-        "classify_cause",
-        "diagnosis_signature",
-        "answer_actions",
     }
 )
 
-QUEUE_PUBLIC_NAMES = frozenset({"QueueStore", "DispatchResult", "dispatch_one"})
+QUEUE_PUBLIC_NAMES = frozenset({"QueueStore", "QueueBlock"})
 
 
 def test_andon_public_exports():
@@ -46,3 +34,8 @@ def test_queue_public_exports():
 def test_queue_store_identity():
     """issuesmith.queue.QueueStore is the same object as issuesmith.queue_store.QueueStore."""
     assert issuesmith_queue.QueueStore is queue_store_mod.QueueStore
+
+
+def test_queue_block_identity():
+    """Refs #9455 — issuesmith.queue.QueueBlock matches queue_store.QueueBlock."""
+    assert issuesmith_queue.QueueBlock is queue_store_mod.QueueBlock

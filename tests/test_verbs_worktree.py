@@ -184,23 +184,3 @@ def test_worktree_public_helpers_preserve_outcomes(tmp_path: Path) -> None:
     )
     assert included_internal == included_public is None
     client.issue_comment.assert_not_called()
-
-    transition = MagicMock()
-    milestone_internal = internal.handle_milestone(
-        client,
-        6581,
-        comment=_MILESTONE_COMMENT,
-        on_transition=lambda issue_number: transition(issue_number, "issuesmith:draft-done"),
-    )
-    client.reset_mock()
-    transition.reset_mock()
-    milestone_public = vwt.block_design_only_issue(
-        client,
-        6581,
-        comment=_MILESTONE_COMMENT,
-        on_transition=lambda issue_number: transition(issue_number, "issuesmith:draft-done"),
-    )
-    assert milestone_public.exit_code == milestone_internal.exit_code == 1
-    assert milestone_public.pipeline_status == milestone_internal.pipeline_status == "WORKTREE_FAILED"
-    transition.assert_called_once_with(6581, "issuesmith:draft-done")
-    client.issue_comment.assert_called_once_with(6581, _MILESTONE_COMMENT)

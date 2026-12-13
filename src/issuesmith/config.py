@@ -1853,4 +1853,4 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     )
 
 
-__all__ = ["get_config", "load_config", "IssuesmithConfig", "LanguagePack"]
+__all__ = ["get_config", "load_config", "IssuesmithConfig"]

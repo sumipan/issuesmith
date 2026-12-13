@@ -15,9 +15,7 @@ from tests.conventions._util import REPO_ROOT
 FORGE_PUBLIC_NAMES = frozenset(
     {
         "ForgePort",
-        "GitHubApiError",
         "GitHubClient",
-        "LocalForge",
         "get_forge",
     }
 )
@@ -29,10 +27,10 @@ def test_forge_public_exports():
     for name in FORGE_PUBLIC_NAMES:
         assert hasattr(issuesmith_forge, name), f"forge missing attribute {name}"
     assert issuesmith_forge.ForgePort is ghdag_forge.ForgePort
-    assert issuesmith_forge.GitHubApiError is ghdag_forge.GitHubApiError
     assert issuesmith_forge.GitHubClient is ghdag_forge.GitHubClient
-    assert issuesmith_forge.LocalForge is ghdag_forge.LocalForge
     assert issuesmith_forge.get_forge is ghdag_forge.get_forge
+    assert not hasattr(issuesmith_forge, "LocalForge")
+    assert not hasattr(issuesmith_forge, "GitHubApiError")
 
 
 def test_forge_import_does_not_require_config(tmp_path: Path):
