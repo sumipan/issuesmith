@@ -546,11 +546,14 @@ def test_unchanged_issue_reuses_previous_diagnosis(tmp_path, local_client, monke
         ("pr_head", {"pr_head": "prbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}),
         ("base_in_allow_paths", {"compare_files": [{"filename": "src/foo.py"}]}),
         ("step", {"second_step": "p2"}),
+        ("base_without_allow_paths", {"compare_files": [], "allow_paths": []}),
     ],
 )
 def test_changed_issue_is_diagnosed_again(tmp_path, change, kwargs):
     """Refs #9908 AC3."""
-    base_body = _yaml_issue_body(base_branch="main", allow_paths=["src/**"])
+    base_body = _yaml_issue_body(
+        base_branch="main", allow_paths=kwargs.get("allow_paths", ["src/**"])
+    )
     body = base_body + str(kwargs.get("body_suffix", ""))
     issue = 50
     prev_base = "baseaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -589,7 +592,7 @@ def test_changed_issue_is_diagnosed_again(tmp_path, change, kwargs):
         "step": "p1",
         "body": _body_sha(stored_body),
         "pr_head": pr_sha if change != "pr_head" else "oldprheadoldprheadoldprheadoldprheadoldprhead",
-        "base_head": prev_base if change == "base_in_allow_paths" else curr_base,
+        "base_head": prev_base if change.startswith("base_") else curr_base,
     }
     append_diagnosis_ledger(
         ledger,
@@ -683,3 +686,43 @@ class DiagnosePlanShim:
                 }
             ]
         )
+
+
+def test_latest_row_without_state_is_not_reused(tmp_path):
+    """Refs #9908: only the latest ledger row for the issue decides reuse."""
+    body = _yaml_issue_body(base_branch="main", allow_paths=["src/**"])
+    issue = 51
+    base = "basedddddddddddddddddddddddddddddddddddddddd"
+    client = _RestDiagnoseClient(issues={issue: body}, commits={"main": base})
+    first = _record(andon_id=f"wf:{issue}:p1:0", issue=issue, facts={"failed_step": "p1"})
+    ledger = tmp_path / "ledger.jsonl"
+    append_diagnosis_ledger(
+        ledger,
+        andon_id=str(first["id"]),
+        issue=issue,
+        signature=diagnosis_signature(first),
+        fix_kind="diagnose",
+        summary="older with state",
+        diagnosed_at=datetime(2026, 11, 26, 10, 0, tzinfo=timezone.utc),
+        state={"step": "p1", "body": _body_sha(body), "pr_head": "", "base_head": base},
+    )
+    append_diagnosis_ledger(
+        ledger,
+        andon_id=f"wf:{issue}:p1:1",
+        issue=issue,
+        signature="other",
+        fix_kind="diagnose",
+        summary="newer without state",
+        diagnosed_at=datetime(2026, 11, 26, 11, 0, tzinfo=timezone.utc),
+    )
+    second = _record(andon_id=f"wf:{issue}:dag:0", issue=issue, facts={"failed_step": "p1"})
+    plan = plan_diagnoses(
+        client,
+        [second],
+        now=_FIXED_NOW,
+        active_issues=set(),
+        settings=_settings(),
+        ledger_path=ledger,
+    )
+    assert plan.bundled == []
+    assert [entry["andon_id"] for entry in plan.requested] == [second["id"]]

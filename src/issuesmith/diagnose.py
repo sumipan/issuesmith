@@ -335,6 +335,9 @@ def _base_heads_compatible(
         return False
     if prev_base == curr_base:
         return True
+    # Without allow_paths no main change can be ruled out-of-scope.
+    if not allow_paths:
+        return False
     from issuesmith.forge_api import api_request
 
     try:
@@ -378,7 +381,7 @@ def _states_match_for_reuse(
     )
 
 
-def _latest_issue_state_ledger_row(
+def _latest_issue_ledger_row(
     rows: list[dict[str, Any]],
     *,
     issue: int,
@@ -391,9 +394,6 @@ def _latest_issue_state_ledger_row(
     best: tuple[datetime, dict[str, Any]] | None = None
     for row in rows:
         if row.get("issue") != issue:
-            continue
-        state = row.get("state")
-        if not isinstance(state, dict):
             continue
         dt = _parse_iso_datetime(row.get("ts"))
         if dt is None:
@@ -416,17 +416,18 @@ def _state_reuse_ref(
     issue = record.get("issue")
     if not isinstance(issue, int):
         return None
-    prior = _latest_issue_state_ledger_row(
+    prior = _latest_issue_ledger_row(
         ledger_rows, issue=issue, now=now, reuse_days=reuse_days
     )
     if prior is None:
         return None
-    body = str(client.issue_get(issue, fields=["body"]).get("body") or "")
-    code_client, _base_branch, _issue_repo = _target_forge_for_body(body, client)
-    allow_paths = allow_paths_from_issue_body(body)
+    # The latest row decides: a row without state (capture failed) is never reused.
     prior_state = prior.get("state")
     if not isinstance(prior_state, dict):
         return None
+    body = str(client.issue_get(issue, fields=["body"]).get("body") or "")
+    code_client, _base_branch, _issue_repo = _target_forge_for_body(body, client)
+    allow_paths = allow_paths_from_issue_body(body)
     current = issue_state(client, record)
     if not _states_match_for_reuse(
         code_client,
