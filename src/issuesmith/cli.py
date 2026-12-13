@@ -166,6 +166,12 @@ def _preflight_step(step_id: str, body: str, labels: list[str]) -> dict[str, Any
     return {"step": step_id, "violations": violations, "skipped": skipped}
 
 
+def _preflight_violations_exit_code(violations: list[dict[str, Any]]) -> int:
+    if any(v.get("severity") == "fail" for v in violations):
+        return 1
+    return 0
+
+
 def _run_gate_preflight(argv: list[str]) -> int:
     from pathlib import Path
 
@@ -193,12 +199,13 @@ def _run_gate_preflight(argv: list[str]) -> int:
     labels: list[str] = []
     if args.labels_file is not None:
         labels_path = Path(args.labels_file)
-        if labels_path.exists():
-            labels = [
-                line.strip()
-                for line in labels_path.read_text(encoding="utf-8").splitlines()
-                if line.strip()
-            ]
+        if not labels_path.exists():
+            return fail("NOT_FOUND", f"labels file {args.labels_file!r} does not exist")
+        labels = [
+            line.strip()
+            for line in labels_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
 
     if args.step is not None:
         if args.step not in get_config().steps:
@@ -210,9 +217,7 @@ def _run_gate_preflight(argv: list[str]) -> int:
             )
         payload = _preflight_step(args.step, body, labels)
         print(json.dumps(payload))
-        if any(v.get("severity") == "fail" for v in payload["violations"]):
-            return 1
-        return 0
+        return _preflight_violations_exit_code(payload["violations"])
 
     if args.gate not in GATE_REGISTRY:
         registered = ", ".join(sorted(GATE_REGISTRY))
@@ -224,8 +229,9 @@ def _run_gate_preflight(argv: list[str]) -> int:
 
     rule_cls = GATE_REGISTRY[args.gate]
     violations = rule_cls().check(body, labels)
-    print(json.dumps([asdict(v) for v in violations]))
-    return 0
+    violation_dicts = [asdict(v) for v in violations]
+    print(json.dumps(violation_dicts))
+    return _preflight_violations_exit_code(violation_dicts)
 
 
 def _cmd_verify(argv: list[str]) -> int:

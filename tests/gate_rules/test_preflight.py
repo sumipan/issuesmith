@@ -416,8 +416,8 @@ def test_step_with_empty_requires(tmp_path, monkeypatch):
     }
 
 
-def test_gate_output_unchanged(tmp_path, monkeypatch):
-    """refs #8224 AC-10: --gate JSON array output and exit 0 unchanged for fail violations."""
+def test_gate_exit_1_on_fail_violation(tmp_path):
+    """refs #9804 AC1: --gate exits 1 when a violation has severity fail."""
     class FailingRule:
         def check(self, body: str, labels: list[str]) -> list[Violation]:
             return [
@@ -437,7 +437,7 @@ def test_gate_output_unchanged(tmp_path, monkeypatch):
         output, rc = run_preflight_direct(
             ["--gate", "_test_fail_rule", "--body-file", body_path]
         )
-        assert rc == 0
+        assert rc == 1
         result = json.loads(output)
         assert isinstance(result, list)
         assert len(result) == 1
@@ -445,3 +445,32 @@ def test_gate_output_unchanged(tmp_path, monkeypatch):
         assert result[0]["severity"] == "fail"
     finally:
         GATE_REGISTRY.pop("_test_fail_rule", None)
+
+
+def test_gate_exit_0_without_fail_violation(tmp_path):
+    """refs #9804 AC2: warn-only violations keep --gate exit 0."""
+    class WarnRule:
+        def check(self, body: str, labels: list[str]) -> list[Violation]:
+            return [
+                Violation(
+                    rule_id="_test_rule.warn",
+                    severity="warn",
+                    message="heads up",
+                    location=None,
+                    auto_fixable=False,
+                    fix_hint=None,
+                )
+            ]
+
+    GATE_REGISTRY["_test_warn_rule"] = WarnRule
+    try:
+        body_path = _body_file(tmp_path)
+        output, rc = run_preflight_direct(
+            ["--gate", "_test_warn_rule", "--body-file", body_path]
+        )
+        assert rc == 0
+        result = json.loads(output)
+        assert len(result) == 1
+        assert result[0]["severity"] == "warn"
+    finally:
+        GATE_REGISTRY.pop("_test_warn_rule", None)
