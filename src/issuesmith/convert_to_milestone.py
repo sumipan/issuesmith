@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import json
-import sys
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ghdag.forge import ForgePort, get_forge
 
-from issuesmith.cli_errors import ContractParser
+from issuesmith.cli_errors import ContractParser, fail
 from issuesmith.config import ConfigError, get_config
 from issuesmith.queue_store import QueueStore
 from issuesmith.recovery import requeue_phase
@@ -217,12 +216,11 @@ def convert_to_milestone(issue: int, *, dry_run: bool = False) -> int:
     """Move an Issue on the wrong develop path back to the milestone path (each stage idempotent)."""
     cfg = _cfg()
     if not cfg.milestone_label:
-        print(
-            "error: milestone_label is not configured "
-            "(set milestone_label in issuesmith.yaml)",
-            file=sys.stderr,
+        return fail(
+            "CONFIG_ERROR",
+            "milestone_label is not configured",
+            "set milestone_label in issuesmith.yaml",
         )
-        return 1
 
     cancelled = _request_dag_cancel(issue, dry_run=dry_run)
     if not dry_run and cancelled:
@@ -235,8 +233,7 @@ def convert_to_milestone(issue: int, *, dry_run: bool = False) -> int:
     try:
         phase_name = _requeue_phase_name(cfg)
     except ConfigError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return fail(exc.code, str(exc), exc.hint)
 
     if dry_run:
         print(f"[dry-run] remove_in_flight({issue})")
