@@ -307,7 +307,7 @@ def load_seed_entries(path: Path | None = None) -> list[dict[str, Any]]:
             else (cfg.phases[0].name if cfg.phases else "")
         )
         parsed = phase_status_of(label, cfg)
-        phase = parsed[0] if parsed is not None else fallback
+        phase = parsed[0] if parsed is not None and parsed[1] == "ready" else fallback
         entries.append(
             {
                 "issue": issue,

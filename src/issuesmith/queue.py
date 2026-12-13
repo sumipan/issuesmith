@@ -1288,6 +1288,9 @@ def _recover_untracked_in_flight(
                 exc,
             )
             continue
+        if issue_outcome(issue) != "open":
+            # Closed Issues are not re-registered (the old open-only list excluded them).
+            continue
         target_repo, allow_paths = _issue_target_meta(issue)
         impl_phase = _primary_impl_phase_name() or get_config().phases[0].name
         engine = _resolve_engine(impl_phase)

@@ -275,9 +275,7 @@ def test_dispatch_recovers_before_orphan_gate(tmp_path, monkeypatch):
             }
 
         def list_issues(self, label, state="open"):
-            if label == "issuesmith:develop-running":
-                return [{"number": 3046}]
-            return []
+            raise AssertionError("list_issues must not be called")
 
         def get_issue_comments(self, number):
             return []
@@ -388,6 +386,41 @@ def test_doctor_reports_untracked_running(tmp_path, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert code == 1
     assert "untracked running issues: #3046" in captured.out
+
+
+def test_recover_untracked_skips_closed_issue(tmp_path, monkeypatch):
+    """#9446: a closed Issue whose record says develop-running is not re-registered."""
+    import json
+
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    store.set_issue_phases(3050, {"develop": "running"})
+
+    exec_path = tmp_path / "exec.jsonl"
+    done_dir = tmp_path / "done"
+    done_dir.mkdir()
+    running_dir = tmp_path / "running"
+    running_dir.mkdir()
+    exec_path.write_text(
+        json.dumps({"uuid": "impl-3050", "idempotency_key": "issuesmith:impl:3050"}) + "\n",
+        encoding="utf-8",
+    )
+    (running_dir / "impl-3050.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(qmod, "EXEC_PATH", exec_path)
+    monkeypatch.setattr(qmod, "DONE_DIR", done_dir)
+
+    class FakeClient:
+        def list_issues(self, label, state="open"):
+            raise AssertionError("list_issues must not be called")
+
+        def issue_get(self, number, fields=None):
+            return {"number": number, "state": "CLOSED", "labels": [], "body": _VALID_BODY}
+
+    snap = store.snapshot()
+    assert qmod._find_untracked_running(FakeClient(), snap) == [3050]
+    assert qmod._recover_untracked_in_flight(FakeClient(), store, snap) == 0
+    assert store.snapshot().in_flight == []
 
 
 # ---------------------------------------------------------------------------
