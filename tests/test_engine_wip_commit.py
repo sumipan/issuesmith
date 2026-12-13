@@ -49,7 +49,7 @@ def _exe_mocks(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("issuesmith.engine._record_task_metrics", lambda **kwargs: None)
     monkeypatch.setattr("issuesmith.engine._resolve_timeout_sec", lambda role: 600.0)
     qg = MagicMock()
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: qg)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: qg)
     snap = QuotaSnapshot(
         engines={
             "claude": EngineQuotaState(

@@ -46,7 +46,7 @@ from ghdag.dag import (
 from ghdag.forge import get_forge
 from ghdag.llm import DANGEROUS_FULL_ACCESS, Permission, call
 from ghdag.metrics import FailureClass, MetricsRecorder, TaskMetrics
-from ghdag.quota import QuotaGate
+from ghdag.quota import QuotaGate, task_quota
 from ruamel.yaml import YAML
 
 from issuesmith.andon import Andon as _AndonModel
@@ -1122,7 +1122,7 @@ def _raise_engine_transient(
     quota_gate: QuotaGate | None = None,
 ) -> None:
     """Pause the engine briefly and schedule a quota-gated retry (#6604, #7397)."""
-    gate = quota_gate if quota_gate is not None else QuotaGate(state_path=QUOTA_STATE_PATH)
+    gate = quota_gate if quota_gate is not None else task_quota(QUOTA_STATE_PATH)
     now = datetime.now(timezone.utc)
     resume_at = now + timedelta(seconds=_ENGINE_TRANSIENT_PAUSE_SEC)
     gate.report(
@@ -1323,7 +1323,7 @@ def _execute(
     total_deadline = started_mono + float(timeout_sec)
 
     # global quota: read + write (call / rate_limit_detected) and pause checks
-    quota_gate = QuotaGate(state_path=QUOTA_STATE_PATH)
+    quota_gate = task_quota(QUOTA_STATE_PATH)
     quota_snap = quota_gate.snapshot()
     paused = _paused_engines(role, quota_snap)
     llm_route = _build_role_route(role, selection, tier, paused)

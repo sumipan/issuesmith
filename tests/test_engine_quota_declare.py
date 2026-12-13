@@ -134,7 +134,7 @@ def mocks(monkeypatch, tmp_path):
     events: list[str] = []
     gate = RecordingQuotaGate(events=events)
     call = RecordingCallManaged(events=events)
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: gate)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: gate)
     monkeypatch.setattr("issuesmith.engine.call", call)
 
     monkeypatch.setenv("GHDAG_TASK_UUID", TASK_UUID)
@@ -205,3 +205,36 @@ def test_finish_run_valueerror_is_logged_and_ignored(mocks, monkeypatch, capsys)
 
     assert result.returncode == 0
     assert "quota declare failed" in capsys.readouterr().err
+
+
+def test_execute_declares_run_in_configured_quota_state(monkeypatch, tmp_path):
+    """#9893 AC1: controller context declares runs on paths.quota_state."""
+    from ghdag.quota import QuotaGate
+
+    state_path = tmp_path / "jobs" / "quota-gate.json"
+    monkeypatch.setattr("issuesmith.engine.QUOTA_STATE_PATH", state_path)
+    monkeypatch.delenv("GHDAG_QUOTA_VIEW", raising=False)
+    monkeypatch.setenv("GHDAG_TASK_UUID", TASK_UUID)
+    monkeypatch.setattr("issuesmith.engine._record_task_metrics", lambda **kwargs: None)
+    monkeypatch.setattr("issuesmith.engine._resolve_timeout_sec", lambda role: 600.0)
+    monkeypatch.setattr("issuesmith.engine.time.sleep", lambda *a, **k: None)
+    monkeypatch.setattr(
+        "issuesmith.engine.resolve",
+        lambda role, tier=None: RoleSelection(engine="claude", model="m"),
+    )
+
+    running_snapshots: list[dict] = []
+
+    def fake_call(*_args, **_kwargs):
+        snap = QuotaGate(state_path).snapshot()
+        running_snapshots.append(dict(snap.running_tasks))
+        return _result()
+
+    monkeypatch.setattr("issuesmith.engine.call", fake_call)
+
+    _execute(ROLE, "prompt")
+
+    assert len(running_snapshots) == 1
+    assert TASK_UUID in running_snapshots[0]
+    assert running_snapshots[0][TASK_UUID].engine == "claude"
+    assert QuotaGate(state_path).snapshot().running_tasks == {}

@@ -61,7 +61,7 @@ def exe_mocks(monkeypatch):
     cm = MagicMock(return_value=_result())
     monkeypatch.setattr("issuesmith.engine.call", cm)
     qg = MagicMock()
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: qg)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: qg)
     snap = _snap({"claude": _available(), "codex": _available()})
     qg.snapshot.return_value = snap
     return {"call": cm, "quota_gate": qg}

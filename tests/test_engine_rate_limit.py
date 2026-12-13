@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import dataclasses
+import json
+import os
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
@@ -113,7 +115,7 @@ def exe_mocks(monkeypatch):
     cm = MagicMock(return_value=_result())
     monkeypatch.setattr("issuesmith.engine.call", cm)
     qg = MagicMock()
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: qg)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: qg)
     return {"call": cm, "quota_gate": qg}
 
 
@@ -158,3 +160,56 @@ def test_false_positive_stderr_does_not_pause(exe_mocks):
     exe_mocks["quota_gate"].report.assert_not_called()
 
 
+def test_rate_limit_on_node_is_reported_not_written_to_state(monkeypatch, tmp_path):
+    """#9893 AC2: node quota view records rate-limit pause without controller state."""
+    from ghdag.quota import QuotaGate
+
+    view_path = tmp_path / "task.quota-view.json"
+    controller_state = tmp_path / "jobs" / "quota-gate.json"
+    view_gate = QuotaGate(view_path)
+    view_gate.report(engine="claude", status="available", observed_at=_T0)
+
+    monkeypatch.setenv("GHDAG_QUOTA_VIEW", str(view_path))
+    monkeypatch.setattr("issuesmith.engine.QUOTA_STATE_PATH", controller_state)
+    claude_model = "claude-sonnet-4-6"
+    monkeypatch.setattr(
+        "issuesmith.engine.HEAVY_ROUTES",
+        {"design": (("claude", claude_model),)},
+    )
+    monkeypatch.setattr("issuesmith.engine.ROLE_ENGINES", {"design": ("claude",)})
+    monkeypatch.setattr(
+        "issuesmith.engine.resolve",
+        lambda role, tier=None: RoleSelection(engine="claude", model=claude_model),
+    )
+    monkeypatch.setattr("issuesmith.engine._record_task_metrics", lambda **kwargs: None)
+    monkeypatch.setattr("issuesmith.engine._resolve_timeout_sec", lambda role: 600.0)
+    monkeypatch.setattr("issuesmith.engine.time.sleep", lambda *a, **k: None)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake_claude = bin_dir / "claude"
+    fake_claude.write_text(
+        '#!/bin/sh\nprintf "%s\\n" "Error: 429 Too Many Requests" >&2\nexit 1\n',
+        encoding="utf-8",
+    )
+    fake_claude.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    with pytest.raises(RetrySignal) as exc_info:
+        _execute("design", "prompt")
+
+    assert exc_info.value.reason == RetryReason.RATE_LIMITED
+    assert not controller_state.exists()
+
+    reports_path = view_path.with_name(
+        view_path.name.replace(".quota-view.json", ".quota-reports.jsonl")
+    )
+    report_lines = [
+        json.loads(line)
+        for line in reports_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    reports = [entry for entry in report_lines if entry.get("op") == "report"]
+    assert len(reports) == 1
+    assert reports[0]["engine"] == "claude"
+    assert reports[0]["status"] == "paused"

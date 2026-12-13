@@ -37,7 +37,7 @@ def captured_call(monkeypatch):
     gate.snapshot.return_value = QuotaSnapshot(
         engines={}, draining_engines={}, running_tasks={}, limits={}
     )
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: gate)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: gate)
     return captured
 
 

@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from ghdag.dag import parse_reply_block
+from ghdag.quota import QuotaGate
 
 from issuesmith.engine import RetryReason, RetrySignal, main
 
@@ -154,3 +155,50 @@ class TestEngineMainNonRetryErrors:
         captured = capsys.readouterr()
         assert "REJECTED:ordinary failure" in captured.err
         assert "PIPELINE_STATUS: WAIT_QUOTA" not in captured.out
+
+
+def test_exec_waits_when_task_quota_view_pauses_every_engine(
+    monkeypatch, tmp_path, capsys
+):
+    """#9893 AC3: engine exec waits on quota when the node view pauses all engines."""
+    design_engines = ("claude", "cursor")
+    resume_at = datetime(2999, 1, 1, tzinfo=timezone.utc)
+    view_path = tmp_path / "task.quota-view.json"
+    controller_state = tmp_path / "jobs" / "quota-gate.json"
+
+    monkeypatch.setattr(
+        "issuesmith.engine.HEAVY_ROUTES",
+        {"design": tuple((engine, "m") for engine in design_engines)},
+    )
+    monkeypatch.setattr(
+        "issuesmith.engine.ROLE_ENGINES",
+        {"design": design_engines},
+    )
+
+    view_gate = QuotaGate(view_path)
+    for engine in design_engines:
+        view_gate.report(
+            engine=engine,
+            status="paused",
+            observed_at=_T0,
+            resume_at=resume_at,
+            reason="quota",
+        )
+
+    monkeypatch.setenv("GHDAG_QUOTA_VIEW", str(view_path))
+    monkeypatch.setattr("issuesmith.engine.QUOTA_STATE_PATH", controller_state)
+    call_mock = MagicMock()
+    monkeypatch.setattr("issuesmith.engine.call", call_mock)
+
+    prompt_path = tmp_path / "prompt.txt"
+    prompt_path.write_text("hello", encoding="utf-8")
+
+    rc = main(["exec", "design", str(prompt_path)])
+
+    assert rc == 0
+    call_mock.assert_not_called()
+    assert not controller_state.exists()
+    captured = capsys.readouterr()
+    block = parse_reply_block(captured.out)
+    assert block is not None
+    assert block.status == "wait_quota"

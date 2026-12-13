@@ -136,7 +136,7 @@ def execute_mocks(monkeypatch):
 
     quota_gate = RecordingQuotaGate()
     monkeypatch.setattr(
-        "issuesmith.engine.QuotaGate",
+        "issuesmith.engine.task_quota",
         lambda state_path: quota_gate,
     )
 
