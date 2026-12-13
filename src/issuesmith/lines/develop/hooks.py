@@ -114,8 +114,11 @@ class DevelopLineHooks(AuditHooks):
     def _runner_config(self) -> IssuesmithConfig:
         return get_config()
 
-    def _workflow_namespaces(self, runner: IssuesmithConfig) -> set[str]:
-        namespaces = {runner.label_namespace, *runner.line_configs.keys()}
+    def _record_namespaces(self, runner: IssuesmithConfig) -> set[str]:
+        return {runner.label_namespace, runner.workflow_name(), *runner.line_configs.keys()}
+
+    def _comment_namespaces(self, runner: IssuesmithConfig) -> set[str]:
+        namespaces = {runner.label_namespace}
         namespaces.update(wf.name for wf in runner.observe.workflows)
         return namespaces
 
@@ -145,7 +148,7 @@ class DevelopLineHooks(AuditHooks):
 
     def _task_fields(self, task: Task) -> tuple[IssuesmithConfig, int, str] | None:
         runner = self._runner_config()
-        parsed = parse_line_key(task.idempotency_key, self._workflow_namespaces(runner))
+        parsed = parse_line_key(task.idempotency_key, self._record_namespaces(runner))
         if parsed is None:
             return None
         _handler, issue = parsed
@@ -221,10 +224,10 @@ class DevelopLineHooks(AuditHooks):
         except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors
             print(f"[develop_hooks] config load failed: {exc}", file=sys.stderr)
             return
-        record_fields = self._task_fields(task)
-        if record_fields is not None:
-            cfg, issue_num, step = record_fields
-            try:
+        try:
+            record_fields = self._task_fields(task)
+            if record_fields is not None:
+                cfg, issue_num, step = record_fields
                 from dataclasses import replace
 
                 from issuesmith.ops.labels import project_issue
@@ -235,23 +238,21 @@ class DevelopLineHooks(AuditHooks):
                 label_names = [
                     lbl["name"] if isinstance(lbl, dict) else str(lbl) for lbl in labels
                 ]
-                from_labels = state_from_labels(label_names, cfg)
-                if from_labels.andon_kinds:
-                    phase = phase_for_step(step, cfg)
-                    if phase is not None:
+                phase = phase_for_step(step, cfg)
+                if phase is not None and state_from_labels(label_names, cfg).andon_kinds:
 
-                        def change(st):
-                            if st.phases.get(phase) != "running":
-                                return st
-                            return replace(
-                                st,
-                                phases={k: v for k, v in st.phases.items() if k != phase},
-                            )
+                    def change(st):
+                        if st.phases.get(phase) != "running":
+                            return st
+                        return replace(
+                            st,
+                            phases={k: v for k, v in st.phases.items() if k != phase},
+                        )
 
-                        project_issue(client, issue_num, change, config=cfg)
-            except Exception as exc:  # noqa: BLE001
-                print(f"[develop_hooks] failure phase record failed: {exc}", file=sys.stderr)
-        namespaces = self._workflow_namespaces(runner)
+                    project_issue(client, issue_num, change, config=cfg)
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors
+            print(f"[develop_hooks] failure phase record failed: {exc}", file=sys.stderr)
+        namespaces = self._comment_namespaces(runner)
         parsed = parse_line_key(task.idempotency_key, namespaces)
         if parsed is None:
             return
