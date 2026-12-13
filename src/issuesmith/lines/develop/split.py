@@ -236,7 +236,6 @@ def run(
             )
             continue
 
-        row_outcomes[entry.row_number] = child_number
         if was_existing:
             created_lines.append(
                 language.message(
