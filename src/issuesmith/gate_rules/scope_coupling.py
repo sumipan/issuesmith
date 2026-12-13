@@ -20,32 +20,32 @@ from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.scope_gate import parse_allow_paths_from_ctx, resolve_scope_root
 
 # Python builtins and common verbs that generate too many false-positive grep hits.
-_DEFAULT_IGNORE_SYMBOLS: frozenset[str] = frozenset({
-    "get", "set", "add", "new", "run", "try", "use", "has", "can", "put", "pop",
-    "map", "key", "log", "dir", "str", "int", "any", "all", "not", "and", "or",
-    "for", "if", "do", "is", "in", "to", "on", "of", "as", "at", "by", "up",
-    "def", "cls", "self", "args", "kwargs", "true", "false", "none", "type",
-    "list", "dict", "bool", "init", "next", "iter", "len", "max", "min",
-    "open", "read", "write", "send", "main", "test", "call", "end", "raw",
-    "base", "path", "file", "data", "line", "item", "name", "node", "root",
-    "copy", "deep", "lock", "wait", "stop", "exit", "skip", "done", "load",
-    "save", "find", "make", "build", "check", "parse", "create", "update",
-    "delete", "apply", "error", "value", "result", "output", "input",
-    "count", "index", "start", "close", "reset", "fetch", "order", "state",
-    "issue", "label", "body", "repo", "step", "gate", "rule", "hook", "task",
-    "queue", "config", "engine", "model", "forge", "token", "cache", "event",
-    "level", "stage", "phase", "scope", "limit", "batch", "block", "match",
-    "entry", "field", "table", "class", "raise", "yield", "await", "async",
-    "import", "return", "assert", "except", "lambda", "global", "local",
-    "append", "extend", "remove", "insert", "format", "encode", "decode",
-    "split", "strip", "lower", "upper", "replace", "search", "compile",
-    "object", "module", "package", "version", "release", "commit", "branch",
-    "mer" + "ge", "rebase", "status", "report", "record", "metric", "trace",
-    "verify", "validate", "extract", "convert", "register", "dispatch",
-    "collect", "process", "execute", "resolve", "compute", "measure",
-    "readme", "changelog", "license", "makefile", "pyproject", "setup",
-    "skill", "agents", "claude", "cursor", "codex",
-})
+_DEFAULT_IGNORE_SYMBOLS: frozenset[str] = frozenset("""
+    get set add new run try use has can put pop
+    map key log dir str int any all not and or
+    for if do is in to on of as at by up
+    def cls self args kwargs true false none type
+    list dict bool init next iter len max min
+    open read write send main test call end raw
+    base path file data line item name node root
+    copy deep lock wait stop exit skip done load
+    save find make build check parse create update
+    delete apply error value result output input
+    count index start close reset fetch order state
+    issue label body repo step gate rule hook task
+    queue config engine model forge token cache event
+    level stage phase scope limit batch block match
+    entry field table class raise yield await async
+    import return assert except lambda global local
+    append extend remove insert format encode decode
+    split strip lower upper replace search compile
+    object module package version release commit branch
+    merge rebase status report record metric trace
+    verify validate extract convert register dispatch
+    collect process execute resolve compute measure
+    readme changelog license makefile pyproject setup
+    skill agents claude cursor codex
+""".split())
 
 # Common file names (extension included) that are never useful as grep keys (#4076).
 _IGNORE_FILENAMES: frozenset[str] = frozenset({
