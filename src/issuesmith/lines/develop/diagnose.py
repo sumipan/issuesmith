@@ -326,13 +326,6 @@ def _build_input(
     }
 
 
-def _diagnosis_status_present(text: str, marker: str) -> bool:
-    for line in text.splitlines():
-        if line.strip() == f"PIPELINE_STATUS: {marker}":
-            return True
-    return False
-
-
 def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
     """Run deterministic diagnosis for one andon on this Issue."""
     issue = _issue_number(ctx)
@@ -410,8 +403,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             print(f"[diagnose] failure terminal failed: {exc}", file=sys.stderr)
         return StepResult(status="done", markers=["DIAGNOSIS_DONE"])
 
-    has_done = _diagnosis_status_present(output, "DIAGNOSIS_DONE")
-    if rc != 0 or not has_done:
+    if rc != 0:
         tail = (output or "").strip()[-500:]
         return fail(tail or f"engine exit {rc}")
 
