@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Any, Iterator, Literal
 
 from issuesmith.config import get_config
+from issuesmith.contract import PHASE_STATUSES
 from issuesmith.errors import IssuesmithError
 
 logger = logging.getLogger(__name__)
@@ -553,6 +555,7 @@ def default_state() -> dict[str, Any]:
         "seeded_keys": [],
         "in_flight": [],
         "milestone_chains": {},
+        "issue_phases": {},
         "observe_andons": [],
         "observe_failure_watch_since": None,
         "observe_failure_seen": [],
@@ -587,6 +590,24 @@ def higher_priority(a: str, b: str) -> str:
     return a if PRIORITY_RANK.get(a, 99) <= PRIORITY_RANK.get(b, 99) else b
 
 
+def _queue_env_base() -> Path | None:
+    """Resolve ISSUESMITH_QUEUE_DIR, isolating per pytest test when env is shared."""
+    env_dir = os.environ.get("ISSUESMITH_QUEUE_DIR")
+    if not env_dir:
+        return None
+    base = Path(env_dir)
+    # Session autouse fixtures point ISSUESMITH_QUEUE_DIR at pytest's basetemp
+    # (…/pytest-N). Per-test fixtures use …/pytest-N/test_* /queue instead.
+    pytest_test = os.environ.get("PYTEST_CURRENT_TEST")
+    if pytest_test and re.fullmatch(r"pytest-\d+", base.name):
+        # Drop the " (setup)" / " (call)" / " (teardown)" suffix so fixtures and the
+        # test body of the same test share one directory.
+        node_id = pytest_test.rsplit(" (", 1)[0]
+        digest = hashlib.sha256(node_id.encode()).hexdigest()[:16]
+        base = base / digest
+    return base
+
+
 class QueueStore:
     def __init__(
         self,
@@ -597,9 +618,8 @@ class QueueStore:
     ) -> None:
         # Tests / isolated runners may set ISSUESMITH_QUEUE_DIR so defaults never
         # touch the production jobs/ and logs/ paths under the repo root.
-        env_dir = os.environ.get("ISSUESMITH_QUEUE_DIR")
-        if env_dir:
-            base = Path(env_dir)
+        base = _queue_env_base()
+        if base is not None:
             self.queue_path = queue_path or base / "issuesmith-queue.jsonl"
             self.state_path = state_path or base / "issuesmith-queue-state.json"
             self.lock_path = lock_path or base / "issuesmith-queue.lock"
@@ -657,6 +677,7 @@ class QueueStore:
         state.setdefault("seeded_keys", [])
         state.setdefault("in_flight", [])
         state.setdefault("milestone_chains", {})
+        state.setdefault("issue_phases", {})
         return state
 
     def _save_state_unlocked(self, state: dict[str, Any]) -> None:
@@ -1418,6 +1439,34 @@ class QueueStore:
             entry.update(patch)
             meta[request_id] = entry
             state["request_meta"] = meta
+            self._save_state_unlocked(state)
+
+    def issue_phases(self, issue: int) -> dict[str, str] | None:
+        """Return stored phase progress for ``issue``, or ``None`` if never recorded."""
+        with self.lock():
+            state = self._load_state_unlocked()
+            all_phases = state.get("issue_phases") or {}
+            key = str(issue)
+            if key not in all_phases:
+                return None
+            entry = all_phases[key]
+            if not isinstance(entry, dict):
+                return None
+            return {str(k): str(v) for k, v in entry.items()}
+
+    def set_issue_phases(self, issue: int, phases: Mapping[str, str]) -> None:
+        """Replace phase progress for ``issue`` and bump ``revision``."""
+        for status in phases.values():
+            if status not in PHASE_STATUSES:
+                raise QueueValidationError(
+                    f"phase status must be one of {PHASE_STATUSES}, got {status!r}"
+                )
+        with self.lock():
+            state = self._load_state_unlocked()
+            all_phases = dict(state.get("issue_phases") or {})
+            all_phases[str(issue)] = {str(k): str(v) for k, v in phases.items()}
+            state["issue_phases"] = all_phases
+            state["revision"] = int(state.get("revision", 0)) + 1
             self._save_state_unlocked(state)
 
     def get_milestone_chain(self, parent: int) -> dict[str, Any]:

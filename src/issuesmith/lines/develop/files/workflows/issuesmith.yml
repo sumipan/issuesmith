@@ -2,15 +2,12 @@ name: issuesmith
 template_dir: develop/templates
 polling_interval: 60
 label_namespace: issuesmith
-reset_label: "issuesmith:reset"
 
 triggers:
   - label: "issuesmith:design-ready"
     handler: design
   - label: "issuesmith:develop-ready"
     handler: develop
-  - label: "issuesmith:reset"
-    handler: reset
 
 handlers:
   design:
@@ -54,6 +51,3 @@ handlers:
         model: bash
         depends: [review]
         env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
-
-  reset:
-    type: reset

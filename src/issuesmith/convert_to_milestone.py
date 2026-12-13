@@ -118,26 +118,39 @@ def _request_dag_cancel(issue: int, *, dry_run: bool) -> list[str]:
 
 
 def _sync_labels(client: ForgePort, issue: int, *, dry_run: bool) -> None:
+    from dataclasses import replace
+
+    from issuesmith.ops.labels import project_issue
+
+    cfg = _cfg()
     data = client.issue_get(issue, fields=["labels"])
     current = {
         lab.get("name")
         for lab in (data.get("labels") or [])
         if isinstance(lab, dict) and lab.get("name")
     }
-    to_remove = sorted(
-        lab
-        for lab in current
-        if isinstance(lab, str)
-        and (_DEVELOP_LABEL_RE.match(lab) or _SUB_LABEL_RE.match(lab))
-    )
-    to_add = sorted(
-        lab for lab in ("scope:milestone", "issuesmith:draft-done") if lab not in current
-    )
+    design_phase = cfg.design_phase()
+    phase_record = {design_phase.name: "done"} if design_phase is not None else {}
+    to_add = sorted(lab for lab in ("scope:milestone",) if lab not in current)
     if dry_run:
-        print(f"[dry-run] labels_add={to_add} labels_remove={to_remove}")
+        develop_remove = sorted(
+            lab
+            for lab in current
+            if isinstance(lab, str)
+            and (_DEVELOP_LABEL_RE.match(lab) or _SUB_LABEL_RE.match(lab))
+        )
+        print(
+            f"[dry-run] labels_add={to_add} "
+            f"phase_record={phase_record} labels_remove={develop_remove}"
+        )
         return
-    if to_add or to_remove:
-        client.issue_update(issue, labels_add=to_add or None, labels_remove=to_remove or None)
+    project_issue(
+        client,
+        issue,
+        lambda st: replace(st, phases=dict(phase_record)),
+    )
+    if to_add:
+        client.issue_update(issue, labels_add=to_add)
 
 
 def ensure_milestone(client: ForgePort, issue: int, *, dry_run: bool) -> str:

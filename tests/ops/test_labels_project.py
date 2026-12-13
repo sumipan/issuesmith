@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
-from issuesmith.ops.labels import ExecRecord, apply, project, project_issue, reconcile
+from issuesmith.ops.labels import ExecRecord, apply, project, project_issue, reconcile, reset_issue
 
 NS = 'issuesmith'
 
@@ -158,6 +158,13 @@ class TestApply:
         apply(forge, issue, {'scope:milestone'})
         assert forge.updates == []
 
+def _bind_queue_store_mock(MockStore, snap):
+    store = MockStore.return_value
+    store.snapshot.return_value = snap
+    store.issue_phases.return_value = None
+    return store
+
+
 def _make_snap(queued_issues=None, in_flight_issues=None):
     snap = MagicMock()
     snap.in_flight = [{'issue': n} for n in in_flight_issues or []]
@@ -180,6 +187,83 @@ def _make_client(issues, andon_issues=None):
     client.get_issue_comments.return_value = []
     return client
 
+def test_reconcile_fixes_labels_from_record_without_touching_record(tmp_path, monkeypatch):
+    """Refs #9445 — reconcile --fix aligns labels to stored phases only."""
+    import yaml
+
+    from issuesmith.config import reset_config_cache
+    from issuesmith.queue_store import QueueStore
+
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "example/repo",
+                "phases": [
+                    {
+                        "name": "draft",
+                        "role": "design",
+                        "entry_step": "b1",
+                        "handler": "brushup",
+                    },
+                    {
+                        "name": "develop",
+                        "role": "implementation",
+                        "entry_step": "cp2",
+                        "handler": "impl",
+                        "preconditions": ["draft-done"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    store = QueueStore()
+    store.set_issue_phases(21, {"develop": "running"})
+    issue = _mk_issue(21, [f"{NS}:draft-done"])
+    client = _make_client([issue])
+    with patch("issuesmith.queue_store.QueueStore", return_value=store):
+        divs = reconcile(client, fix=False)
+        assert divs == [
+            {
+                "issue": 21,
+                "add": [f"{NS}:develop-running"],
+                "remove": [],
+            }
+        ]
+        reconcile(client, fix=True)
+    assert store.issue_phases(21) == {"develop": "running"}
+    client.issue_update.assert_called_once_with(
+        21,
+        labels_add=[f"{NS}:develop-running"],
+        labels_remove=[],
+    )
+
+
+def test_reset_issue_clears_record_and_rejects_reseed(tmp_path, monkeypatch):
+    """Refs #9445 — reset empties the record; stray labels are not re-seeded."""
+
+    from issuesmith.queue_store import QueueStore
+
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    store = QueueStore()
+    store.set_issue_phases(22, {"draft": "done"})
+    forge = _Forge([f"{NS}:draft-done"])
+    reset_issue(forge, 22)
+    assert store.issue_phases(22) == {}
+    forge.labels.add(f"{NS}:draft-done")
+    project_issue(forge, 22, lambda st: st)
+    assert store.issue_phases(22) == {}
+    assert forge.updates and f"{NS}:draft-done" in forge.updates[-1].get("labels_remove", [])
+
+
 class TestReconcile:
 
     def test_no_divergence_when_labels_correct(self):
@@ -187,7 +271,7 @@ class TestReconcile:
         client = _make_client([issue])
         snap = _make_snap(queued_issues=[10])
         with patch('issuesmith.queue_store.QueueStore') as MockStore:
-            MockStore.return_value.snapshot.return_value = snap
+            _bind_queue_store_mock(MockStore, snap)
             divs = reconcile(client, fix=False)
         assert divs == []
 
@@ -196,7 +280,7 @@ class TestReconcile:
         client = _make_client([issue])
         snap = _make_snap()
         with patch('issuesmith.queue_store.QueueStore') as MockStore:
-            MockStore.return_value.snapshot.return_value = snap
+            _bind_queue_store_mock(MockStore, snap)
             reconcile(client, as_json=True)
         out = capsys.readouterr().out
         data = json.loads(out)
@@ -208,7 +292,7 @@ class TestReconcile:
         client = _make_client([issue])
         snap = _make_snap(queued_issues=[11])
         with patch('issuesmith.queue_store.QueueStore') as MockStore:
-            MockStore.return_value.snapshot.return_value = snap
+            _bind_queue_store_mock(MockStore, snap)
             divs = reconcile(client, fix=False)
         assert divs == [{'issue': 11, 'add': [f'{NS}:queued'], 'remove': []}]
 
@@ -217,7 +301,7 @@ class TestReconcile:
         client = _make_client([issue])
         snap = _make_snap()
         with patch('issuesmith.queue_store.QueueStore') as MockStore:
-            MockStore.return_value.snapshot.return_value = snap
+            _bind_queue_store_mock(MockStore, snap)
             divs = reconcile(client, fix=False)
         assert divs == [{'issue': 12, 'add': [], 'remove': [f'{NS}:queued']}]
 
@@ -229,7 +313,7 @@ class TestReconcile:
         client.get_issue_comments.return_value = [{'body': to_comment(broken)}]
         snap = _make_snap()
         with patch('issuesmith.queue_store.QueueStore') as MockStore:
-            MockStore.return_value.snapshot.return_value = snap
+            _bind_queue_store_mock(MockStore, snap)
             divs = reconcile(client, fix=True)
         assert divs == [{'issue': 13, 'add': [f'{NS}:andon-broken'], 'remove': [f'{NS}:andon-blocked']}]
         client.issue_update.assert_called_once_with(13, labels_add=[f'{NS}:andon-broken'], labels_remove=[f'{NS}:andon-blocked'])

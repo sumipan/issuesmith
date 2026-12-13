@@ -581,12 +581,13 @@ def _labels_parser() -> ContractParser:
     p = sub.add_parser("reconcile")
     p.add_argument("--fix", action="store_true")
     p.add_argument("--json", action="store_true")
+    sub.add_parser("reset").add_argument("issue", type=int)
     return parser
 
 
 def _cmd_labels(argv: list[str]) -> int:
     if not argv:
-        return fail("MISSING_ARGUMENT", "subcommand required", "subcommands: reconcile")
+        return fail("MISSING_ARGUMENT", "subcommand required", "subcommands: reconcile, reset")
     parser = _labels_parser()
     if argv[0] in {"-h", "--help"}:
         parser.print_help()
@@ -601,6 +602,13 @@ def _cmd_labels(argv: list[str]) -> int:
         from issuesmith.ops.labels import reconcile
 
         reconcile(get_forge(), fix=args.fix, as_json=args.json)
+        return 0
+    if args.subcmd == "reset":
+        from issuesmith.ops.labels import reset_issue
+
+        _add, remove = reset_issue(get_forge(), args.issue)
+        if remove:
+            print(" ".join(remove))
         return 0
     return fail("UNKNOWN_COMMAND", f"unknown labels subcommand: {args.subcmd}")
 

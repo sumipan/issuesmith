@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from issuesmith import convert_to_milestone as ctm
+from issuesmith.queue_store import QueueStore
 
 
 class FakeClient:
@@ -78,6 +79,25 @@ def _write_running(jobs: Path, uuid: str, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+
+
+def test_convert_updates_phase_record_and_scope_label(
+    repo_layout: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Refs #9445 — milestone conversion keeps design done and drops develop from record."""
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    client = FakeClient(labels=["issuesmith:draft-done", "issuesmith:develop-running"])
+    store = QueueStore()
+    store.set_issue_phases(501, {"draft": "done", "develop": "running"})
+    monkeypatch.setattr(ctm, "_github_client", lambda: client)
+    monkeypatch.setattr(ctm, "_queue_store", lambda: store)
+    monkeypatch.setattr(ctm, "requeue_phase", MagicMock(return_value=0))
+    assert ctm.convert_to_milestone(501, dry_run=False) == 0
+    assert store.issue_phases(501) == {"draft": "done"}
+    assert "scope:milestone" in client.labels
+    assert not any(lab.startswith("issuesmith:develop-") for lab in client.labels)
 
 
 def test_cancel_creates_file_for_running_issue(repo_layout: Path, monkeypatch) -> None:

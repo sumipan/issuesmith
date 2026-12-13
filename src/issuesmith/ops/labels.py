@@ -135,16 +135,42 @@ def project_issue(
 ) -> tuple[list[str], list[str]]:
     """Apply a state change to an Issue's labels; the only label writer of the runner (#4807).
 
-    Reads the current labels, computes ``state_from_labels`` -> ``change`` -> ``project``
-    -> ``diff`` and sends the difference in a single ``issue_update`` (nothing when it is
-    empty). Forge errors are reported on stderr and swallowed. Returns ``(add, remove)``.
+    Phase-axis state is read from the queue store when present (seeded from labels once);
+    attention axes and markers still come from labels. Forge errors are reported on stderr
+    and swallowed. Returns ``(add, remove)``.
     """
+    from issuesmith.queue_store import QueueStore
+
     cfg = _config()
+    add: list[str] = []
+    remove: list[str] = []
+    store = QueueStore()
     try:
         data = client.issue_get(issue_number, fields=["labels"])
         current = _label_names(data.get("labels") if isinstance(data, dict) else None)
-        state = change(projection.state_from_labels(current, cfg))
-        add, remove = projection.diff(current, projection.project(state, cfg), cfg)
+        from_labels = projection.state_from_labels(current, cfg)
+        stored_phases = store.issue_phases(issue_number)
+        if stored_phases is None:
+            seeded = dict(from_labels.phases)
+            store.set_issue_phases(issue_number, seeded)
+            if seeded:
+                print(
+                    f"seeded phase record for #{issue_number} from labels",
+                    file=sys.stderr,
+                )
+            phases_record = seeded
+        else:
+            phases_record = stored_phases
+
+        state = replace(from_labels, phases=phases_record)
+        new_state = change(state)
+        new_phases = dict(new_state.phases)
+        if new_phases != dict(phases_record):
+            store.set_issue_phases(issue_number, new_phases)
+
+        add, remove = projection.diff(
+            current, projection.project(new_state, cfg), cfg
+        )
         if add or remove:
             delta: dict[str, list[str]] = {}
             if add:
@@ -156,6 +182,11 @@ def project_issue(
         print(f"WARNING: label projection failed for #{issue_number}: {exc}", file=sys.stderr)
         return [], []
     return add, remove
+
+
+def reset_issue(client: Any, issue_number: int) -> tuple[list[str], list[str]]:
+    """Clear managed labels and reset stored phase progress for an Issue."""
+    return project_issue(client, issue_number, lambda _st: IssueState())
 
 
 def reconcile(
@@ -228,10 +259,15 @@ def reconcile(
             continue
 
         current_labels = _label_names(issue.get("labels", []))
-        # State expressed by the labels, with the queue's queued marker and the andon
-        # kinds of the open andon comments laid over it (#4807).
+        from_labels = projection.state_from_labels(current_labels, cfg)
+        stored_phases = store.issue_phases(num)
+        if stored_phases is not None:
+            phases = stored_phases
+        else:
+            phases = dict(from_labels.phases)
         state = replace(
-            projection.state_from_labels(current_labels, cfg),
+            from_labels,
+            phases=phases,
             queued=num in queued_issues,
             andon_kinds=frozenset(a.kind for a in andon_by_issue.get(num, [])),
         )
