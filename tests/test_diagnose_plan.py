@@ -476,7 +476,10 @@ def test_unchanged_issue_reuses_previous_diagnosis(tmp_path, local_client, monke
     _patch_diagnosis_now(monkeypatch)
     body = _yaml_issue_body(base_branch="main", allow_paths=["src/**"])
     issue = local_client.issue_create("blocked", body)
-    client = _RestDiagnoseClient(issues={issue: body})
+    client = _RestDiagnoseClient(
+        issues={issue: body},
+        commits={"main": "basedddddddddddddddddddddddddddddddddddddddd"},
+    )
     first = _record(
         andon_id=f"wf:{issue}:p1:0",
         issue=issue,

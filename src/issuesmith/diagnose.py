@@ -330,10 +330,11 @@ def _base_heads_compatible(
     curr_base: str,
     allow_paths: list[str],
 ) -> bool:
-    if prev_base == curr_base:
-        return True
+    # An unreadable base head is stored as "" — never treat "" == "" as unchanged.
     if not prev_base or not curr_base:
         return False
+    if prev_base == curr_base:
+        return True
     from issuesmith.forge_api import api_request
 
     try:
