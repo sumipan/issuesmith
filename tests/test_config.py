@@ -570,6 +570,34 @@ def test_split_and_implementation_phase_names(tmp_path, monkeypatch):
     assert cfg.implementation_phase().name == "develop"
 
 
+def test_default_workflow_path_is_folder_definition(tmp_path, monkeypatch):
+    """Refs #9239 AC1."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump({"repo": "example/repo"}), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    cfg = load_config()
+    assert cfg.paths.workflow == cfg_path.parent / "workflows/issuesmith/workflow.yml"
+
+
+def test_explicit_legacy_workflow_path_is_kept(tmp_path, monkeypatch):
+    """Refs #9239 AC3."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "example/repo",
+                "paths": {"workflow": "workflows/issuesmith.yml"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    cfg = load_config()
+    assert cfg.paths.workflow == cfg_path.parent / "workflows/issuesmith.yml"
+
+
 def test_config_show_formats_config_error(tmp_path, monkeypatch, capsys):
     """Refs sumipan/issuesmith#8128 — config show prints error[CONFIG_ERROR] without traceback."""
     from issuesmith import cli

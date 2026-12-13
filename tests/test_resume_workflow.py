@@ -125,6 +125,30 @@ def test_catch_up_andon_id_uses_workflow_name(tmp_path, monkeypatch):
     assert raised[0].id == f"issuesmith:{issue_num}:p1:0"
 
 
+def test_default_workflow_name_reads_folder_definition_name(tmp_path, monkeypatch):
+    """Refs #9239 AC5."""
+    from issuesmith.resume import _default_workflow_name
+
+    host = tmp_path / "host"
+    host.mkdir()
+    workflow_path = host / "workflows" / "develop" / "workflow.yml"
+    workflow_path.parent.mkdir(parents=True)
+    workflow_path.write_text("name: develop\nhandlers: {}\n", encoding="utf-8")
+    cfg_path = host / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "owner/repo",
+                "paths": {"workflow": "workflows/develop/workflow.yml"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    assert _default_workflow_name() == "develop"
+
+
 def test_cmd_resume_passes_workflow_and_handler():
     from issuesmith.cli import _cmd_resume
 

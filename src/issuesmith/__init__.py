@@ -10,7 +10,8 @@ Main modules:
 The stash design-doc tools (apply / ingest_review) moved to tools/stash/.
 
 Pipeline orchestration (polling / DAG construction / label transitions / idempotency)
-is handled by ghdag WorkflowDispatcher. See workflows/issuesmith.yml.
+is handled by ghdag WorkflowDispatcher. See ``paths.workflow`` in issuesmith.yaml
+(default: ``workflows/issuesmith/workflow.yml``).
 """
 
 __all__: list[str] = []

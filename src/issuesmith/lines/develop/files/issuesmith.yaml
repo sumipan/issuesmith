@@ -3,7 +3,7 @@ supported_repos:
   - example/reference-host
 label_namespace: issuesmith
 paths:
-  workflow: workflows/issuesmith.yml
+  workflow: workflows/develop/workflow.yml
   template_dir: workflows/develop/prompts
   worktrees_dir: .worktrees
 engines:

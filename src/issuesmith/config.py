@@ -225,7 +225,7 @@ _DEFAULT_REL_PATHS: dict[str, str] = {
     "metrics": "jobs/metrics.jsonl",
     "worktrees_dir": ".claude/worktrees",
     "external_dir": ".claude/external",
-    "workflow": "workflows/issuesmith.yml",
+    "workflow": "workflows/issuesmith/workflow.yml",
     "template_dir": "workflows/issuesmith",
     "engine_state": ".pipeline-state/issuesmith-engine.yml",
 }

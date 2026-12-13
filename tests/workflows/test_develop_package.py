@@ -121,7 +121,7 @@ def test_repair_prompt_uses_only_repair_step_variables() -> None:
 _EXPECTED_EXTRACT_PATHS = frozenset(
     {
         "issuesmith.yaml",
-        "workflows/issuesmith.yml",
+        "workflows/develop/workflow.yml",
         "workflows/develop/templates/prepare.md",
         "workflows/develop/templates/implement.md",
         "workflows/develop/templates/verify.md",
@@ -182,9 +182,35 @@ def test_extracted_reference_line_includes_design_wiring(tmp_path: Path) -> None
         "workflows/develop/prompts/design-recover.md",
     ):
         assert (dest / rel).is_file(), rel
-    workflow = yaml.safe_load((dest / "workflows/issuesmith.yml").read_text(encoding="utf-8"))
+    workflow = yaml.safe_load((dest / "workflows/develop/workflow.yml").read_text(encoding="utf-8"))
     triggers = {entry["label"]: entry["handler"] for entry in workflow["triggers"]}
     assert triggers.get("issuesmith:design-ready") == "design"
+
+
+def test_extracted_line_workflow_resolves_templates(tmp_path: Path) -> None:
+    """Refs #9239 AC2."""
+    dest = tmp_path / "host"
+    extract_line("develop", dest)
+    cfg_data = yaml.safe_load((dest / "issuesmith.yaml").read_text(encoding="utf-8"))
+    workflow_rel = cfg_data["paths"]["workflow"]
+    workflow_path = dest / workflow_rel
+    assert workflow_path.is_file(), workflow_rel
+    workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+    template_dir_rel = workflow.get("template_dir") or ""
+    template_root = workflow_path.parent / template_dir_rel
+    templates: set[str] = set()
+    handlers = workflow.get("handlers") or {}
+    for handler in handlers.values():
+        if not isinstance(handler, dict):
+            continue
+        for step in handler.get("steps") or []:
+            if isinstance(step, dict):
+                name = step.get("template")
+                if isinstance(name, str) and name.strip():
+                    templates.add(name.strip())
+    for template in templates:
+        assert (template_root / f"{template}.md").is_file(), template
+
 
 @pytest.fixture(scope="module")
 def built_wheel_site(tmp_path_factory: pytest.TempPathFactory) -> Path:

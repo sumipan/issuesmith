@@ -41,6 +41,10 @@ _TARGET_WORKTREE_RE = re.compile(r'target_worktree_path=([^\s"]+)')
 _OBJECT_ID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 
 
+def _default_workflow_name() -> str:
+    return get_config().workflow_name()
+
+
 def _dispatch_records_for_handler(handler: str, issue: int) -> list[dict]:
     path = get_config().paths.exec_jsonl
     if not path.exists():
@@ -882,7 +886,7 @@ def _resume_from_step(
         if inferred and inferred != table:
             print(f"handler inferred from exec: {inferred} (table said {table})", file=sys.stderr)
         handler = inferred or table
-    workflow = workflow or get_config().workflow_name()
+    workflow = workflow or _default_workflow_name()
     if not _generation_keys_available():
         print(
             f"ghdag dag recover is not available; cannot resume from step {from_step!r}",

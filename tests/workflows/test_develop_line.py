@@ -675,7 +675,7 @@ def test_develop_line_template_omits_ghdag_reset_handler() -> None:
     """Refs #9445 — the bundled workflow no longer exposes issuesmith:reset."""
     template = (
         Path(__file__).resolve().parents[2]
-        / "src/issuesmith/lines/develop/files/workflows/issuesmith.yml"
+        / "src/issuesmith/lines/develop/files/workflows/develop/workflow.yml"
     )
     data = yaml.safe_load(template.read_text(encoding="utf-8"))
     assert "reset_label" not in data
