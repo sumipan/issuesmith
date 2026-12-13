@@ -12,8 +12,6 @@ from issuesmith.gate_rules.ac_format_rules import extract_yaml_block, get_ac_sec
 from issuesmith.gate_rules.common import strip_code_regions
 from issuesmith.gate_rules.milestone_subdesign_rules import extract_sub_blocks
 
-_SCOPE_MILESTONE = "scope:" + "milestone"
-
 _YAML_CONTRACT_FIXES: dict[str, tuple[bool, str]] = {
     "missing_required": (
         True,
@@ -310,7 +308,7 @@ class DesignLintRules:
             violations.extend(_check_scope_gate_hard_max(metadata))
             violations.extend(_check_split(metadata))
 
-        if _SCOPE_MILESTONE in labels:
+        if get_config().is_milestone(labels):
             violations.append(Violation(
                 rule_id="design_lint.intentional_hold",
                 severity="fail",

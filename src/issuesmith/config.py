@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import warnings
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Mapping
@@ -101,6 +102,7 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "label_write_guard",
     "language_pack",
     "metrics",
+    "milestone_label",
     "milestone_chain",
     "observe",
     "path_env_prefixes",
@@ -487,6 +489,7 @@ class IssuesmithConfig:
     paths: PathsConfig
     engines: Mapping[str, RoleConfig]
     concurrency: ConcurrencyConfig
+    milestone_label: str | None = None
     milestone_chain: MilestoneChainConfig = field(default_factory=MilestoneChainConfig)
     phases: tuple[PhaseConfig, ...] = ()
     sections: Mapping[str, str] = field(default_factory=lambda: dict(EN.sections))
@@ -596,6 +599,42 @@ class IssuesmithConfig:
     def excluded_labels(self, name: str) -> frozenset[str]:
         ph = self.phase(name)
         return frozenset(self._expand_label(x) for x in ph.excludes)
+
+    def is_milestone(self, labels: Sequence[str] | set[str]) -> bool:
+        label = self.milestone_label
+        if not label:
+            return False
+        return label in labels
+
+    def split_phase(self) -> PhaseConfig:
+        milestone = self.milestone_label
+        if not milestone:
+            raise ConfigError(
+                "milestone_label is not configured",
+                hint="set milestone_label in issuesmith.yaml",
+            )
+        for ph in self.phases:
+            if milestone in self.required_labels(ph.name):
+                return ph
+        raise ConfigError(
+            f"no phase lists {milestone!r} in preconditions",
+            hint="add the milestone label to exactly one phase preconditions list",
+        )
+
+    def implementation_phase(self) -> PhaseConfig:
+        milestone = self.milestone_label
+        if not milestone:
+            raise ConfigError(
+                "milestone_label is not configured",
+                hint="set milestone_label in issuesmith.yaml",
+            )
+        for ph in self.phases:
+            if milestone in self.excluded_labels(ph.name):
+                return ph
+        raise ConfigError(
+            f"no phase lists {milestone!r} in excludes",
+            hint="add the milestone label to exactly one phase excludes list",
+        )
 
 
 _cached: IssuesmithConfig | None = None
@@ -865,6 +904,20 @@ def _build_concurrency(raw: Mapping[str, Any] | None) -> ConcurrencyConfig:
         per_engine=per_engine,
         max_dispatch_per_tick=max_dispatch_per_tick,
     )
+
+
+def _build_milestone_label(raw: Mapping[str, Any]) -> str | None:
+    if "milestone_label" not in raw:
+        return None
+    value = raw.get("milestone_label")
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(
+            "milestone_label must be a non-empty string",
+            hint="set milestone_label to a non-empty issue label string, or omit the key",
+        )
+    return value.strip()
 
 
 def _build_milestone_chain(raw: Mapping[str, Any] | None) -> MilestoneChainConfig:
@@ -1812,6 +1865,7 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         paths=paths,
         engines=_build_engines(engines_raw),
         concurrency=_build_concurrency(concurrency_merged or None),
+        milestone_label=_build_milestone_label(data),
         milestone_chain=_build_milestone_chain(milestone_raw),
         phases=_build_phases(
             data.get("phases"),

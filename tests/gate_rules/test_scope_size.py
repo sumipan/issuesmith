@@ -109,6 +109,17 @@ def test_milestone_label_skips_evaluation():
     assert ScopeSizeRules().check(body, ["scope:milestone"]) == []
 
 
+def test_configured_milestone_label_skips_only_matching_label(tmp_path, monkeypatch):
+    """Refs #9819 — scope_size skip follows issuesmith.yaml milestone_label."""
+    rows = [(f"src/a/f{i}.py", _MODIFY) for i in range(5)]
+    rows += [(f"src/b/f{i}.py", _MODIFY) for i in range(4)]
+    body = _body(rows)
+    _write_config(tmp_path, monkeypatch, {"milestone_label": "other:parent"})
+    assert ScopeSizeRules().check(body, ["other:parent"]) == []
+    violations = ScopeSizeRules().check(body, ["scope:milestone"])
+    assert _ids(violations) == {"scope_size.too_many_files"}
+
+
 # AC-3
 
 

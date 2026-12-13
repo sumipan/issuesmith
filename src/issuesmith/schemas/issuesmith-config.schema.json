@@ -140,6 +140,11 @@
         }
       }
     },
+    "milestone_label": {
+      "type": "string",
+      "minLength": 1,
+      "description": "issuesmith.yaml key 'milestone_label' — label marking split-parent Issues."
+    },
     "milestone_chain": {
       "type": "object",
       "additionalProperties": false,

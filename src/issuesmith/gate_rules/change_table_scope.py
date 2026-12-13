@@ -48,7 +48,7 @@ def _path_matches_allow_list(path: str, patterns: list[str]) -> bool:
 
 class ChangeTableScopeRules:
     def check(self, body: str, labels: list[str]) -> list[Violation]:
-        if "scope:" + "milestone" in labels:
+        if get_config().is_milestone(labels):
             return []
         try:
             metadata = parse_issue_metadata(body)

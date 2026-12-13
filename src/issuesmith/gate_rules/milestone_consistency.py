@@ -1,4 +1,4 @@
-"""milestone_consistency — detect a sub-issue split plan without the scope:milestone label."""
+"""milestone_consistency — detect a sub-issue split plan without the milestone label."""
 from __future__ import annotations
 
 import re
@@ -14,7 +14,6 @@ from issuesmith.gate_rules.milestone_subdesign_rules import first_section
 _SUB_HEADER_EN_RE = re.compile(
     r"^####\s+[Ss]ub[ \t]+(\d+)[ \t]*:?", re.MULTILINE | re.IGNORECASE
 )
-_MILESTONE_LABEL = "scope:milestone"
 
 
 def _sub_plan_heading() -> str:
@@ -42,15 +41,18 @@ def _sub_plan_in_section(section: str | None) -> bool:
 
 
 def fix_label_missing(client: ForgePort, issue: int, *, dry_run: bool = False) -> str:
-    """Auto-fix for ``label_missing``: add scope:milestone and ensure milestone object.
+    """Auto-fix for ``label_missing``: add the milestone label and ensure milestone object.
 
     Shares ``convert_to_milestone.ensure_milestone`` so title format stays
     ``<issue>-<YYYYMMDD>`` (#3130 AC-6).
     """
     from issuesmith.convert_to_milestone import ensure_milestone
 
+    milestone = get_config().milestone_label
+    if not milestone:
+        return ensure_milestone(client, issue, dry_run=dry_run)
     if not dry_run:
-        client.issue_update(issue, labels_add=[_MILESTONE_LABEL])
+        client.issue_update(issue, labels_add=[milestone])
     return ensure_milestone(client, issue, dry_run=dry_run)
 
 
@@ -91,12 +93,13 @@ def apply_auto_fixable_helpers(
     """Run milestone_consistency auto-fix helpers for the given violations.
 
     Returns ``(new_body, new_labels, applied)``. Label / milestone-object fixes
-    append ``scope:milestone`` when missing; body helpers rewrite ``body``.
+    append the milestone label when missing; body helpers rewrite ``body``.
     """
     applied: list[str] = []
     rule_ids = {v.rule_id for v in violations if v.auto_fixable}
     new_body = body
     new_labels = list(labels)
+    milestone = get_config().milestone_label
 
     body_rules = {
         "milestone_consistency.sub_header_english",
@@ -106,10 +109,10 @@ def apply_auto_fixable_helpers(
         new_body, body_applied = apply_body_autofixes(new_body)
         applied.extend(body_applied)
 
-    if "milestone_consistency.label_missing" in rule_ids:
+    if "milestone_consistency.label_missing" in rule_ids and milestone:
         fix_label_missing(client, issue, dry_run=dry_run)
-        if _MILESTONE_LABEL not in new_labels:
-            new_labels.append(_MILESTONE_LABEL)
+        if milestone not in new_labels:
+            new_labels.append(milestone)
         applied.append("milestone_consistency.label_missing")
 
     return new_body, new_labels, applied
@@ -119,23 +122,24 @@ class MilestoneConsistencyRules:
     def check(self, body: str, labels: list[str]) -> list[Violation]:
         violations: list[Violation] = []
         cfg = get_config()
+        milestone = cfg.milestone_label
         sections = cfg.sections
         sub_prefix = cfg.language.sub_header_prefix
         has_plan = _has_split_plan_pattern(body)
 
-        if has_plan and _MILESTONE_LABEL not in labels:
+        if milestone and has_plan and milestone not in labels:
             violations.append(
                 Violation(
                     rule_id="milestone_consistency.label_missing",
                     severity="fail",
                     message=(
                         "body has a sub-issue split plan but no "
-                        f"{_MILESTONE_LABEL} label"
+                        f"{milestone} label"
                     ),
                     location=None,
                     auto_fixable=False,
                     fix_hint=(
-                        "add scope:milestone and create / attach the milestone object"
+                        f"add {milestone} and create / attach the milestone object"
                         " (<issue>-<YYYYMMDD>) with "
                         "issuesmith.gate_rules.milestone_consistency.fix_label_missing()"
                         ". The label alone is not enough: for every sub plan row, also write "
@@ -165,8 +169,8 @@ class MilestoneConsistencyRules:
             )
 
         design = first_section(body, sections["design"])
-        milestone = first_section(body, sections["milestone"])
-        if _sub_plan_in_section(design) and not _sub_plan_in_section(milestone):
+        milestone_section = first_section(body, sections["milestone"])
+        if _sub_plan_in_section(design) and not _sub_plan_in_section(milestone_section):
             violations.append(
                 Violation(
                     rule_id="milestone_consistency.sub_plan_misplaced",
