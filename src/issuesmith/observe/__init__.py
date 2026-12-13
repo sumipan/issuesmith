@@ -507,7 +507,7 @@ def _issue_from_key(key: str) -> int | None:
     """Return the issue number from ``<workflow>:<handler>:<issue>[:<generation>]``.
 
     Recovery / redispatch may append a generation suffix as a fourth ``:``-separated
-  segment; the issue number is always the third segment, never the last one.
+    segment; the issue number is always the third segment, never the last one.
     """
     parts = key.split(":")
     if len(parts) >= 3 and parts[2].isdigit():
