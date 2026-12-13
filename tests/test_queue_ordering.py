@@ -381,7 +381,7 @@ def test_phase_preconditions_block_unsatisfied_deps(phase, monkeypatch):
     client = _DepClient()
     if phase == "merge":
         monkeypatch.setattr(
-            "issuesmith.preconditions._find_open_prs_closing_issue",
+            "issuesmith.preconditions.find_open_prs_closing_issue",
             lambda *a, **k: [1],
         )
     ok, why = qmod.phase_preconditions(phase, issue, client, 10)

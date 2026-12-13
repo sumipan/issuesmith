@@ -199,7 +199,7 @@ def _raw_pr_list(client: ForgePort, state: str) -> list[dict[str, Any]] | None:
     return [pr for pr in raw if isinstance(pr, dict)]
 
 
-def _find_open_prs_closing_issue(
+def find_open_prs_closing_issue(
     client: ForgePort,
     issue_number: int,
     *,
@@ -336,7 +336,7 @@ def _closing_pr_exists(ctx: PreconditionContext, config: IssuesmithConfig) -> tu
         client = ctx.client
         lookup_issue_repo = None
 
-    matched = _find_open_prs_closing_issue(
+    matched = find_open_prs_closing_issue(
         client,
         ctx.issue_number,
         issue_repo=lookup_issue_repo,

@@ -17,6 +17,7 @@ from issuesmith.contract import StepContext, StepResult
 from issuesmith.diagnose import (
     ProposalError,
     diagnoses_ledger_path,
+    issue_state,
     parse_proposal,
     persist_diagnosis_failure,
     persist_diagnosis_success,
@@ -349,6 +350,12 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
     worktree = _abs_worktree(ctx)
     andon_id = str(record.get("id") or "")
 
+    captured_state: dict[str, str] | None = None
+    try:
+        captured_state = issue_state(client, record)
+    except Exception as exc:
+        print(f"[diagnose] issue_state failed: {exc}", file=sys.stderr)
+
     try:
         input_path = _input_path(cfg.paths.done_dir.parent, andon_id)
         payload = _build_input(
@@ -426,6 +433,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             andon_record=record,
             ledger_path=diagnoses_ledger_path(cfg.root),
             on_proposal=cfg.andon.diagnose.on_proposal,
+            state=captured_state,
         )
     except Exception as exc:
         return fail(str(exc))

@@ -393,6 +393,23 @@ def test_successful_diagnosis_attaches_proposal_to_open_andon(tmp_path, forge_cl
     assert records[0]["notes"]["diagnosis"] == "edit_issue"
 
 
+def test_successful_diagnosis_records_issue_state(tmp_path, forge_client):
+    """Refs #9908 AC5."""
+    from issuesmith.config import get_config
+    from issuesmith.diagnose import diagnoses_ledger_path
+
+    metrics = tmp_path / "m.jsonl"
+    number = forge_client.issue_create("blocked", "```yaml\nbase_branch: main\n```")
+    andon = _andon_awaiting_diagnosis(forge_client, number, metrics)
+    dispatch_mod.main(_diagnose_dispatch_args(tmp_path, number))
+    ledger = diagnoses_ledger_path(get_config().root)
+    rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
+    row = next(r for r in rows if r.get("andon_id") == andon.id)
+    state = row.get("state")
+    assert isinstance(state, dict)
+    assert set(state) == {"step", "body", "pr_head", "base_head"}
+
+
 def test_paused_engine_defers_diagnosis_and_keeps_andon_open(
     tmp_path, forge_client, monkeypatch, capsys
 ):
