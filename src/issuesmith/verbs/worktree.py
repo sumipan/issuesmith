@@ -136,5 +136,3 @@ def ensure_base_included(
         stale_base_comment_template=stale_base_comment_template,
         caller_step=caller_step,
     )
-
-
