@@ -54,7 +54,9 @@ _BUILTIN_GATE_IDS: tuple[str, ...] = (
 
 
 def _builtin_gate_rule_prefixes() -> dict[str, tuple[str, ...]]:
-    prefixes = {gate_id: (gate_id,) for gate_id in _BUILTIN_GATE_IDS}
+    prefixes: dict[str, tuple[str, ...]] = {
+        gate_id: (gate_id,) for gate_id in _BUILTIN_GATE_IDS
+    }
     prefixes["pr_scope"] = ("derived_allow", "pr_diff_scope", "pr_scope")
     prefixes["deps_format"] = ("deps",)
     prefixes["publish_diff"] = ("design_lint",)
