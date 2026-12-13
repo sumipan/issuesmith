@@ -1,4 +1,4 @@
-"""Tests for ops/repair_step.py (#3671 / #4276).
+"""Tests for lines/develop/repair.py (#3671 / #4276).
 
 AC-3: repair step runs engine once, no self-recursion, empty violations → andon(broken).
 """
@@ -13,7 +13,7 @@ import pytest
 
 from issuesmith.config import StepConfig
 from issuesmith.contract import StepContext
-from issuesmith.ops.repair_step import _outcome, _repair_facts, run
+from issuesmith.lines.develop.repair import _outcome, _repair_facts, run
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -32,7 +32,7 @@ def _ctx(**kwargs) -> StepContext:
     return StepContext(**defaults)
 
 def _step(template: str='repair.md') -> StepConfig:
-    return StepConfig(module='issuesmith.ops.repair_step', template=template)
+    return StepConfig(module='issuesmith.lines.develop.repair', template=template)
 
 def _configure_mock_get_config(mock_cfg, steps=None) -> None:
     mock_cfg.return_value.paths.template_dir = MagicMock()
@@ -48,7 +48,7 @@ def test_repair_whitespace_only_violations_returns_andon_broken() -> None:
 
 def test_repair_no_template_returns_andon_broken() -> None:
     ctx = _ctx()
-    result = run(ctx, StepConfig(module='issuesmith.ops.repair_step'))
+    result = run(ctx, StepConfig(module='issuesmith.lines.develop.repair'))
     assert result.status == 'andon'
     assert result.andon is not None
     assert result.andon.kind == 'broken'
@@ -59,10 +59,10 @@ def test_repair_engine_process_failed_returns_blocked_andon() -> None:
     stdout = "timeout\nENGINE_STDERR_TAIL: boom\nENGINE_FAILURE: TIMEOUT\n"
     ctx = _ctx(repair_step_origin="p0")
     with patch(
-        "issuesmith.ops.repair_step.run_guarded_output",
+        "issuesmith.lines.develop.repair.run_guarded_output",
         return_value=(1, stdout),
     ):
-        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
+        with patch("issuesmith.lines.develop.repair.get_config") as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             result = run(ctx, _step())
     assert result.status == "andon"
@@ -84,20 +84,20 @@ def test_repair_active_env_returns_andon_broken(monkeypatch) -> None:
 def test_repair_restores_env_after_run_guarded(monkeypatch) -> None:
     monkeypatch.delenv('ISSUESMITH_REPAIR_ACTIVE', raising=False)
     ctx = _ctx()
-    with patch('issuesmith.ops.repair_step.run_guarded_output', return_value=(0, '')):
-        with patch('issuesmith.ops.repair_step.get_config') as mock_cfg:
+    with patch('issuesmith.lines.develop.repair.run_guarded_output', return_value=(0, '')):
+        with patch('issuesmith.lines.develop.repair.get_config') as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             run(ctx, _step())
     assert os.environ.get('ISSUESMITH_REPAIR_ACTIVE') is None
 
 def test_repair_push_true_runs_git_push() -> None:
     from issuesmith.config import RepairConfig, StepConfig
-    origin = StepConfig(module='issuesmith.ops.repair_step', repair=RepairConfig(push=True))
+    origin = StepConfig(module='issuesmith.lines.develop.repair', repair=RepairConfig(push=True))
     ctx = _ctx(repair_step_origin='p0')
-    with patch('issuesmith.ops.repair_step.run_guarded_output', return_value=(0, '')):
-        with patch('issuesmith.ops.repair_step.subprocess.run') as mock_run:
+    with patch('issuesmith.lines.develop.repair.run_guarded_output', return_value=(0, '')):
+        with patch('issuesmith.lines.develop.repair.subprocess.run') as mock_run:
             mock_run.return_value = MagicMock(returncode=0, stdout='', stderr='')
-            with patch('issuesmith.ops.repair_step.get_config') as mock_cfg:
+            with patch('issuesmith.lines.develop.repair.get_config') as mock_cfg:
                 _configure_mock_get_config(mock_cfg, steps={'p0': origin})
                 result = run(ctx, _step())
     assert result.status == 'done'
@@ -107,12 +107,12 @@ def test_repair_push_true_runs_git_push() -> None:
 
 def test_repair_push_failure_returns_andon_broken() -> None:
     from issuesmith.config import RepairConfig, StepConfig
-    origin = StepConfig(module='issuesmith.ops.repair_step', repair=RepairConfig(push=True))
+    origin = StepConfig(module='issuesmith.lines.develop.repair', repair=RepairConfig(push=True))
     ctx = _ctx(repair_step_origin='p0')
-    with patch('issuesmith.ops.repair_step.run_guarded_output', return_value=(0, '')):
-        with patch('issuesmith.ops.repair_step.subprocess.run') as mock_run:
+    with patch('issuesmith.lines.develop.repair.run_guarded_output', return_value=(0, '')):
+        with patch('issuesmith.lines.develop.repair.subprocess.run') as mock_run:
             mock_run.return_value = MagicMock(returncode=1, stdout='', stderr='denied')
-            with patch('issuesmith.ops.repair_step.get_config') as mock_cfg:
+            with patch('issuesmith.lines.develop.repair.get_config') as mock_cfg:
                 _configure_mock_get_config(mock_cfg, steps={'p0': origin})
                 result = run(ctx, _step())
     assert result.status == 'andon'
@@ -122,11 +122,11 @@ def test_repair_push_failure_returns_andon_broken() -> None:
 
 def test_repair_push_false_skips_git_push() -> None:
     from issuesmith.config import StepConfig
-    origin = StepConfig(module='issuesmith.ops.repair_step')
+    origin = StepConfig(module='issuesmith.lines.develop.repair')
     ctx = _ctx(repair_step_origin='p0')
-    with patch('issuesmith.ops.repair_step.run_guarded_output', return_value=(0, '')):
-        with patch('issuesmith.ops.repair_step.subprocess.run') as mock_run:
-            with patch('issuesmith.ops.repair_step.get_config') as mock_cfg:
+    with patch('issuesmith.lines.develop.repair.run_guarded_output', return_value=(0, '')):
+        with patch('issuesmith.lines.develop.repair.subprocess.run') as mock_run:
+            with patch('issuesmith.lines.develop.repair.get_config') as mock_cfg:
                 _configure_mock_get_config(mock_cfg, steps={'p0': origin})
                 result = run(ctx, _step())
     assert result.status == 'done'
@@ -137,8 +137,8 @@ def test_repair_propagates_retry_signal() -> None:
     from issuesmith.engine import RetryReason, RetrySignal
     ctx = _ctx()
     sig = RetrySignal(reason=RetryReason.QUOTA_PAUSED, after=None)
-    with patch('issuesmith.ops.repair_step.run_guarded_output', side_effect=sig):
-        with patch('issuesmith.ops.repair_step.get_config') as mock_cfg:
+    with patch('issuesmith.lines.develop.repair.run_guarded_output', side_effect=sig):
+        with patch('issuesmith.lines.develop.repair.get_config') as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             with pytest.raises(RetrySignal):
                 run(ctx, _step())
@@ -147,8 +147,8 @@ def test_repair_failed_reply_block_triggers_decision_andon(tmp_path) -> None:
     """Refs #7553 AC7 — failed reply block code REPAIR maps to REPAIR_FAILED."""
     stdout = "```ghdag\nstatus: failed\ncode: REPAIR\n```\n"
     ctx = _ctx(repair_step_origin="p1")
-    with patch("issuesmith.ops.repair_step.run_guarded_output", return_value=(1, stdout)):
-        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
+    with patch("issuesmith.lines.develop.repair.run_guarded_output", return_value=(1, stdout)):
+        with patch("issuesmith.lines.develop.repair.get_config") as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             result = run(ctx, _step())
     assert result.status == "andon"
@@ -167,10 +167,10 @@ def test_repair_unreadable_reply_triggers_decision_andon() -> None:
     )
     ctx = _ctx(repair_step_origin="p1")
     with patch(
-        "issuesmith.ops.repair_step.run_guarded_output",
+        "issuesmith.lines.develop.repair.run_guarded_output",
         return_value=(1, stdout),
     ):
-        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
+        with patch("issuesmith.lines.develop.repair.get_config") as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             result = run(ctx, _step())
     assert result.status == "andon"
@@ -190,10 +190,10 @@ def test_repair_unreadable_summary_contains_tail_and_violation() -> None:
         repair_violation_summary=violation_summary,
     )
     with patch(
-        "issuesmith.ops.repair_step.run_guarded_output",
+        "issuesmith.lines.develop.repair.run_guarded_output",
         return_value=(1, stdout),
     ):
-        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
+        with patch("issuesmith.lines.develop.repair.get_config") as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             result = run(ctx, _step())
     assert result.andon is not None
@@ -223,8 +223,8 @@ def test_repair_failed_ignores_paths_in_llm_output(tmp_path) -> None:
         derived_allow_paths="",
         repair_widen_candidates="",
     )
-    with patch("issuesmith.ops.repair_step.run_guarded_output", return_value=(1, stdout)):
-        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
+    with patch("issuesmith.lines.develop.repair.run_guarded_output", return_value=(1, stdout)):
+        with patch("issuesmith.lines.develop.repair.get_config") as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             result = run(ctx, _step())
     assert result.status == "andon"
@@ -246,8 +246,8 @@ def test_repair_failed_offers_widen_from_structured_candidates(tmp_path) -> None
         derived_allow_paths="",
         repair_widen_candidates="tools/newspaper/publish.py",
     )
-    with patch("issuesmith.ops.repair_step.run_guarded_output", return_value=(1, stdout)):
-        with patch("issuesmith.ops.repair_step.get_config") as mock_cfg:
+    with patch("issuesmith.lines.develop.repair.run_guarded_output", return_value=(1, stdout)):
+        with patch("issuesmith.lines.develop.repair.get_config") as mock_cfg:
             _configure_mock_get_config(mock_cfg)
             result = run(ctx, _step())
     assert result.status == "andon"
@@ -264,7 +264,7 @@ def test_repair_widen_excludes_allowed_and_invalid_paths(tmp_path) -> None:
     allowed.parent.mkdir(parents=True)
     allowed.write_text('x', encoding='utf-8')
     ctx = _ctx(worktree_path=str(tmp_path), allow_paths='- src/**', derived_allow_paths='tests/**', repair_widen_candidates='src/ok.py\n/etc/passwd\nfoo/../bar.py')
-    from issuesmith.ops.repair_step import _decision_options
+    from issuesmith.lines.develop.repair import _decision_options
 
     options = _decision_options(ctx)
     assert options == ["split", "reject"]

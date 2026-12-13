@@ -6,6 +6,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -103,9 +104,31 @@ _FAKE_AGENT = textwrap.dedent(
       printf '%s\\n' 'PIPELINE_STATUS: REVIEW_PASS'
       exit 0
     fi
+    if [[ "$PROMPT" == *"Repair order"* ]]; then
+      TARGET="src/feature.py"
+      case "$MODE" in
+        repair_gives_up)
+          printf '%s\\n' 'PIPELINE_STATUS: REPAIR_FAILED'
+          exit 1
+          ;;
+        repair_fixes_lint)
+          printf 'VALUE = 2\\n' >"$TARGET"
+          printf '%s\\n' \
+            'from src import feature' \
+            '' \
+            'def test_value() -> None:' \
+            '    assert feature.VALUE == 2' \
+            >tests/test_feature.py
+          git add src/feature.py tests/test_feature.py
+          git commit -m "repair fixes lint" || true
+          printf '%s\\n' 'PIPELINE_STATUS: REPAIR_DONE'
+          exit 0
+          ;;
+      esac
+    fi
     TARGET="src/feature.py"
     case "$MODE" in
-      bad_lint)
+      bad_lint|repair_gives_up|repair_fixes_lint)
         printf 'import os\\n\\nVALUE = 2\\n' >>"$TARGET"
         git add src/feature.py
         git commit -m "fake engine change" || true
@@ -218,6 +241,9 @@ _FAKE_AGENT = textwrap.dedent(
         exit 1
         ;;
     esac
+    if [[ "$PROMPT" == *"Repair order"* ]]; then
+      printf '%s\\n' 'PIPELINE_STATUS: REPAIR_DONE'
+    fi
     exit 0
     """
 )
@@ -337,7 +363,7 @@ def _labels(client, number: int) -> set[str]:
 def _watch_once(env: dict[str, str], host: Path) -> int:
     proc = subprocess.run(
         [
-            "python3",
+            sys.executable,
             "-m",
             "ghdag",
             "watch",
@@ -448,7 +474,7 @@ def _run_dag_once(
     }
     modules = hook_modules or ["develop_line_stop_hooks"]
     cmd = [
-        "python3",
+        sys.executable,
         "-m",
         "ghdag",
         "run",

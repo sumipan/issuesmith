@@ -183,7 +183,7 @@ _EN_MESSAGES: dict[str, str] = {
     ),
     "design.verify_failed": "Design verify still failing: {report}",
     "design.process_failed": "Design order process failed: {detail}",
-    # ops/repair_step
+    # lines/develop/repair
     "repair_step.reentered": "repair step re-entered itself (ISSUESMITH_REPAIR_ACTIVE is set)",
     "repair_step.no_violations": "repair launched without violations",
     "repair_step.no_template": "repair step has no template configured",

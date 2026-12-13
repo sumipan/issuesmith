@@ -10,10 +10,6 @@ ${allow_paths}
 
 Do not edit files outside this list.
 
-## Repair context
-
-${repair_violation_summary}
-
 ## Issue body
 
 ${issue_body}

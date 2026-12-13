@@ -71,5 +71,5 @@ steps:
     module: issuesmith.lines.develop.merge
     requires: []
   repair:
-    module: issuesmith.lines.develop.implement
-    template: implement.md
+    module: issuesmith.lines.develop.repair
+    template: repair.md

@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -32,6 +33,19 @@ _ALLOWED_ISSMITH_IMPORTS = frozenset(
         "issuesmith.merge",
         "issuesmith.diagnose",
         "issuesmith.engine",
+        "issuesmith.gates.worktree",
+    }
+)
+
+_REPAIR_STEP_VARIABLES = frozenset(
+    {
+        "repair_violations",
+        "repair_step_origin",
+        "issue_number",
+        "worktree_path",
+        "branch",
+        "base_branch",
+        "previous_commits",
     }
 )
 
@@ -63,7 +77,7 @@ def test_reference_config_passes_config_show() -> None:
         "ISSUESMITH_CONFIG": str(_PACKAGE_FILES / "issuesmith.yaml"),
     }
     proc = subprocess.run(
-        ["python3", "-m", "issuesmith", "config", "show"],
+        [sys.executable, "-m", "issuesmith", "config", "show"],
         cwd=_REPO_ROOT,
         env=env,
         capture_output=True,
@@ -73,6 +87,36 @@ def test_reference_config_passes_config_show() -> None:
     payload = json.loads(proc.stdout)
     steps = set(payload.get("steps") or {})
     assert steps == {"verify", "prepare", "review", "merge", "implement", "repair", "design"}
+
+def test_reference_config_repair_step_uses_repair_module() -> None:
+    """refs #9456 AC1: reference line repair step uses develop repair module."""
+    env = {
+        **os.environ,
+        "ISSUESMITH_CONFIG": str(_PACKAGE_FILES / "issuesmith.yaml"),
+    }
+    proc = subprocess.run(
+        [sys.executable, "-m", "issuesmith", "config", "show"],
+        cwd=_REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    repair = payload["steps"]["repair"]
+    assert repair["module"] == "issuesmith.lines.develop.repair"
+    assert repair["template"] == "repair.md"
+
+
+def test_repair_prompt_uses_only_repair_step_variables() -> None:
+    """refs #9456 AC2: repair.md uses only repair step variables and status markers."""
+    repair_path = _PACKAGE_FILES / "workflows" / "develop" / "prompts" / "repair.md"
+    text = repair_path.read_text(encoding="utf-8")
+    variables = set(re.findall(r"\$\{([^}]+)\}", text))
+    assert variables <= _REPAIR_STEP_VARIABLES
+    assert "REPAIR_DONE" in text
+    assert "REPAIR_FAILED" in text
+    assert "workflows/develop/prompts/repair.md" in _EXPECTED_EXTRACT_PATHS
 
 _EXPECTED_EXTRACT_PATHS = frozenset(
     {
@@ -88,6 +132,7 @@ _EXPECTED_EXTRACT_PATHS = frozenset(
         "workflows/develop/templates/design.md",
         "workflows/develop/prompts/design.md",
         "workflows/develop/prompts/design-recover.md",
+        "workflows/develop/prompts/repair.md",
     }
 )
 
