@@ -243,16 +243,6 @@ code: DIAGNOSIS_DONE
 ```
 EOF
             ;;
-          proposal_only)
-            cat <<'EOF' >"$$OUTPUT"
-```andon-diagnosis
-fix_kind: edit_issue
-summary: widen paths
-allow_paths_add:
-  - src/foo.py
-```
-EOF
-            ;;
         esac
         """
     )
@@ -350,11 +340,36 @@ def test_reply_block_done_attaches_proposal(tmp_path, forge_client):
     assert records[0]["notes"]["diagnosis"] == "edit_issue"
 
 
-def test_output_without_done_signal_is_failure(tmp_path, forge_client):
+def test_output_without_done_signal_is_failure(tmp_path, forge_client, monkeypatch):
     """Refs #9803 AC3."""
-    _engine_state_dir(tmp_path).joinpath("diagnose-engine-mode.txt").write_text(
-        "proposal_only", encoding="utf-8"
+    import issuesmith.engine as engine_mod
+
+    proposal_only = textwrap.dedent(
+        """\
+        ```andon-diagnosis
+        fix_kind: edit_issue
+        summary: widen paths
+        allow_paths_add:
+          - src/foo.py
+        ```
+        """
     )
+    calls: list[str] = []
+
+    def _same_output(
+        role: str, order: str, **_kwargs: object
+    ) -> engine_mod._EngineProcess:
+        calls.append(order)
+        return engine_mod._EngineProcess(
+            args=["fake"],
+            returncode=0,
+            stdout=proposal_only,
+            stderr="",
+            failure_class=None,
+            engine_used="shell",
+        )
+
+    monkeypatch.setattr(engine_mod, "_execute", _same_output)
     metrics = tmp_path / "m.jsonl"
     number = forge_client.issue_create("body", "body")
     andon = _andon_awaiting_diagnosis(forge_client, number, metrics)
@@ -363,6 +378,7 @@ def test_output_without_done_signal_is_failure(tmp_path, forge_client):
     assert len(records) == 1
     assert records[0]["id"] == andon.id
     assert records[0]["notes"]["diagnosis"] == "failed"
+    assert len(calls) == 2
 
 
 def test_successful_diagnosis_attaches_proposal_to_open_andon(tmp_path, forge_client):
