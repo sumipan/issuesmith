@@ -20,8 +20,18 @@ ${previous_commits}
 Fix only the listed violations with the smallest possible diff, then commit.
 
 If fixing a violation would require changes outside the allowed scope described in
-the violations block, make no changes. Explain why and end your reply with
-`PIPELINE_STATUS: REPAIR_FAILED`.
+the violations block, make no changes. Explain why and end your reply with one
+top-level reply block:
 
-If you fixed the violations and committed, end your reply with
-`PIPELINE_STATUS: REPAIR_DONE`.
+```ghdag
+status: failed
+code: REPAIR
+```
+
+If you fixed the violations and committed, end your reply with one top-level reply
+block:
+
+```ghdag
+status: ok
+code: REPAIR_DONE
+```

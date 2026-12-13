@@ -127,7 +127,9 @@ def test_repair_prompt_uses_only_repair_step_variables() -> None:
     variables = set(re.findall(r"\$\{([^}]+)\}", text))
     assert variables <= _REPAIR_STEP_VARIABLES
     assert "REPAIR_DONE" in text
-    assert "REPAIR_FAILED" in text
+    assert "status: failed" in text
+    assert "code: REPAIR" in text
+    assert "code: REPAIR_DONE" in text
     assert "workflows/develop/prompts/repair.md" in _EXPECTED_EXTRACT_PATHS
 
 _EXPECTED_EXTRACT_PATHS = frozenset(

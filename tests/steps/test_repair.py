@@ -158,6 +158,33 @@ def test_repair_failed_reply_block_triggers_decision_andon(tmp_path) -> None:
     assert result.andon.options == ["split", "reject"]
 
 
+def test_repair_gave_up_summary_omits_reply_fence_and_includes_reason() -> None:
+    """Refs #9918 AC5 — gave_up summary uses body tail and block reason, not fence lines."""
+    body_tail = "cannot fix without widening tests/outside.py"
+    block_reason = "changes would exceed allow_paths"
+    stdout = (
+        f"{body_tail}\n"
+        "```ghdag\n"
+        "status: failed\n"
+        f"code: REPAIR\nreason: {block_reason}\n"
+        "```\n"
+    )
+    ctx = _ctx(repair_step_origin="p1")
+    with patch(
+        "issuesmith.lines.develop.repair.run_guarded_output",
+        return_value=(1, stdout),
+    ):
+        with patch("issuesmith.lines.develop.repair.get_config") as mock_cfg:
+            _configure_mock_get_config(mock_cfg)
+            result = run(ctx, _step())
+    assert result.andon is not None
+    summary = result.andon.summary
+    assert body_tail in summary
+    assert block_reason in summary
+    assert "```ghdag" not in summary
+    assert "status: failed" not in summary
+
+
 def test_repair_unreadable_reply_triggers_decision_andon() -> None:
     """Refs sumipan/issuesmith#8721 — unreadable repair reply maps to repair.gave_up."""
     stdout = (
@@ -183,7 +210,7 @@ def test_repair_unreadable_reply_triggers_decision_andon() -> None:
 def test_repair_unreadable_summary_contains_tail_and_violation() -> None:
     """Refs sumipan/issuesmith#8721 — unreadable summary includes tail and violations."""
     tail = "need edits in tests/outside_allow_test.py"
-    stdout = f"{tail}\nPIPELINE_STATUS: IMPL_FAILED\n"
+    stdout = f"{tail}\n```ghdag\nstatus: failed\ncode: IMPL\n```\n"
     violation_summary = "- pr_scope.out_of_allow: tests/outside_allow_test.py"
     ctx = _ctx(
         repair_step_origin="p1",

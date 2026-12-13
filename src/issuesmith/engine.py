@@ -1589,94 +1589,6 @@ def exec_file(
     )
 
 
-# Single implementation of the PIPELINE_STATUS contract (#2547). A marker is valid only
-# as a standalone line starting at column 0, and the check lives only in this module.
-# Do not add duplicate grep checks in template shell (a rule mismatch between the two
-# caused the #2547 partial-success incident).
-# On a standalone line, the backtick / bold / underscore decoration LLMs tend to add is
-# tolerated (2026-09-09: codex wrapped `PIPELINE_STATUS: CP2_PASS` in backticks and the
-# CP2 FAIL handler fired although the run was PASS). Bullets and inline mentions stay invalid.
-_STATUS_LINE_PREFIX_RE = re.compile(r"^[`*_]*PIPELINE_STATUS: ")
-_STATUS_TRAILING_DECORATION_RE = re.compile(r"^[`*_]+$")
-_STATUS_CHARS = frozenset(string.ascii_uppercase + string.digits)
-
-
-def _read_status_segment(raw: str, start: int) -> int:
-    """Read one [A-Z0-9] segment; return index after the segment."""
-    if start >= len(raw) or raw[start] not in _STATUS_CHARS:
-        return start
-    index = start + 1
-    while index < len(raw) and raw[index] in _STATUS_CHARS:
-        index += 1
-    return index
-
-
-def _trim_over_consumed_status_tail(status: str, remainder: str) -> tuple[str, str]:
-    """Move a glued English word's first letter back out of the last segment."""
-    if not remainder or "_" not in status or not remainder[0].isascii() or not remainder[0].islower():
-        return status, remainder
-    last_us = status.rfind("_")
-    segment = status[last_us + 1 :]
-    if len(segment) < 5 or not segment[-1].isascii() or not segment[-1].isupper():
-        return status, remainder
-    if not segment[-2].isascii() or not segment[-2].isupper():
-        return status, remainder
-    trial_remainder = segment[-1] + remainder
-    if not (
-        len(trial_remainder) > 1
-        and "A" <= trial_remainder[0] <= "Z"
-        and "a" <= trial_remainder[1] <= "z"
-    ):
-        return status, remainder
-    return status[: last_us + 1] + segment[:-1], trial_remainder
-
-
-def _parse_status_identifier(raw: str) -> tuple[str | None, int]:
-    """Return (status, end_index) when raw starts with a status identifier."""
-    if not raw or not ("A" <= raw[0] <= "Z"):
-        return None, 0
-    index = _read_status_segment(raw, 0)
-    while index < len(raw) and raw[index] == "_":
-        next_index = _read_status_segment(raw, index + 1)
-        if next_index == index + 1:
-            break
-        index = next_index
-    if index < len(raw) and raw[index] == ":":
-        next_index = _read_status_segment(raw, index + 1)
-        if next_index == index + 1:
-            return None, 0
-        index = next_index
-        while index < len(raw) and raw[index] == "_":
-            further = _read_status_segment(raw, index + 1)
-            if further == index + 1:
-                break
-            index = further
-    status, remainder = _trim_over_consumed_status_tail(raw[:index], raw[index:])
-    return status, len(status)
-
-
-def _parse_status_token(raw: str) -> tuple[str | None, str | None]:
-    """Parse a status identifier and optional trailing text from raw marker payload.
-
-    Returns (status, trailing) when the line is a valid standalone marker, else (None, None).
-    trailing is non-empty only when glued prose was stripped from the identifier.
-    """
-    status, end = _parse_status_identifier(raw)
-    if status is None:
-        return None, None
-    remainder = raw[end:]
-    if not remainder:
-        return status, None
-    if remainder[0].isspace():
-        if not remainder.strip():
-            return status, None
-        return None, None
-    decoration = _STATUS_TRAILING_DECORATION_RE.match(remainder)
-    if decoration is not None and decoration.end() == len(remainder):
-        return status, None
-    return status, remainder
-
-
 def _failure_code_for_reply_block(failure_status: str) -> str:
     suffix = "_FAILED"
     if failure_status.endswith(suffix):
@@ -1755,43 +1667,28 @@ def emit_pipeline_reply(
         )
 
 
-def _extract_legacy_status_values(stdout: str) -> list[str]:
-    """Return standalone-line PIPELINE_STATUS marker values in order of appearance."""
-    values: list[str] = []
-    for line in stdout.splitlines():
-        prefix = _STATUS_LINE_PREFIX_RE.match(line)
-        if prefix is None:
-            continue
-        raw = line[prefix.end() :]
-        raw = re.sub(r"^[`*_]+|[`*_]+$", "", raw).rstrip()
-        status, trailing = _parse_status_token(raw)
-        if status is None:
-            continue
-        if trailing is not None:
-            print(
-                f'[issuesmith-engine] marker line had trailing text after {status}: '
-                f'"{trailing}"',
-                file=sys.stderr,
-            )
-        values.append(status)
-    return values
-
-
 def extract_status_values(stdout: str) -> list[str]:
-    """Return pipeline status values: reply block first, else legacy standalone lines."""
+    """Return pipeline status values from the top-level ghdag reply block, if any."""
     if find_reply_block(stdout) is None:
-        return _extract_legacy_status_values(stdout)
+        return []
     try:
         block = parse_reply_block(stdout)
     except ReplyBlockError:
         return [PIPELINE_REPLY_BLOCK_FAILED]
     if block is None:
-        return _extract_legacy_status_values(stdout)
+        return []
     value = _status_value_from_reply_block(block)
     return [value] if value is not None else []
 
 
-_extract_status_values = extract_status_values
+def text_without_reply_block(text: str) -> str:
+    """Return *text* with the top-level reply block removed."""
+    try:
+        body, _ = split_reply_block(text)
+    except ReplyBlockError:
+        fence_body = find_reply_block(text)
+        body = "".join(text.rsplit(fence_body, 1)) if fence_body else text
+    return body
 
 
 @dataclass(frozen=True)
@@ -1814,19 +1711,11 @@ def _is_excluded_failure_reason_line(line: str) -> bool:
         return True
     if stripped.startswith("```"):
         return True
-    if stripped.startswith("PIPELINE_STATUS:"):
-        return True
     return False
 
 
 def _last_nonempty_failure_reason_line(text: str) -> str:
-    try:
-        body, _ = split_reply_block(text)
-    except ReplyBlockError:
-        # Unreadable YAML inside a closed top-level fence: leave its lines out as well.
-        fence_body = find_reply_block(text)
-        body = "".join(text.rsplit(fence_body, 1)) if fence_body else text
-    for line in reversed(body.splitlines()):
+    for line in reversed(text_without_reply_block(text).splitlines()):
         if not _is_excluded_failure_reason_line(line):
             return line
     return ""
@@ -1865,15 +1754,6 @@ def _notify_verified_failure(
         on_failure(failure)
 
 
-def _has_inline_marker(stdout: str, statuses: list[str]) -> bool:
-    """Whether a marker string is embedded somewhere other than a standalone line (diagnostics)."""
-    standalone = set(extract_status_values(stdout))
-    return any(
-        f"PIPELINE_STATUS: {status}" in stdout and status not in standalone
-        for status in statuses
-    )
-
-
 def _write_llm_output(text: str) -> None:
     """Write LLM order output to stderr (not mixed with engine reply blocks on stdout)."""
     if not text:
@@ -1886,21 +1766,13 @@ def _write_llm_output(text: str) -> None:
 _REPLY_RETRY_TAIL_CHARS = 4000
 
 
-def _reply_contract_violation(
-    statuses: list[str],
-    stdout: str,
-    success_statuses: list[str],
-) -> str | None:
+def _reply_contract_violation(statuses: list[str]) -> str | None:
     """Return a one-line violation summary when reply shape is malformed, else None."""
     if len(statuses) == 1 and statuses[0] != PIPELINE_REPLY_BLOCK_FAILED:
         return None
     if len(statuses) == 1:
-        detail = "reply block could not be parsed"
-    else:
-        detail = f"found {len(statuses)} standalone status lines ({statuses})"
-        if _has_inline_marker(stdout, success_statuses):
-            detail += "; marker exists only inline — it must be a standalone line"
-    return detail
+        return "reply block could not be parsed"
+    return "no reply block with a status code was found"
 
 
 def _render_reply_retry_order(
@@ -1945,7 +1817,7 @@ def _run_guarded_order(
 ) -> tuple[int, str]:
     """Run an order and verify its marker. Returns (returncode, stdout).
 
-    Success: exit 0 and exactly one standalone status line with an allowed value.
+    Success: exit 0 and exactly one reply block with an allowed status code.
     """
     sink = out if out is not None else sys.stdout
     variables_for_render = list(variables)
@@ -2005,9 +1877,7 @@ def _run_guarded_order(
     statuses = extract_status_values(proc.stdout)
     violation: str | None = None
     if proc.returncode == 0 and (proc.stdout or "").strip():
-        violation = _reply_contract_violation(
-            statuses, proc.stdout, success_statuses
-        )
+        violation = _reply_contract_violation(statuses)
     if violation is not None:
         print(
             f"[issuesmith-engine] reply contract retry: {violation}",
@@ -2042,11 +1912,11 @@ def _run_guarded_order(
     emit_pipeline_reply(failure_status, sink=sink)
     if proc.returncode != 0:
         print(f"REASON: role process exited with code {proc.returncode}", file=sink)
-    elif len(statuses) != 1:
-        detail = f"found {len(statuses)} standalone status lines ({statuses})"
-        if _has_inline_marker(proc.stdout, success_statuses):
-            detail += "; marker exists only inline — it must be a standalone line"
-        print(f"REASON: status contract violated: {detail}", file=sink)
+    elif (contract_violation := _reply_contract_violation(statuses)) is not None:
+        print(
+            f"REASON: status contract violated: {contract_violation}",
+            file=sink,
+        )
     else:
         expected = ", ".join(success_statuses)
         print(
@@ -2102,8 +1972,8 @@ def _run_emit_order(
 ) -> tuple[int, str]:
     """Run an order in engine-emit mode (#2547/#2550).
 
-    Success is exit 0 only. A standalone PIPELINE_STATUS line from the order is a
-    failure signal (the caller issues the success marker).
+    Success is exit 0 only. A reply block from the order is a failure signal (the
+    caller issues the success marker).
     """
     run = run_order(
         role,
@@ -2119,11 +1989,11 @@ def _run_emit_order(
     if run.returncode != 0:
         reason = f"role process exited with code {run.returncode}"
     else:
-        # In emit mode a standalone status line from the LLM is a failure signal
-        # (the engine issues the success marker, so an order status line is either an
-        # intentional failure report or a contract violation).
+        # In emit mode a reply block from the LLM is a failure signal (the engine
+        # issues the success marker, so order status is either intentional failure
+        # or a contract violation).
         reason = (
-            f"order emitted status lines {statuses} — treated as failure "
+            f"order reported status values {statuses} — treated as failure "
             "(engine-emit mode issues the success marker itself)"
         )
     print(f"REASON: {reason}")
@@ -2504,10 +2374,9 @@ def run_verified(
     dependency BLOCK) the artifact is assumed incomplete and Verify is not run.
 
     With emit_status (#2547): the engine, not the LLM, issues the success marker.
-    The main order succeeds on exit 0 only, and a standalone PIPELINE_STATUS line
-    from the order is a contract violation (removes the class of control breakage
-    from natural-language formatting drift). After Verify PASS the engine prints
-    the single `PIPELINE_STATUS: {emit_status}`.
+    The main order succeeds on exit 0 only, and a reply block from the order is a
+    contract violation (removes control breakage from natural-language formatting
+    drift). After Verify PASS the engine emits one ok reply block for emit_status.
     """
     if emit_status:
         emit_rc, emit_stdout = _run_emit_order(

@@ -191,7 +191,7 @@ def test_issue_body_file_holds_body_only_during_call(
 
     proc = MagicMock()
     proc.returncode = 0
-    proc.stdout = "PIPELINE_STATUS: IMPL_DONE\n"
+    proc.stdout = "```ghdag\nstatus: ok\ncode: IMPL_DONE\n```\n"
     proc.stderr = ""
 
     def _fake_execute(_role, content, **_kwargs):

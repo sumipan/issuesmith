@@ -585,7 +585,13 @@ def test_run_guarded_explicit_failure_not_overridden_by_head_ahead(
     loop_called: list[bool] = []
     rc = _run_guarded_with_llm_rc(
         fresh_repo, 1, loop_called,
-        stdout="cannot implement\nPIPELINE_STATUS: IMPL_FAILED\n",
+        stdout=(
+            "cannot implement\n"
+            "```ghdag\n"
+            "status: failed\n"
+            "code: IMPL\n"
+            "```\n"
+        ),
     )
 
     assert not loop_called, "requires loop must not run on explicit failure"
