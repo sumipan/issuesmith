@@ -18,6 +18,7 @@ from issuesmith.observe.events import (
 from issuesmith.observe.policy import (
     AndonAction,
     HaltAction,
+    RemoveRunningLabelAction,
     WaitAction,
     evaluate,
     execute,
@@ -74,6 +75,42 @@ class TestEvaluate:
     def test_empty_events_produces_no_actions(self):
         cfg_obs = ObserveConfig()
         assert evaluate([], cfg_obs) == []
+
+def test_remove_running_label_updates_phase_record(tmp_path, monkeypatch):
+    """Refs #9445 — observe removes running from stored phase progress."""
+    import yaml
+
+    from issuesmith.config import reset_config_cache
+
+    forge_root = tmp_path / "forge"
+    forge_root.mkdir()
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump({"repo": "example/repo"}), encoding="utf-8")
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(forge_root))
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(tmp_path / "queue"))
+    (tmp_path / "queue").mkdir()
+    reset_config_cache()
+    client = get_forge()
+    issue = client.issue_create("running", "body")
+    client.issue_update(
+        issue,
+        labels_add=["issuesmith:draft-done", "issuesmith:develop-running"],
+    )
+    queue_dir = tmp_path / "queue"
+    queue_dir.mkdir(parents=True, exist_ok=True)
+    store = QueueStore()
+    store.set_issue_phases(issue, {"draft": "done", "develop": "running"})
+    execute(
+        [RemoveRunningLabelAction(issue=issue, phase="develop")],
+        store,
+        sinks=[],
+        client=client,
+    )
+    assert store.issue_phases(issue) == {"draft": "done"}
+    reset_config_cache()
+
 
 class TestExecute:
 

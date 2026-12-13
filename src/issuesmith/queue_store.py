@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Iterator, Literal
 
 from issuesmith.config import get_config
+from issuesmith.contract import PHASE_STATUSES
 from issuesmith.errors import IssuesmithError
 
 logger = logging.getLogger(__name__)
@@ -553,6 +554,7 @@ def default_state() -> dict[str, Any]:
         "seeded_keys": [],
         "in_flight": [],
         "milestone_chains": {},
+        "issue_phases": {},
         "observe_andons": [],
         "observe_failure_watch_since": None,
         "observe_failure_seen": [],
@@ -657,6 +659,7 @@ class QueueStore:
         state.setdefault("seeded_keys", [])
         state.setdefault("in_flight", [])
         state.setdefault("milestone_chains", {})
+        state.setdefault("issue_phases", {})
         return state
 
     def _save_state_unlocked(self, state: dict[str, Any]) -> None:
@@ -1418,6 +1421,34 @@ class QueueStore:
             entry.update(patch)
             meta[request_id] = entry
             state["request_meta"] = meta
+            self._save_state_unlocked(state)
+
+    def issue_phases(self, issue: int) -> dict[str, str] | None:
+        """Return stored phase progress for ``issue``, or ``None`` if never recorded."""
+        with self.lock():
+            state = self._load_state_unlocked()
+            all_phases = state.get("issue_phases") or {}
+            key = str(issue)
+            if key not in all_phases:
+                return None
+            entry = all_phases[key]
+            if not isinstance(entry, dict):
+                return None
+            return {str(k): str(v) for k, v in entry.items()}
+
+    def set_issue_phases(self, issue: int, phases: Mapping[str, str]) -> None:
+        """Replace phase progress for ``issue`` and bump ``revision``."""
+        for status in phases.values():
+            if status not in PHASE_STATUSES:
+                raise QueueValidationError(
+                    f"phase status must be one of {PHASE_STATUSES}, got {status!r}"
+                )
+        with self.lock():
+            state = self._load_state_unlocked()
+            all_phases = dict(state.get("issue_phases") or {})
+            all_phases[str(issue)] = {str(k): str(v) for k, v in phases.items()}
+            state["issue_phases"] = all_phases
+            state["revision"] = int(state.get("revision", 0)) + 1
             self._save_state_unlocked(state)
 
     def get_milestone_chain(self, parent: int) -> dict[str, Any]:

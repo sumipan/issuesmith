@@ -1625,19 +1625,52 @@ def redispatch_label_plan(phase: str) -> tuple[frozenset[str], frozenset[str]]:
     return cfg.required_labels(ph.name), frozenset({ready, running, done})
 
 
+def _phase_status_for_managed_label(label: str, cfg: Any) -> tuple[str, str] | None:
+    prefix = f"{cfg.label_namespace}:"
+    if not label.startswith(prefix):
+        return None
+    suffix = label[len(prefix) :]
+    from issuesmith.contract import PHASE_STATUSES
+
+    for ph in cfg.phases:
+        for status in PHASE_STATUSES:
+            if suffix == f"{ph.name}-{status}":
+                return ph.name, status
+    return None
+
+
 def apply_redispatch_labels(
     client: ForgePort,
     issue_number: int,
     phase: str,
     current_labels: set[str],
 ) -> bool:
-    required, to_remove = redispatch_label_plan(phase)
-    labels_add = sorted(lab for lab in required if lab not in current_labels)
-    labels_remove = sorted(lab for lab in to_remove if lab in current_labels)
-    if not labels_add and not labels_remove:
-        return False
-    client.issue_update(issue_number, labels_add=labels_add, labels_remove=labels_remove)
-    return True
+    from dataclasses import replace
+
+    from issuesmith.ops.labels import project_issue
+    from issuesmith.projection import IssueState
+
+    cfg = get_config()
+    required, _to_remove = redispatch_label_plan(phase)
+
+    def change(st: IssueState) -> IssueState:
+        phases = {name: status for name, status in st.phases.items() if name != phase}
+        for lab in required:
+            parsed = _phase_status_for_managed_label(lab, cfg)
+            if parsed is not None:
+                phases[parsed[0]] = parsed[1]
+        return replace(st, phases=phases)
+
+    add, remove = project_issue(client, issue_number, change)
+    extra_add = sorted(
+        lab
+        for lab in required
+        if lab not in current_labels and _phase_status_for_managed_label(lab, cfg) is None
+    )
+    if extra_add:
+        client.issue_update(issue_number, labels_add=extra_add, labels_remove=[])
+        return True
+    return bool(add or remove)
 
 
 def phase_preconditions(
@@ -1688,9 +1721,17 @@ def _apply_pass_through(
     if meta.get("outcome") == "passed_through":
         return
     cfg = get_config()
+    from dataclasses import replace
+
+    from issuesmith.ops.labels import project_issue
+
     _, _, done = cfg.phase_labels(req.phase)
     try:
-        client.issue_update(req.issue, labels_add=[done], labels_remove=[])
+        project_issue(
+            client,
+            req.issue,
+            lambda st: replace(st, phases={**st.phases, req.phase: "done"}),
+        )
     except Exception as exc:
         print(f"warning: failed to add done label: {exc}", file=sys.stderr)
     _ensure_comment(client, req.issue, request_id, "passed_through", reason)
@@ -2197,10 +2238,18 @@ def _apply_plan_dispatch(
     candidate_repo, candidate_paths = _issue_target_meta(issue)
     role = _phase_role_map()[req.phase]
     engine = entry.engine or _resolve_engine(req.phase)
+    from dataclasses import replace
+
+    from issuesmith.ops.labels import project_issue
+
     label = READY_LABEL[req.phase]
     labels = label_names(issue)
     if label not in labels:
-        client.issue_update(req.issue, labels_add=[label], labels_remove=[])
+        project_issue(
+            client,
+            req.issue,
+            lambda st: replace(st, phases={**st.phases, req.phase: "ready"}),
+        )
     handler = _phase_handler_map().get(req.phase)
     redispatch_note = ""
     if handler and _handler_key_consumed(handler, req.issue):

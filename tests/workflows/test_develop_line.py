@@ -639,3 +639,24 @@ def test_no_pr_target_writes_result_comment(no_pr_target_env) -> None:
     assert parsed is not None
     assert parsed["pr"] == "-"
     assert parsed["merge_commit"] == main_after
+
+
+def test_develop_line_template_omits_ghdag_reset_handler() -> None:
+    """Refs #9445 — the bundled workflow no longer exposes issuesmith:reset."""
+    template = (
+        Path(__file__).resolve().parents[2]
+        / "src/issuesmith/lines/develop/files/workflows/issuesmith.yml"
+    )
+    data = yaml.safe_load(template.read_text(encoding="utf-8"))
+    assert "reset_label" not in data
+    triggers = data.get("triggers") or []
+    assert not any(
+        isinstance(entry, dict) and entry.get("label") == "issuesmith:reset"
+        for entry in triggers
+    )
+    handlers = data.get("handlers") or {}
+    assert "reset" not in handlers
+    assert not any(
+        isinstance(handler, dict) and handler.get("type") == "reset"
+        for handler in handlers.values()
+    )

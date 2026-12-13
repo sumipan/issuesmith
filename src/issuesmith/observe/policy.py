@@ -719,12 +719,22 @@ def execute(
         elif isinstance(action, RemoveRunningLabelAction):
             logger.info("running label removed: issue=#%s", action.issue)
             if client is not None and action.phase:
-                ns = _label_namespace()
+                from dataclasses import replace
+
+                from issuesmith.ops.labels import project_issue
+                from issuesmith.projection import IssueState
+
+                def change(st: IssueState) -> IssueState:
+                    phases = dict(st.phases)
+                    if phases.get(action.phase) == "running":
+                        phases.pop(action.phase, None)
+                    return replace(st, phases=phases)
+
                 try:
-                    client.issue_update(action.issue, labels_remove=[f"{ns}:{action.phase}-running"])
+                    project_issue(client, action.issue, change)
                 except Exception:
                     logger.exception(
-                        "issue_update failed removing running label for #%s", action.issue
+                        "project_issue failed removing running label for #%s", action.issue
                     )
 
         elif isinstance(action, IssueCommentAction):
