@@ -541,9 +541,7 @@ def test_b1_failed_design_releases_when_exec_all_done(tmp_path, monkeypatch):
             return {"number": number, "state": "OPEN", "labels": [{"name": "scope:milestone"}]}
 
     entry = {"issue": 4163, "engine": "claude", "role": "design"}
-    from tests._queue_snapshot import empty_queue_snapshot
-
-    snap = empty_queue_snapshot(tmp_path)
+    snap = _store(tmp_path).snapshot()
     assert qmod._in_flight_should_release(Client(), entry, snap) is True
 
 
@@ -568,9 +566,7 @@ def test_b1_failed_design_stays_when_exec_incomplete(tmp_path, monkeypatch):
             return {"number": number, "state": "OPEN", "labels": [{"name": "scope:milestone"}]}
 
     entry = {"issue": 4163, "engine": "claude", "role": "design"}
-    from tests._queue_snapshot import empty_queue_snapshot
-
-    snap = empty_queue_snapshot(tmp_path)
+    snap = _store(tmp_path).snapshot()
     assert qmod._in_flight_should_release(Client(), entry, snap) is False
 
 

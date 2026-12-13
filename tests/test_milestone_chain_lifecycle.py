@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+from issuesmith.config import get_config
 from issuesmith.milestone import (
     advance_milestone_chains,
     milestone_status,
     validate_children,
 )
-from issuesmith.config import get_config
 from tests import test_milestone_chain as _base
 from tests.test_milestone_chain import (
     _CHILD_BODY,

@@ -93,9 +93,7 @@ def test_incomplete_exec_blocks_draft_done_release(tmp_path, monkeypatch):
 
     entry = {"issue": 3039, "engine": "claude", "role": "design"}
     assert qmod._issue_has_incomplete_exec(3039) is True
-    from tests._queue_snapshot import empty_queue_snapshot
-
-    snap = empty_queue_snapshot(tmp_path)
+    snap = _store(tmp_path).snapshot()
     assert qmod._in_flight_should_release(Client(), entry, snap) is False  # (b)
 
 
@@ -129,9 +127,7 @@ def test_draft_done_still_releases_when_exec_complete(tmp_path, monkeypatch):
 
     entry = {"issue": 3039, "engine": "claude", "role": "design"}
     assert qmod._issue_has_incomplete_exec(3039) is False
-    from tests._queue_snapshot import empty_queue_snapshot
-
-    snap = empty_queue_snapshot(tmp_path)
+    snap = _store(tmp_path).snapshot()
     assert qmod._in_flight_should_release(Client(), entry, snap) is True
 
 

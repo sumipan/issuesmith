@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from issuesmith.queue_store import QueueStore
 from issuesmith.config import get_config
+from issuesmith.queue_store import QueueStore
 from issuesmith.queue_triage import deterministic_decision
 
 _FIXED_NOW = datetime(2026, 9, 1, 0, 0, tzinfo=timezone.utc)

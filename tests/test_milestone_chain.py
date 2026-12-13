@@ -6,14 +6,13 @@ from datetime import datetime, timezone
 
 import pytest
 
-from issuesmith.config import MilestoneChainConfig, reset_config_cache
+from issuesmith.config import MilestoneChainConfig, get_config, reset_config_cache
 from issuesmith.language import EN
 from issuesmith.milestone import (
     advance_milestone_chains,
     validate_children,
 )
 from issuesmith.queue_store import QueueStore
-from issuesmith.config import get_config
 from tests.legacy_text import ADD, CHANGE_TYPE, DESCRIPTION, FILE_PATH, REPOSITORY
 
 # Split-plan / section vocabulary comes from the language pack (EN in tests); the

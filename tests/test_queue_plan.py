@@ -281,8 +281,8 @@ _BODY_WITH_OPEN_DEP = (
 
 def test_plan_dispatch_develop_when_record_shows_draft_done(tmp_path, monkeypatch):
     """Refs #9446 — develop dispatches from record without done label on the Issue."""
-    from issuesmith.config import reset_config_cache
     from issuesmith import queue as qmod
+    from issuesmith.config import reset_config_cache
     from tests.conftest import _write_nexus_config
 
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_nexus_config(tmp_path)))
@@ -309,8 +309,8 @@ def test_plan_dispatch_develop_when_record_shows_draft_done(tmp_path, monkeypatc
 
 def test_plan_waits_when_record_empty_but_label_shows_draft_done(tmp_path, monkeypatch):
     """Refs #9446 — empty record ignores misleading done label on the Issue."""
-    from issuesmith.config import get_config, reset_config_cache
     from issuesmith import queue as qmod
+    from issuesmith.config import get_config, reset_config_cache
     from tests.conftest import _write_nexus_config
 
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_nexus_config(tmp_path)))

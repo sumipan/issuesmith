@@ -77,9 +77,7 @@ def test_closed_with_running_dag_not_released(tmp_path, monkeypatch):
         "issuesmith.observe.dag_state.load_dag_states",
         lambda *_a, **_k: _dag_states_for(4819, "running"),
     )
-    from tests._queue_snapshot import empty_queue_snapshot
-
-    snap = empty_queue_snapshot(tmp_path)
+    snap = _store(tmp_path).snapshot()
     assert qmod._in_flight_should_release(client, entry, snap) is False
 
 
@@ -93,9 +91,7 @@ def test_load_dag_states_error_fail_closed(tmp_path, monkeypatch):
         raise OSError("unreadable")
 
     monkeypatch.setattr("issuesmith.observe.dag_state.load_dag_states", boom)
-    from tests._queue_snapshot import empty_queue_snapshot
-
-    snap = empty_queue_snapshot(tmp_path)
+    snap = _store(tmp_path).snapshot()
     assert qmod._in_flight_should_release(client, entry, snap) is False
 
 
@@ -113,9 +109,7 @@ def test_closed_release_follows_dag_not_labels(tmp_path, monkeypatch):
         "issuesmith.observe.dag_state.load_dag_states",
         lambda *_a, **_k: _dag_states_for(4819, "running"),
     )
-    from tests._queue_snapshot import empty_queue_snapshot
-
-    snap = empty_queue_snapshot(tmp_path)
+    snap = _store(tmp_path).snapshot()
     assert qmod._in_flight_should_release(client, entry, snap) is False
 
     client_not_planned = _ListIssuesClient(
@@ -125,7 +119,7 @@ def test_closed_release_follows_dag_not_labels(tmp_path, monkeypatch):
         "issuesmith.observe.dag_state.load_dag_states",
         lambda *_a, **_k: {},
     )
-    snap2 = empty_queue_snapshot(tmp_path)
+    snap2 = _store(tmp_path).snapshot()
     assert (
         qmod._in_flight_should_release(
             client_not_planned,

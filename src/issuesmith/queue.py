@@ -1638,7 +1638,6 @@ def _apply_pass_through(
     meta = store.snapshot().request_meta.get(request_id) or {}
     if meta.get("outcome") == "passed_through":
         return
-    cfg = get_config()
     from dataclasses import replace
 
     from issuesmith.ops.labels import project_issue
