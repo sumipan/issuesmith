@@ -3,8 +3,7 @@
 Workflow design rule (workflow design conventions R1):
 every gate that validates a contract section and every step that consumes it
 MUST call the same function from this module. Defining a second parser for
-the same section anywhere else is a convention violation and is detected by
-``tests/test_workflow_conventions.py``.
+the same section anywhere else is a convention violation.
 
 Sections covered here:
 
@@ -99,7 +98,7 @@ def plan_dep_refs(cell: str) -> list[int]:
 
 
 # Canonical extractor names. A ``def`` with one of these names outside this
-# module is a duplicate parser (R1). Keep in sync with tests/test_workflow_conventions.py.
+# module is a duplicate parser (R1).
 CONTRACT_EXTRACTORS: frozenset[str] = frozenset(
     {
         "first_section",

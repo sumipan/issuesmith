@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from issuesmith.config import ScopeCouplingConfig, ScopeGateConfig
+from issuesmith.config import ScopeGateConfig
 from issuesmith.step_verify import collect_violations
 from tests.legacy_text import (
     ACCEPTANCE_CRITERIA,
@@ -107,7 +107,6 @@ def _cfg(tmp_path: Path) -> MagicMock:
     cfg.root = tmp_path / "nexus"
     cfg.paths.external_dir = tmp_path / ".claude" / "external"
     cfg.scope_gate = ScopeGateConfig()
-    cfg.scope_coupling = ScopeCouplingConfig()
     return cfg
 
 

@@ -108,7 +108,6 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "phases",
     "pin_packages",
     "repo",
-    "scope_coupling",
     "scope_gate",
     "scope_size",
     "steps",
@@ -165,7 +164,6 @@ _OBSERVE_KEYS = frozenset({
     "task_timeout_minutes",
     "workflows",
 })
-_SCOPE_COUPLING_KEYS = frozenset({"enabled", "search_dirs"})
 _SCOPE_SIZE_KEYS = frozenset({"max_concerns", "max_files"})
 _ANDON_KEYS = frozenset({"auto_answer", "diagnose"})
 _API_BRAKE_KEYS = frozenset({"enabled", "min_remaining"})
@@ -398,18 +396,6 @@ class ScopeGateConfig:
 
 
 @dataclass(frozen=True)
-class ScopeCouplingConfig:
-    """CP1/B1 scope coupling gate.
-
-    ``enabled: false`` turns the gate off entirely (it can contradict scope_breadth
-    on core-module changes, so hosts may keep it off until it is redesigned).
-    """
-
-    enabled: bool = True
-    search_dirs: tuple[str, ...] = ("tests", "src")
-
-
-@dataclass(frozen=True)
 class ScopeSizeConfig:
     """B1 Issue size gate: limits read from the Issue's change table."""
 
@@ -509,7 +495,6 @@ class IssuesmithConfig:
     forbidden_pr_paths: tuple[str, ...] = DEFAULT_FORBIDDEN_PR_PATHS
     forbidden_pr_paths_except: tuple[str, ...] = ()
     scope_gate: ScopeGateConfig = field(default_factory=ScopeGateConfig)
-    scope_coupling: ScopeCouplingConfig = field(default_factory=ScopeCouplingConfig)
     scope_size: ScopeSizeConfig = field(default_factory=ScopeSizeConfig)
     version: VersionConfig = field(default_factory=VersionConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
@@ -1401,40 +1386,6 @@ def _build_terminal_without_merge(raw: Any) -> tuple[str, ...]:
     return tuple(str(x) for x in raw)
 
 
-def _build_scope_coupling(raw: Mapping[str, Any] | None) -> ScopeCouplingConfig:
-    if not raw:
-        return ScopeCouplingConfig()
-    if "ignore_symbols" in raw:
-        raise ConfigError(
-            "scope_coupling.ignore_symbols is no longer supported; "
-            "remove it from issuesmith.yaml (requires-chain validation replaced it)"
-        )
-    _reject_unknown_keys(raw, _SCOPE_COUPLING_KEYS, "scope_coupling")
-    enabled_raw = raw.get("enabled")
-    enabled = (
-        True
-        if enabled_raw is None
-        else _as_bool(enabled_raw, "scope_coupling.enabled")
-    )
-    search_dirs: tuple[str, ...] = ("tests", "src")
-    if "search_dirs" in raw:
-        sd_raw = raw["search_dirs"]
-        if not isinstance(sd_raw, list) or not sd_raw:
-            raise ConfigError(
-                "scope_coupling.search_dirs must be a non-empty list of directory names"
-            )
-        stripped = [str(x).strip() for x in sd_raw]
-        if any(not s for s in stripped):
-            raise ConfigError(
-                "scope_coupling.search_dirs must be a non-empty list of directory names"
-            )
-        seen: dict[str, None] = {}
-        for s in stripped:
-            seen[s] = None
-        search_dirs = tuple(seen.keys())
-    return ScopeCouplingConfig(enabled=enabled, search_dirs=search_dirs)
-
-
 def _build_scope_size(
     raw: Mapping[str, Any] | None, language: LanguagePack = EN
 ) -> ScopeSizeConfig:
@@ -1833,9 +1784,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     scope_gate_raw = (
         data.get("scope_gate") if isinstance(data.get("scope_gate"), dict) else None
     )
-    scope_coupling_raw = (
-        data.get("scope_coupling") if isinstance(data.get("scope_coupling"), dict) else None
-    )
     scope_size_raw = (
         data.get("scope_size") if isinstance(data.get("scope_size"), dict) else None
     )
@@ -1877,7 +1825,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
             data.get("forbidden_pr_paths_except")
         ),
         scope_gate=_build_scope_gate(scope_gate_raw),
-        scope_coupling=_build_scope_coupling(scope_coupling_raw),
         scope_size=_build_scope_size(scope_size_raw, language),
         version=_build_version(version_raw),
         metrics=_build_metrics(metrics_raw),

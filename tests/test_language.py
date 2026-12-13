@@ -50,7 +50,6 @@ _CUSTOM = _pack_dict(
     no_deps_word="nil",
     delete_words=["remove"],
     new_words=["create"],
-    removal_words=["strip"],
     placeholder_words=["FILLME"],
     vague_ac_words=["kinda works"],
     derived_from_phrase="spun off from",
@@ -198,6 +197,13 @@ def test_partial_pack_falls_back_to_english_without_mutation():
     assert dict(pack.messages) == dict(EN.messages)
     assert data == {"sections": {"design": "Custom design"}, "messages": {}}
     assert language_pack_from_mapping({}) == EN
+
+
+def test_removal_words_is_unknown_key():
+    data = _pack_dict()
+    data["removal_words"] = ["purge"]
+    with pytest.raises(ConfigError, match="removal_words"):
+        language_pack_from_mapping(data)
 
 
 def test_order_after_words_en_value_and_fallback():

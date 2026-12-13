@@ -309,18 +309,6 @@
       "type": "string",
       "description": "Primary repository owner/name."
     },
-    "scope_coupling": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "description": "issuesmith.yaml key 'enabled'."
-        },
-        "search_dirs": {
-          "description": "issuesmith.yaml key 'search_dirs'."
-        }
-      }
-    },
     "scope_gate": {
       "type": "object",
       "additionalProperties": false,

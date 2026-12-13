@@ -153,7 +153,7 @@ _REMOVED_SCHEMA_KEYS: list[tuple[tuple[str, ...], str]] = [
     (("properties", "milestone_chain", "properties"), "auto_close_parent"),
     (("properties", "paths", "properties"), "brake_state"),
     (("properties", "paths", "properties"), "diagnoses"),
-    (("properties", "scope_coupling", "properties"), "data_file_tests"),
+    (("properties",), "scope_coupling"),
     (
         (
             "properties",

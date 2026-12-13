@@ -1,9 +1,8 @@
 """CP1/B1 scope coupling gate (#3520).
 
-Checks that allow_paths covers all files that need to be updated when
-the Issue's changes are applied. Catches the class of accident where a
-caller or test file is left out of allow_paths, causing the implementation
-LLM to skip it (as happened in #3505 and #3507).
+Verifies that files referencing deleted paths stay within allow_paths (or
+``paths_must_not_exist``), and that ``paths_must_not_exist`` entries are
+justified against the change table and base-branch checkout.
 """
 
 from __future__ import annotations
@@ -54,39 +53,15 @@ _IGNORE_FILENAMES: frozenset[str] = frozenset({
     "pyproject.toml", "__init__.py", "SKILL.md",
 })
 
-# Matches backtick-quoted identifiers of 4+ chars (function names, class names, etc.)
-_BACKTICK_IDENT_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_]{3,})`")
-
 # Move / rename verbs are not part of the language pack; the pack's delete words are added
 # at call time (see _delete_move_keywords).
 _MOVE_KEYWORDS: tuple[str, ...] = ("move", "rename")
-
-# Data / config file extensions whose modification requires the tests that pin their contents
-# in allow_paths so coupling covers fixtures and golden files, not only Python modules.
-_DATA_FILE_EXTS: frozenset[str] = frozenset({".yml", ".yaml", ".json", ".toml", ".txt"})
-
-# Matches ${identifier} template variable syntax inside backticks.
-_BACKTICK_TEMPLATE_VAR_RE = re.compile(r"`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`")
-
-
-
-def _removal_keywords() -> tuple[str, ...]:
-    """Removal / replacement verbs (language pack ``removal_words``), lower-cased.
-
-    They mark removal context in headings, table rows and replacement lines.
-    """
-    return tuple(w.lower() for w in get_config().language.removal_words)
 
 
 def _delete_move_keywords() -> tuple[str, ...]:
     """Change-type words of delete / move / rename rows, lower-cased."""
     delete_words = tuple(w.lower() for w in get_config().language.delete_words)
     return delete_words + _MOVE_KEYWORDS
-
-# Matches key:value tokens within backticks (e.g., `mode: iterative`).
-_BACKTICK_KEY_VALUE_RE = re.compile(
-    r"`([A-Za-z_][A-Za-z0-9_]*\s*:\s*[A-Za-z0-9_]+)`"
-)
 
 
 def _contract_or_empty(body: str) -> dict:
@@ -108,15 +83,6 @@ def _parse_allow_paths(metadata: dict) -> list[str]:
     return []
 
 
-def _basename_no_ext(path: str) -> str:
-    return Path(path).stem
-
-
-def _is_test_path(path: str) -> bool:
-    parts = Path(path).parts
-    return any(p.startswith("test") for p in parts)
-
-
 def _is_valid_key(key: str) -> bool:
     if len(key) <= 3:
         return False
@@ -128,64 +94,6 @@ def _is_valid_key(key: str) -> bool:
     return True
 
 
-def _git_grep(root: Path, pattern: str, pathspec: str) -> list[str]:
-    """Return relative file paths matching pattern under root/pathspec."""
-    cmd = ["git", "-C", str(root), "grep", "-rl", "--fixed-strings", "--", pattern]
-    if pathspec:
-        cmd.append(pathspec)
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode not in (0, 1):
-        return []
-    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
-
-
-def _git_grep_tests_py(
-    root: Path, pattern: str, *, word_boundary: bool = False
-) -> list[str]:
-    """Return .py files under tests/ matching pattern."""
-    flags = ["-rl"]
-    if word_boundary:
-        flags.append("-w")
-    flags.append("--fixed-strings")
-    cmd = ["git", "-C", str(root), "grep"] + flags + ["--", pattern, "tests/"]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode not in (0, 1):
-        return []
-    return [
-        line.strip()
-        for line in proc.stdout.splitlines()
-        if line.strip() and line.strip().endswith(".py")
-    ]
-
-
-def _extract_replacement_targets(body: str) -> tuple[set[str], set[str]]:
-    """Return (word_boundary_idents, exact_strings) from replacement/deletion context.
-
-    Scans lines containing a removal keyword (:func:`_removal_keywords`).  Backtick-quoted
-    key:value tokens (e.g. ``mode: iterative``) are added to exact_strings; their
-    values are also added to word_boundary_idents.  Plain identifier tokens are
-    added to word_boundary_idents.
-    """
-    wb: set[str] = set()
-    exact: set[str] = set()
-    keywords = _removal_keywords()
-    for line in body.splitlines():
-        line_lower = line.lower()
-        if not any(kw in line_lower for kw in keywords):
-            continue
-        for m in _BACKTICK_KEY_VALUE_RE.finditer(line):
-            token = m.group(1).strip()
-            exact.add(token)
-            val = re.split(r"\s*:\s*", token, maxsplit=1)[-1].strip()
-            if val and _is_valid_key(val):
-                wb.add(val)
-        for m in _BACKTICK_IDENT_RE.finditer(line):
-            ident = m.group(1)
-            if _is_valid_key(ident):
-                wb.add(ident)
-    return wb, exact
-
-
 def _in_allow_paths(file_path: str, patterns: list[str]) -> bool:
     for pat in patterns:
         if file_path == pat:
@@ -193,146 +101,6 @@ def _in_allow_paths(file_path: str, patterns: list[str]) -> bool:
         if fnmatch.fnmatch(file_path, pat):
             return True
     return False
-
-
-def _removal_names(body: str) -> set[str]:
-    """Return backtick identifiers and template variable names from removal context.
-
-    Removal context is: table rows whose cells contain a removal keyword, or headings
-    whose text contains a removal keyword (the heading text and the body under it).
-    """
-    names: set[str] = set()
-
-    def _extract_from_text(text: str) -> None:
-        for m in _BACKTICK_IDENT_RE.finditer(text):
-            names.add(m.group(1))
-        for m in _BACKTICK_TEMPLATE_VAR_RE.finditer(text):
-            names.add(m.group(1))
-
-    removal_keywords = _removal_keywords()
-    lines = body.splitlines()
-    in_removal_section = False
-    current_section_level = 0
-    section_body_lines: list[str] = []
-
-    def _flush_section_body() -> None:
-        _extract_from_text("\n".join(section_body_lines))
-        section_body_lines.clear()
-
-    for line in lines:
-        # Table rows
-        if line.strip().startswith("|"):
-            row_lower = line.lower()
-            if any(kw in row_lower for kw in removal_keywords):
-                _extract_from_text(line)
-            continue
-
-        # Heading detection
-        heading_match = re.match(r"^(#{2,4})\s+(.*)", line)
-        if heading_match:
-            if in_removal_section:
-                _flush_section_body()
-            level = len(heading_match.group(1))
-            heading_text = heading_match.group(2).lower()
-            if any(kw in heading_text for kw in removal_keywords):
-                # The heading itself may name the target (e.g. "## Deprecate `FOO`").
-                _extract_from_text(heading_match.group(2))
-                in_removal_section = True
-                current_section_level = level
-                section_body_lines.clear()
-            else:
-                # Close removal section when we hit same or higher level heading
-                if in_removal_section and level <= current_section_level:
-                    in_removal_section = False
-            continue
-
-        if in_removal_section:
-            section_body_lines.append(line)
-
-    if in_removal_section:
-        _flush_section_body()
-
-    return names
-
-
-def _extract_search_keys(
-    body: str,
-    metadata: dict,
-    root: Path,
-) -> tuple[set[str], set[str]]:
-    """Return ``(required, optional)`` search keys for scope coupling search.
-
-    required — derived from declarations: basenames of deleted / moved files (change table,
-        ``paths_must_not_exist``), file names with extension of modified data / config files
-        (``_DATA_FILE_EXTS``) and public symbols named in the body whose definition lives in
-        a file the Issue changes (allow_paths or change table). Their callers / tests must be in
-        allow_paths.
-    optional — string-match only: basenames of allow_paths entries and identifiers defined
-        outside the changed files. Reported in ``fix_hint`` for reference, never a violation and
-        never used to widen allow_paths (this is what made the requirement grow with allow_paths).
-    """
-    required: set[str] = set()
-    optional: set[str] = set()
-    target_repo = (metadata.get("target_repo") or "").strip()
-    allow_paths = _parse_allow_paths(metadata)
-    changed_files: set[str] = {p for p in allow_paths if not p.endswith("**")}
-
-    # Basenames of non-test allow_paths entries: reference only
-    for p in allow_paths:
-        if _is_test_path(p):
-            continue
-        base = _basename_no_ext(p)
-        if _is_valid_key(base):
-            optional.add(base)
-
-    # Basenames of delete/move/rename rows in change table
-    delete_move_keywords = _delete_move_keywords()
-    for repo, path, change_type in extract_change_table_rows(body):
-        if repo and target_repo and repo != target_repo:
-            continue
-        changed_files.add(path)
-        ct_lower = change_type.lower()
-        if any(kw in ct_lower for kw in delete_move_keywords):
-            base = _basename_no_ext(path)
-            if _is_valid_key(base):
-                required.add(base)
-        elif Path(path).suffix.lower() in _DATA_FILE_EXTS:
-            # Tests may pin the file's contents (e.g. an EXPECTED dict of every row).
-            name = Path(path).name
-            if _is_valid_key(name):
-                required.add(name)
-
-    # Basenames of paths_must_not_exist (these are being deleted): declaration → required
-    contract = _contract_or_empty(body)
-    for raw in contract.get("paths_must_not_exist") or []:
-        path = str(raw).strip()
-        if path:
-            base = _basename_no_ext(path)
-            if _is_valid_key(base):
-                required.add(base)
-
-    # Identifiers appearing in removal-context (tables/headings): unconditionally required.
-    for name in _removal_names(body):
-        if _is_valid_key(name):
-            required.add(name)
-
-    # Backtick-quoted identifiers with a def/class in the target repo: required only when the
-    # definition is in a file this Issue changes (its public interface may change).
-    for m in _BACKTICK_IDENT_RE.finditer(body):
-        ident = m.group(1)
-        if not _is_valid_key(ident):
-            continue
-        if ident in required:
-            continue
-        defined_in = _git_grep(root, f"def {ident}", "") + _git_grep(root, f"class {ident}", "")
-        if not defined_in:
-            continue
-        if any(_in_allow_paths(f, sorted(changed_files)) for f in defined_in):
-            required.add(ident)
-        else:
-            optional.add(ident)
-
-    return required, optional - required
 
 
 def _yaml_list(paths: list[str]) -> str:
@@ -882,8 +650,7 @@ def check_deletion_references(
 def deletion_references_for_body(body: str) -> dict[str, list[str]]:
     """Resolve allow_paths / base checkout from ``body`` and run the deletion reference check.
 
-    Used at dispatch time and after a dependency merges. Runs even when
-    ``scope_coupling.enabled`` is false (that flag turns off the caller/test coupling check only).
+    Used at dispatch time and after a dependency merges.
     Returns ``{}`` when the body has no allow_paths or the target clone is missing.
     """
     cfg = get_config()
@@ -911,199 +678,9 @@ def format_deletion_references(refs: dict[str, list[str]], lead: str) -> str:
     return "\n\n".join(blocks)
 
 
-BEHAVIOR_PIN_RULE_ID = "scope_coupling.behavior_pinned_outside_allow_paths"
-PATH_STRING_RULE_ID = "scope_coupling.path_string_outside_allow_paths"
-CODE_CONSTS_PIN_RULE_ID = "scope_coupling.code_consts_pinned_outside_allow_paths"
-
-_CODE_ATTR_PIN_RE = re.compile(r"\b([A-Za-z_]\w*)\.(?:__(?:code|defaults)__)\b")
-_GETSOURCE_PIN_RE = re.compile(
-    r"getsource\(\s*(?:[A-Za-z_][\w.]*\.)?([A-Za-z_]\w*)\s*\)"
-)
-_DEF_NAME_RE = re.compile(r"^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\b", re.MULTILINE)
-
-
-def _target_src_files_for_code_consts(
-    body: str,
-    allow_paths: list[str],
-    root: Path,
-) -> list[Path]:
-    try:
-        metadata = parse_issue_metadata(body)
-    except Exception:
-        metadata = {}
-    target_repo = (metadata.get("target_repo") or "").strip()
-    paths: set[str] = set()
-    for p in allow_paths:
-        if p.endswith(".py") and not _is_test_path(p) and "*" not in p:
-            paths.add(p)
-    for repo, path, _change_type in extract_change_table_rows(body):
-        if repo and target_repo and repo != target_repo:
-            continue
-        if path.endswith(".py") and not _is_test_path(path) and "*" not in path:
-            paths.add(path)
-    existing: list[Path] = []
-    for rel in sorted(paths):
-        full = root / rel
-        if full.is_file():
-            existing.append(full)
-    return existing
-
-
-def check_code_consts_pinning(
-    body: str,
-    allow_paths: list[str],
-    root: Path,
-) -> list[str]:
-    """Return test paths outside allow_paths that pin defs in changed src via __code__ etc."""
-    src_files = _target_src_files_for_code_consts(body, allow_paths, root)
-    if not src_files:
-        return []
-
-    defined_names: set[str] = set()
-    for fp in src_files:
-        try:
-            text = fp.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        for m in _DEF_NAME_RE.finditer(text):
-            defined_names.add(m.group(1))
-    if not defined_names:
-        return []
-
-    cmd = [
-        "git",
-        "-C",
-        str(root),
-        "grep",
-        "-n",
-        "-E",
-        r"__code__|__defaults__|getsource\(",
-        "--",
-        "tests/",
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode not in (0, 1):
-        return []
-
-    hits: set[str] = set()
-    for line in proc.stdout.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split(":", 2)
-        if len(parts) < 3:
-            continue
-        rel_path, content = parts[0], parts[2]
-        if not rel_path.endswith(".py"):
-            continue
-        pinned: set[str] = set()
-        for m in _CODE_ATTR_PIN_RE.finditer(content):
-            pinned.add(m.group(1))
-        for m in _GETSOURCE_PIN_RE.finditer(content):
-            pinned.add(m.group(1))
-        if pinned & defined_names:
-            hits.add(rel_path)
-
-    return sorted(f for f in hits if not _in_allow_paths(f, allow_paths))
-
-
-def check_behavior_pinning(
-    body: str,
-    allow_paths: list[str],
-    root: Path,
-) -> list[Violation]:
-    """Detect test files outside allow_paths that pin deleted/replaced symbols.
-
-    Extracts backtick-quoted identifiers and key:value tokens from lines that
-    contain deletion/replacement keywords, then searches tests/**/*.py for those
-    patterns.  Hits outside allow_paths are reported as a single Violation.
-    """
-    wb_keys, exact_keys = _extract_replacement_targets(body)
-    if not wb_keys and not exact_keys:
-        return []
-    hits: set[str] = set()
-    for key in sorted(wb_keys):
-        hits.update(_git_grep_tests_py(root, key, word_boundary=True))
-    for key in sorted(exact_keys):
-        hits.update(_git_grep_tests_py(root, key))
-    uncovered = sorted(f for f in hits if not _in_allow_paths(f, allow_paths))
-    if not uncovered:
-        return []
-    return [
-        Violation(
-            rule_id=BEHAVIOR_PIN_RULE_ID,
-            severity="fail",
-            message=(
-                "tests outside allow_paths pin deleted/replaced symbols: "
-                + ", ".join(uncovered)
-            ),
-            location=None,
-            auto_fixable=False,
-            fix_hint="add these test files to allow_paths:\n" + _yaml_list(uncovered),
-        )
-    ]
-
-
-def check_allow_paths_string_references(
-    allow_paths: list[str],
-    root: Path,
-) -> list[Violation]:
-    """Detect tests outside allow_paths that reference allow_paths entries as path strings.
-
-    For each non-test, non-glob entry in allow_paths, searches tests/**/*.py for
-    the exact path string.  One Violation per path that has uncovered referrers.
-    """
-    violations: list[Violation] = []
-    for path in allow_paths:
-        if _is_test_path(path) or "*" in path:
-            continue
-        hits = _git_grep_tests_py(root, path)
-        uncovered = sorted(f for f in hits if not _in_allow_paths(f, allow_paths))
-        if not uncovered:
-            continue
-        violations.append(
-            Violation(
-                rule_id=PATH_STRING_RULE_ID,
-                severity="fail",
-                message=(
-                    f"tests outside allow_paths reference path `{path}`: "
-                    + ", ".join(uncovered)
-                ),
-                location=path,
-                auto_fixable=False,
-                fix_hint="add these test files to allow_paths:\n" + _yaml_list(uncovered),
-            )
-        )
-    return violations
-
-
 class ScopeCouplingRules:
-    def __init__(self) -> None:
-        self.autofix_note: str | None = None
-        self.autofix_new_allow_paths: list[str] | None = None
-
     def check(self, body: str, labels: list[str]) -> list[Violation]:
-        self.autofix_note = None
-        self.autofix_new_allow_paths = None
-
         cfg = get_config()
-        if not cfg.scope_coupling.enabled:
-            # ``enabled: false`` turns off the caller/test coupling check only; deleted-file
-            # referrers are always checked so removals cannot slip past with coupling disabled.
-            try:
-                metadata = parse_issue_metadata(body)
-            except Exception:
-                return []
-            allow_paths = _parse_allow_paths(metadata)
-            if not allow_paths:
-                return []
-            root = resolve_scope_root(metadata, cfg)
-            if root is None:
-                return []
-            hits, sibling = _deletion_hits(body, allow_paths, root)
-            violations = _deletion_violations(hits, sibling)
-            violations.extend(check_paths_must_not_exist_contract(body, root))
-            return violations
-
         try:
             metadata = parse_issue_metadata(body)
         except Exception:
@@ -1115,177 +692,12 @@ class ScopeCouplingRules:
 
         root = resolve_scope_root(metadata, cfg)
         if root is None:
-            target_repo = (metadata.get("target_repo") or "").strip()
-            external_dir = str(cfg.paths.external_dir)
-            return [
-                Violation(
-                    rule_id="scope_coupling.root_unavailable",
-                    severity="fail",
-                    message=(
-                        f"scope coupling cannot be measured: "
-                        f"no clone for '{target_repo}' under {external_dir}"
-                    ),
-                    location=None,
-                    auto_fixable=False,
-                    fix_hint=(
-                        "clone the target repo into .claude/external/<repo> "
-                        "(same layout P0 uses) and re-run the gate"
-                    ),
-                )
-            ]
+            return []
 
-        violations = self._coupling_violations(body, metadata, allow_paths, root, cfg)
-        base = self.autofix_new_allow_paths or allow_paths
-        uncovered_cc = check_code_consts_pinning(body, base, root)
-        if uncovered_cc:
-            merged = base + [u for u in uncovered_cc if u not in base]
-            can_widen_cc = len(merged) <= cfg.scope_gate.max_files
-            if can_widen_cc:
-                self.autofix_new_allow_paths = merged
-                self.autofix_note = _format_autofix_note(
-                    allow_paths,
-                    merged,
-                    [p for p in merged if p not in allow_paths],
-                )
-            violations.append(
-                Violation(
-                    rule_id=CODE_CONSTS_PIN_RULE_ID,
-                    severity="fail",
-                    message=(
-                        "tests outside allow_paths pin functions via "
-                        "__code__/__defaults__/getsource: "
-                        + ", ".join(uncovered_cc)
-                    ),
-                    location=None,
-                    auto_fixable=can_widen_cc,
-                    fix_hint=(
-                        "add these test files to allow_paths:\n"
-                        + _yaml_list(uncovered_cc)
-                    ),
-                )
-            )
-        # Referrers already added by the autofix widening are covered; do not report them again.
-        effective = self.autofix_new_allow_paths or allow_paths
-        hits, sibling = _deletion_hits(body, effective, root)
-        violations.extend(_deletion_violations(hits, sibling))
+        hits, sibling = _deletion_hits(body, allow_paths, root)
+        violations = _deletion_violations(hits, sibling)
         violations.extend(check_paths_must_not_exist_contract(body, root))
-        violations.extend(check_behavior_pinning(body, effective, root))
-        violations.extend(check_allow_paths_string_references(effective, root))
         return violations
-
-    def _coupling_violations(
-        self,
-        body: str,
-        metadata: dict,
-        allow_paths: list[str],
-        root: Path,
-        cfg,
-    ) -> list[Violation]:
-        # scope_mode: internal — the Issue declares its public interface unchanged, so callers
-        # and tests need no follow-up. P2 verifies the declaration (public symbol set == base).
-        if str(metadata.get("scope_mode") or "").strip().lower() == "internal":
-            return []
-
-        required, optional = _extract_search_keys(body, metadata, root)
-        if not required and not optional:
-            return []
-
-        search_dirs = cfg.scope_coupling.search_dirs
-
-        def _hits(keys: set[str]) -> tuple[set[str], set[str]]:
-            tests: set[str] = set()
-            srcs: set[str] = set()
-            for key in sorted(keys):
-                for d in search_dirs:
-                    hits = _git_grep(root, key, d)
-                    if d == "tests":
-                        tests.update(hits)
-                    else:
-                        srcs.update(hits)
-            return tests, srcs
-
-        req_tests, req_srcs = _hits(required)
-        opt_tests, opt_srcs = _hits(optional)
-
-        missing_tests = sorted(f for f in req_tests if not _in_allow_paths(f, allow_paths))
-        missing_srcs = sorted(f for f in req_srcs if not _in_allow_paths(f, allow_paths))
-        reference = sorted(
-            f
-            for f in (opt_tests | opt_srcs)
-            if not _in_allow_paths(f, allow_paths) and f not in missing_tests and f not in missing_srcs
-        )
-
-        if not missing_tests and not missing_srcs:
-            return []
-
-        all_missing = missing_tests + missing_srcs
-        max_files = cfg.scope_gate.max_files
-        merged = list(allow_paths)
-        for f in all_missing:
-            if f not in merged:
-                merged.append(f)
-        can_widen = len(merged) <= max_files
-
-        if can_widen:
-            self.autofix_new_allow_paths = merged
-            self.autofix_note = _format_autofix_note(allow_paths, merged, all_missing)
-
-        over_note = ""
-        if not can_widen:
-            over_note = (
-                f" (adding them would exceed scope_breadth max_files={max_files}: "
-                f"{len(merged)} files; split the Issue or declare scope_mode: internal)"
-            )
-        ref_hint = ("\n# reference (string match only, not required):\n" + _yaml_list(reference)) if reference else ""
-
-        # When over scope_breadth limit, violations are "warn" (visible but non-blocking)
-        # instead of "fail" — the Issue is too broad to auto-extend, but that is a
-        # constraint of the scope itself, not a new defect introduced by this change.
-        severity = "fail" if can_widen else "warn"
-
-        violations: list[Violation] = []
-        if missing_tests:
-            violations.append(
-                Violation(
-                    rule_id="scope_coupling.tests_outside_allow_paths",
-                    severity=severity,
-                    message=(
-                        "allow_paths is missing tests that must follow this change: "
-                        + ", ".join(missing_tests)
-                        + over_note
-                    ),
-                    location=None,
-                    auto_fixable=can_widen,
-                    fix_hint=_yaml_list(missing_tests) + ref_hint,
-                )
-            )
-        if missing_srcs:
-            violations.append(
-                Violation(
-                    rule_id="scope_coupling.callers_outside_allow_paths",
-                    severity=severity,
-                    message=(
-                        "allow_paths is missing callers that must follow this change: "
-                        + ", ".join(missing_srcs)
-                        + over_note
-                    ),
-                    location=None,
-                    auto_fixable=can_widen,
-                    fix_hint=_yaml_list(missing_srcs) + ref_hint,
-                )
-            )
-        return violations
-
-
-def _format_autofix_note(
-    old: list[str],
-    new: list[str],
-    added: list[str],
-) -> str:
-    added_text = ", ".join(f"`{p}`" for p in added) or "(none)"
-    return get_config().language.message(
-        "scope_coupling.autofix_note", added=added_text, count=len(new)
-    )
 
 
 GATE_REGISTRY["scope_coupling"] = ScopeCouplingRules

@@ -1,80 +1,16 @@
-"""ScopeCouplingRules: data-file tests, sibling deletion references and language pack vocabulary."""
+"""ScopeCouplingRules: sibling deletion references and language pack vocabulary."""
 
 from __future__ import annotations
 
 import unittest.mock as mock
-from pathlib import Path
 
 import pytest
 import yaml
 
 from issuesmith.config import reset_config_cache
 from tests import test_scope_coupling as _base
-from tests.test_scope_coupling import _FAKE_ROOT
 
 _clear_config_cache = _base._clear_config_cache
-
-
-# ---------------------------------------------------------------------------
-# nexus #3949 — data / config file modifications require tests that pin them
-# ---------------------------------------------------------------------------
-
-_DATA_FILE_BODY = (
-    "```yaml\n"
-    "target_repo: example/host\n"
-    "base_branch: main\n"
-    "allow_paths:\n"
-    "  - configs/vcs.yml\n"
-    "  - scripts/check-vcs-ownership.py\n"
-    "```\n\n"
-    "## Changed Files\n\n"
-    "| Repo | File | Change |\n"
-    "|---|---|---|\n"
-    "| example/host | configs/vcs.yml | {change} |\n"
-    "| example/host | scripts/check-vcs-ownership.py | modify |\n"
-)
-
-
-def _setup_vcs_repo(tmp_path: Path) -> Path:
-    import subprocess
-
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", str(repo)], check=True, capture_output=True)
-    for key, value in (("user.email", "test@test.com"), ("user.name", "Test")):
-        subprocess.run(
-            ["git", "-C", str(repo), "config", key, value], check=True, capture_output=True,
-        )
-    files = {
-        "configs/vcs.yml": "rows: []\n",
-        "scripts/check-vcs-ownership.py": "CONFIG = 'configs/vcs.yml'\n",
-        "tests/scripts/test_check_vcs_ownership.py": (
-            "CONFIG = ROOT / 'configs' / 'vcs.yml'\nEXPECTED = {}\n"
-        ),
-        "tests/test_unrelated.py": "X = 1\n",
-    }
-    for rel, content in files.items():
-        p = repo / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(content, encoding="utf-8")
-    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
-    subprocess.run(
-        ["git", "-C", str(repo), "commit", "-m", "init"], check=True, capture_output=True,
-    )
-    return repo
-
-
-class TestDataFileTests:
-
-    @pytest.mark.parametrize("ext", [".yaml", ".json", ".toml", ".txt"])
-    def test_other_data_extensions_are_required(self, ext):
-        from issuesmith.context_hook import parse_issue_metadata
-        from issuesmith.gate_rules.scope_coupling import _extract_search_keys
-
-        body = _DATA_FILE_BODY.format(change="modify").replace("vcs.yml", f"vcs{ext}")
-        with mock.patch("issuesmith.gate_rules.scope_coupling._git_grep", return_value=[]):
-            required, _ = _extract_search_keys(body, parse_issue_metadata(body), _FAKE_ROOT)
-        assert f"vcs{ext}" in required
 
 
 # ---------------------------------------------------------------------------
