@@ -994,13 +994,18 @@ def _format_chain_waiting_line(
                 return rid[:8]
         return None
 
-    split_phase = _split_phase_name() or "sub"
-    impl_phase = _implementation_phase_name() or "develop"
+    split_phase = _split_phase_name()
+    impl_phase = _implementation_phase_name()
+    if not split_phase or not impl_phase:
+        return f"chain: {stage} (phase not configured)"
     if DONE_LABEL[split_phase] not in labels:
         rid = _active_req(parent, split_phase)
+        split_done = f"{split_phase}-done"
         if rid:
-            return f"chain: {stage} (sub request {rid} active, waiting for sub-done)"
-        return f"chain: {stage} (no sub request yet, waiting to enqueue sub)"
+            return (
+                f"chain: {stage} (sub request {rid} active, waiting for {split_done})"
+            )
+        return f"chain: {stage} (no sub request yet, waiting to enqueue {split_phase})"
 
     children = _list_chain_children(client, parent, parent_issue)
     waiting_deps: list[int] = []
@@ -1027,7 +1032,7 @@ def _format_chain_waiting_line(
         return f"chain: {stage} (waiting for deps {deps_txt})"
     if pending_develop:
         kids = ", ".join(f"#{n}" for n in pending_develop)
-        return f"chain: {stage} (ready to enqueue develop for {kids})"
+        return f"chain: {stage} (ready to enqueue {impl_phase} for {kids})"
     return f"chain: {stage}"
 
 

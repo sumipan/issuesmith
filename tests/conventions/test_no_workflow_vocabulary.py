@@ -27,9 +27,6 @@ _VOCAB = re.compile(
     r"|\b(P0_FETCH_LOCK_WAIT|INTENTIONAL_HOLD)\b"
 )
 
-_LEDGER_PATH = REPO_ROOT / "tests/conventions/known_vocabulary_hits.txt"
-
-
 def _src_py_files() -> list[Path]:
     # Core package must not embed consumer workflow vocabulary; bundled reference
     # lines under lines/ are consumer workflow code shipped with the package.
@@ -51,19 +48,6 @@ def _count_hits(path: Path) -> int:
         if _VOCAB.search(stripped):
             count += 1
     return count
-
-
-def _read_ledger() -> dict[str, int]:
-    if not _LEDGER_PATH.is_file():
-        return {}
-    ledger: dict[str, int] = {}
-    for line in _LEDGER_PATH.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        rel, count_str = line.rsplit(" ", 1)
-        ledger[rel] = int(count_str)
-    return ledger
 
 
 @pytest.mark.parametrize(
@@ -94,30 +78,15 @@ def test_vocab_matches_legacy_workflow_literals(sample: str):
     assert _VOCAB.search(sample), f"_VOCAB must match {sample!r}"
 
 
-def _ledger_total(ledger: dict[str, int]) -> int:
-    return sum(ledger.values())
-
-
-def test_vocabulary_gate_matches_ledger():
-    ledger = _read_ledger()
-    actual: dict[str, int] = {}
+def test_core_src_has_zero_workflow_vocabulary_hits():
+    """Refs #9820 — core src must not rely on a shrinking vocabulary ledger."""
+    hits: dict[str, int] = {}
     for path in _src_py_files():
         rel = str(path.relative_to(REPO_ROOT))
-        hits = _count_hits(path)
-        if hits:
-            actual[rel] = hits
-
-    unknown = sorted(set(actual) - set(ledger))
-    assert not unknown, f"new vocabulary hits (add to ledger after fixing): {unknown}"
-
-    missing = sorted(rel for rel in ledger if not (REPO_ROOT / rel).is_file())
-    assert not missing, f"stale ledger entries (remove paths missing under src): {missing}"
-
-    total_actual = sum(actual.values())
-    total_ledger = _ledger_total(ledger)
-    assert total_actual <= total_ledger, (
-        f"vocabulary hit total {total_actual} exceeds ledger cap {total_ledger}"
-    )
+        count = _count_hits(path)
+        if count:
+            hits[rel] = count
+    assert not hits, f"workflow vocabulary literals remain in src:\n{hits}"
 
 
 @pytest.mark.parametrize("rel", sorted(_VOCABULARY_FREE_PATHS))

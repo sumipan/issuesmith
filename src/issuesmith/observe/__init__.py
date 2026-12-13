@@ -41,7 +41,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_ISSUESMITH_IDEMPOTENCY_PREFIX = "issuesmith:"
 _ISSUE_FIELDS = ["labels", "number", "state", "state_reason", "closed_at"]
 
 
@@ -406,18 +405,34 @@ def _detect_task_timeout(
 
 
 def _workflow_key_prefixes(config: "IssuesmithConfig") -> set[str]:
-    prefixes = {config.label_namespace}
+    prefixes = {config.label_namespace, config.workflow_name()}
     for wf in config.observe.workflows:
         prefixes.add(wf.name)
     return prefixes
 
 
 def _workflow_name_from_key(idempotency_key: str, prefixes: set[str]) -> str | None:
-    if idempotency_key.startswith(_ISSUESMITH_IDEMPOTENCY_PREFIX):
-        head = _ISSUESMITH_IDEMPOTENCY_PREFIX.rstrip(":")
-    else:
-        head = idempotency_key.split(":", 1)[0]
+    if not idempotency_key:
+        return None
+    head = idempotency_key.split(":", 1)[0]
     return head if head in prefixes else None
+
+
+def _main_workflow_heads(config: "IssuesmithConfig") -> frozenset[str]:
+    return frozenset({config.label_namespace, config.workflow_name()})
+
+
+def _implementation_phase_or_none(
+    config: "IssuesmithConfig",
+):
+    from issuesmith.config import ConfigError
+
+    if not config.milestone_label:
+        return None
+    try:
+        return config.implementation_phase()
+    except ConfigError:
+        return None
 
 
 def _detect_orphan_exec(
@@ -463,7 +478,7 @@ def _detect_orphan_exec(
         if (done_dir / uuid_val).exists():
             continue
         issue = _issue_from_key(idempotency_key)
-        if workflow_name == config.label_namespace:
+        if workflow_name in _main_workflow_heads(config):
             if issue in in_flight_issues:
                 continue
             if dag_states is not None and issue is not None:
@@ -491,9 +506,8 @@ def _detect_orphan_exec(
 def _issue_from_key(key: str) -> int | None:
     """Return the issue number from ``<workflow>:<handler>:<issue>[:<generation>]``.
 
-    Recovery / redispatch append a generation suffix (``issuesmith:impl:3548:1``); the issue
-    number is always the third segment, never the last one (generation suffixes
-    add a fourth segment).
+    Recovery / redispatch may append a generation suffix as a fourth ``:``-separated
+    segment; the issue number is always the third segment, never the last one.
     """
     parts = key.split(":")
     if len(parts) >= 3 and parts[2].isdigit():
@@ -580,12 +594,12 @@ def _done_first_line(done_dir: Path, uuid: str) -> str:
 
 
 def _phase_from_labels(labels: set[str], ns: str, config: "IssuesmithConfig") -> str:
-    for p in config.phases:
-        if f"{ns}:{p.name}-running" in labels:
-            return p.name
-    for lbl in labels:
-        if lbl.startswith(f"{ns}:") and lbl.endswith("-running"):
-            return lbl[len(ns) + 1 : -len("-running")]
+    impl = _implementation_phase_or_none(config)
+    if impl is None:
+        return ""
+    _, running, _ = config.phase_labels(impl.name)
+    if running in labels:
+        return impl.name
     return ""
 
 
@@ -594,7 +608,7 @@ def _namespace_for_key(key: str, config: "IssuesmithConfig") -> str:
     for wf in config.observe.workflows:
         if head == wf.name:
             return wf.label_namespace
-    if head == config.label_namespace or key.startswith("issuesmith:"):
+    if head in _main_workflow_heads(config):
         return ""
     return head
 

@@ -2,20 +2,16 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ghdag.forge import ForgePort, get_forge
 
-from issuesmith.cli_errors import ContractParser
-from issuesmith.config import get_config
+from issuesmith.cli_errors import ContractParser, fail
+from issuesmith.config import ConfigError, get_config
 from issuesmith.queue_store import QueueStore
 from issuesmith.recovery import requeue_phase
-
-_DEVELOP_LABEL_RE = re.compile(r"^issuesmith:develop-")
-_SUB_LABEL_RE = re.compile(r"^issuesmith:sub-")
 
 
 def _cfg():
@@ -48,9 +44,48 @@ def _today_yyyymmdd() -> str:
 
 def _issue_from_idempotency_key(key: str) -> int | None:
     parts = str(key).split(":")
-    if len(parts) < 3 or parts[0] != "issuesmith":
+    workflow = _cfg().workflow_name()
+    if len(parts) < 3 or parts[0] != workflow:
         return None
     return int(parts[2]) if parts[2].isdigit() else None
+
+
+def _labels_to_strip(cfg, current: set[str]) -> list[str]:
+    ns = cfg.label_namespace
+    try:
+        impl = cfg.implementation_phase()
+        split = cfg.split_phase()
+    except ConfigError:
+        return []
+    prefixes = (f"{ns}:{impl.name}-", f"{ns}:{split.name}-")
+    return sorted(
+        lab
+        for lab in current
+        if isinstance(lab, str) and any(lab.startswith(prefix) for prefix in prefixes)
+    )
+
+
+def _labels_to_add(cfg, current: set[str]) -> list[str]:
+    out: list[str] = []
+    milestone = cfg.milestone_label
+    if milestone and milestone not in current:
+        out.append(milestone)
+    design = cfg.design_phase()
+    if design is not None:
+        _, _, done = cfg.phase_labels(design.name)
+        if done not in current:
+            out.append(done)
+    return sorted(out)
+
+
+def _requeue_phase_name(cfg) -> str:
+    design = cfg.design_phase()
+    if design is None:
+        raise ConfigError(
+            "no design phase configured",
+            hint="declare exactly one phase with role: design",
+        )
+    return design.name
 
 
 def _uuid_issue_map() -> dict[str, int]:
@@ -124,24 +159,21 @@ def _sync_labels(client: ForgePort, issue: int, *, dry_run: bool) -> None:
 
     cfg = _cfg()
     data = client.issue_get(issue, fields=["labels"])
-    current = {
-        lab.get("name")
+    current: set[str] = {
+        name
         for lab in (data.get("labels") or [])
-        if isinstance(lab, dict) and lab.get("name")
+        if isinstance(lab, dict)
+        for name in [lab.get("name")]
+        if isinstance(name, str)
     }
     design_phase = cfg.design_phase()
     phase_record = {design_phase.name: "done"} if design_phase is not None else {}
-    to_add = sorted(lab for lab in ("scope:milestone",) if lab not in current)
+    to_add = _labels_to_add(cfg, current)
     if dry_run:
-        develop_remove = sorted(
-            lab
-            for lab in current
-            if isinstance(lab, str)
-            and (_DEVELOP_LABEL_RE.match(lab) or _SUB_LABEL_RE.match(lab))
-        )
+        strip = _labels_to_strip(cfg, current)
         print(
             f"[dry-run] labels_add={to_add} "
-            f"phase_record={phase_record} labels_remove={develop_remove}"
+            f"phase_record={phase_record} labels_remove={strip}"
         )
         return
     project_issue(
@@ -184,6 +216,14 @@ def ensure_milestone(client: ForgePort, issue: int, *, dry_run: bool) -> str:
 
 def convert_to_milestone(issue: int, *, dry_run: bool = False) -> int:
     """Move an Issue on the wrong develop path back to the milestone path (each stage idempotent)."""
+    cfg = _cfg()
+    if not cfg.milestone_label:
+        return fail(
+            "CONFIG_ERROR",
+            "milestone_label is not configured",
+            "set milestone_label in issuesmith.yaml",
+        )
+
     cancelled = _request_dag_cancel(issue, dry_run=dry_run)
     if not dry_run and cancelled:
         print(f"cancel requested: {', '.join(cancelled)}")
@@ -192,14 +232,21 @@ def convert_to_milestone(issue: int, *, dry_run: bool = False) -> int:
     _sync_labels(client, issue, dry_run=dry_run)
     ensure_milestone(client, issue, dry_run=dry_run)
 
+    try:
+        phase_name = _requeue_phase_name(cfg)
+    except ConfigError as exc:
+        return fail(exc.code, str(exc), exc.hint)
+
     if dry_run:
         print(f"[dry-run] remove_in_flight({issue})")
-        print(f"[dry-run] requeue {issue} --phase draft")
+        print(f"[dry-run] requeue {issue} --phase {phase_name}")
         return 0
 
     store = _queue_store()
     store.remove_in_flight(issue)
-    return int(requeue_phase(issue, phase="draft", reason="convert-to-milestone"))
+    return int(
+        requeue_phase(issue, phase=phase_name, reason="convert-to-milestone")
+    )
 
 
 def build_parser() -> ContractParser:

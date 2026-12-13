@@ -317,7 +317,7 @@ _EN_MESSAGES: dict[str, str] = {
     "milestone.child_from_parent_ac": "- [ ] (from parent)",
     "milestone.child_cross_repo_note": (
         "> Enqueue this child after the external repository release and the"
-        " dependency update that pins that version reach merge-done"
+        " dependency updates that pin that version are merged"
     ),
     "milestone.child_dependency_row": "| {index} | #{issue} ({title}) | {state} |",
     # develop line split step
