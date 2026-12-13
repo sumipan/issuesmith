@@ -177,11 +177,13 @@ def _context_to_step(context: dict[str, str]) -> StepContext:
 
 
 def _call_step_run(mod: object, ctx: StepContext, step: StepConfig):
+    """Call the step's ``run`` exactly once, as ``run(ctx, step)`` or ``run(ctx)``."""
     run_fn = getattr(mod, "run")
     try:
-        return run_fn(ctx, step)
-    except TypeError:
+        inspect.signature(run_fn).bind(ctx, step)
+    except TypeError:  # run() does not accept a second positional argument
         return run_fn(ctx)
+    return run_fn(ctx, step)
 
 
 def _try_python_step(step_id: str, context: dict[str, str]) -> int | None:
