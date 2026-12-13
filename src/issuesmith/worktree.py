@@ -590,18 +590,6 @@ def ensure_base_included(
     if ancestor.returncode == 0:
         return None
 
-    ancestor = subprocess.run(
-        ["git", "-C", str(worktree_dir), "merge-base", "--is-ancestor", base_sha, "HEAD"],
-        capture_output=True,
-        check=False,
-    )
-    if ancestor.returncode == 0:
-        print(
-            f"P0_REBASE: auto-synced with origin/{base_branch}",
-            file=sys.stderr,
-        )
-        return None
-
     branch_proc = subprocess.run(
         ["git", "-C", str(worktree_dir), "branch", "--show-current"],
         capture_output=True,
