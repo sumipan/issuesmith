@@ -124,7 +124,6 @@ def publish_push_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr("issuesmith.ops.publish._commit_if_needed", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._ensure_rebased", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._check_commit_diff_gates", lambda *a, **k: None)
-    monkeypatch.setattr("issuesmith.ops.publish._maybe_bump_version", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish.push_branch", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._ahead_commit_count", lambda *a, **k: 1)
     lang = get_config().language
@@ -185,7 +184,6 @@ def test_publish_step_commits_tracked_autofix_before_push(
     monkeypatch.setattr("issuesmith.ops.publish._commit_if_needed", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._ensure_rebased", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._check_commit_diff_gates", lambda *a, **k: None)
-    monkeypatch.setattr("issuesmith.ops.publish._maybe_bump_version", lambda *a, **k: None)
     monkeypatch.setattr("issuesmith.ops.publish._ahead_commit_count", lambda *a, **k: 1)
     lang = get_config().language
     monkeypatch.setattr(
@@ -258,7 +256,6 @@ _STATUS_CASES = [
     ("DIRTY_WORKTREE", "broken", "publish.dirty_worktree"),
     ("FETCH_FAILED", "broken", "publish.fetch_failed"),
     ("DIFF_GATE_FAILED", "broken", "publish.diff_gate_failed"),
-    ("BUMP_FAILED", "broken", "publish.bump_failed"),
     ("PUSH_FAILED", "broken", "publish.push_failed"),
     ("PR_LIST_FAILED", "broken", "publish.pr_list_failed"),
     ("PR_CREATE_FAILED", "broken", "publish.pr_create_failed"),

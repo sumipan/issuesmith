@@ -13,7 +13,6 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Sequence
 
-from issuesmith.bump_commits import BumpCommitsError, bump_versions_in_range, strip_bump_version_lines
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
 from issuesmith.gates.base import ContractInput
@@ -676,21 +675,13 @@ class BaseFreshnessGate:
         )]
 
     def fix(self, inp: ContractInput) -> ContractInput:
-        """Rebase onto origin/<base> after dropping publish bump commits when needed.
+        """Rebase onto origin/<base> when the branch is behind.
 
         A silent fast-forward failure path used to leave the branch behind while the loop
         believed the fix succeeded; with a base that moves every few seconds the
         requires loop then re-ran every gate until the task timeout. A rebase
         that conflicts is aborted and reported.
         """
-        from issuesmith.bump_commits import BumpCommitsError, drop_bump_commits_before_rebase
-
-        try:
-            drop_bump_commits_before_rebase(self._root, self._base)
-        except BumpCommitsError as exc:
-            raise RuntimeError(
-                f"base_freshness auto-fix failed: bump commit removal failed: {exc}"
-            ) from exc
         rebase = subprocess.run(
             ["git", "rebase", f"origin/{self._base}"],
             capture_output=True, text=True, check=False,
@@ -744,11 +735,7 @@ def _branch_diff_for_publish_checks(worktree_path: Path, base_branch: str) -> st
             )
             if ni.stdout:
                 diff += ni.stdout
-    try:
-        versions = bump_versions_in_range(worktree_path, base_branch)
-    except BumpCommitsError:
-        versions = []
-    return strip_bump_version_lines(diff, versions)
+    return diff
 
 
 class PublishDiffGate:

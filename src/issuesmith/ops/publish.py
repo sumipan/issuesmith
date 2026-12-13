@@ -14,14 +14,6 @@ from typing import NamedTuple
 
 from ghdag.forge import get_forge
 
-from issuesmith.bump_commits import (
-    BumpCommitsError,
-    bump_versions_in_range,
-    drop_bump_commits_before_rebase,
-)
-from issuesmith.bump_commits import (
-    strip_bump_version_lines as _strip_bump_version_lines,
-)
 from issuesmith.config import get_config
 from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
 from issuesmith.scope_gate import parse_allow_paths_from_ctx
@@ -218,68 +210,13 @@ def _build_pr_metadata(
     )
 
 
-def _run_version_bump(worktree: Path, base_branch: str) -> subprocess.CompletedProcess[str]:
-    from issuesmith.version_policy import run_bump
-
-    return run_bump(worktree, base_branch)
-
-
-# Public name for callers outside publish (M1 version_behind_base gate).
-run_version_bump = _run_version_bump
-
-
-def _bump_versions_in_range(worktree: Path, base_branch: str) -> list[str]:
-    """Publish wrapper: git log failure degrades to an empty list (legacy publish tests)."""
-    try:
-        return bump_versions_in_range(worktree, base_branch)
-    except BumpCommitsError:
-        return []
-
-
-def _maybe_bump_version(
-    worktree: Path,
-    base_branch: str,
-    repo: str,
-    issue_repo: str,
-) -> PublishResult | None:
-    """Run the deterministic bump only for cross-repo publishes that have pyproject.toml.
-
-    Returns PublishResult(status="BUMP_FAILED") on failure, None on success or skip.
-    Does not bump again when a publish bump commit is already in range (rerun idempotency, #3794).
-    """
-    if repo == issue_repo:
-        return None
-    from issuesmith.version_policy import resolve_policy
-
-    if resolve_policy(worktree) == "none":
-        return None
-    if _bump_versions_in_range(worktree, base_branch):
-        print(
-            f"version bump skipped: a publish bump commit is already in "
-            f"origin/{base_branch}..HEAD"
-        )
-        return None
-
-    # origin/<base>, not the local branch: a stale local main drags old bump commits
-    # and other PRs into the range and self-feeds B1 (#4508).
-    result = _run_version_bump(worktree, f"origin/{base_branch}")
-    if result.stdout:
-        print(result.stdout, end="" if result.stdout.endswith("\n") else "\n")
-    if result.returncode != 0:
-        err = (result.stderr or "").strip() or f"version bump exited {result.returncode}"
-        return PublishResult(status="BUMP_FAILED", stderr=err, exit_code=1)
-    return None
-
-
 def _check_commit_diff_gates(worktree: Path, base_branch: str) -> PublishResult | None:
-    """Check pyproject version-line changes after commit, before bump (#3065).
+    """Check pyproject version-line changes after commit (#3065).
 
     Uses a three-dot diff (from the merge-base). A two-dot diff would show a reverse
     version diff just because base moved ahead, a false positive (#3221).
     """
-    bump_versions = _bump_versions_in_range(worktree, base_branch)
     diff = _run_git(worktree, "diff", f"origin/{base_branch}...HEAD").stdout
-    diff = _strip_bump_version_lines(diff, bump_versions)
     violations = check_version_line_in_diff(diff)
     if not violations:
         return None
@@ -432,15 +369,6 @@ def _ensure_rebased(
         return PublishResult(
             status="DIRTY_WORKTREE",
             stderr="\n".join(dirty_in_allow),
-            exit_code=1,
-        )
-
-    try:
-        drop_bump_commits_before_rebase(worktree, base_branch)
-    except BumpCommitsError as exc:
-        return PublishResult(
-            status="REBASE_CONFLICT",
-            stderr=str(exc),
             exit_code=1,
         )
 
@@ -598,10 +526,6 @@ def publish(
     if gate_fail is not None:
         return gate_fail
 
-    bump_fail = _maybe_bump_version(worktree, base_branch, repo, issue_repo)
-    if bump_fail is not None:
-        return bump_fail
-
     if _ahead_commit_count(worktree, base_branch) == 0:
         return PublishResult(status="NO_DIFF", exit_code=1)
 
@@ -680,23 +604,19 @@ def main(argv: list[str]) -> int:
     return result.exit_code
 
 
-# Cross-module rebump calls use the public alias; tests may still import ``_ensure_rebased``.
 ensure_rebased = _ensure_rebased
 build_pr_metadata = _build_pr_metadata
 parse_publish_allow_paths = _parse_allow_paths
 
-# The bump helpers are shared with the M1 version_behind_base gate.
 __all__ = [
     "PublishResult",
-    "_bump_versions_in_range",
-    "_run_version_bump",
     "build_pr_metadata",
     "continue_rebase_past_changelog",
     "ensure_rebased",
     "main",
     "parse_publish_allow_paths",
     "publish",
-    "run_version_bump",
+    "push_branch",
 ]
 
 

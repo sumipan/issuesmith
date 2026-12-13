@@ -16,7 +16,6 @@ import pytest
 import yaml
 
 from issuesmith.andon import list_open
-from issuesmith.bump_commits import BUMP_SUBJECT_PREFIX
 from issuesmith.config import reset_config_cache
 from issuesmith.language import EN
 from tests.workflows._develop_host import (
@@ -32,6 +31,8 @@ from tests.workflows._develop_host import (
     _set_fake_engine_mode,
     _watch_once,
 )
+
+_BUMP_SUBJECT_PREFIX = "chore: bump version to "
 
 
 def _open_andons_diagnostic(client) -> str:
@@ -548,13 +549,14 @@ def test_gate_autofix_is_committed_and_merged(host_env, tmp_path: Path) -> None:
     ).stdout.splitlines()
     assert "Apply gate auto-fixes" in subjects
 
-def test_merge_step_bumps_version_on_publish(cross_repo_other_target_env) -> None:
+def test_merge_step_does_not_bump_version_with_pyproject(cross_repo_other_target_env) -> None:
+    """Refs #9042 — cross-repo merge does not add publish bump commits."""
     host, client, env, host_slug, target_slug, target_checkout, _external_dir = (
         cross_repo_other_target_env
     )
     main_before = _git(target_checkout, "rev-parse", "main").stdout.strip()
     number = client.issue_create(
-        "bump on publish",
+        "no bump on merge",
         _cross_repo_issue_body(target_slug),
     )
     client.issue_update(number, labels_add=["issuesmith:develop-ready"])
@@ -563,26 +565,26 @@ def test_merge_step_bumps_version_on_publish(cross_repo_other_target_env) -> Non
     subjects = _git(
         target_checkout, "log", "--format=%s", f"{main_before}..main"
     ).stdout.splitlines()
-    bump_subjects = [s for s in subjects if s.startswith(BUMP_SUBJECT_PREFIX)]
+    bump_subjects = [s for s in subjects if s.startswith(_BUMP_SUBJECT_PREFIX)]
+    assert bump_subjects == []
     pyproject = _git(target_checkout, "show", "main:pyproject.toml")
     assert pyproject.returncode == 0, pyproject.stderr
-    assert 'version = "0.0.0"' not in pyproject.stdout
-    assert len(bump_subjects) == 1
+    assert 'version = "0.0.0"' in pyproject.stdout
 
-def test_merge_step_skips_bump_when_policy_none(
-    cross_repo_other_target_env,
-) -> None:
+
+def test_merge_step_ignores_version_policy_pyproject(cross_repo_other_target_env) -> None:
+    """Refs #9042 — host version.policy pyproject does not re-enable publish bumps."""
     host, client, env, host_slug, target_slug, target_checkout, _external_dir = (
         cross_repo_other_target_env
     )
     cfg_path = host / "issuesmith.yaml"
     data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
-    data["version"] = {"policy": "none"}
+    data["version"] = {"policy": "pyproject"}
     cfg_path.write_text(yaml.safe_dump(data), encoding="utf-8")
     reset_config_cache()
     main_before = _git(target_checkout, "rev-parse", "main").stdout.strip()
     number = client.issue_create(
-        "no bump on publish",
+        "pyproject policy ignored",
         _cross_repo_issue_body(target_slug),
     )
     client.issue_update(number, labels_add=["issuesmith:develop-ready"])
@@ -591,10 +593,11 @@ def test_merge_step_skips_bump_when_policy_none(
     subjects = _git(
         target_checkout, "log", "--format=%s", f"{main_before}..main"
     ).stdout.splitlines()
-    bump_subjects = [s for s in subjects if s.startswith(BUMP_SUBJECT_PREFIX)]
+    bump_subjects = [s for s in subjects if s.startswith(_BUMP_SUBJECT_PREFIX)]
     assert bump_subjects == []
     pyproject = _git(target_checkout, "show", "main:pyproject.toml")
     assert 'version = "0.0.0"' in pyproject.stdout
+
 
 def _result_comment_lines(comments: list[str]) -> list[str] | None:
     from issuesmith.verbs.finalize import RESULT_MARKER

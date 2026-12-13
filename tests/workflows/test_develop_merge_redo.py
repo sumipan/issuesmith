@@ -50,7 +50,6 @@ def test_merge_without_commits_closes_without_push_or_pr(tmp_path: Path, monkeyp
     publish_calls: list[int] = []
     client = MagicMock()
     monkeypatch.setattr(develop_merge, "_commit_gate_autofixes", lambda _w: "")
-    monkeypatch.setattr(develop_merge, "_bump_before_publish", lambda *_a, **_k: "")
     monkeypatch.setattr(develop_merge, "_commits_ahead", lambda *_a, **_k: 0)
     monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: client)
     monkeypatch.setattr(develop_merge, "publish_branch", lambda *_a, **_k: publish_calls.append(1))
@@ -160,7 +159,6 @@ def test_no_pr_rebase_conflict_redoes_step_then_merges(tmp_path: Path, monkeypat
         return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
 
     monkeypatch.setattr(develop_merge, "_commit_gate_autofixes", lambda _w: "")
-    monkeypatch.setattr(develop_merge, "_bump_before_publish", lambda *_a, **_k: "")
     monkeypatch.setattr(develop_merge, "_commits_ahead", lambda *_a, **_k: 1)
     monkeypatch.setattr(develop_merge, "_prepare_redo", lambda *_a, **_k: None)
     monkeypatch.setattr(
@@ -206,7 +204,6 @@ def test_no_pr_push_rejection_redoes_step_then_merges(tmp_path: Path, monkeypatc
         return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
 
     monkeypatch.setattr(develop_merge, "_commit_gate_autofixes", lambda _w: "")
-    monkeypatch.setattr(develop_merge, "_bump_before_publish", lambda *_a, **_k: "")
     monkeypatch.setattr(develop_merge, "_commits_ahead", lambda *_a, **_k: 1)
     monkeypatch.setattr(develop_merge, "_prepare_redo", lambda *_a, **_k: None)
     monkeypatch.setattr(develop_merge, "_invoke_redo_step", lambda *_a, **_k: StepResult(status="done"))
@@ -248,7 +245,6 @@ def test_pr_conflict_redoes_step_and_force_pushes_with_lease(tmp_path: Path, mon
         return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
 
     monkeypatch.setattr(develop_merge, "_commit_gate_autofixes", lambda _w: "")
-    monkeypatch.setattr(develop_merge, "_bump_before_publish", lambda *_a, **_k: "")
     monkeypatch.setattr(develop_merge, "_commits_ahead", lambda *_a, **_k: 1)
     monkeypatch.setattr(develop_merge, "_remote_branch_sha", lambda *_a, **_k: "deadbeef")
     monkeypatch.setattr(develop_merge, "_prepare_redo", lambda *_a, **_k: None)
@@ -282,7 +278,6 @@ def test_merge_propagates_non_done_redo_result(tmp_path: Path, monkeypatch: pyte
     andon = Andon(kind="decision", rule_id="pin.title_format", summary="bad title")
     redo_result = StepResult(status="andon", andon=andon)
     monkeypatch.setattr(develop_merge, "_commit_gate_autofixes", lambda _w: "")
-    monkeypatch.setattr(develop_merge, "_bump_before_publish", lambda *_a, **_k: "")
     monkeypatch.setattr(develop_merge, "_commits_ahead", lambda *_a, **_k: 1)
     monkeypatch.setattr(
         develop_merge,
@@ -323,7 +318,6 @@ def test_merge_stops_after_two_redos(tmp_path: Path, monkeypatch: pytest.MonkeyP
         andon=Andon(kind="blocked", rule_id="merge.rebase_conflict", summary="conflict"),
     )
     monkeypatch.setattr(develop_merge, "_commit_gate_autofixes", lambda _w: "")
-    monkeypatch.setattr(develop_merge, "_bump_before_publish", lambda *_a, **_k: "")
     monkeypatch.setattr(develop_merge, "_commits_ahead", lambda *_a, **_k: 1)
     monkeypatch.setattr(develop_merge, "_merge_without_pr_flow", lambda *_a, **_k: blocked)
     monkeypatch.setattr(develop_merge, "_prepare_redo", lambda *_a, **_k: None)
@@ -359,7 +353,6 @@ def test_merge_without_redo_keeps_existing_andon(tmp_path: Path, monkeypatch: py
         andon=Andon(kind="blocked", rule_id="merge.rebase_conflict", summary="conflict only"),
     )
     monkeypatch.setattr(develop_merge, "_commit_gate_autofixes", lambda _w: "")
-    monkeypatch.setattr(develop_merge, "_bump_before_publish", lambda *_a, **_k: "")
     monkeypatch.setattr(develop_merge, "_commits_ahead", lambda *_a, **_k: 1)
     monkeypatch.setattr(develop_merge, "_merge_without_pr_flow", lambda *_a, **_k: blocked)
     from types import SimpleNamespace

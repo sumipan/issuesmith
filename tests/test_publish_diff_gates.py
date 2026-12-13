@@ -65,13 +65,7 @@ def test_ensure_rebased_returns_conflict():
             return MagicMock(returncode=1, stdout="", stderr="")
         raise AssertionError(f"unexpected git args: {args}")
 
-    with (
-        patch("issuesmith.ops.publish._run_git", side_effect=_run),
-        patch(
-            "issuesmith.ops.publish.drop_bump_commits_before_rebase",
-            return_value=(),
-        ),
-    ):
+    with patch("issuesmith.ops.publish._run_git", side_effect=_run):
         result = _ensure_rebased(worktree, "main")
     assert result is not None
     assert result.status == "REBASE_CONFLICT"
@@ -85,7 +79,7 @@ def test_publish_stops_on_rebase_conflict_before_gates():
         patch("issuesmith.ops.publish._commit_if_needed") as commit,
         patch("issuesmith.ops.publish._ensure_rebased", return_value=conflict) as rebase,
         patch("issuesmith.ops.publish._check_commit_diff_gates") as gates,
-        patch("issuesmith.ops.publish._maybe_bump_version") as bump,
+        patch("issuesmith.ops.publish._ahead_commit_count") as ahead,
     ):
         result = publish(
             issue_number=3221,
@@ -98,13 +92,13 @@ def test_publish_stops_on_rebase_conflict_before_gates():
     commit.assert_called_once()
     rebase.assert_called_once_with(Path("/tmp/fake-wt"), "main", None)
     gates.assert_not_called()
-    bump.assert_not_called()
+    ahead.assert_not_called()
     assert result.status == "REBASE_CONFLICT"
     assert result.exit_code == 1
 
 
-def test_publish_stops_on_gate_failure_before_bump():
-    """Gate stops after _commit_if_needed and before _maybe_bump_version; no bump."""
+def test_publish_stops_on_gate_failure_before_push():
+    """Gate failure stops publish before push."""
     with (
         patch("issuesmith.ops.publish._commit_if_needed") as commit,
         patch("issuesmith.ops.publish._ensure_rebased", return_value=None) as rebase,
@@ -112,7 +106,7 @@ def test_publish_stops_on_gate_failure_before_bump():
             "issuesmith.ops.publish._check_commit_diff_gates",
             return_value=PublishResult(status="DIFF_GATE_FAILED", stderr="blocked", exit_code=1),
         ) as gates,
-        patch("issuesmith.ops.publish._maybe_bump_version") as bump,
+        patch("issuesmith.ops.publish.push_branch") as push,
         patch("issuesmith.ops.publish._ahead_commit_count") as ahead,
     ):
         result = publish(
@@ -126,7 +120,55 @@ def test_publish_stops_on_gate_failure_before_bump():
     commit.assert_called_once()
     rebase.assert_called_once()
     gates.assert_called_once()
-    bump.assert_not_called()
+    push.assert_not_called()
     ahead.assert_not_called()
+    assert result.status == "DIFF_GATE_FAILED"
+    assert result.exit_code == 1
+
+
+def test_commit_diff_gate_flags_version_line_of_bump_commit(tmp_path: Path) -> None:
+    """Refs #9042 — bump commit version lines are not stripped from diff gates."""
+    import subprocess
+
+    from issuesmith.ops.publish import _check_commit_diff_gates
+
+    remote = tmp_path / "remote.git"
+    subprocess.run(
+        ["git", "init", "--bare", "-b", "main", str(remote)],
+        check=True,
+        capture_output=True,
+    )
+    seed = tmp_path / "seed"
+    subprocess.run(["git", "clone", str(remote), str(seed)], check=True, capture_output=True)
+    for key, value in (("user.email", "t@t"), ("user.name", "t")):
+        subprocess.run(
+            ["git", "-C", str(seed), "config", key, value],
+            check=True,
+            capture_output=True,
+        )
+    (seed / "pyproject.toml").write_text('version = "0.1.0"\n', encoding="utf-8")
+    subprocess.run(["git", "-C", str(seed), "add", "pyproject.toml"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(seed), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "clone", str(remote), str(wt)], check=True, capture_output=True)
+    for key, value in (("user.email", "t@t"), ("user.name", "t")):
+        subprocess.run(
+            ["git", "-C", str(wt), "config", key, value],
+            check=True,
+            capture_output=True,
+        )
+    subprocess.run(["git", "-C", str(wt), "checkout", "-b", "feat"], check=True, capture_output=True)
+    (wt / "pyproject.toml").write_text('version = "0.1.1"\n', encoding="utf-8")
+    subprocess.run(["git", "-C", str(wt), "add", "pyproject.toml"], check=True, capture_output=True)
+    subprocess.run(
+        ["git", "-C", str(wt), "commit", "-m", "chore: bump version to 0.1.1"],
+        check=True,
+        capture_output=True,
+    )
+
+    result = _check_commit_diff_gates(wt, "main")
+    assert result is not None
     assert result.status == "DIFF_GATE_FAILED"
     assert result.exit_code == 1

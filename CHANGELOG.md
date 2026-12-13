@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- merge/publish: remove the per-PR version bump and the rebump-on-conflict loop (#9042).
+  The merge step and publish no longer bump `pyproject.toml`; a conflicting PR returns a
+  blocked andon (`not mergeable`). `issuesmith.verbs.rebump_onto_base` / `RebumpResult`,
+  `issuesmith.bump_commits` (`BumpCommitsError`) and `issuesmith.version_policy` are gone.
+  Release cuts via `issuesmith version-bump` are unchanged.
 - scope_coupling: remove the caller/test coupling checks (#9167). Violation ids
   `scope_coupling.tests_outside_allow_paths`, `scope_coupling.callers_outside_allow_paths`,
   `scope_coupling.code_consts_pinned_outside_allow_paths`,

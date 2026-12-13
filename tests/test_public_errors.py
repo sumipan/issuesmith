@@ -8,7 +8,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from issuesmith.ac_contract import GateMaterializationError, GrepError, materialize_gate_root
-from issuesmith.bump_commits import BumpCommitsError, _run_git
 from issuesmith.config import ConfigError, load_config, reset_config_cache
 from issuesmith.contract import LabelWriteForbidden, RetrySignal
 from issuesmith.diagnose import ProposalError, parse_proposal
@@ -35,7 +34,6 @@ _STDILIB_BASE: dict[str, type[BaseException]] = {
     "GateBuildError": ValueError,
     "CommandStartError": RuntimeError,
     "LabelWriteForbidden": RuntimeError,
-    "BumpCommitsError": RuntimeError,
     "GateMaterializationError": RuntimeError,
     "GrepError": RuntimeError,
     "MainHealthError": RuntimeError,
@@ -52,7 +50,6 @@ _ERROR_CODES = {
     "GateBuildError": "CONFIG_ERROR",
     "CommandStartError": "FAILED",
     "LabelWriteForbidden": "CONFLICT",
-    "BumpCommitsError": "FAILED",
     "GateMaterializationError": "FAILED",
     "GrepError": "FAILED",
     "MainHealthError": "FAILED",
@@ -75,7 +72,6 @@ def test_public_error_classes_preserve_contract(name: str) -> None:
         "GateBuildError": GateBuildError,
         "CommandStartError": CommandStartError,
         "LabelWriteForbidden": LabelWriteForbidden,
-        "BumpCommitsError": BumpCommitsError,
         "GateMaterializationError": GateMaterializationError,
         "GrepError": GrepError,
         "MainHealthError": MainHealthError,
@@ -96,7 +92,6 @@ def test_public_error_classes_preserve_contract(name: str) -> None:
         AcceptanceError("bad acceptance contract"),
         GateBuildError("bad gate config"),
         CommandStartError("bad command"),
-        BumpCommitsError("bad bump state"),
         GateMaterializationError("bad gate worktree"),
         GrepError("bad grep"),
         MainHealthError("bad main health state"),
@@ -195,12 +190,6 @@ def test_label_write_forbidden_hint() -> None:
     forge = ReadOnlyLabelForge(MagicMock(), step_id="p1", mode="enforce")
     with pytest.raises(LabelWriteForbidden) as exc:
         forge.add_label(1, "ns:running")
-    assert exc.value.hint
-
-
-def test_bump_commits_error_hint(tmp_path) -> None:
-    with pytest.raises(BumpCommitsError) as exc:
-        _run_git(tmp_path, "status")
     assert exc.value.hint
 
 

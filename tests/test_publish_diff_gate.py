@@ -88,8 +88,8 @@ def test_check_allows_exact_version_assert_under_tests(repo: Path) -> None:
     assert _gate(repo).check("", []) == []
 
 
-def test_check_ignores_version_line_of_bump_commit(repo: Path) -> None:
-    """A publish bump commit alone does not produce violations."""
+def test_check_flags_version_line_of_bump_commit(repo: Path) -> None:
+    """Refs #9042 — publish bump commit version lines are not stripped from the gate diff."""
     _write(
         repo,
         "pyproject.toml",
@@ -97,4 +97,6 @@ def test_check_ignores_version_line_of_bump_commit(repo: Path) -> None:
     )
     _commit_all(repo, "chore: bump version to 0.26.1")
 
-    assert _gate(repo).check("", []) == []
+    violations = _gate(repo).check("", [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "design_lint.version_line_in_diff"

@@ -9,13 +9,11 @@ import sys
 import time
 from pathlib import Path
 
-from issuesmith.bump_commits import BumpCommitsError, bump_versions_in_range
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
 from issuesmith.merge import verify_local_merge
 from issuesmith.verbs import (
-    RebumpResult,
     cleanup_branches,
     cleanup_worktrees,
     close_issue,
@@ -25,10 +23,8 @@ from issuesmith.verbs import (
     pr_title_and_body,
     publish_branch,
     read_result,
-    rebump_onto_base,
     write_result,
 )
-from issuesmith.version_policy import resolve_policy, run_bump
 
 
 def _repo_slug(ctx: StepContext) -> str:
@@ -65,7 +61,7 @@ _CHECK_WAIT_SECONDS = 15.0
 _CHECK_WAIT_ATTEMPTS = 28
 _CHECK_GRACE_ATTEMPTS = 3
 _PASSING_CHECK_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
-_REBUMP_MAX = 3
+_BASE_CHANGED_MAX = 3
 _REDO_MAX = 2
 _REDOABLE_RULE_IDS = frozenset({"merge.rebase_conflict", "merge.push_rejected"})
 _PUSH_REJECT_MARKERS = ("non-fast-forward", "fetch first", "rejected")
@@ -209,27 +205,6 @@ def _locate_pr(
         if match_issue_in_title and re.search(rf"(?<!\d)#{issue}(?!\d)", title):
             return number
     return None
-
-
-def _bump_before_publish(worktree: Path, base: str, *, target_differs: bool) -> str:
-    if not target_differs:
-        return ""
-    if resolve_policy(worktree) == "none":
-        return ""
-    fetch = _git(worktree, "fetch", "origin", base)
-    if fetch.returncode != 0:
-        detail = (fetch.stderr or fetch.stdout or "").strip()
-        return detail or f"git fetch origin {base} failed"
-    try:
-        if bump_versions_in_range(worktree, base):
-            return ""
-    except BumpCommitsError as exc:
-        return str(exc)
-    proc = run_bump(worktree, f"origin/{base}")
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        return detail or f"version bump failed (exit {proc.returncode})"
-    return ""
 
 
 def _is_unknown(state: dict) -> bool:
@@ -376,7 +351,7 @@ def _merge_via_pr(
     branch: str,
     base: str,
 ) -> StepResult | None:
-    tries = 0
+    base_changed_tries = 0
     polls_left = _CHECK_WAIT_ATTEMPTS
     while True:
         state = _wait_merge_state(pr_client, pr_repo, pr)
@@ -388,17 +363,7 @@ def _merge_via_pr(
             state = resolved
 
         if _mergeable_blocked(state):
-            if tries >= _REBUMP_MAX:
-                return _blocked_andon(
-                    pr,
-                    state,
-                    f"rebumped {tries} time(s), still not mergeable",
-                )
-            rebump = rebump_onto_base(worktree, base, branch)
-            tries += 1
-            if rebump.status != "rebumped":
-                return _blocked_andon(pr, state, _rebump_andon_summary(rebump))
-            continue
+            return _blocked_andon(pr, state)
 
         wait_result, polls_left = _wait_pr_checks(pr_client, pr_repo, pr, polls_left)
         if wait_result is not None:
@@ -425,28 +390,19 @@ def _merge_via_pr(
                 _sleep(_CHECK_WAIT_SECONDS)
                 continue
             if "405" in msg or "Base branch was modified" in msg:
-                if tries >= _REBUMP_MAX:
+                if base_changed_tries >= _BASE_CHANGED_MAX:
                     return _blocked_andon(
                         pr,
                         state,
-                        f"base changed {tries} time(s)",
+                        f"base changed {base_changed_tries} time(s)",
                     )
-                tries += 1
+                base_changed_tries += 1
                 continue
             return StepResult(
                 status="andon",
                 andon=Andon(kind="broken", rule_id="merge.merge_pr_failed", summary=f"merge failed: {exc}"),
             )
         return None
-
-
-def _rebump_andon_summary(rebump: RebumpResult) -> str:
-    parts = [f"rebump status={rebump.status}"]
-    if rebump.conflict_files:
-        parts.append(f"conflicts={list(rebump.conflict_files)}")
-    if rebump.detail:
-        parts.append(rebump.detail)
-    return "; ".join(parts)
 
 
 def _blocked_andon(pr: int, state: dict, extra: str = "") -> StepResult:
@@ -462,14 +418,6 @@ def _blocked_andon(pr: int, state: dict, extra: str = "") -> StepResult:
 def _result_target_repo(ctx: StepContext, issue_repo: str) -> str:
     target = ctx.target_repo.strip()
     return target or issue_repo
-
-
-def _result_version(worktree: Path, base: str) -> str:
-    try:
-        versions = bump_versions_in_range(worktree, base)
-    except BumpCommitsError:
-        return "-"
-    return versions[0] if versions else "-"
 
 
 def _result_merge_commit_after_pr(worktree: Path, base: str) -> str:
@@ -754,7 +702,6 @@ def _merge_without_pr_flow(
 ) -> StepResult:
     base = ctx.base_branch.strip() or "main"
     target_repo = ctx.target_repo.strip()
-    version = _result_version(worktree, base)
     try:
         old_sha, new_sha = _merge_without_pr(worktree, base)
     except _RebaseConflict as exc:
@@ -813,7 +760,7 @@ def _merge_without_pr_flow(
         target_repo=_result_target_repo(ctx, issue_repo),
         pr="-",
         merge_commit=new_sha,
-        version=version,
+        version="-",
     )
     close_issue(issue_client, issue)
     return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
@@ -891,7 +838,6 @@ def _merge_pr_path(
     if merge_result is not None:
         return merge_result
 
-    version = _result_version(worktree, base)
     merge_commit = _result_merge_commit_after_pr(worktree, base)
     pr_url = _result_pr_url(pr_client, pr_repo, pr)
 
@@ -913,7 +859,7 @@ def _merge_pr_path(
         target_repo=_result_target_repo(ctx, issue_repo),
         pr=pr_url,
         merge_commit=merge_commit,
-        version=version,
+        version="-",
     )
     close_issue(issue_client, issue)
     return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
@@ -978,18 +924,6 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                     kind="broken",
                     rule_id="merge.autofix_commit_failed",
                     summary=f"merge: could not commit gate auto-fixes: {autofix_err}",
-                ),
-            )
-
-        target_differs = (target_repo if use_no_pr else pr_repo) != issue_repo
-        bump_err = _bump_before_publish(worktree, base, target_differs=target_differs)
-        if bump_err:
-            return StepResult(
-                status="andon",
-                andon=Andon(
-                    kind="broken",
-                    rule_id="merge.version_bump_failed",
-                    summary=f"version bump failed: {bump_err}",
                 ),
             )
 
