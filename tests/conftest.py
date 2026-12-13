@@ -120,6 +120,7 @@ _TEST_DECLARATION: dict[str, object] = {
             "entry_step": "sub-ready",
             "handler": "subissue",
             "writes_files": False,
+            "preconditions": ["draft-done", "scope:milestone"],
             "advance_when": ["deps_terminal"],
         },
         {
@@ -127,6 +128,7 @@ _TEST_DECLARATION: dict[str, object] = {
             "role": "implementation",
             "entry_step": "cp2",
             "handler": "impl",
+            "excludes": ["scope:milestone"],
             "advance_when": ["deps_terminal"],
         },
         {
@@ -149,24 +151,28 @@ _TEST_DECLARATION: dict[str, object] = {
 _ORIGINAL_BUILD_CONFIG = config_module._build_config
 
 
-def _build_config_for_tests(data, *, root):
-    if "phases" not in data:
-        merged = dict(data)
+def _inject_test_declaration_defaults(payload: dict[str, object]) -> dict[str, object]:
+    """Merge test defaults; full declaration only when ``phases`` is omitted."""
+    merged = dict(payload)
+    if "phases" not in merged:
         for key, value in _TEST_DECLARATION.items():
             if key not in merged:
                 merged[key] = value
-        data = merged
-    return _ORIGINAL_BUILD_CONFIG(data, root=root)
+    elif "milestone_label" not in merged:
+        merged["milestone_label"] = _TEST_DECLARATION["milestone_label"]
+    return merged
+
+
+def _build_config_for_tests(data, *, root):
+    return _ORIGINAL_BUILD_CONFIG(_inject_test_declaration_defaults(dict(data)), root=root)
 
 
 config_module._build_config = _build_config_for_tests
 
 _REPO_ISSUESMITH_YAML = Path(__file__).resolve().parents[1] / "issuesmith.yaml"
-_subprocess_config_payload = yaml.safe_load(_REPO_ISSUESMITH_YAML.read_text(encoding="utf-8"))
-if "phases" not in _subprocess_config_payload:
-    for key, value in _TEST_DECLARATION.items():
-        if key not in _subprocess_config_payload:
-            _subprocess_config_payload[key] = value
+_subprocess_config_payload = _inject_test_declaration_defaults(
+    yaml.safe_load(_REPO_ISSUESMITH_YAML.read_text(encoding="utf-8")),
+)
 _SESSION_TEST_CONFIG = Path(tempfile.gettempdir()) / f"issuesmith-pytest-{os.getpid()}.yaml"
 _SESSION_TEST_CONFIG.write_text(
     yaml.safe_dump(_subprocess_config_payload),
