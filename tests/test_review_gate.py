@@ -90,7 +90,7 @@ def test_check_empty_output_raises_engine_transient(
     monkeypatch.setenv("GHDAG_TASK_UUID", "review-empty-out")
     monkeypatch.setattr("issuesmith.engine.datetime", _FixedDatetime)
     quota_gate = MagicMock()
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: quota_gate)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: quota_gate)
     monkeypatch.setattr(
         "issuesmith.engine._execute",
         lambda *args, **kwargs: _EngineProcess(
@@ -128,7 +128,7 @@ def test_check_unclassified_failure_raises_engine_transient(
     monkeypatch.setenv("GHDAG_TASK_UUID", "review-unclassified")
     monkeypatch.setattr("issuesmith.engine.datetime", _FixedDatetime)
     quota_gate = MagicMock()
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: quota_gate)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: quota_gate)
     monkeypatch.setattr(
         "issuesmith.engine._execute",
         lambda *args, **kwargs: _EngineProcess(
@@ -162,7 +162,7 @@ def test_check_transient_over_limit_returns_engine_error(
     task_uuid = "review-over-limit"
     monkeypatch.setenv("GHDAG_TASK_UUID", task_uuid)
     monkeypatch.setattr("issuesmith.engine.datetime", _FixedDatetime)
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: MagicMock())
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: MagicMock())
     monkeypatch.setattr(
         "issuesmith.engine._execute",
         lambda *args, **kwargs: _EngineProcess(

@@ -71,7 +71,7 @@ def test_run_guarded_output_empty_unclassified_raises_retry_signal(
     monkeypatch.setattr("issuesmith.engine.datetime", _FixedDatetime)
     quota_gate = MagicMock()
     monkeypatch.setattr(
-        "issuesmith.engine.QuotaGate", lambda state_path: quota_gate
+        "issuesmith.engine.task_quota", lambda state_path: quota_gate
     )
     monkeypatch.setenv("GHDAG_TASK_UUID", "empty-unclassified-task")
 
@@ -106,7 +106,7 @@ def test_run_guarded_output_empty_success_raises_retry_signal(
     )
     monkeypatch.setattr("issuesmith.engine.datetime", _FixedDatetime)
     monkeypatch.setattr(
-        "issuesmith.engine.QuotaGate", lambda state_path: MagicMock()
+        "issuesmith.engine.task_quota", lambda state_path: MagicMock()
     )
 
     with pytest.raises(RetrySignal):
@@ -226,7 +226,7 @@ def test_execute_engine_error_reason_unchanged(monkeypatch) -> None:
         running_tasks={},
         limits={},
     )
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: quota_gate)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: quota_gate)
     monkeypatch.setattr("issuesmith.engine._record_task_metrics", lambda **kwargs: None)
     monkeypatch.setattr("issuesmith.engine._resolve_timeout_sec", lambda role: 600.0)
     monkeypatch.setattr(

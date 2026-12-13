@@ -77,7 +77,7 @@ def exe_mocks(monkeypatch):
     monkeypatch.setattr("issuesmith.engine.call", cm)
     monkeypatch.setattr("issuesmith.engine.time.sleep", MagicMock())
     qg = MagicMock()
-    monkeypatch.setattr("issuesmith.engine.QuotaGate", lambda state_path: qg)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda state_path: qg)
     return {"call": cm, "quota_gate": qg}
 
 

@@ -19,6 +19,7 @@ import yaml
 # Keep the suite independent of the host config the runner inherits (a host
 # language_pack must not leak into tests). Popped before any module calls get_config().
 os.environ.pop("ISSUESMITH_CONFIG", None)
+os.environ.pop("GHDAG_QUOTA_VIEW", None)
 
 # Keep the suite off the real GitHub: a host token must never reach a forge client.
 for _key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
