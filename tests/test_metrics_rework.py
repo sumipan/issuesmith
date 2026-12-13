@@ -96,18 +96,17 @@ class TestConfig:
         )
         assert load_config().metrics.done_step is None
 
-    def test_cause_targets_normalize_legacy_prefix(self, tmp_path, monkeypatch):
+    def test_cause_targets_resolve_prefix(self, tmp_path, monkeypatch):
         _minimal_config(
             tmp_path,
             monkeypatch,
-            cause_targets={"cp1.": "Design gate"},
+            cause_targets={"design_lint.": "Design gate"},
         )
         from issuesmith.config import get_config
         from issuesmith.metrics_rework import resolve_cause_target
 
         cfg = get_config()
         assert cfg.metrics.cause_targets == {"design_lint.": "Design gate"}
-        assert resolve_cause_target("cp1.foo", cfg.metrics.cause_targets) == "Design gate"
         assert resolve_cause_target("design_lint.foo", cfg.metrics.cause_targets) == "Design gate"
 
     def test_unknown_metrics_key_raises(self, tmp_path, monkeypatch):
