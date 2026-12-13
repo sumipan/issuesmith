@@ -6,7 +6,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
 from zoneinfo import ZoneInfo
@@ -211,8 +211,11 @@ def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig
     from issuesmith.queue_store import QueueStore
 
     snap = QueueStore().snapshot()
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    since_param = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + "Z"
     try:
-        issues = client.api_request("issues?state=closed&since=" + since_iso, paginate=True)
+        issues = client.api_request("issues?state=closed&since=" + since_param, paginate=True)
     except Exception:
         return None
     count = 0
@@ -253,8 +256,7 @@ def classify(
     if closed:
         return "done"
     config = progress.config
-    terminal = {config._expand_label(lab) for lab in config.terminal_labels}
-    if terminal & set(progress.labels):
+    if any(progress.has(lab) for lab in config.terminal_labels):
         return "done"
     if progress.state.andon_kinds or progress.state.waiting:
         return "blocked"

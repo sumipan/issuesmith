@@ -41,6 +41,40 @@ from issuesmith.queue_triage import label_names, parse_frontmatter_fields
 _MILESTONE_LABEL = "scope:milestone"
 
 
+def _split_phase_name() -> str | None:
+    cfg = get_config()
+    for ph in cfg.phases:
+        if _MILESTONE_LABEL in cfg.required_labels(ph.name) or _MILESTONE_LABEL in ph.preconditions:
+            return ph.name
+    for ph in cfg.phases:
+        if ph.handler == "subissue":
+            return ph.name
+    impl = _implementation_phase_name()
+    if impl is None:
+        return None
+    names = [p.name for p in cfg.phases]
+    if impl not in names:
+        return None
+    idx = names.index(impl)
+    return names[idx - 1] if idx > 0 else None
+
+
+def _implementation_phase_name() -> str | None:
+    cfg = get_config()
+    for ph in cfg.phases:
+        if _MILESTONE_LABEL in cfg.excluded_labels(ph.name) or _MILESTONE_LABEL in ph.excludes:
+            return ph.name
+    for ph in cfg.phases:
+        if ph.handler == "impl":
+            return ph.name
+    return None
+
+
+def _design_phase_name() -> str | None:
+    ph = get_config().design_phase()
+    return ph.name if ph else None
+
+
 def _issue_progress(
     issue: dict[str, Any], snap: QueueSnapshot, *, issue_num: int | None = None
 ) -> IssueProgress:
@@ -59,7 +93,10 @@ def _child_phase_token(progress: IssueProgress) -> str:
 
 
 def _sub_phase_active(progress: IssueProgress) -> bool:
-    return progress.status("sub") is not None
+    split = _split_phase_name()
+    if not split:
+        return False
+    return progress.status(split) is not None
 
 
 @functools.lru_cache(maxsize=8)
@@ -114,11 +151,11 @@ def _issue_is_terminal(client: ForgePort, issue_number: int) -> bool:
 
 
 def _closing_done_label() -> str:
-    closing = get_config().closing_phase()
+    cfg = get_config()
+    closing = cfg.closing_phase()
     if closing is None:
         return ""
-    ns = get_config().label_namespace
-    return f"{ns}:{closing.name}-done"
+    return f"{cfg.label_namespace}:{closing.name}-done"
 
 
 def _classify_child_terminal(client: ForgePort, issue_number: int) -> str:
@@ -140,10 +177,11 @@ def _is_pre_dispatch(child: dict[str, Any], snap: QueueSnapshot) -> bool:
     if str(child.get("state", "")).upper() != "OPEN":
         return False
     cfg = get_config()
+    impl = _implementation_phase_name()
     names = [p.name for p in cfg.phases]
-    if "develop" not in names:
+    if not impl or impl not in names:
         return True
-    later = names[names.index("develop") :]
+    later = names[names.index(impl) :]
     child_num = child.get("number")
     progress = _issue_progress(
         child, snap, issue_num=child_num if isinstance(child_num, int) else None
@@ -519,8 +557,10 @@ def validate_children(
 
         snap = QueueStore().snapshot()
         child_progress = _issue_progress(child, snap, issue_num=child_num)
-        if child_progress.status("draft") != "done":
-            failures.append("V5 missing draft-done")
+        design = _design_phase_name()
+        if design and child_progress.status(design) != "done":
+            ns = get_config().label_namespace
+            failures.append(f"V5 missing {ns}:{design}-done")
         child_milestone = _milestone_number(child)
         if parent_milestone is not None and child_milestone != parent_milestone:
             failures.append(
@@ -749,17 +789,23 @@ def advance_milestone_chains(
         if _MILESTONE_LABEL not in labels:
             continue
 
+        split_phase = _split_phase_name()
+        design_phase = _design_phase_name()
+        impl_phase = _implementation_phase_name()
+        if not split_phase or not design_phase or not impl_phase:
+            continue
+
         parent_progress = _issue_progress(parent, snap, issue_num=parent_num)
-        # C1: design-phase done → enqueue sub (creation is host phase responsibility).
+        # C1: design-phase done → enqueue split (creation is host phase responsibility).
         if (
-            parent_progress.status("draft") == "done"
+            parent_progress.status(design_phase) == "done"
             and not _sub_phase_active(parent_progress)
-            and not _has_request(store, snap, parent_num, "sub")
+            and not _has_request(store, snap, parent_num, split_phase)
         ):
             _enqueue_chain(
                 store,
                 issue=parent_num,
-                phase="sub",
+                phase=split_phase,
                 priority=chain_cfg.child_priority,
             )
             store.update_milestone_chain(parent_num, {"stage": "sub_enqueued"})
@@ -767,7 +813,7 @@ def advance_milestone_chains(
 
         snap = store.snapshot()
         parent_progress = _issue_progress(parent, snap, issue_num=parent_num)
-        if parent_progress.status("sub") != "done":
+        if parent_progress.status(split_phase) != "done":
             continue
 
         snap = store.snapshot()
@@ -822,12 +868,12 @@ def advance_milestone_chains(
                 child_num = child.get("number")
                 if not isinstance(child_num, int):
                     continue
-                if _has_request(store, snap, child_num, "develop"):
+                if _has_request(store, snap, child_num, impl_phase):
                     continue
                 _enqueue_chain(
                     store,
                     issue=child_num,
-                    phase="develop",
+                    phase=impl_phase,
                     priority=chain_cfg.child_priority,
                 )
             snap = store.snapshot()
@@ -940,6 +986,12 @@ def _format_chain_waiting_line(
         return f"chain: halted ({chain['halted_reason']})"
 
     parent_progress = _issue_progress(parent_issue, snap, issue_num=parent)
+    split_phase = _split_phase_name()
+    impl_phase = _implementation_phase_name()
+    if not split_phase or not impl_phase:
+        return f"chain: {stage}"
+
+    split_done = f"{get_config().label_namespace}:{split_phase}-done"
 
     def _active_req(issue: int, phase: str) -> str | None:
         for rid in snap.active_order:
@@ -948,11 +1000,11 @@ def _format_chain_waiting_line(
                 return rid[:8]
         return None
 
-    if parent_progress.status("sub") != "done":
-        rid = _active_req(parent, "sub")
+    if parent_progress.status(split_phase) != "done":
+        rid = _active_req(parent, split_phase)
         if rid:
-            return f"chain: {stage} (sub request {rid} active, waiting for sub-done)"
-        return f"chain: {stage} (no sub request yet, waiting to enqueue sub)"
+            return f"chain: {stage} ({split_phase} request {rid} active, waiting for {split_done})"
+        return f"chain: {stage} (no {split_phase} request yet, waiting to enqueue {split_phase})"
 
     children = _list_chain_children(client, parent, parent_issue)
     waiting_deps: list[int] = []
@@ -968,18 +1020,20 @@ def _format_chain_waiting_line(
             if result.decision != "PASS":
                 waiting_deps.append(child_num)
                 continue
-        if not _has_request(store, snap, child_num, "develop"):
+        if not _has_request(store, snap, child_num, impl_phase):
             pending_develop.append(child_num)
 
     if waiting_deps:
         deps_txt = ", ".join(f"#{n}" for n in waiting_deps)
-        rid = _active_req(parent, "sub")
+        rid = _active_req(parent, split_phase)
         if rid:
-            return f"chain: {stage} (sub request {rid} active, waiting for deps {deps_txt})"
+            return (
+                f"chain: {stage} ({split_phase} request {rid} active, waiting for deps {deps_txt})"
+            )
         return f"chain: {stage} (waiting for deps {deps_txt})"
     if pending_develop:
         kids = ", ".join(f"#{n}" for n in pending_develop)
-        return f"chain: {stage} (ready to enqueue develop for {kids})"
+        return f"chain: {stage} (ready to enqueue {impl_phase} for {kids})"
     return f"chain: {stage}"
 
 

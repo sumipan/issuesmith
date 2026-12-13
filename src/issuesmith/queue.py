@@ -692,8 +692,8 @@ def _issue_excluded_from_open_pr_occupancy(
     progress = _progress_from_issue(issue, snap, issue_num=num)
     if progress.finished():
         return True
-    terminal = set(get_config().terminal_labels)
-    return bool(progress.labels & terminal)
+    cfg = get_config()
+    return any(progress.has(lab) for lab in cfg.terminal_labels)
 
 
 def _issue_number_from_pr_text(*parts: str) -> int | None:

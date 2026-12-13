@@ -343,11 +343,10 @@ def _design_done_labels(parent_labels: Sequence[str]) -> list[str]:
     if design is not None:
         phases[design.name] = "done"
     projected = set(projection.project(IssueState(phases=phases), cfg))
-    milestone = cfg.milestone_label
     scope_labels = [
         lab
         for lab in parent_labels
-        if lab.startswith("scope:") and (milestone is None or lab != milestone)
+        if lab.startswith("scope:") and lab != "scope:milestone"
     ]
     return sorted(projected | set(scope_labels))
 

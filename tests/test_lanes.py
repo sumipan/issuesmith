@@ -581,3 +581,27 @@ def test_count_merge_done_since_uses_record_only(tmp_path: Path, monkeypatch):
     assert count_merge_done_since(_Client(), since, cfg) == 1
 
 
+def test_count_merge_done_since_since_param_is_utc_without_plus(tmp_path: Path, monkeypatch):
+    """+09:00 in since must not appear in the closed-issues API path (+ becomes space)."""
+    cfg = _cfg(
+        tmp_path,
+        paths={
+            "queue": str(tmp_path / "queue.jsonl"),
+            "queue_state": str(tmp_path / "state.json"),
+            "queue_lock": str(tmp_path / "lock"),
+        },
+    )
+    captured: list[str] = []
+
+    class _Client:
+        def api_request(self, path, paginate=False):
+            captured.append(path)
+            return []
+
+    since = "2026-01-01T09:00:00+09:00"
+    count_merge_done_since(_Client(), since, cfg)
+    assert captured
+    assert "+" not in captured[0]
+    assert "since=2026-01-01T00:00:00Z" in captured[0]
+
+

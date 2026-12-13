@@ -215,13 +215,8 @@ class IssueProgress:
         for label in self.config.terminal_without_merge:
             if self.has(label):
                 return True
-        closing = self.config.closing_phase()
-        closing_suffix = f":{closing.name}-done" if closing is not None else None
         for label in self.config.terminal_labels:
-            expanded = self.config._expand_label(label)
-            if closing_suffix is not None and expanded.endswith(closing_suffix):
-                continue
-            if self.has(expanded):
+            if self.has(label):
                 return True
         return False
 
