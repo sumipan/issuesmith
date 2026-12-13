@@ -2139,6 +2139,19 @@ class OrderRun:
     stdout: str
     reported: tuple[str, ...]
 
+    def exit_overridden(self, worktree: Path, base_branch: str) -> bool:
+        """Whether a non-zero exit is overridden by commits past origin/<base_branch>."""
+        if self.returncode == 0:
+            return False
+        if self.reported:
+            return False
+        try:
+            return (
+                count_commits_excluding_wip(worktree, f"origin/{base_branch}..HEAD") > 0
+            )
+        except Exception:
+            return False
+
 
 def run_order(
     role: str,
@@ -2284,6 +2297,46 @@ def _run_pre_gate_phase(
     return 1
 
 
+def _declared_step_id(requires_step: str | None) -> str | None:
+    """Resolve which step's requires/accepts to evaluate for this run-guarded invocation."""
+    from issuesmith.config import get_config
+    from issuesmith.metrics_events import running_step
+    from issuesmith.ops.dispatch import step_body_active
+
+    if step_body_active():
+        return None
+
+    steps = get_config().steps
+    task_step = running_step()
+
+    if requires_step is not None:
+        if requires_step not in steps:
+            raise InvalidValueError(
+                f"--requires-step {requires_step!r} is not declared in issuesmith.yaml",
+                hint="use a step id listed under steps:",
+            )
+        if task_step and task_step in steps and requires_step != task_step:
+            raise InvalidValueError(
+                f"--requires-step {requires_step!r} does not match "
+                f"the running task step {task_step!r}",
+                hint="omit --requires-step or pass the task's step id",
+            )
+
+    if task_step and task_step in steps:
+        cfg = steps[task_step]
+        if not cfg.requires and not cfg.accepts:
+            return None
+        return task_step
+
+    if requires_step is not None:
+        cfg = steps[requires_step]
+        if not cfg.requires and not cfg.accepts:
+            return None
+        return requires_step
+
+    return None
+
+
 def run_guarded(
     role: str,
     template_path: str,
@@ -2307,10 +2360,11 @@ def run_guarded(
                 ),
             )
 
-    if requires_step is not None:
+    effective_step = _declared_step_id(requires_step)
+    if effective_step is not None:
         return _run_guarded_with_requires(
             role, template_path, variables, success_statuses, failure_status,
-            cwd=cwd, tier=tier, emit_status=emit_status, requires_step=requires_step,
+            cwd=cwd, tier=tier, emit_status=emit_status, requires_step=effective_step,
         )
 
     if emit_status:
@@ -2324,20 +2378,6 @@ def run_guarded(
         role, template_path, variables, success_statuses, failure_status, cwd, tier
     )
     return rc
-
-
-def _worktree_head_ahead(context: dict[str, str]) -> bool:
-    """True when the worktree has commits on HEAD not in base_branch."""
-    worktree_path = context.get("worktree_path") or context.get("target_worktree_path")
-    if not worktree_path:
-        return False
-    base_branch = context.get("base_branch", "main")
-    try:
-        return count_commits_excluding_wip(
-            Path(worktree_path), f"{base_branch}..HEAD"
-        ) > 0
-    except Exception:
-        return False
 
 
 def _run_guarded_with_requires(
@@ -2391,7 +2431,13 @@ def _run_guarded_with_requires(
                     file=sys.stderr,
                 )
                 return rc
-            if _worktree_head_ahead(context):
+            worktree_path = context.get("worktree_path") or context.get(
+                "target_worktree_path"
+            )
+            order_run = OrderRun(rc, _stdout, tuple(reported))
+            if worktree_path and order_run.exit_overridden(
+                Path(worktree_path), context.get("base_branch", "main")
+            ):
                 print(
                     "[issuesmith-engine] HEAD advanced past base; "
                     "proceeding to requires loop despite LLM exit code",

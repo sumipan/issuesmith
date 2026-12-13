@@ -91,6 +91,32 @@ class _PathsLike(Protocol):
     def metrics(self) -> Path: ...
 
 
+def running_step(paths: _PathsLike | None = None) -> str | None:
+    """Return ``annotations.step_name`` for the current GHDAG task, if any."""
+    task_uuid = _parent_uuid()
+    if not task_uuid:
+        return None
+    try:
+        if paths is None:
+            from issuesmith.config import get_config
+
+            exec_path = get_config().paths.exec_jsonl
+        else:
+            exec_path = paths.exec_jsonl
+        row = _find_exec_row(exec_path, task_uuid)
+        if row is None:
+            return None
+        annotations = row.get("annotations")
+        if not isinstance(annotations, dict):
+            return None
+        step = annotations.get("step_name")
+        if not step:
+            return None
+        return str(step)
+    except Exception:
+        return None
+
+
 def record_step_started(paths: _PathsLike) -> None:
     """Write ``step_started`` when exec.jsonl has a matching GHDAG_TASK_UUID row."""
     task_uuid = _parent_uuid()
@@ -100,10 +126,7 @@ def record_step_started(paths: _PathsLike) -> None:
         row = _find_exec_row(paths.exec_jsonl, task_uuid)
         if row is None:
             return
-        annotations = row.get("annotations")
-        if not isinstance(annotations, dict):
-            return
-        step = annotations.get("step_name")
+        step = running_step(paths)
         if not step:
             return
         parsed = _parse_idempotency_key(str(row.get("idempotency_key", "")))
@@ -123,4 +146,4 @@ def record_step_started(paths: _PathsLike) -> None:
         return
 
 
-__all__ = ["append_event", "record_step_started", "serialize_violations"]
+__all__ = ["append_event", "record_step_started", "running_step", "serialize_violations"]

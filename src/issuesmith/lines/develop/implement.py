@@ -114,8 +114,9 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
             ),
         )
 
-    commits = _commits_since_base(worktree, ctx.base_branch)
-    if run_result.returncode != 0 and commits < 1:
+    if run_result.returncode != 0 and not run_result.exit_overridden(
+        worktree, ctx.base_branch
+    ):
         return StepResult(
             status="andon",
             andon=Andon(
@@ -124,6 +125,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                 summary=f"implementation engine exited {run_result.returncode}",
             ),
         )
+    commits = _commits_since_base(worktree, ctx.base_branch)
     if run_result.returncode == 0 and commits < 1:
         return StepResult(
             status="andon",
