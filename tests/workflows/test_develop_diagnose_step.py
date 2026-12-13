@@ -223,7 +223,7 @@ code: DIAGNOSIS_DONE
 EOF
             ;;
           engine_fail)
-            printf '%s\\n' '```ghdag' 'status: failed' 'code: DIAGNOSIS'
+            printf '%s\\n' '```ghdag' 'status: failed' 'code: DIAGNOSIS' '```'
             exit 1
             ;;
           done_exit_1)
