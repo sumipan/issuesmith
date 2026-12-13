@@ -242,6 +242,33 @@ def test_review_repair_breaking_tests_blocks_merge(host_env) -> None:
     assert after.returncode == 0
     assert after.stdout == main_feature.stdout
 
+def test_verify_violation_repaired_by_repair_step_reaches_done(host_env) -> None:
+    """refs #9456 AC3: lint violation is fixed by repair and develop completes."""
+    host, client, env, _slug = host_env
+    _set_fake_engine_mode(host, "repair_fixes_lint")
+    number = client.issue_create("repair fixes lint", _issue_body())
+    client.issue_update(number, labels_add=["issuesmith:develop-ready"])
+    outcome = _run_until(client, number, env, host, expect_done=True, max_rounds=80)
+    _assert_outcome_done(client, outcome)
+    labels = _labels(client, number)
+    assert "issuesmith:develop-done" in labels
+
+
+def test_repair_gave_up_raises_repair_andon(host_env) -> None:
+    """refs #9456 AC4: repair gave up opens repair.gave_up decision andon."""
+    host, client, env, _slug = host_env
+    _set_fake_engine_mode(host, "repair_gives_up")
+    number = client.issue_create("repair gives up", _issue_body())
+    client.issue_update(number, labels_add=["issuesmith:develop-ready"])
+    outcome = _run_until(client, number, env, host, expect_done=False, max_rounds=80)
+    assert outcome == "andon", _open_andons_diagnostic(client)
+    open_andons = list_open(client)
+    assert open_andons
+    andon = next((a for a in open_andons if a.rule_id == "repair.gave_up"), None)
+    assert andon is not None, _open_andons_diagnostic(client)
+    assert andon.kind == "decision"
+
+
 def test_failing_verify_raises_andon_and_resume_continues_from_verify(
     host_env,
 ) -> None:
@@ -257,7 +284,7 @@ def test_failing_verify_raises_andon_and_resume_continues_from_verify(
     andon_id = open_andons[0].id
     _set_fake_engine_mode(host, "good")
     proc = subprocess.run(
-        ["python3", "-m", "issuesmith", "andon", "answer", andon_id, "resume"],
+        [sys.executable, "-m", "issuesmith", "andon", "answer", andon_id, "resume"],
         cwd=host,
         env=env,
         capture_output=True,

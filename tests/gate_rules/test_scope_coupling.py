@@ -210,14 +210,14 @@ def test_deletion_search_dirs_includes_src():
 
 def test_deleted_parent_module_strips_src_prefix():
     assert scope_coupling._deleted_parent_module(
-        "src/issuesmith/ops/repair_step.py"
-    ) == "issuesmith.ops"
+        "src/issuesmith/lines/develop/repair.py"
+    ) == "issuesmith.lines.develop"
 
 
 def test_deletion_search_keys_strips_src_prefix():
-    keys = deletion_search_keys("src/issuesmith/ops/repair_step.py")
-    assert "issuesmith.ops.repair_step" in keys
-    assert "src.issuesmith.ops.repair_step" not in keys
+    keys = deletion_search_keys("src/issuesmith/lines/develop/repair.py")
+    assert "issuesmith.lines.develop.repair" in keys
+    assert "src.issuesmith.lines.develop.repair" not in keys
 
 
 @pytest.fixture()

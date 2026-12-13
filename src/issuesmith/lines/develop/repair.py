@@ -1,4 +1,4 @@
-"""Explicit repair step module for requires violations (#4276).
+"""Repair step for requires violations in the reference develop line (#4276).
 
 Runs a single LLM repair cycle when dispatch requires evaluation finds
 non-auto-fixable violations.
