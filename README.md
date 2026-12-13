@@ -20,8 +20,8 @@ The current release is **v0.244.4** (pre-1.0). Public interfaces can change in a
 
 ```bash
 # ghdag is not on PyPI either. Install it first from a git tag at or above
-# the lower bound in pyproject.toml (ghdag>=0.160.2), then install issuesmith.
-pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.160.2"
+# the lower bound in pyproject.toml (ghdag>=0.163.4), then install issuesmith.
+pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.163.4"
 
 pip install "issuesmith[ghdag] @ git+https://github.com/sumipan/issuesmith.git@v0.244.4"
 ```
@@ -36,7 +36,7 @@ pip install "issuesmith @ git+https://github.com/sumipan/issuesmith.git@v0.244.4
 |---|---|
 | Python | `>=3.14` (tested on 3.14, 3.15) |
 | Runtime dependencies | `pyyaml`, `ruamel.yaml`, `packaging`, `python-dotenv` |
-| `[ghdag]` extra | `ghdag>=0.160.2` lower bound in this repo's `pyproject.toml` (`[project.optional-dependencies].ghdag` and `[dev]`); install ghdag from its git tag first, as above |
+| `[ghdag]` extra | `ghdag>=0.163.4` lower bound in this repo's `pyproject.toml` (`[project.optional-dependencies].ghdag` and `[dev]`); install ghdag from its git tag first, as above |
 | `[dev]` extra | `pytest`, `pytest-cov`, `mypy`, `ruff`, plus the same ghdag lower bound as `[ghdag]` |
 | Console script | `issuesmith` (`issuesmith.cli:main`) |
 
