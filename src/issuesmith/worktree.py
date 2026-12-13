@@ -476,29 +476,12 @@ def handle_milestone(
         client.issue_comment(issue_number, comment)
     except Exception as exc:  # noqa: BLE001
         print(f"P0 milestone comment failed: {exc}", file=sys.stderr)
-    summary = get_config().language.message("prepare.milestone_parent")
     return StepResult.from_andon(
         Andon(
             kind="decision",
             rule_id="prepare.milestone_parent",
-            summary=summary,
+            summary=stderr_error,
         )
-    )
-
-
-def block_design_only_issue(
-    client: ForgePort,
-    issue_number: int,
-    *,
-    comment: str,
-    on_transition: Callable[[int], None] | None = None,
-) -> StepResult:
-    """Block milestone-parent issues from entering implementation."""
-    return handle_milestone(
-        client,
-        issue_number,
-        comment=comment,
-        on_transition=on_transition,
     )
 
 
@@ -784,7 +767,6 @@ __all__ = [
     "fetch_base_or_raise",
     "fetch_base_with_retry",
     "github_client",
-    "block_design_only_issue",
     "handle_milestone",
     "prepare_cross_repo_worktree",
     "prepare_local_worktree",
