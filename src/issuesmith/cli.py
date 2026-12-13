@@ -566,7 +566,7 @@ def _cmd_andon(argv: list[str]) -> int:
             else:
                 from_step = parts[2] if len(parts) > 2 else "?"
             workflow = get_config().workflow_name()
-            handler = handler_for_failed_step(from_step, set())
+            handler = handler_for_failed_step(from_step)
             return fail(
                 "FAILED",
                 f"answered {args.andon_id} but resume failed: {resume_failure}",

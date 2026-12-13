@@ -20,7 +20,6 @@ from issuesmith.queue import (
     handler_for_failed_step,
     infer_redispatch_phase,
     phase_preconditions,
-    redispatch_label_plan,
 )
 from issuesmith.queue_store import QueueStore
 
@@ -227,8 +226,12 @@ def _resume_phase_command(issue: int, phase: str) -> str:
 def _closing_redispatch_blocked(
     issue: int, client: ForgePort, phase_name: str
 ) -> str | None:
+    snap = QueueStore().snapshot()
+    recorded = snap.issue_phases.get(issue) if issue in snap.issue_phases else None
     issue_data = client.issue_get(issue, fields=["state", "labels"])
-    ok, reason = phase_preconditions(phase_name, issue_data, client, issue)
+    ok, reason = phase_preconditions(
+        phase_name, issue_data, client, issue, recorded
+    )
     if not ok and "PR" in reason:
         return reason
     return None
@@ -241,9 +244,15 @@ def plan(
     *,
     client: ForgePort | None = None,
 ) -> Plan:
-    handler = handler_for_failed_step(failed_step, labels)
-    phase = infer_redispatch_phase(failed_step, labels)
-    required, _ = redispatch_label_plan(phase)
+    from issuesmith.projection import issue_progress
+
+    snap = QueueStore().snapshot()
+    phases = snap.issue_phases.get(issue) if issue in snap.issue_phases else None
+    if phases is None and labels:
+        phases = dict(issue_progress(labels, None, get_config()).state.phases)
+    handler = handler_for_failed_step(failed_step, phases)
+    phase = infer_redispatch_phase(failed_step, phases)
+    required = get_config().required_labels(phase)
     consumed = _idempotency_consumed(handler, issue)
     intact, intact_reason = _prerequisites_intact(issue, handler)
 
@@ -309,8 +318,7 @@ def list_recover_steps(
     *,
     from_step: str | None = None,
 ) -> list[str]:
-    labels: set[str] = set()
-    handler = handler_for_failed_step(failed_step, labels)
+    handler = handler_for_failed_step(failed_step)
     records = _handler_records(handler, issue)
     done_dir = _done_dir()
     steps: list[str] = []

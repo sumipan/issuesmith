@@ -173,7 +173,7 @@ class TestDeterministicDecision:
             "11111111-1111-1111-1111-111111111111", 1, "draft", "s",
             "automation", "low", _NOW, ("bot",),
         )
-        d = deterministic_decision(req, {"state": "CLOSED", "title": "x", "body": _VALID_BODY, "labels": []})
+        d = deterministic_decision(req, {"state": "CLOSED", "title": "x", "body": _VALID_BODY, "labels": []}, recorded=None)
         assert d.kind == "closed"
         assert d.close_issue is False
 
@@ -193,8 +193,7 @@ class TestDeterministicDecision:
                 "title": "x",
                 "body": _VALID_BODY,
                 "labels": [{"name": "issuesmith:develop-done"}],
-            },
-            force=True,
+            }, recorded=None, force=True,
         )
         assert d.kind == "keep"
 
@@ -215,6 +214,7 @@ class TestDeterministicDecision:
                 "body": _VALID_BODY,
                 "labels": [{"name": "issuesmith:draft-ready"}],
             },
+            recorded=None,
         )
         assert d.kind == "already_processed"
         assert d.comment is False
@@ -236,6 +236,7 @@ class TestDeterministicDecision:
                 "body": _VALID_BODY,
                 "labels": [{"name": "issuesmith:develop-done"}],
             },
+            recorded=None,
         )
         assert d.kind == "already_processed"
 
@@ -256,8 +257,7 @@ class TestDeterministicDecision:
                 "title": "x",
                 "body": _VALID_BODY,
                 "labels": [{"name": "issuesmith:develop-running"}],
-            },
-            force=True,
+            }, recorded=None, force=True,
         )
         assert d.kind == "already_processed"
 
@@ -280,6 +280,7 @@ class TestDeterministicDecision:
                 "body": _VALID_BODY,
                 "labels": [],
             },
+            recorded=None,
         )
         assert d.kind == "keep"
         assert d.close_issue is False

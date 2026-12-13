@@ -43,35 +43,6 @@ def test_phase_config_with_handler_and_preconditions():
 # queue_triage label dicts -- config-driven
 # ---------------------------------------------------------------------------
 
-def test_label_dicts_derived_from_config_namespace(tmp_path, monkeypatch):
-    """READY_LABEL etc. use label_namespace from config, not a hardcoded prefix."""
-    _write_cfg(tmp_path, monkeypatch, {
-        "repo": "test/repo",
-        "label_namespace": "testns",
-        "phases": [
-            {
-                "name": "alpha",
-                "role": "design",
-                "entry_step": "s1",
-                "handler": "brushup",
-                "advance_when": ["deps_terminal"],
-            },
-            {
-                "name": "beta",
-                "role": "implementation",
-                "entry_step": "s2",
-                "handler": "impl",
-                "advance_when": ["deps_terminal"],
-            },
-        ],
-    })
-    import issuesmith.queue_triage as qt
-
-    assert qt.READY_LABEL == {"alpha": "testns:alpha-ready", "beta": "testns:beta-ready"}
-    assert qt.RUNNING_LABEL == {"alpha": "testns:alpha-running", "beta": "testns:beta-running"}
-    assert qt.DONE_LABEL == {"alpha": "testns:alpha-done", "beta": "testns:beta-done"}
-
-
 # ---------------------------------------------------------------------------
 # _build_phases -- handler and preconditions parsed from YAML
 # ---------------------------------------------------------------------------

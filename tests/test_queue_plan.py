@@ -279,6 +279,160 @@ _BODY_WITH_OPEN_DEP = (
 )
 
 
+def test_plan_dispatch_develop_when_record_shows_draft_done(tmp_path, monkeypatch):
+    """Refs #9446 — develop dispatches from record without done label on the Issue."""
+    from issuesmith import queue as qmod
+    from issuesmith.config import reset_config_cache
+    from tests.conftest import _write_nexus_config
+
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_nexus_config(tmp_path)))
+    reset_config_cache()
+
+    store = _store(tmp_path)
+    store.set_issue_phases(10, {"draft": "done"})
+    store.enqueue(
+        issue=10,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    client = _ready_client(10)
+    _patch_dispatch_gates(monkeypatch, qmod)
+    queue_plan = plan(store, client, now=_FIXED_NOW)
+    assert len(queue_plan.entries) == 1
+    assert queue_plan.entries[0].decision == "dispatch"
+    assert queue_plan.entries[0].reason == "ok"
+
+
+def test_plan_waits_when_record_empty_but_label_shows_draft_done(tmp_path, monkeypatch):
+    """Refs #9446 — empty record ignores misleading done label on the Issue."""
+    from issuesmith import queue as qmod
+    from issuesmith.config import get_config, reset_config_cache
+    from tests.conftest import _write_nexus_config
+
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_nexus_config(tmp_path)))
+    reset_config_cache()
+
+    done = get_config().phase_labels("draft")[2]
+    store = _store(tmp_path)
+    store.set_issue_phases(10, {})
+    store.enqueue(
+        issue=10,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    issue = {
+        "state": "OPEN",
+        "title": "t",
+        "body": _VALID_BODY,
+        "labels": [{"name": done}],
+    }
+    client = _ProdShapeClient(
+        issues={10: issue},
+        open_issue_rows=[{**issue, "number": 10, "state": "open", "labels": [done]}],
+    )
+    _patch_dispatch_gates(monkeypatch, qmod)
+    ok, detail = qmod.phase_preconditions("develop", issue, client, 10, {})
+    assert ok is False
+    assert "draft-done" in detail
+
+
+def test_plan_waits_develop_when_record_draft_done_and_scope_milestone(tmp_path, monkeypatch):
+    """Refs #9446 AC3 — scope:milestone excludes develop even when the record shows draft done."""
+    from issuesmith import queue as qmod
+    from issuesmith.config import reset_config_cache
+    from tests.conftest import _write_nexus_config
+
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_nexus_config(tmp_path)))
+    reset_config_cache()
+
+    store = _store(tmp_path)
+    store.set_issue_phases(10, {"draft": "done"})
+    store.enqueue(
+        issue=10,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    issue = {
+        "state": "OPEN",
+        "title": "t",
+        "body": _VALID_BODY,
+        "labels": [{"name": "scope:milestone"}],
+    }
+    client = _ProdShapeClient(
+        issues={10: issue},
+        open_issue_rows=[
+            {**issue, "number": 10, "state": "open", "labels": ["scope:milestone"]}
+        ],
+    )
+    _patch_dispatch_gates(monkeypatch, qmod)
+    queue_plan = plan(store, client, now=_FIXED_NOW)
+    assert len(queue_plan.entries) == 1
+    assert queue_plan.entries[0].decision == "wait"
+    assert "milestone" in queue_plan.entries[0].detail.lower()
+
+
+def test_plan_advance_when_predicate_labels_from_record_not_issue(tmp_path, monkeypatch):
+    """Refs #9446 AC4 — advance_when sees projected labels from the record, not stray Issue labels."""
+    from dataclasses import replace
+
+    from issuesmith import queue as qmod
+    from issuesmith.config import get_config, reset_config_cache
+    from issuesmith.preconditions import PRECONDITION_REGISTRY
+    from tests.conftest import _write_nexus_config
+
+    cap_name = "_capture_ctx_labels_9446"
+    captured: list[set[str]] = []
+
+    def _capture(ctx, _config):
+        captured.append(set(ctx.labels))
+        return True, "ok"
+
+    PRECONDITION_REGISTRY[cap_name] = _capture
+    try:
+        monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_nexus_config(tmp_path)))
+        reset_config_cache()
+        cfg = get_config()
+        ns = cfg.label_namespace
+        merge_ready = cfg.phase_labels("merge")[0]
+        merge_ph = cfg.phase("merge")
+        patched_merge = replace(
+            merge_ph,
+            advance_when=(cap_name,) + merge_ph.advance_when,
+        )
+        patched_phases = tuple(
+            patched_merge if ph.name == "merge" else ph for ph in cfg.phases
+        )
+        patched_cfg = replace(cfg, phases=patched_phases)
+        monkeypatch.setattr(qmod, "get_config", lambda: patched_cfg)
+        recorded = {"draft": "done", "develop": "running"}
+        issue = {
+            "state": "OPEN",
+            "title": "t",
+            "body": _VALID_BODY,
+            "labels": [{"name": merge_ready}],
+        }
+        client = _ProdShapeClient(issues={10: issue}, open_issue_rows=[])
+        qmod.phase_preconditions("merge", issue, client, 10, recorded)
+        assert captured
+        labels = captured[-1]
+        assert f"{ns}:develop-running" in labels
+        assert merge_ready not in labels
+    finally:
+        PRECONDITION_REGISTRY.pop(cap_name, None)
+
+
 def test_plan_waiting_high_does_not_block_normal(tmp_path, monkeypatch):
     """Refs sumipan/nexus#9057 — precondition-blocked high does not block normal dispatch."""
     from issuesmith import queue as qmod

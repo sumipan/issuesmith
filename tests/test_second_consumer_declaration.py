@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import yaml
 
-from issuesmith.config import get_config, reset_config_cache
-from issuesmith.queue import redispatch_label_plan
+from issuesmith.config import reset_config_cache
 
 CORKLAB_PHASES = [
     {
@@ -47,13 +46,6 @@ def _write_corklab(tmp_path, monkeypatch) -> None:
     reset_config_cache()
 
 
-def test_redispatch_label_plan_from_declaration(tmp_path, monkeypatch):
-    _write_corklab(tmp_path, monkeypatch)
-    cfg = get_config()
-    required, to_remove = redispatch_label_plan("deploy")
-    assert required == cfg.required_labels("deploy")
-    ready, running, done = cfg.phase_labels("deploy")
-    assert to_remove == frozenset({ready, running, done})
 
 
 
