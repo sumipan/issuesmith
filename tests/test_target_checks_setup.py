@@ -260,6 +260,7 @@ def test_concurrent_callers_share_one_setup_run(
                     second_error.append(exc)
                 finally:
                     waiter_finished.set()
+                    waiter_at_flock.set()
 
             threading.Thread(target=_second, daemon=True).start()
             waiter_at_flock.wait()
@@ -318,6 +319,7 @@ def test_waiting_caller_runs_setup_after_holder_fails(
                     second_error.append(exc)
                 finally:
                     waiter_finished.set()
+                    waiter_at_flock.set()
 
             threading.Thread(target=_second, daemon=True).start()
             waiter_at_flock.wait()
