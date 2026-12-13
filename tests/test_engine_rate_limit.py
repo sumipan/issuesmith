@@ -209,6 +209,7 @@ def test_rate_limit_on_node_is_reported_not_written_to_state(monkeypatch, tmp_pa
         for line in reports_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    assert sum(1 for entry in report_lines if entry.get("op") == "report") == 1
-
-
+    reports = [entry for entry in report_lines if entry.get("op") == "report"]
+    assert len(reports) == 1
+    assert reports[0]["engine"] == "claude"
+    assert reports[0]["status"] == "paused"
