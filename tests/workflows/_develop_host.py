@@ -69,7 +69,7 @@ _FAKE_AGENT = textwrap.dedent(
           fi
           if [[ "$REVIEW_ROUND" == "0" ]]; then
             echo 1 >"$STATE_FILE"
-            printf '%s\\n' 'PIPELINE_STATUS: REVIEW_FAILED'
+            printf '%s\\n' '```ghdag' 'status: failed' 'code: REVIEW' '```'
             exit 1
           fi
           ;;
@@ -101,14 +101,14 @@ _FAKE_AGENT = textwrap.dedent(
           fi
           ;;
       esac
-      printf '%s\\n' 'PIPELINE_STATUS: REVIEW_PASS'
+      printf '%s\\n' '```ghdag' 'status: ok' 'code: REVIEW_PASS' '```'
       exit 0
     fi
     if [[ "$PROMPT" == *"Repair order"* ]]; then
       TARGET="src/feature.py"
       case "$MODE" in
         repair_gives_up)
-          printf '%s\\n' 'PIPELINE_STATUS: REPAIR_FAILED'
+          printf '%s\\n' '```ghdag' 'status: failed' 'code: REPAIR' '```'
           exit 1
           ;;
         repair_fixes_lint)
@@ -121,7 +121,7 @@ _FAKE_AGENT = textwrap.dedent(
             >tests/test_feature.py
           git add src/feature.py tests/test_feature.py
           git commit -m "repair fixes lint" || true
-          printf '%s\\n' 'PIPELINE_STATUS: REPAIR_DONE'
+          printf '%s\\n' '```ghdag' 'status: ok' 'code: REPAIR_DONE' '```'
           exit 0
           ;;
       esac
@@ -242,7 +242,7 @@ _FAKE_AGENT = textwrap.dedent(
         ;;
     esac
     if [[ "$PROMPT" == *"Repair order"* ]]; then
-      printf '%s\\n' 'PIPELINE_STATUS: REPAIR_DONE'
+      printf '%s\\n' '```ghdag' 'status: ok' 'code: REPAIR_DONE' '```'
     fi
     exit 0
     """

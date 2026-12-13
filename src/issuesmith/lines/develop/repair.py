@@ -51,15 +51,14 @@ def _path_allowed(path: str, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatch(path, pat) for pat in patterns)
 
 
-def _lines_before_last_status(stdout: str) -> list[str]:
-    lines = stdout.splitlines()
-    last_status_idx: int | None = None
-    for i, line in enumerate(lines):
-        if engine._STATUS_LINE_PREFIX_RE.match(line):
-            last_status_idx = i
-    pool = lines[:last_status_idx] if last_status_idx is not None else lines
-    non_empty = [ln.strip() for ln in pool if ln.strip()]
-    return non_empty[-8:]
+def _reply_tail(stdout: str) -> list[str]:
+    body = engine.text_without_reply_block(stdout)
+    non_empty = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    tail = non_empty[-8:]
+    reason = engine.failure_reason(stdout)
+    if reason and reason not in tail:
+        tail = [*tail, reason]
+    return tail
 
 
 def _stdout_has_engine_failure(stdout: str) -> bool:
@@ -166,7 +165,7 @@ def _build_gave_up_summary(
     if lead is None:
         lead = f"repair gave up in step {origin}"
     parts = [lead]
-    tail = _lines_before_last_status(stdout)
+    tail = _reply_tail(stdout)
     if tail:
         parts.append("\n".join(tail))
     if ctx.repair_violation_summary.strip():

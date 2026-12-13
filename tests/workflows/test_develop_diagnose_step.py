@@ -186,7 +186,10 @@ summary: widen paths
 allow_paths_add:
   - src/foo.py
 ```
-PIPELINE_STATUS: DIAGNOSIS_DONE
+```ghdag
+status: ok
+code: DIAGNOSIS_DONE
+```
 EOF
             ;;
           fix_line)
@@ -198,7 +201,10 @@ target_repo: sumipan/issuesmith
 title: fix root cause
 body: design fix
 ```
-PIPELINE_STATUS: DIAGNOSIS_DONE
+```ghdag
+status: ok
+code: DIAGNOSIS_DONE
+```
 EOF
             ;;
           bad_kind)
@@ -210,11 +216,14 @@ steps:
   - wipe
 rerun_from: p1
 ```
-PIPELINE_STATUS: DIAGNOSIS_DONE
+```ghdag
+status: ok
+code: DIAGNOSIS_DONE
+```
 EOF
             ;;
           engine_fail)
-            echo PIPELINE_STATUS: DIAGNOSIS_FAILED
+            printf '%s\\n' '```ghdag' 'status: failed' 'code: DIAGNOSIS'
             exit 1
             ;;
           done_exit_1)
@@ -225,7 +234,10 @@ summary: must not persist
 allow_paths_add:
   - src/foo.py
 ```
-PIPELINE_STATUS: DIAGNOSIS_DONE
+```ghdag
+status: ok
+code: DIAGNOSIS_DONE
+```
 EOF
             exit 1
             ;;
@@ -684,7 +696,10 @@ def test_diagnose_runs_llm_read_only(tmp_path, monkeypatch) -> None:
         extra_env: dict[str, str] | None = None,
     ) -> tuple[int, str]:
         captured.append(extra_env)
-        return (0, "PIPELINE_STATUS: DIAGNOSIS_DONE\n")
+        return (
+            0,
+            "```ghdag\nstatus: ok\ncode: DIAGNOSIS_DONE\n```\n",
+        )
 
     template = _shell_template()
     _write_config(tmp_path, monkeypatch, template_body=template)

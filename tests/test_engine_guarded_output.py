@@ -10,7 +10,7 @@ from issuesmith.engine import run_guarded_output
 def test_run_guarded_output_success_rc(capsys) -> None:
     proc = MagicMock()
     proc.returncode = 0
-    proc.stdout = "ok\nPIPELINE_STATUS: CP2_PASS\n"
+    proc.stdout = "ok\n```ghdag\nstatus: ok\ncode: CP2_PASS\n```\n"
     proc.stderr = ""
 
     with (

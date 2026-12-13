@@ -90,12 +90,12 @@ def test_malformed_reply_is_retried_and_succeeds(tmp_path: Path, capsys) -> None
 
 
 def test_retry_still_malformed_fails_with_contract_violation(capsys) -> None:
-    """Refs #8302 AC2 — a second malformed reply still fails with contract violation."""
-    broken = "no status here\n"
+    """Refs #9918 AC4 — legacy-only status after retry still fails contract violation."""
+    legacy_only = "ok\nPIPELINE_STATUS: REPAIR_DONE\n"
     execute = MagicMock(
         side_effect=[
-            _make_proc(0, broken),
-            _make_proc(0, broken),
+            _make_proc(0, legacy_only),
+            _make_proc(0, legacy_only),
         ]
     )
 
@@ -114,7 +114,10 @@ def test_retry_still_malformed_fails_with_contract_violation(capsys) -> None:
     assert rc == 1
     assert execute.call_count == 2
     out = capsys.readouterr().out
-    assert "REASON: status contract violated: found 0 standalone status lines" in out
+    assert (
+        "REASON: status contract violated: no reply block with a status code was found"
+        in out
+    )
 
 
 def test_wellformed_reply_is_not_retried() -> None:

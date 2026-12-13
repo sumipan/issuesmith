@@ -27,14 +27,6 @@ def _make_proc(returncode: int, stdout: str, *, stderr: str = "") -> MagicMock:
             "blocked on scope",
         ),
         (
-            "Cannot finish design\nPIPELINE_STATUS: DESIGN_FAILED\n",
-            "Cannot finish design",
-        ),
-        (
-            "legacy stop\nPIPELINE_STATUS: DESIGN_FAILED\n",
-            "legacy stop",
-        ),
-        (
             "fallback\n```ghdag\nstatus: failed\ncode: DESIGN\nreason: a: b\n```\n",
             "fallback",
         ),
@@ -53,8 +45,6 @@ def _make_proc(returncode: int, stdout: str, *, stderr: str = "") -> MagicMock:
     ],
     ids=[
         "reply_block_reason",
-        "line_before_status",
-        "legacy_line_before_status",
         "unparseable_block_reason",
         "no_reason",
         "line_before_reply_block_without_reason",
