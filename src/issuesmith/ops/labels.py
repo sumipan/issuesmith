@@ -147,12 +147,26 @@ def add_attention(
     try:
         data = client.issue_get(issue_number, fields=["labels"])
         current = _label_names(data.get("labels") if isinstance(data, dict) else None)
-        state = projection.state_from_labels(current, cfg)
+        before = projection.state_from_labels(current, cfg)
+        after = before
         if andon_kind is not None:
-            state = replace(state, andon_kinds=state.andon_kinds | {andon_kind})
+            after = replace(after, andon_kinds=after.andon_kinds | {andon_kind})
         if waiting:
-            state = replace(state, waiting=True)
-        add, remove = projection.diff(current, projection.project(state, cfg), cfg)
+            after = replace(after, waiting=True)
+        # Apply only the projection delta of the change, so phase-axis labels stay as they are.
+        desired_before = projection.project(before, cfg)
+        desired_after = projection.project(after, cfg)
+        present = set(current)
+        add = sorted(
+            lb
+            for lb in desired_after - desired_before
+            if lb not in present and projection.is_managed(lb, cfg)
+        )
+        remove = sorted(
+            lb
+            for lb in desired_before - desired_after
+            if lb in present and projection.is_managed(lb, cfg)
+        )
         if add or remove:
             delta: dict[str, list[str]] = {}
             if add:

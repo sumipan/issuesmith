@@ -106,3 +106,14 @@ def test_retry_signal_adds_waiting_without_queue_state(tmp_path, monkeypatch):
     assert not state_path.exists()
 
 
+def test_retry_signal_leaves_phase_labels_as_they_are():
+    """Refs #9890 — the waiting mark never rewrites phase-axis labels (even redundant ones)."""
+    ns = "issuesmith"
+    labels = {f"{ns}:design-done", f"{ns}:develop-running", f"{ns}:merge-ready"}
+    forge = _LabelForge(set(labels))
+    sig = RetrySignal(reason=RetryReason.QUOTA_PAUSED, after=None)
+
+    with patch("issuesmith.ops.dispatch.get_forge", return_value=forge):
+        dispatch_mod._handle_retry_signal(sig, "p1", 42, task_uuid="t")
+
+    assert forge.labels == labels | {f"{ns}:waiting"}
