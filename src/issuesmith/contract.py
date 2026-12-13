@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import enum
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -468,8 +469,30 @@ class StepResult:
 
     def __post_init__(self) -> None:
         # Compat: old exit_code=0 / pipeline_status → new markers
-        if self.exit_code == 0 and self.pipeline_status and not self.markers:
-            self.markers = [self.pipeline_status]
+        if self.exit_code == 0 and self.pipeline_status:
+            if self.pipeline_status not in self.markers:
+                self.markers = [*self.markers, self.pipeline_status]
+
+        if self.status not in ("done", "retry", "andon"):
+            raise ValueError(f"invalid status {self.status!r}")
+        if self.retry is not None and self.status != "retry":
+            raise ValueError(f"retry set but status is {self.status!r}")
+        if self.status == "retry" and self.retry is None:
+            raise ValueError(f"status is {self.status!r} but retry is not set")
+        if self.andon is not None and self.status != "andon":
+            raise ValueError(f"andon set but status is {self.status!r}")
+        if self.status == "andon" and self.andon is None:
+            raise ValueError(f"status is {self.status!r} but andon is not set")
+        if self.markers and self.status != "done":
+            raise ValueError(f"markers set but status is {self.status!r}")
+
+    @classmethod
+    def done(cls, markers: Iterable[str] = ()) -> StepResult:
+        return cls(status="done", markers=list(markers))
+
+    @classmethod
+    def from_andon(cls, andon: Andon) -> StepResult:
+        return cls(status="andon", andon=andon)
 
 
 # ---------------------------------------------------------------------------

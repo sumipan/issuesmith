@@ -10,9 +10,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from ghdag.dag import parse_reply_block
 
+from issuesmith.config import StepConfig
 from issuesmith.contract import Andon, StepResult, StepVerdict
 from issuesmith.engine import RetryReason, RetrySignal
 from issuesmith.ops.dispatch import map_step_result
+from tests.test_dispatch_requires import _fail_gate, _pass_gate
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -142,6 +144,77 @@ class TestIrreversibleGateMapping:
 # ---------------------------------------------------------------------------
 # Old compat path in dispatch
 # ---------------------------------------------------------------------------
+
+
+class TestCompatExitZeroRequiresGates:
+    """Refs #9806 AC3–AC5 — compat exit_code=0 results use the markers path."""
+
+    @pytest.mark.parametrize(
+        "step_cfg",
+        [
+            StepConfig(module="", requires=("scope",)),
+            StepConfig(module="", accepts=("scope",)),
+        ],
+    )
+    def test_declared_gate_failure_raises_andon_without_reply_block(
+        self, step_cfg: StepConfig, capsys
+    ):
+        gate = _fail_gate(rule_id="design_lint.x")
+        with patch("issuesmith.ops.dispatch._build_requires_gates", return_value={"scope": gate}), patch(
+            "issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""
+        ), patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]), patch(
+            "issuesmith.ops.dispatch._is_violation_repairable", return_value=False
+        ), patch(
+            "issuesmith.ops.dispatch.get_forge"
+        ) as mock_forge, patch(
+            "issuesmith.ops.dispatch._raise_andon"
+        ) as mock_raise:
+            mock_forge.return_value = MagicMock()
+            rc = map_step_result(
+                StepResult(exit_code=0, pipeline_status="IMPL_DONE"),
+                step_id="p1",
+                context=_make_context(),
+                step_cfg=step_cfg,
+            )
+        assert rc == 1
+        mock_raise.assert_called_once()
+        _, full_andon = mock_raise.call_args[0]
+        assert "design_lint.x" in full_andon.facts["rule_ids"]
+        assert parse_reply_block(capsys.readouterr().out) is None
+
+    def test_declared_gate_pass_emits_single_ok_reply_block(self, capsys):
+        gate = _pass_gate()
+        cfg = StepConfig(module="", requires=("scope",))
+        with patch("issuesmith.ops.dispatch._build_requires_gates", return_value={"scope": gate}), patch(
+            "issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""
+        ), patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]), patch(
+            "issuesmith.ops.dispatch.get_forge"
+        ) as mock_forge:
+            mock_forge.return_value = MagicMock()
+            rc = map_step_result(
+                StepResult(exit_code=0, pipeline_status="IMPL_DONE"),
+                step_id="p1",
+                context=_make_context(),
+                step_cfg=cfg,
+            )
+        assert rc == 0
+        out = capsys.readouterr().out
+        block = parse_reply_block(out)
+        assert block is not None and block.status == "ok" and block.code == "IMPL_DONE"
+        assert out.count("```ghdag") == 1
+
+    def test_two_markers_from_compat_fields_emits_dispatch_failed(self, capsys):
+        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge:
+            mock_forge.return_value = MagicMock()
+            rc = map_step_result(
+                StepResult(exit_code=0, pipeline_status="A_DONE", markers=["B_DONE"]),
+                step_id="p1",
+                context=_make_context(),
+            )
+        assert rc == 1
+        out = capsys.readouterr().out
+        block = parse_reply_block(out)
+        assert block is not None and block.status == "failed" and block.code == "DISPATCH"
 
 
 class TestOldCompatMapping:

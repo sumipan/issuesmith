@@ -363,15 +363,14 @@ def map_step_result(
             _raise_andon(get_forge(), full_andon)
         return 1
 
-    # status == "done": old-style compat or new markers path
+    # Old API: nonzero exit_code still short-circuits; exit_code=0 falls through to gates.
     if exit_code is not None:
-        # Old API: honour exit_code / pipeline_status directly
         if recovery:
             issue_num = int(context.get("issue_number") or "0")
             get_forge().issue_comment(issue_num, recovery)
-        if pipeline_status:
-            emit_pipeline_reply(pipeline_status)
         if exit_code != 0:
+            if pipeline_status:
+                emit_pipeline_reply(pipeline_status)
             issue_num = int(context.get("issue_number") or "0")
             workflow = _workflow_name(context)
             full_andon = _FullAndon(
@@ -392,9 +391,7 @@ def map_step_result(
                 ),
             )
             _raise_andon(get_forge(), full_andon)
-        if exit_code == 0:
-            _project_step_done(step_id, context)
-        return exit_code
+            return exit_code
 
     # Evaluate StepConfig.requires then accepts before emitting markers (#3626 / #4886).
     # Repair step: skip requires evaluation (re-evaluation is done by the caller loop).

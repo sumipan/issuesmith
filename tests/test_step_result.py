@@ -6,12 +6,48 @@ preflight-parity check was removed in #3628), and irreversible flag.
 """
 from __future__ import annotations
 
+import pytest
+
 from issuesmith.contract import Andon, StepResult, StepVerdict
 from issuesmith.engine import RetryReason, RetrySignal
 
 # ---------------------------------------------------------------------------
 # New API construction
 # ---------------------------------------------------------------------------
+
+
+class TestStepResultFactoryMethods:
+    """Refs #9806 AC1 — canonical constructors for done and andon results."""
+
+    def test_done_factory_sets_status_and_markers(self):
+        r = StepResult.done(markers=["X"])
+        assert r.status == "done"
+        assert r.markers == ["X"]
+
+    def test_from_andon_factory_sets_status_and_andon(self):
+        a = Andon(kind="blocked", rule_id="step.test")
+        r = StepResult.from_andon(a)
+        assert r.status == "andon"
+        assert r.andon is a
+
+
+class TestStepResultShapeValidation:
+    """Refs #9806 AC2 — invalid field combinations raise at construction."""
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"status": "done", "andon": Andon(kind="decision")},
+            {"status": "done", "retry": RetrySignal(reason=RetryReason.QUOTA_PAUSED)},
+            {"status": "andon", "andon": None},
+            {"status": "retry", "retry": None},
+            {"status": "andon", "markers": ["X_DONE"], "andon": Andon(kind="decision")},
+            {"status": "failed"},
+        ],
+    )
+    def test_invalid_shape_raises_value_error(self, kwargs):
+        with pytest.raises(ValueError):
+            StepResult(**kwargs)
 
 
 class TestStepResultDoneStatus:
@@ -95,6 +131,10 @@ class TestStepResultCompatLayer:
     def test_old_exit0_empty_status_no_markers(self):
         r = StepResult(exit_code=0, pipeline_status="")
         assert r.markers == []
+
+    def test_old_exit0_appends_pipeline_status_when_markers_present(self):
+        r = StepResult(exit_code=0, pipeline_status="A_DONE", markers=["B_DONE"])
+        assert r.markers == ["B_DONE", "A_DONE"]
 
 
 # ---------------------------------------------------------------------------

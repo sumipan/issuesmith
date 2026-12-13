@@ -184,3 +184,12 @@ def test_worktree_public_helpers_preserve_outcomes(tmp_path: Path) -> None:
     )
     assert included_internal == included_public is None
     client.issue_comment.assert_not_called()
+
+    client = MagicMock()
+    milestone_internal = internal.block_design_only_issue(
+        client, 6581, comment=_MILESTONE_COMMENT
+    )
+    assert milestone_internal.status == "andon"
+    assert milestone_internal.andon is not None
+    assert milestone_internal.andon.rule_id == "prepare.milestone_parent"
+    client.issue_comment.assert_called_once_with(6581, _MILESTONE_COMMENT)

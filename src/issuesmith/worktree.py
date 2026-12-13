@@ -476,12 +476,30 @@ def handle_milestone(
         client.issue_comment(issue_number, comment)
     except Exception as exc:  # noqa: BLE001
         print(f"P0 milestone comment failed: {exc}", file=sys.stderr)
-    fail(
-        "FAILED",
-        stderr_error,
-        "milestone-scoped issues cannot enter implementation; use milestone workflow",
+    summary = get_config().language.message("prepare.milestone_parent")
+    return StepResult.from_andon(
+        Andon(
+            kind="decision",
+            rule_id="prepare.milestone_parent",
+            summary=summary,
+        )
     )
-    return StepResult(exit_code=1, pipeline_status="WORKTREE_FAILED")
+
+
+def block_design_only_issue(
+    client: ForgePort,
+    issue_number: int,
+    *,
+    comment: str,
+    on_transition: Callable[[int], None] | None = None,
+) -> StepResult:
+    """Block milestone-parent issues from entering implementation."""
+    return handle_milestone(
+        client,
+        issue_number,
+        comment=comment,
+        on_transition=on_transition,
+    )
 
 
 def _branch_on_remote(worktree_dir: Path, branch: str) -> bool | None:
@@ -706,14 +724,13 @@ def _stale_base_rebase_conflict_andon(
         f"and restart from P0."
     )
     print("PIPELINE_STATUS: STALE_BASE", file=sys.stderr)
-    return StepResult(
-        status="andon",
-        andon=Andon(
+    return StepResult.from_andon(
+        Andon(
             kind="decision",
             rule_id="p0.base_rebase_conflict",
             summary=summary,
             options=options,
-        ),
+        )
     )
 
 
@@ -767,6 +784,7 @@ __all__ = [
     "fetch_base_or_raise",
     "fetch_base_with_retry",
     "github_client",
+    "block_design_only_issue",
     "handle_milestone",
     "prepare_cross_repo_worktree",
     "prepare_local_worktree",
