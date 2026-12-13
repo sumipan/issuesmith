@@ -10,8 +10,6 @@ Covers:
 """
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
-
 import pytest
 
 from issuesmith.ops.labels import ExecRecord, project
@@ -28,40 +26,6 @@ def _ns() -> str:
 # ---------------------------------------------------------------------------
 # Final-step projection: the done of a phase's last step projects <phase>-done
 # ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# map_step_result: the done of the merge phase's final step projects merge-done
-# ---------------------------------------------------------------------------
-
-class TestMapStepResultLabelProjection:
-    """StepResult(done) of ``m2`` (merge's final step by default) projects merge-done."""
-
-    def _run(self) -> tuple[int, MagicMock]:
-        from issuesmith.contract import StepResult
-        from issuesmith.ops.dispatch import map_step_result
-
-        forge = MagicMock()
-        forge.issue_get.return_value = {"labels": [{"name": f"{_ns()}:merge-running"}]}
-        with patch("issuesmith.ops.dispatch.get_forge", return_value=forge):
-            rc = map_step_result(
-                StepResult(status="done", markers=["MERGE_DONE"]),
-                step_id="m2",
-                context={"issue_number": "42", "workflow_name": "issuesmith"},
-            )
-        return rc, forge
-
-    def test_merge_done_exits_zero(self):
-        rc, _ = self._run()
-        assert rc == 0
-
-    def test_merge_done_projects_merge_done(self):
-        ns = _ns()
-        _, forge = self._run()
-        forge.issue_update.assert_called_once()
-        _, kwargs = forge.issue_update.call_args
-        assert f"{ns}:merge-done" in kwargs["labels_add"]
-        assert f"{ns}:merge-running" in kwargs["labels_remove"]
 
 
 # ---------------------------------------------------------------------------

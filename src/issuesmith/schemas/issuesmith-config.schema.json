@@ -125,6 +125,12 @@
     "language_pack": {
       "type": "string"
     },
+    "line_configs": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "metrics": {
       "type": "object",
       "additionalProperties": false,

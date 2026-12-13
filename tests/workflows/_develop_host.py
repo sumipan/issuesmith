@@ -472,7 +472,10 @@ def _run_dag_once(
         "DEVELOP_LINE_TEST_UUIDS": ",".join(uuids),
         "DEVELOP_LINE_TEST_DONE_DIR": str(done_dir),
     }
-    modules = hook_modules or ["develop_line_stop_hooks"]
+    modules = hook_modules or [
+        "issuesmith.lines.develop.hooks",
+        "develop_line_stop_hooks",
+    ]
     cmd = [
         sys.executable,
         "-m",

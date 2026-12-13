@@ -328,4 +328,82 @@ class _LabelForge:
     def issue_comment(self, number, body):
         self.comments.append(body)
 
+    def get_issue_comments(self, number):
+        return [{"body": body} for body in self.comments]
+
+
+def test_dispatch_andon_does_not_write_queue_state(tmp_path, monkeypatch):
+    """Refs #9890 AC6 — step andon touches attention labels only."""
+    from issuesmith.ops import dispatch
+
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    state_path = qdir / "issuesmith-queue-state.json"
+    ns = "issuesmith"
+    forge = _LabelForge({f"{ns}:develop-running"})
+    andon = Andon(kind="decision", rule_id="ac.test", summary="s")
+
+    def _andon_step(_step_id, _ctx):
+        return dispatch.map_step_result(
+            StepResult(status="andon", andon=andon),
+            step_id="cp2",
+            context={"issue_number": "42", "workflow_name": "issuesmith"},
+        )
+
+    with patch("issuesmith.ops.dispatch.get_forge", return_value=forge), patch(
+        "issuesmith.ops.dispatch._try_python_step",
+        side_effect=_andon_step,
+    ):
+        rc = dispatch.main(["cp2", "issue_number=42", "workflow_name=issuesmith"])
+    assert rc == 1
+    assert any(lb.startswith(f"{ns}:andon-") for lb in forge.labels)
+    assert f"{ns}:develop-running" in forge.labels
+    assert forge.comments
+    assert not state_path.exists()
+
+
+def test_dispatch_success_does_not_write_queue_state(tmp_path, monkeypatch):
+    """Refs #9890 AC7 — a successful final step leaves phase labels and queue state unchanged."""
+    import dataclasses
+
+    import issuesmith.config as config_module
+    from issuesmith.config import PhaseConfig
+    from issuesmith.ops import dispatch
+
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    state_path = qdir / "issuesmith-queue-state.json"
+    cfg = dataclasses.replace(
+        config_module.get_config(),
+        phases=(
+            PhaseConfig(
+                name="merge",
+                role="implementation",
+                entry_step="m2",
+                steps=("m1", "m2"),
+            ),
+        ),
+    )
+    monkeypatch.setattr(config_module, "_cached", cfg)
+    ns = cfg.label_namespace
+    forge = _LabelForge({f"{ns}:merge-running"})
+
+    def _done_step(_step_id, _ctx):
+        return dispatch.map_step_result(
+            StepResult(status="done", markers=["MERGE_DONE"]),
+            step_id="m2",
+            context={"issue_number": "42", "workflow_name": "issuesmith"},
+        )
+
+    with patch("issuesmith.ops.dispatch.get_forge", return_value=forge), patch(
+        "issuesmith.ops.dispatch._try_python_step",
+        side_effect=_done_step,
+    ):
+        rc = dispatch.main(["m2", "issue_number=42", "workflow_name=issuesmith"])
+    assert rc == 0
+    assert forge.labels == {f"{ns}:merge-running"}
+    assert not state_path.exists()
+
 

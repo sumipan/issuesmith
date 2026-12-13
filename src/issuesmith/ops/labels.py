@@ -119,6 +119,51 @@ def project(
     return set(projection.project(state, _config()))
 
 
+def _queue_store_for_config(cfg: IssuesmithConfig) -> Any:
+    import os
+
+    from issuesmith.queue_store import QueueStore
+
+    if os.environ.get("ISSUESMITH_QUEUE_DIR"):
+        return QueueStore()
+    return QueueStore(
+        queue_path=cfg.paths.queue,
+        state_path=cfg.paths.queue_state,
+        lock_path=cfg.paths.queue_lock,
+    )
+
+
+def add_attention(
+    client: Any,
+    issue_number: int,
+    *,
+    andon_kind: str | None = None,
+    waiting: bool = False,
+) -> None:
+    """Add an andon or waiting attention label without touching phase-axis state or queue records."""
+    if andon_kind is None and not waiting:
+        return
+    cfg = _config()
+    try:
+        data = client.issue_get(issue_number, fields=["labels"])
+        current = _label_names(data.get("labels") if isinstance(data, dict) else None)
+        state = projection.state_from_labels(current, cfg)
+        if andon_kind is not None:
+            state = replace(state, andon_kinds=state.andon_kinds | {andon_kind})
+        if waiting:
+            state = replace(state, waiting=True)
+        add, remove = projection.diff(current, projection.project(state, cfg), cfg)
+        if add or remove:
+            delta: dict[str, list[str]] = {}
+            if add:
+                delta["labels_add"] = add
+            if remove:
+                delta["labels_remove"] = remove
+            client.issue_update(issue_number, **delta)
+    except Exception as exc:  # noqa: BLE001 - label projection must not fail the caller
+        print(f"WARNING: attention projection failed for #{issue_number}: {exc}", file=sys.stderr)
+
+
 def apply(client: Any, issue: dict[str, Any], desired: set[str]) -> None:
     """Apply label delta to bring issue to desired label set.
 
@@ -131,7 +176,11 @@ def apply(client: Any, issue: dict[str, Any], desired: set[str]) -> None:
 
 
 def project_issue(
-    client: Any, issue_number: int, change: Callable[[IssueState], IssueState]
+    client: Any,
+    issue_number: int,
+    change: Callable[[IssueState], IssueState],
+    *,
+    config: IssuesmithConfig | None = None,
 ) -> tuple[list[str], list[str]]:
     """Apply a state change to an Issue's labels; the only label writer of the runner (#4807).
 
@@ -139,12 +188,10 @@ def project_issue(
     attention axes and markers still come from labels. Forge errors are reported on stderr
     and swallowed. Returns ``(add, remove)``.
     """
-    from issuesmith.queue_store import QueueStore
-
-    cfg = _config()
+    cfg = config if config is not None else _config()
     add: list[str] = []
     remove: list[str] = []
-    store = QueueStore()
+    store = _queue_store_for_config(cfg)
     try:
         data = client.issue_get(issue_number, fields=["labels"])
         current = _label_names(data.get("labels") if isinstance(data, dict) else None)

@@ -106,6 +106,7 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "label_namespace",
     "label_write_guard",
     "language_pack",
+    "line_configs",
     "metrics",
     "milestone_label",
     "milestone_chain",
@@ -518,6 +519,7 @@ class IssuesmithConfig:
     path_env_prefixes: tuple[str, ...] = ()
     host_is_repo_checkout: bool = True
     target_remotes: Mapping[str, str] = field(default_factory=dict)
+    line_configs: Mapping[str, Path] = field(default_factory=dict)
 
     def clone_url(self, target_repo: str) -> str:
         key = target_repo.strip()
@@ -1081,6 +1083,31 @@ def _target_remote_is_url(value: str) -> bool:
     if "://" in value:
         return True
     return _SSH_REMOTE_RE.match(value) is not None
+
+
+def _build_line_configs(raw: object, *, root: Path) -> dict[str, Path]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise ConfigError("line_configs must be a mapping")
+    out: dict[str, Path] = {}
+    for key, val in raw.items():
+        workflow = str(key).strip()
+        if not workflow:
+            raise ConfigError("line_configs keys must be non-empty workflow names")
+        if not isinstance(val, str) or not val.strip():
+            raise ConfigError(f"line_configs[{workflow!r}] must be a path string")
+        path = Path(val.strip())
+        if not path.is_absolute():
+            path = root / path
+        resolved = path.resolve()
+        if not resolved.is_file():
+            raise ConfigError(
+                f"line_configs[{workflow!r}] does not exist: {resolved}",
+                hint=f"create the file or fix line_configs.{workflow} in issuesmith.yaml",
+            )
+        out[workflow] = resolved
+    return out
 
 
 def _build_target_remotes(
@@ -1993,6 +2020,7 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
             supported=supported,
             root=root.resolve(),
         ),
+        line_configs=_build_line_configs(data.get("line_configs"), root=root.resolve()),
     )
 
 
