@@ -284,7 +284,7 @@ def _check_commit_diff_gates(worktree: Path, base_branch: str) -> PublishResult 
     if not violations:
         return None
     msgs = "\n".join(f"[{v.rule_id}] {v.fix_hint or v.message}" for v in violations)
-    return PublishResult(status="P3_GATE_FAILED", stderr=msgs, exit_code=1)
+    return PublishResult(status="DIFF_GATE_FAILED", stderr=msgs, exit_code=1)
 
 
 def _discard_runtime_dir_dirt(worktree: Path, allow_paths: list[str]) -> None:

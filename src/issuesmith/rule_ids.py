@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 RULE_ID_ALIASES: dict[str, str] = {
-    "cp1": "design_lint",
-    "m2": "ac_complete",
     "b1_ac_format": "ac_format",
     "b1_migration": "migration_plan",
     "b1_milestone_subdesign": "milestone_subdesign",

@@ -17,6 +17,49 @@ def _mock_config_repo(repo: str):
     return patch("issuesmith.github_api.get_config", return_value=mock_cfg)
 
 
+def _mock_config_namespace(namespace: str):
+    from issuesmith.config import PhaseConfig
+
+    mock_cfg = MagicMock()
+    mock_cfg.repo = "owner/repo"
+    mock_cfg.label_namespace = namespace
+    mock_cfg.phases = (
+        PhaseConfig(name="draft", role="design", entry_step="b1", handler="brushup"),
+        PhaseConfig(name="develop", role="implementation", entry_step="p0", handler="impl"),
+        PhaseConfig(name="merge", role="implementation", entry_step="m2", handler="merge"),
+    )
+    return patch("issuesmith.github_api.get_config", return_value=mock_cfg)
+
+
+def test_ready_label_guard_uses_configured_namespace(capsys):
+    """Refs #9818 — ready labels are derived from label_namespace and phases."""
+    with _mock_config_namespace("other"):
+        with patch("issuesmith.github_api.subprocess.run") as mock_run:
+            mock_run.return_value = CompletedProcess(args=[], returncode=0)
+            with patch.object(
+                sys,
+                "argv",
+                ["github_api", "issue", "edit", "1", "--add-label", "issuesmith:develop-ready"],
+            ):
+                with pytest.raises(SystemExit) as exc_info:
+                    github_api_module.main()
+            assert exc_info.value.code == 0
+            mock_run.assert_called_once()
+
+        with patch("issuesmith.github_api.subprocess.run") as mock_run:
+            with patch.object(
+                sys,
+                "argv",
+                ["github_api", "issue", "edit", "1", "--add-label", "other:develop-ready"],
+            ):
+                with pytest.raises(SystemExit) as exc_info:
+                    github_api_module.main()
+            assert exc_info.value.code == 2
+            mock_run.assert_not_called()
+            err = capsys.readouterr().err
+            assert "other:develop-ready" in err
+
+
 def test_main_passes_subprocess_exit_code():
     """Refs: nexus#6571."""
     with patch("issuesmith.github_api.subprocess.run") as mock_run:

@@ -1,22 +1,28 @@
-import re
 import subprocess
 import sys
 
 from issuesmith.cli_errors import fail
-from issuesmith.config import get_config
-
-_READY_LABEL_RE = re.compile(r"issuesmith:(?:draft|develop|merge)-ready")
+from issuesmith.config import IssuesmithConfig, get_config
 
 
-def _has_ready_label_in_argv(argv: list[str]) -> bool:
+def _ready_labels(cfg: IssuesmithConfig) -> frozenset[str]:
+    return frozenset(
+        f"{cfg.label_namespace}:{phase.name}-ready" for phase in cfg.phases
+    )
+
+
+def _blocked_ready_label_in_argv(
+    argv: list[str], ready_labels: frozenset[str]
+) -> str | None:
     for i, arg in enumerate(argv):
+        label: str | None = None
         if arg == "--add-label" and i + 1 < len(argv):
-            if _READY_LABEL_RE.search(argv[i + 1]):
-                return True
+            label = argv[i + 1]
         elif arg.startswith("--add-label="):
-            if _READY_LABEL_RE.search(arg):
-                return True
-    return False
+            label = arg[len("--add-label=") :]
+        if label and label in ready_labels:
+            return label
+    return None
 
 
 def _explicit_issue_create_repo(argv: list[str]) -> str | None:
@@ -49,27 +55,28 @@ def _inject_issue_create_repo(argv: list[str], configured_repo: str) -> list[str
 
 
 def main() -> None:
-    configured_repo = get_config().repo
+    cfg = get_config()
     argv = sys.argv[1:]
-    if _has_ready_label_in_argv(argv):
+    blocked = _blocked_ready_label_in_argv(argv, _ready_labels(cfg))
+    if blocked is not None:
         raise SystemExit(
             fail(
                 "INVALID_VALUE",
-                "Direct addition of issuesmith:draft|develop|merge-ready labels is prohibited.",
+                f"Direct addition of ready label {blocked!r} is prohibited.",
                 "Use `python3 -m issuesmith queue enqueue` instead.",
             )
         )
-    target = _issue_create_target(argv, configured_repo)
+    target = _issue_create_target(argv, cfg.repo)
     if target is not None:
         raise SystemExit(
             fail(
                 "INVALID_VALUE",
-                f"Issue creation is allowed only in {configured_repo} (CLAUDE.md §6)."
+                f"Issue creation is allowed only in {cfg.repo} (CLAUDE.md §6)."
                 f" Got --repo {target}",
-                f"Pass --repo {configured_repo} or omit --repo.",
+                f"Pass --repo {cfg.repo} or omit --repo.",
             )
         )
-    argv = _inject_issue_create_repo(argv, configured_repo)
+    argv = _inject_issue_create_repo(argv, cfg.repo)
     completed = subprocess.run(
         [sys.executable, "-m", "ghdag.github_cli", *argv],
         check=False,

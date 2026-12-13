@@ -110,7 +110,7 @@ def test_publish_stops_on_gate_failure_before_bump():
         patch("issuesmith.ops.publish._ensure_rebased", return_value=None) as rebase,
         patch(
             "issuesmith.ops.publish._check_commit_diff_gates",
-            return_value=PublishResult(status="P3_GATE_FAILED", stderr="blocked", exit_code=1),
+            return_value=PublishResult(status="DIFF_GATE_FAILED", stderr="blocked", exit_code=1),
         ) as gates,
         patch("issuesmith.ops.publish._maybe_bump_version") as bump,
         patch("issuesmith.ops.publish._ahead_commit_count") as ahead,
@@ -128,5 +128,5 @@ def test_publish_stops_on_gate_failure_before_bump():
     gates.assert_called_once()
     bump.assert_not_called()
     ahead.assert_not_called()
-    assert result.status == "P3_GATE_FAILED"
+    assert result.status == "DIFF_GATE_FAILED"
     assert result.exit_code == 1
