@@ -112,6 +112,45 @@ def _write_quota(path: Path, engines: dict[str, str]) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "mode_args",
+    [
+        ["--gate", "deps_format"],
+        ["--step", "p1"],
+    ],
+)
+def test_gate_preflight_missing_labels_file_reports_not_found(
+    tmp_path: Path, monkeypatch, capsys, mode_args: list[str]
+) -> None:
+    """refs #9804 AC3."""
+    from issuesmith import cli
+
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {"steps": {"p1": {"requires": []}}},
+    )
+    body_path = tmp_path / "body.md"
+    body_path.write_text("## Overview\n", encoding="utf-8")
+    missing_labels = tmp_path / "no-such-labels.txt"
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main(
+            [
+                "gate-preflight",
+                *mode_args,
+                "--body-file",
+                str(body_path),
+                "--labels-file",
+                str(missing_labels),
+            ]
+        )
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.splitlines()[0].startswith("error[NOT_FOUND]:")
+    assert str(missing_labels) in captured.err
+
+
 def test_gate_preflight_duplicate_heading_reports_invalid_value(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:

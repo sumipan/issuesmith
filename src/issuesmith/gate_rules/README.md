@@ -146,7 +146,7 @@ python -m issuesmith gate-preflight --step p1 --body-file body.md --labels-file 
 
 ### `--gate` output
 
-The output is a JSON array: `[]` when there are no violations, otherwise a list of `Violation` objects. Exit code is **always 0** when the gate runs, even when violations have `severity: "fail"`.
+The output is a JSON array: `[]` when there are no violations, otherwise a list of `Violation` objects. Exit code is **1** when any violation has `severity: "fail"`, otherwise **0** (`warn` violations are included and do not affect the exit code). If `--body-file` or `--labels-file` points to a path that does not exist, stderr is `error[NOT_FOUND]:` with exit code **1** and stdout is empty.
 
 ```json
 [
