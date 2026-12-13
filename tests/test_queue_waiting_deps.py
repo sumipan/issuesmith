@@ -15,7 +15,7 @@ from issuesmith.queue_store import (  # noqa: E402
     WaitingDepsEntry,
     waiting_deps_transition,
 )
-from tests.test_queue import _NOW, _store  # noqa: E402
+from tests._queue_helpers import _NOW, _store  # noqa: E402
 from tests.test_queue_phase_chain import _patch_paths  # noqa: E402
 
 _FIXED_NOW = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
@@ -342,7 +342,7 @@ def test_tick_restores_and_dispatches_when_deps_done(
 ):
     """Refs sumipan/nexus#9258 AC8."""
     from issuesmith import queue as qmod
-    from tests.test_queue import _ProdShapeClient
+    from tests._queue_helpers import _ProdShapeClient
 
     _patch_paths(tmp_path, monkeypatch, issuesmith_config)
     store = _store(tmp_path)

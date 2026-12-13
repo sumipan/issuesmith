@@ -12,7 +12,7 @@ import yaml
 
 from issuesmith.config import reset_config_cache
 from issuesmith.queue import apply, plan
-from tests.test_queue import _NOW, _VALID_BODY, _ProdShapeClient, _store
+from tests._queue_helpers import _NOW, _VALID_BODY, _ProdShapeClient, _store
 
 _JST = ZoneInfo("Asia/Tokyo")
 _FIXED_NOW = datetime(2026, 9, 10, 12, 0, tzinfo=_JST)
