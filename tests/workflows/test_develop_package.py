@@ -11,12 +11,15 @@ import sys
 import textwrap
 from collections.abc import Iterator
 from pathlib import Path
+from string import Template
 
 import pytest
 import yaml
 
 from issuesmith.config import load_config, reset_config_cache
 from issuesmith.lines import LINES, extract_line
+from issuesmith.lines.develop.split import _ALLOWED_TEMPLATE_VARS
+from issuesmith.queue import next_phase
 from tests.workflows._develop_host import _PACKAGE_FILES, _REPO_ROOT
 
 _LINE_DEV_DIR = _REPO_ROOT / "src" / "issuesmith" / "lines" / "develop"
@@ -86,7 +89,16 @@ def test_reference_config_passes_config_show() -> None:
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
     steps = set(payload.get("steps") or {})
-    assert steps == {"verify", "prepare", "review", "merge", "implement", "repair", "design"}
+    assert steps == {
+        "verify",
+        "prepare",
+        "review",
+        "merge",
+        "implement",
+        "repair",
+        "design",
+        "split",
+    }
 
 def test_reference_config_repair_step_uses_repair_module() -> None:
     """refs #9456 AC1: reference line repair step uses develop repair module."""
@@ -133,8 +145,12 @@ _EXPECTED_EXTRACT_PATHS = frozenset(
         "workflows/develop/prompts/design.md",
         "workflows/develop/prompts/design-recover.md",
         "workflows/develop/prompts/repair.md",
+        "workflows/develop/templates/split.md",
+        "workflows/develop/prompts/split-child.md",
     }
 )
+
+_SPLIT_STEP_TEMPLATE_VARS = frozenset(_ALLOWED_TEMPLATE_VARS)
 
 
 @pytest.fixture(autouse=True)
@@ -145,13 +161,17 @@ def _reset_config_between_tests() -> Iterator[None]:
 
 
 def test_extracted_reference_line_declares_design_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """refs #9450 AC1: extracted reference line runs design before develop."""
+    """refs #9845: extracted reference line wires design, split, and develop phases."""
     extract_line("develop", tmp_path)
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(tmp_path / "issuesmith.yaml"))
     cfg = load_config()
-    assert [ph.name for ph in cfg.phases] == ["design", "develop"]
+    assert [ph.name for ph in cfg.phases] == ["design", "split", "develop"]
     assert cfg.steps["design"].recover_template == "design-recover.md"
     assert cfg.steps["design"].verify == "design_doc"
+    assert cfg.split_phase().name == "split"
+    assert cfg.implementation_phase().name == "develop"
+    assert cfg.closing_phase() is not None
+    assert cfg.closing_phase().name == "develop"
 
 
 def test_design_phase_repos_controls_pass_through(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,6 +205,43 @@ def test_extracted_reference_line_includes_design_wiring(tmp_path: Path) -> None
     workflow = yaml.safe_load((dest / "workflows/develop/workflow.yml").read_text(encoding="utf-8"))
     triggers = {entry["label"]: entry["handler"] for entry in workflow["triggers"]}
     assert triggers.get("issuesmith:design-ready") == "design"
+
+
+def test_extracted_reference_line_includes_split_wiring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """refs #9845: split-ready trigger, dispatch shell, and split-child prompt."""
+    dest = tmp_path / "host"
+    extract_line("develop", dest)
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(dest / "issuesmith.yaml"))
+    cfg = load_config()
+    workflow = yaml.safe_load((dest / "workflows/develop/workflow.yml").read_text(encoding="utf-8"))
+    triggers = {entry["label"]: entry["handler"] for entry in workflow["triggers"]}
+    assert triggers.get("issuesmith:split-ready") == "split"
+    shell = (dest / "workflows/develop/templates/split.md").read_text(encoding="utf-8")
+    assert "dispatch split" in shell
+    assert 'handler_name=split' in shell
+    assert cfg.steps["split"].template == "split-child.md"
+    assert (dest / "workflows/develop/prompts/split-child.md").is_file()
+
+
+def test_split_child_prompt_uses_only_step_variables() -> None:
+    """refs #9845: split-child.md template variables match the split step."""
+    prompt_path = _PACKAGE_FILES / "workflows" / "develop" / "prompts" / "split-child.md"
+    identifiers = set(Template(prompt_path.read_text(encoding="utf-8")).get_identifiers())
+    assert identifiers <= _SPLIT_STEP_TEMPLATE_VARS
+    assert "child_body_file" in identifiers
+
+
+def test_extracted_reference_line_queue_next_phase(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """refs #9845: queue picks develop, split, or none from milestone labels."""
+    extract_line("develop", tmp_path)
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(tmp_path / "issuesmith.yaml"))
+    cfg = load_config()
+    design_done = cfg.phase_labels("design")[2]
+    milestone = cfg.milestone_label
+    split_done = cfg.phase_labels("split")[2]
+    assert next_phase([design_done]) == "develop"
+    assert next_phase([design_done, milestone]) == "split"
+    assert next_phase([design_done, milestone, split_done]) is None
 
 
 def test_extracted_line_workflow_resolves_templates(tmp_path: Path) -> None:

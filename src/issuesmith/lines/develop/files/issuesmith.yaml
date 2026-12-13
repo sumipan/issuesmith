@@ -1,6 +1,11 @@
 repo: example/reference-host
 supported_repos:
   - example/reference-host
+milestone_label: "scope:milestone"
+# milestone_chain:
+#   enabled: true
+# When enabled, enqueues split and each child's develop, then closes the parent after all
+# children finish. When disabled, enqueue split and child develop runs yourself.
 label_namespace: issuesmith
 paths:
   workflow: workflows/develop/workflow.yml
@@ -26,11 +31,20 @@ phases:
     steps: [design]
     writes_files: false
     advance_when: [deps_terminal]
+  - name: split
+    role: implementation
+    entry_step: split
+    handler: split
+    steps: [split]
+    writes_files: false
+    preconditions: [design-done, "scope:milestone"]
+    advance_when: [deps_terminal]
   - name: develop
     role: implementation
     entry_step: prepare
     handler: develop
     steps: [prepare, implement, verify, review, merge]
+    excludes: ["scope:milestone"]
     advance_when: [deps_terminal]
 terminal_labels: [issuesmith:develop-done]
 steps:
@@ -40,6 +54,10 @@ steps:
     recover_template: design-recover.md
     tier: {kind: design_doc}
     verify: design_doc
+    requires: [deps]
+  split:
+    module: issuesmith.lines.develop.split
+    template: split-child.md
     requires: [deps]
   prepare:
     module: issuesmith.lines.develop.prepare
