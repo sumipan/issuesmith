@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import textwrap
 from pathlib import Path
@@ -118,19 +119,17 @@ def _write_config(
     monkeypatch.setitem(engine_mod.HEAVY_ROUTES, "design", (("shell", "bash"),))
     monkeypatch.setitem(engine_mod.ROLE_ENGINES, "design", ("shell",))
 
-    def _shell_guarded(
+    def _fake_execute(
         role: str,
-        template_path: str,
-        variables: list[str],
-        success_statuses: list[str],
-        failure_status: str,
-        cwd: str | None = None,
+        order: str,
         *,
-        extra_env: dict[str, str] | None = None,
-    ) -> tuple[int, str]:
-        from issuesmith.engine import _render_template
-
-        order = _render_template(template_path, variables)
+        cwd: str | None = None,
+        template: str | None = None,
+        tier: str | None = None,
+        engine: str | None = None,
+        isolation: bool | None = None,
+        **_kwargs: object,
+    ) -> engine_mod._EngineProcess:
         proc = subprocess.run(
             ["bash", "-c", order],
             cwd=cwd,
@@ -138,21 +137,22 @@ def _write_config(
             text=True,
             check=False,
         )
-        vals = {
-            item.split("=", 1)[0]: item.split("=", 1)[1]
-            for item in variables
-            if "=" in item
-        }
-        sidecar = Path(vals["diagnosis_input"] + ".out")
-        output = sidecar.read_text(encoding="utf-8") if sidecar.is_file() else proc.stdout
-        done = any(
-            line.strip() == f"PIPELINE_STATUS: {status}"
-            for line in output.splitlines()
-            for status in success_statuses
+        output = proc.stdout
+        input_match = re.search(r'INPUT="([^"]+)"', order)
+        if input_match:
+            sidecar = Path(input_match.group(1) + ".out")
+            if sidecar.is_file():
+                output = sidecar.read_text(encoding="utf-8")
+        return engine_mod._EngineProcess(
+            args=["bash", "-c", order],
+            returncode=proc.returncode,
+            stdout=output,
+            stderr=proc.stderr or "",
+            failure_class=None,
+            engine_used="shell",
         )
-        return (0, output) if done and proc.returncode == 0 else (1, output or proc.stderr)
 
-    monkeypatch.setattr(develop_diagnose, "run_guarded_output", _shell_guarded)
+    monkeypatch.setattr(engine_mod, "_execute", _fake_execute)
     return cfg_path
 
 
@@ -229,6 +229,30 @@ PIPELINE_STATUS: DIAGNOSIS_DONE
 EOF
             exit 1
             ;;
+          reply_block_done)
+            cat <<'EOF' >"$$OUTPUT"
+```andon-diagnosis
+fix_kind: edit_issue
+summary: widen paths
+allow_paths_add:
+  - src/foo.py
+```
+```ghdag
+status: ok
+code: DIAGNOSIS_DONE
+```
+EOF
+            ;;
+          proposal_only)
+            cat <<'EOF' >"$$OUTPUT"
+```andon-diagnosis
+fix_kind: edit_issue
+summary: widen paths
+allow_paths_add:
+  - src/foo.py
+```
+EOF
+            ;;
         esac
         """
     )
@@ -300,6 +324,36 @@ def test_failed_diagnosis_keeps_original_andon_open(tmp_path, forge_client, monk
     """Refs #9647 AC1."""
     _engine_state_dir(tmp_path).joinpath("diagnose-engine-mode.txt").write_text(
         "engine_fail", encoding="utf-8"
+    )
+    metrics = tmp_path / "m.jsonl"
+    number = forge_client.issue_create("body", "body")
+    andon = _andon_awaiting_diagnosis(forge_client, number, metrics)
+    dispatch_mod.main(_diagnose_dispatch_args(tmp_path, number))
+    records = list_open_records(forge_client)
+    assert len(records) == 1
+    assert records[0]["id"] == andon.id
+    assert records[0]["notes"]["diagnosis"] == "failed"
+
+
+def test_reply_block_done_attaches_proposal(tmp_path, forge_client):
+    """Refs #9803 AC1."""
+    _engine_state_dir(tmp_path).joinpath("diagnose-engine-mode.txt").write_text(
+        "reply_block_done", encoding="utf-8"
+    )
+    metrics = tmp_path / "m.jsonl"
+    number = forge_client.issue_create("body", "body")
+    andon = _andon_awaiting_diagnosis(forge_client, number, metrics)
+    dispatch_mod.main(_diagnose_dispatch_args(tmp_path, number))
+    records = list_open_records(forge_client)
+    assert len(records) == 1
+    assert records[0]["id"] == andon.id
+    assert records[0]["notes"]["diagnosis"] == "edit_issue"
+
+
+def test_output_without_done_signal_is_failure(tmp_path, forge_client):
+    """Refs #9803 AC3."""
+    _engine_state_dir(tmp_path).joinpath("diagnose-engine-mode.txt").write_text(
+        "proposal_only", encoding="utf-8"
     )
     metrics = tmp_path / "m.jsonl"
     number = forge_client.issue_create("body", "body")
