@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,58 +30,6 @@ DecisionKind = Literal[
 ]
 
 
-def _build_phase_labels(status: str) -> dict[str, str]:
-    from issuesmith.config import get_config
-
-    cfg = get_config()
-    return {p.name: f"{cfg.label_namespace}:{p.name}-{status}" for p in cfg.phases}
-
-
-class _LazyPhaseLabels:
-    """Phase label map rebuilt from the current config on each access (#4790)."""
-
-    __slots__ = ("_status",)
-
-    def __init__(self, status: str) -> None:
-        self._status = status
-
-    def _dict(self) -> dict[str, str]:
-        return _build_phase_labels(self._status)
-
-    def _label_for(self, phase: str) -> str:
-        labels = self._dict()
-        if phase in labels:
-            return labels[phase]
-        from issuesmith.config import get_config
-
-        return f"{get_config().label_namespace}:{phase}-{self._status}"
-
-    def __getitem__(self, key: str) -> str:
-        return self._label_for(key)
-
-    def get(self, key: str, default: str | None = None) -> str | None:
-        return self._dict().get(key, default)
-
-    def items(self):
-        return self._dict().items()
-
-    def values(self):
-        return self._dict().values()
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, dict):
-            return self._dict() == other
-        return NotImplemented
-
-    def __repr__(self) -> str:
-        return repr(self._dict())
-
-
-READY_LABEL: _LazyPhaseLabels = _LazyPhaseLabels("ready")
-RUNNING_LABEL: _LazyPhaseLabels = _LazyPhaseLabels("running")
-DONE_LABEL: _LazyPhaseLabels = _LazyPhaseLabels("done")
-
-
 def _msg(key: str, /, **kwargs: Any) -> str:
     """Render a ``queue_triage.*`` language-pack message (posted as an Issue comment)."""
     from issuesmith.config import get_config
@@ -88,23 +37,8 @@ def _msg(key: str, /, **kwargs: Any) -> str:
     return get_config().language.message(f"queue_triage.{key}", **kwargs)
 
 
-def get_terminal_without_merge() -> frozenset[str]:
-    """Terminal labels for closed-without-merge, plus config ``terminal_labels`` (#4790)."""
-    from issuesmith.config import get_config
-
-    cfg = get_config()
-    ns = cfg.label_namespace
-    result: set[str] = set()
-    for label in cfg.terminal_without_merge:
-        result.add(label if ":" in label else f"{ns}:{label}")
-    closing = cfg.closing_phase()
-    # Match by suffix so cross-namespace done labels (e.g. ``wsl:develop-done``) count
-    # as closed-with-merge too (#7811).
-    closing_suffix = f":{closing.name}-done" if closing is not None else None
-    for label in cfg.terminal_labels:
-        if closing_suffix is None or not label.endswith(closing_suffix):
-            result.add(label)
-    return frozenset(result)
+def _status_token(phase: str, status: str) -> str:
+    return f"{phase}-{status}"
 
 
 COMMENT_MARKER = "<!-- ISSUESMITH_QUEUE_REQUEST:{request_id}:{outcome} -->"
@@ -153,51 +87,43 @@ def deterministic_decision(
     request: QueueRequest,
     issue: dict[str, Any],
     *,
+    recorded: Mapping[str, str] | None,
     force: bool = False,
 ) -> Decision:
+    from issuesmith.config import get_config
+    from issuesmith.projection import issue_progress
+
     state = str(issue.get("state", "")).upper()
-    labels = label_names(issue)
+    cfg = get_config()
+    progress = issue_progress(label_names(issue), recorded, cfg)
     phase = request.phase
-    done = DONE_LABEL[phase]
+    phase_status = progress.status(phase)
 
     if state == "CLOSED":
         # force=True and the phase is not done -> go on to keep (merge recovery after PR auto-close).
-        if force and done not in labels:
+        if force and phase_status != "done":
             pass
         else:
             return Decision(kind="closed", reason=_msg("closed", issue=request.issue), comment=True)
 
-    ready = READY_LABEL[phase]
-    running = RUNNING_LABEL[phase]
-    if ready in labels:
-        return Decision(
-            kind="already_processed",
-            reason=_msg("already_present", label=ready),
-            comment=False,
-        )
-    if running in labels:
-        return Decision(
-            kind="already_processed",
-            reason=_msg("already_present", label=running),
-            comment=True,
-        )
-    if done in labels and not force:
-        return Decision(
-            kind="already_processed",
-            reason=_msg("already_present", label=done),
-            comment=True,
-        )
+    if phase_status in ("ready", "running", "done"):
+        if phase_status == "done" and force:
+            pass
+        else:
+            token = _status_token(phase, phase_status)
+            return Decision(
+                kind="already_processed",
+                reason=_msg("already_present", label=token),
+                comment=phase_status != "ready",
+            )
 
-    from issuesmith.config import get_config
-
-    cfg = get_config()
     try:
         ph = cfg.phase(phase)
     except KeyError:
         ph = None
     if ph is not None:
         for excl in cfg.excluded_labels(ph.name):
-            if excl in labels:
+            if progress.has(excl):
                 return Decision(
                     kind="rejected",
                     reason=_msg("phase_excludes_label", phase=ph.name, label=excl),
@@ -208,7 +134,7 @@ def deterministic_decision(
         # by phase_preconditions; only missing foreign labels are rejected here.
         own_prefix = f"{cfg.label_namespace}:"
         for req in cfg.required_labels(ph.name):
-            if not req.startswith(own_prefix) and req not in labels:
+            if not req.startswith(own_prefix) and not progress.has(req):
                 return Decision(
                     kind="rejected",
                     reason=_msg("phase_requires_label", phase=ph.name, label=req),
@@ -237,7 +163,7 @@ def deterministic_decision(
         )
 
     if ph is not None and cfg.phase_passes_through(phase, target_repo_key):
-        _, _, done_label = cfg.phase_labels(phase)
+        done_label = f"{phase}-done"
         repos = ", ".join(ph.repos)
         return Decision(
             kind="pass_through",
@@ -257,10 +183,9 @@ def deterministic_decision(
     # ready (already enqueued) is not bypassed even with force, since that would
     # contradict the double-enqueue race fix of #2813.
 
-    design = get_config().design_phase()
+    design = cfg.design_phase()
     if design is not None and phase != design.name:
-        _, _, design_done = get_config().phase_labels(design.name)
-        if design_done in labels:
+        if progress.status(design.name) == "done":
             missing = validate_frontmatter(str(issue.get("body") or ""))
             if missing:
                 fields = ", ".join(missing)
@@ -372,17 +297,17 @@ def load_seed_entries(path: Path | None = None) -> list[dict[str, Any]]:
         if not isinstance(issue, int) or issue <= 0:
             continue
         from issuesmith.config import get_config
+        from issuesmith.projection import phase_status_of
 
-        design = get_config().design_phase()
+        cfg = get_config()
+        design = cfg.design_phase()
         fallback = (
             design.name
             if design is not None
-            else (get_config().phases[0].name if get_config().phases else "")
+            else (cfg.phases[0].name if cfg.phases else "")
         )
-        phase = next(
-            (pname for pname, plabel in READY_LABEL.items() if label == plabel),
-            fallback,
-        )
+        parsed = phase_status_of(label, cfg)
+        phase = parsed[0] if parsed is not None else fallback
         entries.append(
             {
                 "issue": issue,

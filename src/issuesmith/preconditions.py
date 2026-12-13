@@ -81,17 +81,19 @@ def evaluate(
     if state != "OPEN":
         return False, "issue not OPEN"
 
-    ready, running, done = config.phase_labels(phase.name)
-    for lab in (ready, running, done):
-        if lab in ctx.labels:
-            return False, f"{lab} present"
+    from issuesmith.projection import issue_progress
+
+    progress = issue_progress(ctx.labels, None, config)
+    phase_status = progress.status(phase.name)
+    if phase_status is not None:
+        return False, f"{phase.name}-{phase_status} present"
 
     for req in config.required_labels(phase.name):
-        if req not in ctx.labels:
+        if not progress.has(req):
             return False, f"{req} required"
 
     for excl in config.excluded_labels(phase.name):
-        if excl in ctx.labels:
+        if progress.has(excl):
             return False, f"{excl} excluded"
 
     for pred_name in phase.advance_when:
@@ -348,12 +350,11 @@ def _closing_pr_exists(ctx: PreconditionContext, config: IssuesmithConfig) -> tu
         ctx.issue_number,
         issue_repo=lookup_issue_repo,
     )
-    merge_done = ""
-    for ph in config.phases:
-        if "closing_pr_exists" in ph.advance_when:
-            _, _, merge_done = config.phase_labels(ph.name)
-            break
-    if merged and merge_done and merge_done not in ctx.labels:
+    from issuesmith.projection import issue_progress
+
+    progress = issue_progress(ctx.labels, None, config)
+    closing = config.closing_phase()
+    if merged and closing is not None and progress.status(closing.name) != "done":
         return True, "already_merged"
     return False, "no open or merged PR with Closes #N"
 

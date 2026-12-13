@@ -77,7 +77,10 @@ def test_closed_with_running_dag_not_released(tmp_path, monkeypatch):
         "issuesmith.observe.dag_state.load_dag_states",
         lambda *_a, **_k: _dag_states_for(4819, "running"),
     )
-    assert qmod._in_flight_should_release(client, entry) is False
+    from tests._queue_snapshot import empty_queue_snapshot
+
+    snap = empty_queue_snapshot(tmp_path)
+    assert qmod._in_flight_should_release(client, entry, snap) is False
 
 
 def test_load_dag_states_error_fail_closed(tmp_path, monkeypatch):
@@ -90,7 +93,10 @@ def test_load_dag_states_error_fail_closed(tmp_path, monkeypatch):
         raise OSError("unreadable")
 
     monkeypatch.setattr("issuesmith.observe.dag_state.load_dag_states", boom)
-    assert qmod._in_flight_should_release(client, entry) is False
+    from tests._queue_snapshot import empty_queue_snapshot
+
+    snap = empty_queue_snapshot(tmp_path)
+    assert qmod._in_flight_should_release(client, entry, snap) is False
 
 
 def test_closed_release_follows_dag_not_labels(tmp_path, monkeypatch):
@@ -107,7 +113,10 @@ def test_closed_release_follows_dag_not_labels(tmp_path, monkeypatch):
         "issuesmith.observe.dag_state.load_dag_states",
         lambda *_a, **_k: _dag_states_for(4819, "running"),
     )
-    assert qmod._in_flight_should_release(client, entry) is False
+    from tests._queue_snapshot import empty_queue_snapshot
+
+    snap = empty_queue_snapshot(tmp_path)
+    assert qmod._in_flight_should_release(client, entry, snap) is False
 
     client_not_planned = _ListIssuesClient(
         {4820: _closed_draft_done(4820, state_reason="not_planned", extra_labels=[])}
@@ -116,10 +125,12 @@ def test_closed_release_follows_dag_not_labels(tmp_path, monkeypatch):
         "issuesmith.observe.dag_state.load_dag_states",
         lambda *_a, **_k: {},
     )
+    snap2 = empty_queue_snapshot(tmp_path)
     assert (
         qmod._in_flight_should_release(
             client_not_planned,
             {"issue": 4820, "engine": "cursor", "role": "implementation"},
+            snap2,
         )
         is True
     )

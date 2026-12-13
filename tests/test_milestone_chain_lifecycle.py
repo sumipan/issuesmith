@@ -7,7 +7,7 @@ from issuesmith.milestone import (
     milestone_status,
     validate_children,
 )
-from issuesmith.queue_triage import DONE_LABEL
+from issuesmith.config import get_config
 from tests import test_milestone_chain as _base
 from tests.test_milestone_chain import (
     _CHILD_BODY,
@@ -95,7 +95,7 @@ class TestIssue3130Fixes:
         parent = _parent_issue(
             labels=[
                 {"name": "scope:milestone"},
-                {"name": DONE_LABEL["draft"]},
+                {"name": get_config().phase_labels("draft")[2]},
             ]
         )
         client = FakeClient(
@@ -156,7 +156,7 @@ class TestClosedParentPrune:
         assert store.state_path.read_bytes() == before
 
 
-_MERGE_DONE = DONE_LABEL["merge"]
+_MERGE_DONE = get_config().phase_labels("merge")[2]
 _REJECTED = "issuesmith:rejected"
 
 

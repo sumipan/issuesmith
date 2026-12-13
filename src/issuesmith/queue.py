@@ -9,10 +9,11 @@ import logging
 import re
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from pathlib import Path
-from typing import Any, Iterable, Literal
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -31,6 +32,7 @@ from issuesmith.gate_rules.scope_coupling import (
 from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.milestone import advance_milestone_chains
+from issuesmith.projection import issue_progress
 from issuesmith.queue_store import (
     DEFAULT_SEED_PATH,
     PRIORITY_RANK,
@@ -47,12 +49,10 @@ from issuesmith.queue_store import (
     waiting_deps_transition,
 )
 from issuesmith.queue_triage import (
-    READY_LABEL,
     apply_deterministic_order_constraints,
     comment_marker,
     deterministic_decision,
     deterministic_order,
-    get_terminal_without_merge,
     has_marker_comment,
     label_names,
     load_seed_entries,
@@ -119,31 +119,20 @@ def _configured_phases():
     return get_config().phases
 
 
-def _phase_label_maps() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    cfg = get_config()
-    ready: dict[str, str] = {}
-    running: dict[str, str] = {}
-    done: dict[str, str] = {}
-    for ph in cfg.phases:
-        r, run, d = cfg.phase_labels(ph.name)
-        ready[ph.name] = r
-        running[ph.name] = run
-        done[ph.name] = d
-    return ready, running, done
+def _recorded_phases(snap: QueueSnapshot, issue: int) -> Mapping[str, str] | None:
+    if issue not in snap.issue_phases:
+        return None
+    return snap.issue_phases[issue]
 
 
-def _all_ready_running_labels() -> set[str]:
-    ready, running, _ = _phase_label_maps()
-    return {lab for lab in (*ready.values(), *running.values()) if lab}
-
-
-def _non_writing_done_labels() -> list[tuple[str, str, str]]:
-    cfg = get_config()
-    out: list[tuple[str, str, str]] = []
-    for ph in cfg.phases:
-        if not ph.writes_files:
-            out.append(cfg.phase_labels(ph.name))
-    return out
+def _progress_from_issue(
+    issue: dict[str, Any], snap: QueueSnapshot, *, issue_num: int | None = None
+) -> Any:
+    num = issue_num if issue_num is not None else issue.get("number")
+    if not isinstance(num, int):
+        num = 0
+    recorded = _recorded_phases(snap, num) if num > 0 else None
+    return issue_progress(label_names(issue), recorded, get_config())
 
 
 def _primary_impl_phase_name() -> str | None:
@@ -692,12 +681,19 @@ _FEAT_ISSUE_HEAD_RE = re.compile(r"^feat/issue-(\d+)", re.IGNORECASE)
 _ISSUE_REF_IN_TEXT_RE = re.compile(r"(?i)\b(?:closes|refs)\s+#(\d+)(?!\d)")
 
 
-def _issue_excluded_from_open_pr_occupancy(issue: dict[str, Any]) -> bool:
+def _issue_excluded_from_open_pr_occupancy(
+    issue: dict[str, Any], snap: QueueSnapshot
+) -> bool:
     if issue_outcome(issue) != "open":
         return True
-    labels = label_names(issue)
+    num = issue.get("number")
+    if not isinstance(num, int):
+        return False
+    progress = _progress_from_issue(issue, snap, issue_num=num)
+    if progress.finished():
+        return True
     terminal = set(get_config().terminal_labels)
-    return bool(labels & terminal) or bool(labels & get_terminal_without_merge())
+    return bool(progress.labels & terminal)
 
 
 def _issue_number_from_pr_text(*parts: str) -> int | None:
@@ -783,7 +779,7 @@ def _open_pr_occupancy(client: ForgePort, snap: QueueSnapshot) -> list[dict[str,
                 file=sys.stderr,
             )
             continue
-        if _issue_excluded_from_open_pr_occupancy(issue):
+        if _issue_excluded_from_open_pr_occupancy(issue, snap):
             continue
         target_repo, allow_paths = _issue_target_meta(issue)
         if not target_repo:
@@ -921,6 +917,7 @@ def _issue_dag_live(issue_number: int) -> bool:
 def _in_flight_should_release(
     client: ForgePort,
     entry: dict[str, Any],
+    snap: QueueSnapshot,
     *,
     issue: dict[str, Any] | None = None,
 ) -> bool:
@@ -950,29 +947,32 @@ def _in_flight_should_release(
             file=sys.stderr,
         )
         return True
-    labels = label_names(issue)
     role = entry.get("role")
+    cfg = get_config()
+    progress = _progress_from_issue(issue, snap, issue_num=issue_num)
     design_name = _design_phase_name()
-    for ready, running, done in _non_writing_done_labels():
-        if design_name and done == get_config().phase_labels(design_name)[2]:
+    for ph in cfg.phases:
+        if ph.writes_files:
             continue
-        if done in labels and not (labels & {ready, running} - {""}):
+        if design_name and ph.name == design_name:
+            continue
+        st = progress.status(ph.name)
+        if st == "done":
             return True
-    _, _, design_done = (
-        get_config().phase_labels(design_name) if design_name else ("", "", "")
-    )
-    if role == "design" and design_done and design_done not in labels:
-        active = _all_ready_running_labels()
-        if not (labels & active) and _issue_exec_all_done(issue_num):
+    if design_name:
+        design_done = progress.status(design_name) == "done"
+    else:
+        design_done = False
+    if role == "design" and not design_done:
+        active = any(
+            progress.status(ph.name) in ("ready", "running") for ph in cfg.phases
+        )
+        if not active and _issue_exec_all_done(issue_num):
             return True
-    if not design_done or design_done not in labels:
+    if not design_done:
         return False
-    busy: set[str] = set()
     impl = _primary_impl_phase_name()
-    if impl:
-        ready, running, _ = get_config().phase_labels(impl)
-        busy.update({ready, running})
-    if labels & busy:
+    if impl and progress.status(impl) in ("ready", "running"):
         return False
     if _issue_has_incomplete_exec(issue_num):
         return False
@@ -987,49 +987,6 @@ _QUEUE_CHAIN_NEGATIVE_OUTCOMES = frozenset(
 )
 
 
-def _phase_applies_to_labels(phase_name: str, labels: set[str]) -> bool:
-    cfg = get_config()
-    required = cfg.required_labels(phase_name)
-    excluded = cfg.excluded_labels(phase_name)
-    if required and not required <= labels:
-        return False
-    if excluded and (labels & excluded):
-        return False
-    return True
-
-
-def _first_applicable_phase_from_index(
-    start_index: int, labels: set[str]
-) -> str | None:
-    for ph in get_config().phases[start_index:]:
-        if _phase_applies_to_labels(ph.name, labels):
-            return ph.name
-    return None
-
-
-def _resolve_applicable_next_phase(
-    current_phase: str, labels: set[str]
-) -> str | None:
-    """Next config phase after ``current_phase`` whose label rules match ``labels``."""
-    names = [p.name for p in get_config().phases]
-    try:
-        idx = names.index(current_phase)
-    except ValueError:
-        return None
-    return _first_applicable_phase_from_index(idx + 1, labels)
-
-
-def next_phase(labels: Iterable[str]) -> str | None:
-    """Phase an Issue enters next (lanes-internal; not part of queue public API)."""
-    label_set = set(labels)
-    last_done_index = -1
-    for index, ph in enumerate(get_config().phases):
-        _, _, done = get_config().phase_labels(ph.name)
-        if done and done in label_set:
-            last_done_index = index
-    return _first_applicable_phase_from_index(last_done_index + 1, label_set)
-
-
 def _in_flight_entry_phase(entry: dict[str, Any]) -> str | None:
     phase = entry.get("phase")
     if isinstance(phase, str) and phase:
@@ -1041,11 +998,6 @@ def _in_flight_entry_phase(entry: dict[str, Any]) -> str | None:
 
 def _queue_chain_seed_key(issue: int, phase: str) -> str:
     return f"queue-chain:{issue}:{phase}"
-
-
-def _phase_labels_present(labels: set[str], phase: str) -> bool:
-    ready, running, done = get_config().phase_labels(phase)
-    return bool(labels & {ready, running, done} - {""})
 
 
 def _issue_has_phase_request(snap: QueueSnapshot, issue: int, phase: str) -> bool:
@@ -1126,7 +1078,10 @@ def _waiting_deps_verdicts(
             )
         except Exception:
             continue
-        ok, why = phase_preconditions(req.phase, issue, client, req.issue)
+        recorded = _recorded_phases(snap, req.issue)
+        ok, why = phase_preconditions(
+            req.phase, issue, client, req.issue, recorded
+        )
         if not ok and why == _DEPS_NOT_SATISFIED:
             blocked[rid] = True
         elif rid in waiting_ids:
@@ -1167,26 +1122,12 @@ def _completed_phase_request(
     return None
 
 
-def _queue_chain_blocked(labels: set[str], completed_phase: str) -> bool:
-    cfg = get_config()
-    terminal = set(cfg.terminal_labels) | set(cfg.terminal_without_merge)
-    if labels & terminal:
-        return True
-    design = _design_phase_name()
-    if design and completed_phase == design:
-        impl = _primary_impl_phase_name()
-        if impl:
-            excluded = cfg.excluded_labels(impl)
-            if labels & excluded:
-                return True
-    return False
-
-
 def _try_enqueue_queue_chain(
     store: QueueStore,
     entry: dict[str, Any],
     snap: QueueSnapshot,
     issue: dict[str, Any],
+    recorded: Mapping[str, str] | None,
 ) -> EnqueueResult | None:
     issue_num = entry.get("issue")
     if not isinstance(issue_num, int):
@@ -1194,17 +1135,23 @@ def _try_enqueue_queue_chain(
     completed_phase = _in_flight_entry_phase(entry)
     if not completed_phase:
         return None
-    labels = label_names(issue)
-    _, _, done_label = get_config().phase_labels(completed_phase)
-    if done_label not in labels:
+    progress = issue_progress(label_names(issue), recorded, get_config())
+    if progress.status(completed_phase) != "done":
         return None
-    if _queue_chain_blocked(labels, completed_phase):
+    if progress.finished():
         return None
-    next_phase = _resolve_applicable_next_phase(completed_phase, labels)
-    if next_phase is None:
+    design = _design_phase_name()
+    if design and completed_phase == design:
+        impl = _primary_impl_phase_name()
+        if impl:
+            excluded = get_config().excluded_labels(impl)
+            if any(progress.has(lab) for lab in excluded):
+                return None
+    next_p = progress.next_phase(after=completed_phase)
+    if next_p is None:
         return None
-    if _phase_labels_present(labels, next_phase) or _issue_has_phase_request(
-        snap, issue_num, next_phase
+    if progress.status(next_p) is not None or _issue_has_phase_request(
+        snap, issue_num, next_p
     ):
         return None
     prior = _completed_phase_request(snap, issue_num, completed_phase)
@@ -1217,12 +1164,12 @@ def _try_enqueue_queue_chain(
     )
     return store.enqueue(
         issue=issue_num,
-        phase=next_phase,
+        phase=next_p,
         source=_QUEUE_CHAIN_SOURCE,
         actor_kind="automation",
         priority=priority,
         requested_by=requested_by,
-        seed_key=_queue_chain_seed_key(issue_num, next_phase),
+        seed_key=_queue_chain_seed_key(issue_num, next_p),
     )
 
 
@@ -1234,12 +1181,11 @@ def _recheck_dependents_after_merge(
     closing = _closing_phase_name()
     if closing is None:
         return
-    _, _, merge_done = get_config().phase_labels(closing)
-    if not merge_done:
-        return
     try:
         issue = client.issue_get(issue_number, fields=["state", "labels"])
-        if merge_done not in label_names(issue):
+        snap = QueueStore().snapshot()
+        progress = _progress_from_issue(issue, snap, issue_num=issue_number)
+        if progress.status(closing) != "done":
             return
         on_dep_merge_done(issue_number, dependents_of(issue_number, open_issues), client=client)
     except Exception as exc:
@@ -1291,8 +1237,9 @@ def _release_finished_in_flight(
             )
             continue
         snap = store.snapshot()
-        _try_enqueue_queue_chain(store, entry, snap, issue)
-        if _in_flight_should_release(client, entry, issue=issue):
+        recorded = _recorded_phases(snap, issue_num)
+        _try_enqueue_queue_chain(store, entry, snap, issue, recorded)
+        if _in_flight_should_release(client, entry, snap, issue=issue):
             store.remove_in_flight(issue_num)
             _recheck_dependents_after_merge(client, issue_num, open_issues)
 
@@ -1305,34 +1252,19 @@ def _find_untracked_running(client: ForgePort, snap: QueueSnapshot) -> list[int]
         entry.get("issue") for entry in snap.in_flight if isinstance(entry, dict)
     }
     dag_states = load_dag_states(EXEC_PATH, DONE_DIR, DONE_DIR.parent / "running")
-    candidates = {
-        num
-        for num, state in dag_states.items()
-        if state.status == "running" and num not in tracked
-    }
-    # Stale running labels without a live DAG never reach the API (#3759).
-    if not candidates:
-        return []
     impl_phase = _primary_impl_phase_name()
     if impl_phase is None:
         return []
-    _, running_map, _ = _phase_label_maps()
-    running_label = running_map.get(impl_phase, "")
-    if not running_label:
-        return []
-    try:
-        issues = client.list_issues(running_label, state="open")
-    except Exception:
-        return []
-    if not isinstance(issues, list):
-        return []
-    untracked = {
-        num
-        for issue in issues
-        if isinstance(issue, dict)
-        and isinstance(num := issue.get("number"), int)
-        and num in candidates
-    }
+    untracked: list[int] = []
+    for num, state in dag_states.items():
+        if state.status != "running" or num in tracked:
+            continue
+        recorded = snap.issue_phases.get(num)
+        if recorded is None:
+            continue
+        progress = issue_progress(set(), recorded, get_config())
+        if progress.status(impl_phase) == "running":
+            untracked.append(num)
     return sorted(untracked)
 
 
@@ -1566,15 +1498,17 @@ def _trigger_ghdag_redispatch(issue: int, handler: str, reason: str) -> int:
     return int(proc.returncode)
 
 
-def handler_for_failed_step(failed_step: str, labels: set[str]) -> str:
+def handler_for_failed_step(
+    failed_step: str, phases: Mapping[str, str] | None = None
+) -> str:
     cfg = get_config()
+    progress = issue_progress(set(), phases, cfg)
     step_map = _step_to_handler_map()
     h = step_map.get(failed_step)
     if h:
         return h
     for ph in cfg.phases:
-        ready, running, _ = cfg.phase_labels(ph.name)
-        if (running in labels) or (ready in labels):
+        if progress.status(ph.name) in ("running", "ready"):
             if ph.handler:
                 return ph.handler
     for ph in cfg.phases:
@@ -1583,8 +1517,11 @@ def handler_for_failed_step(failed_step: str, labels: set[str]) -> str:
     return cfg.phases[0].handler if cfg.phases else ""
 
 
-def infer_redispatch_phase(failed_step: str, labels: set[str]) -> str:
+def infer_redispatch_phase(
+    failed_step: str, phases: Mapping[str, str] | None = None
+) -> str:
     cfg = get_config()
+    progress = issue_progress(set(), phases, cfg)
     step_map = _step_to_handler_map()
     handler = step_map.get(failed_step)
     if handler:
@@ -1594,20 +1531,16 @@ def infer_redispatch_phase(failed_step: str, labels: set[str]) -> str:
 
     design = cfg.design_phase()
     if design is not None:
-        design_done = cfg.phase_labels(design.name)[2]
-        design_ready, design_running, _ = cfg.phase_labels(design.name)
         step_phase = cfg.phase_for_handler(handler) if handler else None
         if step_phase == design.name or (
-            design_done
-            and design_done not in labels
-            and ((design_ready in labels) or (design_running in labels))
+            progress.status(design.name) != "done"
+            and progress.status(design.name) in ("ready", "running")
         ):
             return design.name
 
     for ph in cfg.phases:
         if "closing_pr_exists" in ph.advance_when:
-            ready, running, _ = cfg.phase_labels(ph.name)
-            if (ready in labels) or (running in labels):
+            if progress.status(ph.name) in ("ready", "running"):
                 return ph.name
 
     for ph in cfg.phases:
@@ -1615,28 +1548,6 @@ def infer_redispatch_phase(failed_step: str, labels: set[str]) -> str:
             if "closing_pr_exists" not in ph.advance_when:
                 return ph.name
     return cfg.phases[-1].name if cfg.phases else ""
-
-
-def redispatch_label_plan(phase: str) -> tuple[frozenset[str], frozenset[str]]:
-    """Return (labels that must be present, labels to remove) for redispatch."""
-    cfg = get_config()
-    ph = cfg.phase(phase)
-    ready, running, done = cfg.phase_labels(ph.name)
-    return cfg.required_labels(ph.name), frozenset({ready, running, done})
-
-
-def _phase_status_for_managed_label(label: str, cfg: Any) -> tuple[str, str] | None:
-    prefix = f"{cfg.label_namespace}:"
-    if not label.startswith(prefix):
-        return None
-    suffix = label[len(prefix) :]
-    from issuesmith.contract import PHASE_STATUSES
-
-    for ph in cfg.phases:
-        for status in PHASE_STATUSES:
-            if suffix == f"{ph.name}-{status}":
-                return ph.name, status
-    return None
 
 
 def apply_redispatch_labels(
@@ -1648,15 +1559,15 @@ def apply_redispatch_labels(
     from dataclasses import replace
 
     from issuesmith.ops.labels import project_issue
-    from issuesmith.projection import IssueState
+    from issuesmith.projection import IssueState, phase_status_of
 
     cfg = get_config()
-    required, _to_remove = redispatch_label_plan(phase)
+    required = cfg.required_labels(phase)
 
     def change(st: IssueState) -> IssueState:
         phases = {name: status for name, status in st.phases.items() if name != phase}
         for lab in required:
-            parsed = _phase_status_for_managed_label(lab, cfg)
+            parsed = phase_status_of(lab, cfg)
             if parsed is not None:
                 phases[parsed[0]] = parsed[1]
         return replace(st, phases=phases)
@@ -1665,7 +1576,7 @@ def apply_redispatch_labels(
     extra_add = sorted(
         lab
         for lab in required
-        if lab not in current_labels and _phase_status_for_managed_label(lab, cfg) is None
+        if lab not in current_labels and phase_status_of(lab, cfg) is None
     )
     if extra_add:
         client.issue_update(issue_number, labels_add=extra_add, labels_remove=[])
@@ -1674,7 +1585,11 @@ def apply_redispatch_labels(
 
 
 def phase_preconditions(
-    phase: str, issue: dict[str, Any], client: ForgePort, issue_number: int
+    phase: str,
+    issue: dict[str, Any],
+    client: ForgePort,
+    issue_number: int,
+    recorded: Mapping[str, str] | None,
 ) -> tuple[bool, str]:
     from issuesmith.preconditions import PreconditionContext, evaluate
 
@@ -1683,9 +1598,12 @@ def phase_preconditions(
         ph = cfg.phase(phase)
     except KeyError:
         return False, f"unknown phase {phase}"
-    labels = label_names(issue)
+    progress = issue_progress(label_names(issue), recorded, cfg)
     ctx = PreconditionContext(
-        issue=issue, labels=labels, client=client, issue_number=issue_number
+        issue=issue,
+        labels=progress.as_labels(),
+        client=client,
+        issue_number=issue_number,
     )
     return evaluate(ph, ctx, cfg)
 
@@ -1725,7 +1643,6 @@ def _apply_pass_through(
 
     from issuesmith.ops.labels import project_issue
 
-    _, _, done = cfg.phase_labels(req.phase)
     try:
         project_issue(
             client,
@@ -1737,16 +1654,15 @@ def _apply_pass_through(
     _ensure_comment(client, req.issue, request_id, "passed_through", reason)
     _record_wait_reason_ended(store, request_id, req.issue, now=_now_jst())
     store.complete(request_id, "passed_through", extra_meta={"reason": reason})
-    labels = label_names(issue)
-    labels.add(done)
-    issue_with_done = dict(issue)
-    issue_with_done["labels"] = [{"name": name} for name in sorted(labels)]
     snap = store.snapshot()
+    stored = snap.issue_phases.get(req.issue)
+    recorded_overlay = {**(stored or {}), req.phase: "done"}
     _try_enqueue_queue_chain(
         store,
         {"issue": req.issue, "phase": req.phase},
         snap,
-        issue_with_done,
+        issue,
+        recorded_overlay,
     )
 
 
@@ -2061,9 +1977,11 @@ def _plan_with_window(
             continue
 
         if not is_resume_request:
+            recorded = _recorded_phases(snap, req.issue)
             decision = deterministic_decision(
                 req,
                 issue,
+                recorded=recorded,
                 force=store.is_force(snap, rid),
             )
             if decision.kind == "repair" or decision.kind != "keep":
@@ -2071,7 +1989,9 @@ def _plan_with_window(
                 entries.append(_plan_wait_entry(req, "decision_pending", detail, engine))
                 continue
 
-            ok, why = phase_preconditions(req.phase, issue, client, req.issue)
+            ok, why = phase_preconditions(
+                req.phase, issue, client, req.issue, recorded
+            )
             if not ok:
                 entries.append(
                     _plan_wait_entry(req, "precondition", why or "precondition failed", engine)
@@ -2242,7 +2162,7 @@ def _apply_plan_dispatch(
 
     from issuesmith.ops.labels import project_issue
 
-    label = READY_LABEL[req.phase]
+    label = get_config().phase_labels(req.phase)[0]
     project_issue(
         client,
         req.issue,
@@ -2452,9 +2372,11 @@ def dispatch_one(
         triage_meta = snap.request_meta.get(rid) or {}
         if request_has_resume_payload(triage_meta):
             continue
+        recorded = _recorded_phases(snap, req.issue)
         decision = deterministic_decision(
             req,
             issue,
+            recorded=recorded,
             force=store.is_force(snap, rid),
         )
         if decision.kind == "keep":

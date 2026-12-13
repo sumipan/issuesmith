@@ -93,7 +93,10 @@ def test_incomplete_exec_blocks_draft_done_release(tmp_path, monkeypatch):
 
     entry = {"issue": 3039, "engine": "claude", "role": "design"}
     assert qmod._issue_has_incomplete_exec(3039) is True
-    assert qmod._in_flight_should_release(Client(), entry) is False  # (b)
+    from tests._queue_snapshot import empty_queue_snapshot
+
+    snap = empty_queue_snapshot(tmp_path)
+    assert qmod._in_flight_should_release(Client(), entry, snap) is False  # (b)
 
 
 def test_draft_done_still_releases_when_exec_complete(tmp_path, monkeypatch):
@@ -126,7 +129,10 @@ def test_draft_done_still_releases_when_exec_complete(tmp_path, monkeypatch):
 
     entry = {"issue": 3039, "engine": "claude", "role": "design"}
     assert qmod._issue_has_incomplete_exec(3039) is False
-    assert qmod._in_flight_should_release(Client(), entry) is True
+    from tests._queue_snapshot import empty_queue_snapshot
+
+    snap = empty_queue_snapshot(tmp_path)
+    assert qmod._in_flight_should_release(Client(), entry, snap) is True
 
 
 def test_dispatch_recovers_before_orphan_gate(tmp_path, monkeypatch):
@@ -243,6 +249,7 @@ def test_dispatch_recovers_before_orphan_gate(tmp_path, monkeypatch):
         requested_by=["alice"],
         requested_at=_NOW,
     )
+    store.set_issue_phases(3046, {"develop": "running"})
 
     body_3046 = (
         "```yaml\n"
@@ -313,6 +320,7 @@ def test_status_warns_untracked_running(tmp_path, monkeypatch, capsys):
 
     store = _store(tmp_path)
     store.add_in_flight(3020, "claude", role="design")
+    store.set_issue_phases(3039, {"develop": "running"})
 
     exec_path = tmp_path / "exec.jsonl"
     done_dir = tmp_path / "done"
@@ -355,6 +363,7 @@ def test_doctor_reports_untracked_running(tmp_path, monkeypatch, capsys):
     from issuesmith import queue as qmod
 
     store = _store(tmp_path)
+    store.set_issue_phases(3046, {"develop": "running"})
 
     exec_path = tmp_path / "exec.jsonl"
     done_dir = tmp_path / "done"
@@ -371,9 +380,7 @@ def test_doctor_reports_untracked_running(tmp_path, monkeypatch, capsys):
 
     class FakeClient:
         def list_issues(self, label, state="open"):
-            if label == "issuesmith:develop-running":
-                return [{"number": 3046}]
-            return []
+            raise AssertionError("list_issues must not be called")
 
     args = argparse.Namespace(
         queue_path=str(store.queue_path),

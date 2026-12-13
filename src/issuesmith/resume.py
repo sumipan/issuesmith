@@ -877,7 +877,7 @@ def _resume_from_step(
     force: bool = False,
 ) -> int:
     if handler is None:
-        table = handler_for_failed_step(from_step, set())
+        table = handler_for_failed_step(from_step)
         inferred = _infer_handler_from_exec(issue, from_step)
         if inferred and inferred != table:
             print(f"handler inferred from exec: {inferred} (table said {table})", file=sys.stderr)

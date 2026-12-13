@@ -34,31 +34,32 @@ from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.language import LanguagePack
+from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue_store import QueueSnapshot, QueueStore
-from issuesmith.queue_triage import (
-    DONE_LABEL,
-    READY_LABEL,
-    RUNNING_LABEL,
-    label_names,
-    parse_frontmatter_fields,
-)
+from issuesmith.queue_triage import label_names, parse_frontmatter_fields
 
 _MILESTONE_LABEL = "scope:milestone"
 
 
-def _build_sub_labels() -> frozenset[str]:
-    return frozenset(
-        lab
-        for lab in (
-            READY_LABEL.get("sub"),
-            RUNNING_LABEL.get("sub"),
-            DONE_LABEL.get("sub"),
-        )
-        if lab
-    )
+def _issue_progress(
+    issue: dict[str, Any], snap: QueueSnapshot, *, issue_num: int | None = None
+) -> IssueProgress:
+    num = issue_num if issue_num is not None else issue.get("number")
+    if not isinstance(num, int):
+        num = 0
+    recorded = snap.issue_phases.get(num) if num in snap.issue_phases else None
+    return issue_progress(label_names(issue), recorded, get_config())
 
 
-_SUB_LABELS: frozenset[str] = _build_sub_labels()
+def _child_phase_token(progress: IssueProgress) -> str:
+    latest = progress.latest()
+    if latest is None:
+        return "-"
+    return f"{latest[0]}-{latest[1]}"
+
+
+def _sub_phase_active(progress: IssueProgress) -> bool:
+    return progress.status("sub") is not None
 
 
 @functools.lru_cache(maxsize=8)
@@ -108,20 +109,16 @@ class ValidateChildrenResult:
     results: list[ChildValidation]
 
 
-def has_sub_labels(labels: set[str]) -> bool:
-    return bool(labels & _SUB_LABELS)
-
-
 def _issue_is_terminal(client: ForgePort, issue_number: int) -> bool:
     return _classify_child_terminal(client, issue_number) != "open"
 
 
 def _closing_done_label() -> str:
-    cfg = get_config()
-    closing = cfg.closing_phase()
+    closing = get_config().closing_phase()
     if closing is None:
         return ""
-    return cfg.phase_labels(closing.name)[2]
+    ns = get_config().label_namespace
+    return f"{ns}:{closing.name}-done"
 
 
 def _classify_child_terminal(client: ForgePort, issue_number: int) -> str:
@@ -138,25 +135,20 @@ def _classify_child_terminal(client: ForgePort, issue_number: int) -> str:
     return "merged"
 
 
-def _is_pre_dispatch(child: dict[str, Any]) -> bool:
+def _is_pre_dispatch(child: dict[str, Any], snap: QueueSnapshot) -> bool:
     """True when a child is OPEN and carries no develop-or-later phase label."""
     if str(child.get("state", "")).upper() != "OPEN":
         return False
-    names = [p.name for p in get_config().phases]
+    cfg = get_config()
+    names = [p.name for p in cfg.phases]
     if "develop" not in names:
         return True
-    later = names[names.index("develop"):]
-    dispatched = {
-        lab
-        for phase in later
-        for lab in (
-            READY_LABEL.get(phase),
-            RUNNING_LABEL.get(phase),
-            DONE_LABEL.get(phase),
-        )
-        if lab
-    }
-    return not (label_names(child) & dispatched)
+    later = names[names.index("develop") :]
+    child_num = child.get("number")
+    progress = _issue_progress(
+        child, snap, issue_num=child_num if isinstance(child_num, int) else None
+    )
+    return all(progress.status(phase) is None for phase in later)
 
 
 _CONSOLIDATED_RE = re.compile(r"<!-- issuesmith:consolidated-into: #(\d+) -->")
@@ -501,7 +493,6 @@ def validate_children(
         if not isinstance(child_num, int):
             continue
         body = str(child.get("body") or "")
-        labels = label_names(child)
         failures: list[str] = []
 
         child_repo = _target_repo_from_body(body)
@@ -526,9 +517,10 @@ def validate_children(
             except Exception:
                 failures.append(f"V4 dependency #{dep} not found")
 
-        _draft_done = DONE_LABEL.get("draft", "")
-        if _draft_done and _draft_done not in labels:
-            failures.append(f"V5 missing {_draft_done}")
+        snap = QueueStore().snapshot()
+        child_progress = _issue_progress(child, snap, issue_num=child_num)
+        if child_progress.status("draft") != "done":
+            failures.append("V5 missing draft-done")
         child_milestone = _milestone_number(child)
         if parent_milestone is not None and child_milestone != parent_milestone:
             failures.append(
@@ -757,10 +749,11 @@ def advance_milestone_chains(
         if _MILESTONE_LABEL not in labels:
             continue
 
+        parent_progress = _issue_progress(parent, snap, issue_num=parent_num)
         # C1: design-phase done → enqueue sub (creation is host phase responsibility).
         if (
-            DONE_LABEL["draft"] in labels
-            and not has_sub_labels(labels)
+            parent_progress.status("draft") == "done"
+            and not _sub_phase_active(parent_progress)
             and not _has_request(store, snap, parent_num, "sub")
         ):
             _enqueue_chain(
@@ -772,8 +765,9 @@ def advance_milestone_chains(
             store.update_milestone_chain(parent_num, {"stage": "sub_enqueued"})
             snap = store.snapshot()
 
-        labels = label_names(parent)
-        if DONE_LABEL["sub"] not in labels:
+        snap = store.snapshot()
+        parent_progress = _issue_progress(parent, snap, issue_num=parent_num)
+        if parent_progress.status("sub") != "done":
             continue
 
         snap = store.snapshot()
@@ -795,7 +789,7 @@ def advance_milestone_chains(
                 _halt_chain(store, parent_num, "no children")
                 continue
 
-            pre_dispatch = [c for c in children if _is_pre_dispatch(c)]
+            pre_dispatch = [c for c in children if _is_pre_dispatch(c, snap)]
             if pre_dispatch:
                 validation = validate_children(parent, pre_dispatch, client=client)
             else:
@@ -907,19 +901,6 @@ def advance_milestone_chains(
     )
 
 
-def _child_phase_label(labels: set[str]) -> str:
-    for phase in (p.name for p in reversed(get_config().phases)):
-        for kind, mapping in (
-            ("done", DONE_LABEL),
-            ("running", RUNNING_LABEL),
-            ("ready", READY_LABEL),
-        ):
-            label = mapping.get(phase)
-            if label and label in labels:
-                return f"{phase}-{kind}"
-    return "-"
-
-
 def _sub_issues_summary(client: ForgePort, parent: int, parent_issue: dict[str, Any]) -> dict[str, int]:
     """Resolve sub_issues_summary from client helper or issue payload."""
     summary_fn = getattr(client, "sub_issues_summary", None)
@@ -958,7 +939,7 @@ def _format_chain_waiting_line(
     if chain.get("halted_reason"):
         return f"chain: halted ({chain['halted_reason']})"
 
-    labels = label_names(parent_issue)
+    parent_progress = _issue_progress(parent_issue, snap, issue_num=parent)
 
     def _active_req(issue: int, phase: str) -> str | None:
         for rid in snap.active_order:
@@ -967,7 +948,7 @@ def _format_chain_waiting_line(
                 return rid[:8]
         return None
 
-    if DONE_LABEL["sub"] not in labels:
+    if parent_progress.status("sub") != "done":
         rid = _active_req(parent, "sub")
         if rid:
             return f"chain: {stage} (sub request {rid} active, waiting for sub-done)"
@@ -1002,10 +983,11 @@ def _format_chain_waiting_line(
     return f"chain: {stage}"
 
 
-def _milestone_child_row(child: dict[str, Any], *, client: ForgePort) -> dict[str, Any]:
+def _milestone_child_row(
+    child: dict[str, Any], *, client: ForgePort, snap: QueueSnapshot
+) -> dict[str, Any]:
     child_num = int(child.get("number") or 0)
-    labels = label_names(child)
-    phase = _child_phase_label(labels)
+    phase = _child_phase_token(_issue_progress(child, snap, issue_num=child_num))
     body = str(child.get("body") or "")
     target_repo = _target_repo_from_body(body) or ""
     deps = extract_dependencies(body)
@@ -1062,7 +1044,7 @@ def milestone_status(
 
     if as_json:
         children = [
-            _milestone_child_row(child, client=client)
+            _milestone_child_row(child, client=client, snap=snap)
             for child in sorted(children_raw, key=lambda item: int(item.get("number") or 0))
         ]
         payload = {
@@ -1107,8 +1089,7 @@ def milestone_status(
     for child in sorted(children_raw, key=lambda item: int(item.get("number") or 0)):
         child_num = int(child.get("number") or 0)
         title = str(child.get("title") or "")[:40]
-        labels = label_names(child)
-        phase = _child_phase_label(labels)
+        phase = _child_phase_token(_issue_progress(child, snap, issue_num=child_num))
         body = str(child.get("body") or "")
         target_repo = _target_repo_from_body(body) or ""
         deps = extract_dependencies(body)

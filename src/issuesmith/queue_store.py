@@ -402,6 +402,22 @@ def waiting_deps_transition(
     )
 
 
+def _issue_phases_from_state(state: Mapping[str, Any]) -> dict[int, dict[str, str]]:
+    raw = state.get("issue_phases") or {}
+    out: dict[int, dict[str, str]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, entry in raw.items():
+        try:
+            num = int(key)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        out[num] = {str(k): str(v) for k, v in entry.items()}
+    return out
+
+
 @dataclass
 class QueueSnapshot:
     schema_version: int
@@ -423,6 +439,7 @@ class QueueSnapshot:
     observe_reopened: tuple[str, ...] = ()
     observe_unstarted_first_seen: tuple[tuple[str, str], ...] = ()
     waiting_deps: tuple[WaitingDepsEntry, ...] = ()
+    issue_phases: Mapping[int, Mapping[str, str]] = field(default_factory=dict)
 
     @property
     def active_requests(self) -> list[QueueRequest]:
@@ -851,6 +868,7 @@ class QueueStore:
                 for k, v in (state.get("observe_unstarted_first_seen") or {}).items()
             ),
             waiting_deps=waiting_deps,
+            issue_phases=_issue_phases_from_state(state),
         )
 
     def apply_waiting_deps(self, transition: WaitingDepsTransition) -> WaitingDepsTransition:
@@ -1445,11 +1463,11 @@ class QueueStore:
         """Return stored phase progress for ``issue``, or ``None`` if never recorded."""
         with self.lock():
             state = self._load_state_unlocked()
-            all_phases = state.get("issue_phases") or {}
+            raw = state.get("issue_phases") or {}
             key = str(issue)
-            if key not in all_phases:
+            if key not in raw:
                 return None
-            entry = all_phases[key]
+            entry = raw[key]
             if not isinstance(entry, dict):
                 return None
             return {str(k): str(v) for k, v in entry.items()}

@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from issuesmith.queue_store import QueueStore
-from issuesmith.queue_triage import DONE_LABEL, deterministic_decision
+from issuesmith.config import get_config
+from issuesmith.queue_triage import deterministic_decision
 
 _FIXED_NOW = datetime(2026, 9, 1, 0, 0, tzinfo=timezone.utc)
 _NOW = _FIXED_NOW.isoformat()
@@ -46,9 +47,9 @@ class TestSubTriage:
         issue = {
             "state": "OPEN",
             "body": _VALID_BODY,
-            "labels": [{"name": DONE_LABEL["draft"]}],
+            "labels": [{"name": get_config().phase_labels("draft")[2]}],
         }
-        decision = deterministic_decision(req, issue)
+        decision = deterministic_decision(req, issue, recorded=None)
         assert decision.kind == "rejected"
         assert "scope:milestone" in decision.reason
 

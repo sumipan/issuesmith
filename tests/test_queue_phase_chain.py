@@ -215,25 +215,31 @@ def _chain_issue_body() -> str:
 
 class TestResolveNextPhase:
     def test_normal_issue_skips_sub_and_migrate(self, issuesmith_config):
-        from issuesmith import queue as qmod
+        from issuesmith.config import get_config
+        from issuesmith.projection import issue_progress
 
         labels = {"issuesmith:draft-done"}
-        assert qmod._resolve_applicable_next_phase("draft", labels) == "develop"
-        assert qmod._resolve_applicable_next_phase("develop", labels) == "merge"
-        assert qmod._resolve_applicable_next_phase("merge", labels) is None
+        progress = issue_progress(labels, None, get_config())
+        assert progress.next_phase(after="draft") == "develop"
+        assert progress.next_phase(after="develop") == "merge"
+        assert progress.next_phase(after="merge") is None
 
     def test_migration_issue_includes_migrate(self, issuesmith_config):
-        from issuesmith import queue as qmod
+        from issuesmith.config import get_config
+        from issuesmith.projection import issue_progress
 
         labels = {"issuesmith:draft-done", "scope:migration"}
-        assert qmod._resolve_applicable_next_phase("develop", labels) == "migrate"
-        assert qmod._resolve_applicable_next_phase("migrate", labels) == "merge"
+        progress = issue_progress(labels, None, get_config())
+        assert progress.next_phase(after="develop") == "migrate"
+        assert progress.next_phase(after="migrate") == "merge"
 
     def test_milestone_parent_skips_develop(self, issuesmith_config):
-        from issuesmith import queue as qmod
+        from issuesmith.config import get_config
+        from issuesmith.projection import issue_progress
 
         labels = {"issuesmith:draft-done", "scope:milestone"}
-        assert qmod._resolve_applicable_next_phase("draft", labels) == "sub"
+        progress = issue_progress(labels, None, get_config())
+        assert progress.next_phase(after="draft") == "sub"
 
 
 class TestQueueChainEnqueue:
@@ -276,7 +282,7 @@ class TestQueueChainEnqueue:
             "body": _chain_issue_body(),
         }
         snap = store.snapshot()
-        result = qmod._try_enqueue_queue_chain(store, entry, snap, issue)
+        result = qmod._try_enqueue_queue_chain(store, entry, snap, issue, None)
         assert result is not None
         chained = store.effective_request(store.snapshot(), result.request_id)
         assert chained is not None
@@ -313,7 +319,7 @@ class TestQueueChainEnqueue:
             "body": _chain_issue_body(),
         }
         snap = store.snapshot()
-        result = qmod._try_enqueue_queue_chain(store, entry, snap, issue)
+        result = qmod._try_enqueue_queue_chain(store, entry, snap, issue, None)
         assert result is not None
         chained = store.effective_request(store.snapshot(), result.request_id)
         assert chained is not None

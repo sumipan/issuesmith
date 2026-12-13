@@ -577,16 +577,6 @@ def _done_first_line(done_dir: Path, uuid: str) -> str:
     return text.splitlines()[0].strip()
 
 
-def _phase_from_labels(labels: set[str], ns: str, config: "IssuesmithConfig") -> str:
-    for p in config.phases:
-        if f"{ns}:{p.name}-running" in labels:
-            return p.name
-    for lbl in labels:
-        if lbl.startswith(f"{ns}:") and lbl.endswith("-running"):
-            return lbl[len(ns) + 1 : -len("-running")]
-    return ""
-
-
 def _namespace_for_key(key: str, config: "IssuesmithConfig") -> str:
     head = key.split(":", 1)[0]
     for wf in config.observe.workflows:
@@ -782,11 +772,17 @@ def _detect_failure_marks(
         if not closed_at:
             closed_at = "unknown"
 
-        labels = {
-            lbl["name"] if isinstance(lbl, dict) else str(lbl)
-            for lbl in issue_data.get("labels", [])
-        }
-        phase = _phase_from_labels(labels, config.label_namespace, config)
+        recorded = (
+            snapshot.issue_phases.get(issue)
+            if issue in snapshot.issue_phases
+            else None
+        )
+        phase = ""
+        if recorded:
+            for ph_name, st in recorded.items():
+                if st == "running":
+                    phase = ph_name
+                    break
         namespace = _namespace_for_key(st.key, config)
         from issuesmith.task_failure import failure_details_from_comments
 
@@ -1035,75 +1031,6 @@ def dataclass_replace_unstarted(obj: UnstartedTaskEvent, **changes: Any) -> Unst
     return replace(obj, **changes)
 
 
-def _phase_from_running_labels(labels: set[str], ns: str) -> str:
-    prefix = f"{ns}:"
-    for lbl in labels:
-        if lbl == f"{ns}:running":
-            return ""
-        if lbl.startswith(prefix) and lbl.endswith("-running"):
-            return lbl[len(prefix): -len("-running")]
-    return ""
-
-
-def _has_running_label(labels: set[str], ns: str) -> bool:
-    if f"{ns}:running" in labels:
-        return True
-    prefix = f"{ns}:"
-    return any(
-        lbl.startswith(prefix) and lbl.endswith("-running") for lbl in labels
-    )
-
-
-def _detect_dag_terminated_workflows(
-    client: "ForgePort",
-    config: "IssuesmithConfig",
-    obs_snapshot: "ObserveSnapshot | int",
-) -> list[ObserveEvent]:
-    from issuesmith.observe.dag_state import DagState, load_dag_states
-
-    if not config.observe.workflows:
-        return []
-
-    obs_snapshot = _as_obs_snapshot(obs_snapshot)
-    running_dir = config.paths.done_dir.parent / "running"
-    events: list[ObserveEvent] = []
-
-    for wf in config.observe.workflows:
-        wf_states = load_dag_states(
-            config.paths.exec_jsonl,
-            config.paths.done_dir,
-            running_dir,
-            workflow=wf.name,
-        )
-        for issue_num in sorted(wf_states):
-            state = wf_states.get(issue_num)
-            if not isinstance(state, DagState) or state.status != "failed":
-                continue
-            issue_data = obs_snapshot.get_issue(client, issue_num)
-            if issue_data is None:
-                continue
-            if str(issue_data.get("state", "")).upper() != "OPEN":
-                continue
-            current_labels = {
-                lbl["name"] if isinstance(lbl, dict) else str(lbl)
-                for lbl in issue_data.get("labels", [])
-            }
-            if not _has_running_label(current_labels, wf.label_namespace):
-                continue
-            phase = _phase_from_running_labels(current_labels, wf.label_namespace)
-            events.append(DagTerminatedEvent(
-                issue=issue_num,
-                key=state.key,
-                phase=phase,
-                failed_step=state.failed_step,
-                failed_uuid=state.failed_uuid,
-                result_path=state.failed_result_path,
-                namespace=wf.label_namespace,
-            ))
-
-    return events
-
-
 def _detect_dag_terminated_local(
     snapshot: "QueueSnapshot",
     config: "IssuesmithConfig",
@@ -1143,20 +1070,10 @@ def _detect_label_drift(
     config: "IssuesmithConfig",
     obs_snapshot: "ObserveSnapshot | int",
 ) -> list[ObserveEvent]:
-    from issuesmith.config import get_config
-    from issuesmith.ops.labels import (
-        ExecRecord,
-        exec_records_from_labels,
-        is_managed_label,
-    )
-    from issuesmith.ops.labels import (
-        project as labels_project,
-    )
+    from issuesmith.ops.labels import label_delta
 
     obs_snapshot = _as_obs_snapshot(obs_snapshot)
     events: list[ObserveEvent] = []
-    ns = get_config().label_namespace
-
     queued_issues = _live_request_issues(snapshot)
 
     for issue_num in sorted(_observed_issues(snapshot)):
@@ -1166,33 +1083,26 @@ def _detect_label_drift(
         if str(issue.get("state", "")).upper() != "OPEN":
             continue
 
-        current_labels = {
+        current_labels = [
             lbl["name"] if isinstance(lbl, dict) else str(lbl)
             for lbl in issue.get("labels", [])
-        }
-
-        if issue_num in queued_issues:
-            queue_state: str | None = "queued"
-            exec_recs: list[ExecRecord] = []
-        else:
-            queue_state = None
-            exec_recs = exec_records_from_labels(current_labels, ns)
-
-        desired = labels_project(
-            issue_num,
-            queue_state=queue_state,
-            exec_records=exec_recs,
-            andon_inbox=[],
+        ]
+        recorded = (
+            snapshot.issue_phases.get(issue_num)
+            if issue_num in snapshot.issue_phases
+            else None
         )
-
-        managed_current = {lbl for lbl in current_labels if is_managed_label(lbl, ns)}
-        to_add = desired - managed_current
-        to_remove = managed_current - desired
+        to_add, to_remove = label_delta(
+            current_labels,
+            recorded,
+            config,
+            queued=issue_num in queued_issues,
+        )
         if to_add or to_remove:
             events.append(LabelDriftEvent(
                 issue=issue_num,
-                add=tuple(sorted(to_add)),
-                remove=tuple(sorted(to_remove)),
+                add=tuple(to_add),
+                remove=tuple(to_remove),
             ))
 
     return events

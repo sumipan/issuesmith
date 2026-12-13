@@ -10,7 +10,7 @@ import yaml
 from ghdag.forge import get_forge
 
 from issuesmith.config import get_config, reset_config_cache
-from issuesmith.observe import _detect_dag_terminated_workflows, _detect_orphan_exec
+from issuesmith.observe import _detect_orphan_exec
 from issuesmith.observe.dag_state import DagState, load_dag_states
 from issuesmith.observe.events import DagTerminatedEvent
 from issuesmith.observe.policy import AndonAction, RemoveRunningLabelAction, evaluate, execute
@@ -48,43 +48,6 @@ def _failed_bump_dag(exec_path: Path, done_dir: Path, issue_num: int, *, generat
     exec_path.write_text('\n'.join((json.dumps(r) for r in rows)) + '\n', encoding='utf-8')
     (done_dir / 'b1').write_text('0', encoding='utf-8')
     (done_dir / 'b2').write_text('1', encoding='utf-8')
-
-def test_bump_running_label_emits_namespaced_event(env):
-    store, client, tmp_path = env
-    exec_path, done_dir, running_dir = _dirs(tmp_path)
-    cfg = _cfg_with_paths(tmp_path, exec_path, done_dir)
-    issue_num = client.issue_create('bump stuck', 'body')
-    client.issue_update(issue_num, labels_add=['bump:running'])
-    _failed_bump_dag(exec_path, done_dir, issue_num)
-    events = _detect_dag_terminated_workflows(client, cfg, cfg.observe.max_api_calls)
-    assert len(events) == 1
-    ev = events[0]
-    assert isinstance(ev, DagTerminatedEvent)
-    assert ev.namespace == 'bump'
-    assert ev.issue == issue_num
-    assert ev.phase == ''
-    actions = evaluate([ev], cfg.observe)
-    assert not any((isinstance(a, RemoveRunningLabelAction) for a in actions))
-    andon_actions = [a for a in actions if isinstance(a, AndonAction)]
-    assert len(andon_actions) == 1
-    assert andon_actions[0].namespace == 'bump'
-    assert andon_actions[0].kind == 'blocked'
-
-def test_wsl_develop_running_sets_phase(env):
-    store, client, tmp_path = env
-    exec_path, done_dir, running_dir = _dirs(tmp_path)
-    cfg = _cfg_with_paths(tmp_path, exec_path, done_dir)
-    issue_num = client.issue_create('wsl stuck', 'body')
-    client.issue_update(issue_num, labels_add=['wsl:develop-running'])
-    key = f'wsl:develop:{issue_num}'
-    rows = [{'uuid': 'd1', 'idempotency_key': key, 'depends': [], 'annotations': {'step_name': 'p1'}}, {'uuid': 'd2', 'idempotency_key': key, 'depends': ['d1'], 'annotations': {'step_name': 'p2'}}]
-    exec_path.write_text('\n'.join((json.dumps(r) for r in rows)) + '\n', encoding='utf-8')
-    (done_dir / 'd1').write_text('0', encoding='utf-8')
-    (done_dir / 'd2').write_text('1', encoding='utf-8')
-    events = _detect_dag_terminated_workflows(client, cfg, cfg.observe.max_api_calls)
-    assert len(events) == 1
-    assert events[0].phase == 'develop'
-    assert events[0].namespace == 'wsl'
 
 def test_bump_dag_terminated_auto_resolves_without_in_flight(env, monkeypatch):
     store, client, tmp_path = env

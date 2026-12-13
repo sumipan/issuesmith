@@ -13,7 +13,7 @@ from issuesmith.milestone import (
     validate_children,
 )
 from issuesmith.queue_store import QueueStore
-from issuesmith.queue_triage import DONE_LABEL
+from issuesmith.config import get_config
 from tests.legacy_text import ADD, CHANGE_TYPE, DESCRIPTION, FILE_PATH, REPOSITORY
 
 # Split-plan / section vocabulary comes from the language pack (EN in tests); the
@@ -76,8 +76,8 @@ def _parent_issue(**overrides):
         "state": "OPEN",
         "labels": [
             {"name": "scope:milestone"},
-            {"name": DONE_LABEL["draft"]},
-            {"name": DONE_LABEL["sub"]},
+            {"name": get_config().phase_labels("draft")[2]},
+            {"name": get_config().phase_labels("sub")[2]},
         ],
         "body": _PARENT_BODY,
         "milestone": {"number": 1},
@@ -255,8 +255,8 @@ class TestChainRules:
                     "state": "OPEN",
                     "labels": [
                         {"name": "scope:milestone"},
-                        {"name": DONE_LABEL["draft"]},
-                        {"name": DONE_LABEL["sub"]},
+                        {"name": get_config().phase_labels("draft")[2]},
+                        {"name": get_config().phase_labels("sub")[2]},
                     ],
                     "body": _PARENT_BODY,
                     "milestone": {"number": 1},
@@ -298,7 +298,7 @@ class TestChainRules:
                     "state": "OPEN",
                     "labels": [
                         {"name": "scope:milestone"},
-                        {"name": DONE_LABEL["draft"]},
+                        {"name": get_config().phase_labels("draft")[2]},
                     ],
                     "body": _PARENT_BODY,
                     "milestone": {"number": 1},
@@ -351,7 +351,7 @@ def test_parked_milestone_sub_request_is_not_reenqueued(tmp_path):
                 "state": "OPEN",
                 "labels": [
                     {"name": "scope:milestone"},
-                    {"name": DONE_LABEL["draft"]},
+                    {"name": get_config().phase_labels("draft")[2]},
                 ],
                 "body": _PARENT_BODY,
                 "milestone": {"number": 1},

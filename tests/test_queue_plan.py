@@ -6,6 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from issuesmith.queue import (
     QueuePlan,
     apply,
@@ -277,6 +279,71 @@ _BODY_WITH_OPEN_DEP = (
     + "| --- | --- |\n"
     + "| 1 | #99 |\n"
 )
+
+
+def test_plan_dispatch_develop_when_record_shows_draft_done(tmp_path, monkeypatch):
+    """Refs #9446 — develop dispatches from record without done label on the Issue."""
+    from issuesmith.config import reset_config_cache
+    from issuesmith import queue as qmod
+    from tests.conftest import _write_nexus_config
+
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_nexus_config(tmp_path)))
+    reset_config_cache()
+
+    store = _store(tmp_path)
+    store.set_issue_phases(10, {"draft": "done"})
+    store.enqueue(
+        issue=10,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    client = _ready_client(10)
+    _patch_dispatch_gates(monkeypatch, qmod)
+    queue_plan = plan(store, client, now=_FIXED_NOW)
+    assert len(queue_plan.entries) == 1
+    assert queue_plan.entries[0].decision == "dispatch"
+    assert queue_plan.entries[0].reason == "ok"
+
+
+def test_plan_waits_when_record_empty_but_label_shows_draft_done(tmp_path, monkeypatch):
+    """Refs #9446 — empty record ignores misleading done label on the Issue."""
+    from issuesmith.config import get_config, reset_config_cache
+    from issuesmith import queue as qmod
+    from tests.conftest import _write_nexus_config
+
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_nexus_config(tmp_path)))
+    reset_config_cache()
+
+    done = get_config().phase_labels("draft")[2]
+    store = _store(tmp_path)
+    store.set_issue_phases(10, {})
+    store.enqueue(
+        issue=10,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    issue = {
+        "state": "OPEN",
+        "title": "t",
+        "body": _VALID_BODY,
+        "labels": [{"name": done}],
+    }
+    client = _ProdShapeClient(
+        issues={10: issue},
+        open_issue_rows=[{**issue, "number": 10, "state": "open", "labels": [done]}],
+    )
+    _patch_dispatch_gates(monkeypatch, qmod)
+    ok, detail = qmod.phase_preconditions("develop", issue, client, 10, {})
+    assert ok is False
+    assert "draft-done" in detail
 
 
 def test_plan_waiting_high_does_not_block_normal(tmp_path, monkeypatch):
