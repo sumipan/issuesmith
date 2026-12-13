@@ -10,7 +10,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from issuesmith import recovery
-from issuesmith.queue import phase_preconditions, redispatch_label_plan
+from issuesmith.config import get_config
+from issuesmith.queue import phase_preconditions
 
 
 class FakeClient:
@@ -157,13 +158,13 @@ def test_plan_redispatch_when_consumed_and_generation_available(
 
 @pytest.mark.parametrize("phase", ["draft", "develop", "merge"])
 def test_required_labels_satisfy_phase_preconditions(phase: str) -> None:
-    required, to_remove = redispatch_label_plan(phase)
+    required = get_config().required_labels(phase)
     labels = set(required)
     issue = {"state": "OPEN", "labels": [{"name": lab} for lab in labels]}
     client = FakeClient(
         prs=[{"number": 1, "title": "feat", "body": "Closes #99"}] if phase == "merge" else []
     )
-    ok, reason = phase_preconditions(phase, issue, client, 99)
+    ok, reason = phase_preconditions(phase, issue, client, 99, recorded=None)
     assert ok, f"phase={phase} labels={labels} reason={reason}"
 
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 
 from issuesmith import projection
 from issuesmith.cli_errors import ERROR_EXIT
@@ -178,6 +178,30 @@ def add_attention(
         print(f"WARNING: attention projection failed for #{issue_number}: {exc}", file=sys.stderr)
 
 
+def label_delta(
+    labels: Iterable[str],
+    recorded: Mapping[str, str] | None,
+    config: IssuesmithConfig,
+    *,
+    queued: bool = False,
+    andon_kinds: Iterable[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Managed-label delta from queue record vs Issue labels (#9446)."""
+    progress = projection.issue_progress(labels, recorded, config)
+    andon = (
+        frozenset(andon_kinds)
+        if andon_kinds is not None
+        else progress.state.andon_kinds
+    )
+    state = replace(
+        progress.state,
+        queued=queued,
+        andon_kinds=andon,
+    )
+    desired = projection.project(state, config)
+    return projection.diff(labels, desired, config)
+
+
 def apply(client: Any, issue: dict[str, Any], desired: set[str]) -> None:
     """Apply label delta to bring issue to desired label set.
 
@@ -320,20 +344,13 @@ def reconcile(
             continue
 
         current_labels = _label_names(issue.get("labels", []))
-        from_labels = projection.state_from_labels(current_labels, cfg)
         stored_phases = store.issue_phases(num)
-        if stored_phases is not None:
-            phases = stored_phases
-        else:
-            phases = dict(from_labels.phases)
-        state = replace(
-            from_labels,
-            phases=phases,
+        to_add, to_remove = label_delta(
+            current_labels,
+            stored_phases,
+            cfg,
             queued=num in queued_issues,
-            andon_kinds=frozenset(a.kind for a in andon_by_issue.get(num, [])),
-        )
-        to_add, to_remove = projection.diff(
-            current_labels, projection.project(state, cfg), cfg
+            andon_kinds=(a.kind for a in andon_by_issue.get(num, [])),
         )
 
         if to_add or to_remove:

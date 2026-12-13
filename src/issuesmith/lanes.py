@@ -6,7 +6,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
 from zoneinfo import ZoneInfo
@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 from ghdag.forge import ForgePort
 
 from issuesmith.config import ConfigError, IssuesmithConfig
-from issuesmith.projection import state_from_labels
-from issuesmith.queue import next_phase, phase_preconditions
+from issuesmith.projection import IssueProgress, issue_progress
+from issuesmith.queue import phase_preconditions
 from issuesmith.queue_store import QueueSnapshot, in_flight_by_engine
 
 
@@ -187,22 +187,44 @@ def save_report_state(path: Path, state: dict[str, Any]) -> None:
         raise
 
 
+def _progress_for_issue(
+    labels: Iterable[str],
+    issue: int,
+    snapshot: QueueSnapshot,
+    config: IssuesmithConfig,
+) -> IssueProgress:
+    recorded = snapshot.issue_phases.get(issue) if issue in snapshot.issue_phases else None
+    return issue_progress(labels, recorded, config)
+
+
 def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig) -> int | None:
-    """Count closed issues whose labels indicate final phase done since ``since_iso``."""
+    """Count closed issues whose record shows final phase done since ``since_iso``."""
     if not since_iso.strip():
         return None
     try:
         since = datetime.fromisoformat(since_iso)
     except ValueError:
         return None
-    merge_done_label = config.phase_labels(config.phases[-1].name)[2]
+    if not config.phases:
+        return 0
+    final_phase = config.phases[-1].name
+    from issuesmith.queue_store import QueueStore
+
+    snap = QueueStore().snapshot()
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    since_param = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + "Z"
     try:
-        issues = client.list_issues(label=merge_done_label, state="closed")
+        issues = client.api_request(
+            "issues?state=closed&per_page=100&since=" + since_param, paginate=True
+        )
     except Exception:
         return None
     count = 0
-    for item in issues:
+    for item in issues or []:
         if not isinstance(item, dict):
+            continue
+        if item.get("pull_request") is not None:
             continue
         closed_at = str(item.get("closed_at") or "")
         if not closed_at:
@@ -213,45 +235,47 @@ def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig
             continue
         if closed < since.astimezone(closed.tzinfo):
             continue
+        num = item.get("number")
+        if not isinstance(num, int):
+            continue
         labels = [
             str(lab.get("name") if isinstance(lab, dict) else lab)
             for lab in (item.get("labels") or [])
         ]
-        if classify(labels, config, closed=True) == "done":
+        recorded = snap.issue_phases.get(num) if num in snap.issue_phases else None
+        progress = issue_progress(labels, recorded, config)
+        if progress.status(final_phase) == "done":
             count += 1
     return count
 
 
 def classify(
-    labels: Iterable[str],
-    config: IssuesmithConfig,
+    progress: IssueProgress,
     *,
     closed: bool = False,
 ) -> str:
     """Return status: done | busy | blocked | candidate."""
-    label_list = list(labels)
     if closed:
         return "done"
-    terminal = set(config.terminal_labels)
-    if terminal & set(label_list):
+    config = progress.config
+    if any(progress.has(lab) for lab in config.terminal_labels):
         return "done"
-    st = state_from_labels(label_list, config)
-    if st.andon_kinds or st.waiting:
+    if progress.state.andon_kinds or progress.state.waiting:
         return "blocked"
-    if st.queued:
+    if progress.state.queued:
         return "busy"
-    if any(status == "running" for status in st.phases.values()):
+    if any(progress.status(ph.name) == "running" for ph in config.phases):
         return "busy"
-    if config.phases and all(st.phases.get(ph.name) == "done" for ph in config.phases):
+    if config.phases and all(progress.status(ph.name) == "done" for ph in config.phases):
         return "done"
     for ph in config.phases:
-        status = st.phases.get(ph.name)
-        if status == "done":
+        st = progress.status(ph.name)
+        if st == "done":
             continue
-        if status == "running":
+        if st == "running":
             return "busy"
         return "candidate"
-    if st.phases:
+    if progress.state.phases:
         return "busy"
     return "candidate"
 
@@ -436,7 +460,8 @@ def plan(
         info = _issue_view(number)
         if info is None:
             return
-        status = classify(info.labels, config, closed=info.state.lower() == "closed")
+        progress = _progress_for_issue(info.labels, number, snapshot, config)
+        status = classify(progress, closed=info.state.lower() == "closed")
         if status == "done":
             return
         if status == "blocked":
@@ -453,7 +478,7 @@ def plan(
             return
         if status != "candidate":
             return
-        issue_phase = next_phase(info.labels)
+        issue_phase = progress.next_phase()
         if issue_phase is None:
             lane_plan.waits.append(
                 _lane_wait_row(
@@ -489,7 +514,8 @@ def plan(
             info = _issue_view(number)
             if info is None:
                 break
-            status = classify(info.labels, config, closed=info.state.lower() == "closed")
+            progress = _progress_for_issue(info.labels, number, snapshot, config)
+            status = classify(progress, closed=info.state.lower() == "closed")
             if status == "done":
                 continue
             _consider_lane_head(lane_name, lane_index, number)
@@ -501,10 +527,11 @@ def plan(
         info = _issue_view(number)
         if info is None:
             continue
-        status = classify(info.labels, config, closed=info.state.lower() == "closed")
+        progress = _progress_for_issue(info.labels, number, snapshot, config)
+        status = classify(progress, closed=info.state.lower() == "closed")
         if status != "candidate":
             continue
-        issue_phase = next_phase(info.labels)
+        issue_phase = progress.next_phase()
         if issue_phase is None:
             lane_plan.waits.append(
                 _lane_wait_row(
@@ -567,7 +594,14 @@ def plan(
                 )
             )
             continue
-        ok, why = phase_preconditions(phase, payload, client, number)
+        recorded = (
+            snapshot.issue_phases.get(number)
+            if number in snapshot.issue_phases
+            else None
+        )
+        ok, why = phase_preconditions(
+            phase, payload, client, number, recorded=recorded
+        )
         if not ok:
             lane_plan.waits.append(
                 _lane_wait_row(
@@ -699,6 +733,7 @@ def _lane_status_for_ledger(
     issues: Mapping[int, IssueView],
     occupied: set[int],
     config: IssuesmithConfig,
+    snapshot: QueueSnapshot,
 ) -> dict[str, str]:
     out: dict[str, str] = {}
     for lane, numbers in ledger.lanes.items():
@@ -714,16 +749,15 @@ def _lane_status_for_ledger(
             if info is None:
                 head = head or f"unknown #{number}"
                 continue
-            status = classify(
-                info.labels, config, closed=info.state.lower() == "closed"
-            )
+            progress = _progress_for_issue(info.labels, number, snapshot, config)
+            status = classify(progress, closed=info.state.lower() == "closed")
             if status == "done":
                 continue
             if status == "blocked":
                 head = head or f"blocked #{number}"
                 continue
             if status == "candidate":
-                phase = next_phase(info.labels)
+                phase = progress.next_phase()
                 head = head or (
                     f"ready #{number} ({phase})" if phase is not None else f"ready #{number}"
                 )
@@ -768,7 +802,9 @@ def check(
     generated_at = now.astimezone(ZoneInfo(config.timezone)).isoformat()
     return LaneCheck(
         plan=lane_plan,
-        lane_status=_lane_status_for_ledger(ledger, issues, occupied, config),
+        lane_status=_lane_status_for_ledger(
+            ledger, issues, occupied, config, snapshot
+        ),
         in_flight=in_flight,
         held=held,
         queued=queued,

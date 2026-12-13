@@ -125,6 +125,7 @@ def test_deterministic_decision_develop_rejects_scope_milestone():
                 {"name": "scope:milestone"},
             ],
         },
+        recorded=None,
     )
     assert decision.kind == "rejected"
     assert decision.add_rejected_label is True
@@ -150,6 +151,7 @@ def test_draft_rejects_unsupported_target_repo(tmp_path: Path, monkeypatch: pyte
     decision = deterministic_decision(
         req,
         {"state": "OPEN", "title": "t", "body": _UNSUPPORTED_REPO_BODY, "labels": []},
+        recorded=None,
     )
     assert decision.kind == "rejected"
     assert decision.comment is True
@@ -182,6 +184,7 @@ def test_develop_rejects_unsupported_target_repo(tmp_path: Path, monkeypatch: py
             "body": _UNSUPPORTED_REPO_BODY,
             "labels": [{"name": "issuesmith:draft-done"}],
         },
+        recorded=None,
     )
     assert decision.kind == "rejected"
     assert decision.comment is True
@@ -209,6 +212,7 @@ def test_supported_target_repo_is_kept(tmp_path: Path, monkeypatch: pytest.Monke
     decision = deterministic_decision(
         req,
         {"state": "OPEN", "title": "t", "body": _SUPPORTED_REPO_BODY, "labels": []},
+        recorded=None,
     )
     assert decision.kind == "keep"
 
@@ -231,6 +235,7 @@ def test_draft_without_target_repo_is_kept_for_b1(tmp_path: Path, monkeypatch: p
     decision = deterministic_decision(
         req,
         {"state": "OPEN", "title": "t", "body": "design text only", "labels": []},
+        recorded=None,
     )
     assert decision.kind == "keep"
 

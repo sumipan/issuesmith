@@ -338,7 +338,7 @@ def test_phase_preconditions_block_unparsed_dependency_section(monkeypatch):
     # ASCII fixture data: prose mention only, no table row / list item.
     body = _BODY_QUEUE + "\n## Dependencies\n\nwaits for #2999 to land\n"
     issue = {"state": "OPEN", "labels": [], "body": body, "title": "t"}
-    ok, why = qmod.phase_preconditions("draft", issue, _Client(), 10)
+    ok, why = qmod.phase_preconditions("draft", issue, _Client(), 10, recorded=None)
     assert ok is False
     assert "#2999" in why
 
@@ -384,7 +384,7 @@ def test_phase_preconditions_block_unsatisfied_deps(phase, monkeypatch):
             "issuesmith.preconditions.find_open_prs_closing_issue",
             lambda *a, **k: [1],
         )
-    ok, why = qmod.phase_preconditions(phase, issue, client, 10)
+    ok, why = qmod.phase_preconditions(phase, issue, client, 10, recorded=None)
     assert ok is False
     assert why == "dependencies not satisfied"
 
@@ -541,7 +541,8 @@ def test_b1_failed_design_releases_when_exec_all_done(tmp_path, monkeypatch):
             return {"number": number, "state": "OPEN", "labels": [{"name": "scope:milestone"}]}
 
     entry = {"issue": 4163, "engine": "claude", "role": "design"}
-    assert qmod._in_flight_should_release(Client(), entry) is True
+    snap = _store(tmp_path).snapshot()
+    assert qmod._in_flight_should_release(Client(), entry, snap) is True
 
 
 def test_b1_failed_design_stays_when_exec_incomplete(tmp_path, monkeypatch):
@@ -565,6 +566,7 @@ def test_b1_failed_design_stays_when_exec_incomplete(tmp_path, monkeypatch):
             return {"number": number, "state": "OPEN", "labels": [{"name": "scope:milestone"}]}
 
     entry = {"issue": 4163, "engine": "claude", "role": "design"}
-    assert qmod._in_flight_should_release(Client(), entry) is False
+    snap = _store(tmp_path).snapshot()
+    assert qmod._in_flight_should_release(Client(), entry, snap) is False
 
 

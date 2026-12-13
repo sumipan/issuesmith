@@ -70,11 +70,6 @@ def _labels_to_add(cfg, current: set[str]) -> list[str]:
     milestone = cfg.milestone_label
     if milestone and milestone not in current:
         out.append(milestone)
-    design = cfg.design_phase()
-    if design is not None:
-        _, _, done = cfg.phase_labels(design.name)
-        if done not in current:
-            out.append(done)
     return sorted(out)
 
 

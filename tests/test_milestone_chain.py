@@ -6,14 +6,13 @@ from datetime import datetime, timezone
 
 import pytest
 
-from issuesmith.config import MilestoneChainConfig, reset_config_cache
+from issuesmith.config import MilestoneChainConfig, get_config, reset_config_cache
 from issuesmith.language import EN
 from issuesmith.milestone import (
     advance_milestone_chains,
     validate_children,
 )
 from issuesmith.queue_store import QueueStore
-from issuesmith.queue_triage import DONE_LABEL
 from tests.legacy_text import ADD, CHANGE_TYPE, DESCRIPTION, FILE_PATH, REPOSITORY
 
 # Split-plan / section vocabulary comes from the language pack (EN in tests); the
@@ -76,8 +75,8 @@ def _parent_issue(**overrides):
         "state": "OPEN",
         "labels": [
             {"name": "scope:milestone"},
-            {"name": DONE_LABEL["draft"]},
-            {"name": DONE_LABEL["sub"]},
+            {"name": get_config().phase_labels("draft")[2]},
+            {"name": get_config().phase_labels("sub")[2]},
         ],
         "body": _PARENT_BODY,
         "milestone": {"number": 1},
@@ -234,9 +233,58 @@ class TestValidateChildren:
         assert "example/host" in failure
         assert "sumipan/other" in failure
 
+    def test_validate_children_v5_uses_issue_phases_when_passed(self):
+        """Refs #9446 AC12 — chain validation reads record; without it, labels apply."""
+        parent = {
+            "number": 100,
+            "body": _PARENT_BODY,
+            "milestone": {"number": 1},
+            "labels": [],
+        }
+        child = {
+            "number": 101,
+            "body": _CHILD_BODY,
+            "milestone": {"number": 1},
+            "labels": [],
+        }
+        client = FakeClient(issues={101: child})
+        without_phases = validate_children(parent, [child], client=client)
+        assert without_phases.passed is False
+        assert any("V5" in item for item in without_phases.results[0].failures)
+
+        with_phases = validate_children(
+            parent,
+            [child],
+            client=client,
+            issue_phases={101: {"draft": "done"}},
+        )
+        assert with_phases.passed is True
+
 
 class TestChainRules:
 
+
+    def test_parent_record_draft_done_enqueues_sub_without_phase_labels(self, tmp_path):
+        """Refs #9446 AC6 — milestone chain reads draft done from the phase record."""
+        store = _store(tmp_path)
+        store.set_issue_phases(100, {"draft": "done"})
+        client = FakeClient(
+            issues={
+                100: {
+                    "number": 100,
+                    "state": "OPEN",
+                    "labels": [{"name": "scope:milestone"}],
+                    "body": _PARENT_BODY,
+                    "milestone": {"number": 1},
+                },
+            },
+        )
+        advance_milestone_chains(store, client, _chain_config())
+        snap = store.snapshot()
+        assert len(snap.active_order) == 1
+        req = snap.requests[snap.active_order[0]]
+        assert req.issue == 100
+        assert req.phase == "sub"
 
     def test_auto_develop_false_skips_develop_enqueue(self, tmp_path):
         store = _store(tmp_path)
@@ -255,8 +303,8 @@ class TestChainRules:
                     "state": "OPEN",
                     "labels": [
                         {"name": "scope:milestone"},
-                        {"name": DONE_LABEL["draft"]},
-                        {"name": DONE_LABEL["sub"]},
+                        {"name": get_config().phase_labels("draft")[2]},
+                        {"name": get_config().phase_labels("sub")[2]},
                     ],
                     "body": _PARENT_BODY,
                     "milestone": {"number": 1},
@@ -298,7 +346,7 @@ class TestChainRules:
                     "state": "OPEN",
                     "labels": [
                         {"name": "scope:milestone"},
-                        {"name": DONE_LABEL["draft"]},
+                        {"name": get_config().phase_labels("draft")[2]},
                     ],
                     "body": _PARENT_BODY,
                     "milestone": {"number": 1},
@@ -351,7 +399,7 @@ def test_parked_milestone_sub_request_is_not_reenqueued(tmp_path):
                 "state": "OPEN",
                 "labels": [
                     {"name": "scope:milestone"},
-                    {"name": DONE_LABEL["draft"]},
+                    {"name": get_config().phase_labels("draft")[2]},
                 ],
                 "body": _PARENT_BODY,
                 "milestone": {"number": 1},

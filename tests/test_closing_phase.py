@@ -6,7 +6,6 @@ import yaml
 
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.queue import _closing_phase_name
-from issuesmith.queue_triage import get_terminal_without_merge
 from tests.conftest import NEXUS_DECLARATION_PHASES
 
 _SINGLE_DEVELOP_PHASES = [
@@ -83,36 +82,3 @@ def test_closing_phase_name_single_develop(tmp_path, monkeypatch) -> None:
     assert _closing_phase_name() == "develop"
 
 
-def test_terminal_without_merge_excludes_closing_done(tmp_path, monkeypatch) -> None:
-    """#7811 AC5."""
-    _write_cfg(
-        tmp_path,
-        monkeypatch,
-        {
-            "repo": "sumipan/issuesmith",
-            "phases": _SINGLE_DEVELOP_PHASES,
-            "terminal_labels": ["issuesmith:develop-done", "bump:done"],
-        },
-    )
-    terminal = get_terminal_without_merge()
-    assert "issuesmith:develop-done" not in terminal
-    assert "bump:done" in terminal
-
-
-def test_terminal_without_merge_excludes_cross_namespace_closing_done(
-    tmp_path, monkeypatch
-) -> None:
-    """#7811: ``<other-ns>:<closing>-done`` is also treated as closed-with-merge."""
-    _write_cfg(
-        tmp_path,
-        monkeypatch,
-        {
-            "repo": "sumipan/issuesmith",
-            "phases": _SINGLE_DEVELOP_PHASES,
-            "terminal_labels": ["issuesmith:develop-done", "wsl:develop-done", "bump:done"],
-        },
-    )
-    terminal = get_terminal_without_merge()
-    assert "wsl:develop-done" not in terminal
-    assert "issuesmith:develop-done" not in terminal
-    assert "bump:done" in terminal
