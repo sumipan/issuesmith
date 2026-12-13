@@ -1588,7 +1588,7 @@ def main(argv: list[str]) -> int:
     try:
         validate_step_requires(get_config().steps)
     except ConfigError as exc:
-        return fail("CONFIG_ERROR", str(exc), exc.hint)
+        return fail(exc.code, exc.message, exc.hint)
     if not argv:
         print(__doc__, file=sys.stderr)
         return 2

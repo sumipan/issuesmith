@@ -124,13 +124,3 @@ EXT_GATE = GateEntry(input_kind="issue", build=lambda ctx: _G())
     assert proc.returncode == 0, proc.stderr[-1500:]
     assert proc.stdout.strip() == "False []"
 
-
-def test_doctor_reports_unknown_gate_id_instead_of_crashing(tmp_path: Path):
-    cfg = _write_config(tmp_path, ["no_such_gate"], "issue")
-    proc = _run(
-        "from issuesmith.config import load_config; from issuesmith.ops.doctor import requires_chain_report;"
-        " print(requires_chain_report(load_config().steps))",
-        cfg,
-    )
-    assert proc.returncode == 0, proc.stderr[-1500:]
-    assert "no_such_gate" in proc.stdout

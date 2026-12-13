@@ -803,15 +803,12 @@ def _cmd_config(argv: list[str]) -> int:
         return 0
     if args.subcmd != "show":
         return fail("UNKNOWN_COMMAND", f"unknown config subcommand: {args.subcmd}")
-    from issuesmith.config import ConfigError, get_config
+    from issuesmith.config import get_config
     from issuesmith.gates import validate_step_requires
 
     cfg = get_config()
+    validate_step_requires(cfg.steps)
     print(json.dumps(asdict(cfg), default=_json_default, indent=2))
-    try:
-        validate_step_requires(cfg.steps)
-    except ConfigError as exc:
-        return fail("CONFIG_ERROR", f"invalid requires: {exc}")
     return 0
 
 

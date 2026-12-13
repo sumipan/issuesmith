@@ -118,7 +118,14 @@ def test_new_phase_keys_loaded_with_defaults(tmp_path, monkeypatch):
                     "advance_when": ["deps_terminal"],
                 }
             ],
-            "steps": {"p1": {"andon_when": ["external_leak.target_unknown"], "accepts": []}},
+            "steps": {
+                "p1": {
+                    "input_kind": "worktree",
+                    "requires": ["external_leak"],
+                    "andon_when": ["external_leak.target_unknown"],
+                    "accepts": [],
+                }
+            },
         },
     )
     cfg = load_config()
@@ -320,3 +327,152 @@ def test_advance_when_report_external_unresolved(tmp_path, monkeypatch):
     report = advance_when_report(cfg.phases)
     assert report.startswith("advance_when:")
     assert ref in report
+
+
+_MINIMAL_PHASES = [
+    {"name": "draft", "role": "design", "entry_step": "b1", "handler": "brushup"},
+]
+
+
+def _s1_step(**extra: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "module": "issuesmith.steps.foo",
+        "input_kind": "worktree",
+        "requires": ["lint"],
+    }
+    base.update(extra)
+    return base
+
+
+def test_andon_when_without_dot_raises(tmp_path, monkeypatch) -> None:
+    """Refs #9825 AC4 — andon_when values need a rule-id prefix."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": _MINIMAL_PHASES,
+            "steps": {"s1": _s1_step(andon_when=["flaky"])},
+        },
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_config()
+    exc = exc_info.value
+    assert exc.code == "CONFIG_ERROR"
+    assert "steps.s1.andon_when" in exc.message
+
+
+def test_andon_when_foreign_prefix_rejected_without_external_gate(
+    tmp_path, monkeypatch
+) -> None:
+    """Refs #9825 AC5 — rule prefix must match declared gates unless an external ref exists."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": _MINIMAL_PHASES,
+            "steps": {"s1": _s1_step(andon_when=["external_leak.secret_pattern"])},
+        },
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_config()
+    assert "lint" in (exc_info.value.hint or "")
+
+
+@pytest.mark.parametrize("field", ["requires", "recheck", "accepts"])
+def test_andon_when_foreign_prefix_allowed_with_external_gate(
+    tmp_path, monkeypatch, field: str
+) -> None:
+    """Refs #9825 AC5 — external gate on the step allows arbitrary rule prefixes."""
+    step = _s1_step(andon_when=["external_leak.secret_pattern"])
+    if field == "requires":
+        step["requires"] = ["lint", "external_leak"]
+    elif field == "recheck":
+        step["recheck"] = ["external_leak"]
+    else:
+        step["accepts"] = ["external_leak"]
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": _MINIMAL_PHASES,
+            "steps": {"s1": step},
+        },
+    )
+    load_config()
+
+
+def test_andon_when_without_gates_raises(tmp_path, monkeypatch) -> None:
+    """Refs #9825 AC6 — andon_when on a gateless step is rejected."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": _MINIMAL_PHASES,
+            "steps": {
+                "s1": {
+                    "module": "issuesmith.steps.foo",
+                    "andon_when": ["lint.command_failure"],
+                }
+            },
+        },
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_config()
+    assert "the step declares no gates" in (exc_info.value.hint or "")
+
+
+@pytest.mark.parametrize(
+    ("requires", "andon_when"),
+    [
+        (["pr_scope"], ["pr_diff_scope.out_of_scope", "derived_allow.test_weakened"]),
+        (["publish_diff"], ["design_lint.version_line_in_diff"]),
+    ],
+)
+def test_andon_when_accepts_gate_specific_rule_prefixes(
+    tmp_path, monkeypatch, requires: list[str], andon_when: list[str]
+) -> None:
+    """Refs #9825 AC7 — rule ids may use non-id gate rule prefixes."""
+    _write_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "repo": "example/app",
+            "phases": _MINIMAL_PHASES,
+            "steps": {
+                "s1": {
+                    "module": "issuesmith.steps.foo",
+                    "input_kind": "issue" if requires == ["publish_diff"] else "worktree",
+                    "requires": requires,
+                    "andon_when": andon_when,
+                }
+            },
+        },
+    )
+    load_config()
+
+
+def test_andon_when_custom_prefix_needs_external_gate(tmp_path, monkeypatch) -> None:
+    """Refs #9825 AC8 — custom andon prefix allowed when an external gate is declared."""
+    base = {
+        "repo": "example/app",
+        "phases": _MINIMAL_PHASES,
+        "steps": {
+            "s1": {
+                "module": "issuesmith.steps.foo",
+                "input_kind": "issue",
+                "requires": ["deps"],
+                "andon_when": ["custom.rule"],
+            }
+        },
+    }
+    _write_config(tmp_path, monkeypatch, base)
+    with pytest.raises(ConfigError):
+        load_config()
+
+    base["steps"]["s1"]["requires"] = ["deps", "mypkg.mod:GATE"]
+    _write_config(tmp_path, monkeypatch, base)
+    load_config()

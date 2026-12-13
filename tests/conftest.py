@@ -100,7 +100,13 @@ _NEXUS_CONFIG_PAYLOAD = {
         "sub-ready",
         "sub-done",
     ],
-    "steps": {"p1": {"andon_when": ["external_leak.target_unknown"]}},
+    "steps": {
+        "p1": {
+            "input_kind": "worktree",
+            "requires": ["external_leak"],
+            "andon_when": ["external_leak.target_unknown"],
+        }
+    },
 }
 
 _TEST_DECLARATION: dict[str, object] = {
