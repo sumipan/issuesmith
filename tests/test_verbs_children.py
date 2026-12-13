@@ -106,7 +106,7 @@ def test_plan_children_raises_on_unreadable_plan_row(local_client) -> None:
 
 
 def test_plan_children_rejects_duplicate_design_without_creation(local_client) -> None:
-    """Refs sumipan/nexus#6583 — duplicate design sections raise ChildPlanError."""
+    """Refs sumipan/issuesmith#6583 — duplicate design sections raise ChildPlanError."""
     parent = _create_parent(local_client, _parent_body_two_rows(duplicate_design=True))
     with pytest.raises(vchildren.ChildPlanError) as exc:
         vchildren.plan_children(local_client, parent, repo=_REPO)
@@ -125,7 +125,7 @@ def test_plan_children_draft_includes_sub_design_sections(local_client) -> None:
 
 
 def test_create_child_restores_yaml_and_dependencies(local_client) -> None:
-    """Refs sumipan/nexus#6583 — polished body keeps draft YAML and dependency block."""
+    """Refs sumipan/issuesmith#6583 — polished body keeps draft YAML and dependency block."""
     parent = _create_parent(local_client, _parent_body_two_rows())
     plan = vchildren.plan_children(local_client, parent, repo=_REPO)
     entry = plan.entries[0]
@@ -148,7 +148,7 @@ def test_create_child_restores_yaml_and_dependencies(local_client) -> None:
 
 
 def test_create_children_sequential_from_single_plan(local_client) -> None:
-    """Refs sumipan/nexus#6583 — one ChildPlan can create ordered rows sequentially."""
+    """Refs sumipan/issuesmith#6583 — one ChildPlan can create ordered rows sequentially."""
     # V6 treats only #NNN with 3+ digits as resolved; pad LocalForge numbering.
     for _ in range(998):
         local_client.issue_create("pad", "x")
@@ -167,7 +167,7 @@ def test_create_children_sequential_from_single_plan(local_client) -> None:
 
 
 def test_plan_children_rejects_dependency_without_issue_ref(local_client) -> None:
-    """Refs sumipan/nexus#8000 — prose-only plan dep fails before child creation."""
+    """Refs sumipan/issuesmith#8000 — prose-only plan dep fails before child creation."""
     lang = EN
     s = lang.sections
     body = (
@@ -191,7 +191,7 @@ def test_plan_children_rejects_dependency_without_issue_ref(local_client) -> Non
 
 
 def test_create_child_raises_when_link_missing_despite_milestone(local_client) -> None:
-    """Refs sumipan/nexus#6583 — milestone alone does not satisfy sub-issue link."""
+    """Refs sumipan/issuesmith#6583 — milestone alone does not satisfy sub-issue link."""
     parent = _create_parent(local_client, _parent_body_two_rows())
     plan = vchildren.plan_children(local_client, parent, repo=_REPO)
     entry = plan.entries[0]
@@ -204,7 +204,7 @@ def test_create_child_raises_when_link_missing_despite_milestone(local_client) -
 
 
 def test_create_child_reuses_existing_child(local_client) -> None:
-    """Refs sumipan/nexus#6583 — second create returns the same child number."""
+    """Refs sumipan/issuesmith#6583 — second create returns the same child number."""
     parent = _create_parent(local_client, _parent_body_two_rows())
     plan = vchildren.plan_children(local_client, parent, repo=_REPO)
     entry = plan.entries[0]
@@ -216,7 +216,7 @@ def test_create_child_reuses_existing_child(local_client) -> None:
 
 
 def test_create_child_does_not_write_on_prevalidation_failure(local_client) -> None:
-    """Refs sumipan/nexus#6583 — prevalidate failure does not create or link issues."""
+    """Refs sumipan/issuesmith#6583 — prevalidate failure does not create or link issues."""
     parent = _create_parent(local_client, _parent_body_two_rows())
     plan = vchildren.plan_children(local_client, parent, repo=_REPO)
     bad = vchildren.ChildPlanEntry(
@@ -236,7 +236,7 @@ def test_create_child_does_not_write_on_prevalidation_failure(local_client) -> N
 
 
 def test_widen_allow_paths_is_idempotent_and_preserves_body(local_client) -> None:
-    """Refs sumipan/nexus#6583 — widening paths twice does not duplicate allow_paths."""
+    """Refs sumipan/issuesmith#6583 — widening paths twice does not duplicate allow_paths."""
     body = (
         "```yaml\n"
         "target_repo: sumipan/issuesmith\n"
@@ -256,14 +256,14 @@ def test_widen_allow_paths_is_idempotent_and_preserves_body(local_client) -> Non
 
 
 def test_widen_allow_paths_returns_false_without_yaml(local_client) -> None:
-    """Refs sumipan/nexus#6583 — body without leading YAML is left unchanged."""
+    """Refs sumipan/issuesmith#6583 — body without leading YAML is left unchanged."""
     number = int(local_client.issue_create("plain", "## Design\n\nno yaml\n"))
     assert vchildren.widen_allow_paths(local_client, number, ["src/x.py"]) is False
     assert local_client.issue_get(number, fields=["body"])["body"] == "## Design\n\nno yaml\n"
 
 
 def test_widen_allow_paths_returns_false_for_empty_or_invalid_files(local_client) -> None:
-    """Refs sumipan/nexus#6583 — empty or all-invalid files never succeed."""
+    """Refs sumipan/issuesmith#6583 — empty or all-invalid files never succeed."""
     body = (
         "```yaml\n"
         "target_repo: sumipan/issuesmith\n"
