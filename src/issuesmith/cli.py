@@ -654,7 +654,7 @@ def _cmd_resume(argv: list[str]) -> int:
     parser.add_argument(
         "--workflow",
         default=None,
-        help="ghdag workflow name for --from (default: stem of paths.workflow, e.g. 'issuesmith')",
+        help="ghdag workflow name for --from (default: name in the workflow YAML at paths.workflow)",
     )
     parser.add_argument(
         "--handler",
