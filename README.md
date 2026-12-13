@@ -82,6 +82,8 @@ steps:
     module: issuesmith.lines.develop.review
   merge:
     module: issuesmith.lines.develop.merge
+  repair:
+    module: issuesmith.lines.develop.repair
 ```
 
 4. Start the watcher from the host root:
@@ -403,6 +405,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.lines.develop.pin` | Deterministic dependency pin bump step for the reference develop line. |
 | `issuesmith.lines.develop.prepare` | Prepare a git worktree for the reference develop line. |
 | `issuesmith.lines.develop.publish` | Develop line publish step: push branch and open or reuse a PR. |
+| `issuesmith.lines.develop.repair` | Repair step for requires violations in the reference develop line (#4276). |
 | `issuesmith.lines.develop.review` | Review step: branch freshness check, then review dispatch via requires. |
 | `issuesmith.lines.develop.verify` | Verify step placeholder; gates run via dispatch requires. |
 | `issuesmith.mcp` | MCP JSON-RPC 2.0 server over newline-delimited stdio. |
@@ -422,7 +425,6 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.ops.labels` | labels.py — phase/attention label projection and reconciliation (#3484 / #4807). |
 | `issuesmith.ops.preflight` | **Runtime environment** health check to run before driving the issuesmith pipeline. |
 | `issuesmith.ops.publish` | Deterministic publish helper for issuesmith P3 (#2742). |
-| `issuesmith.ops.repair_step` | Explicit repair step module for requires violations (#4276). |
 | `issuesmith.ops.version_bump` | Deterministic pyproject.toml version bump for issuesmith publish (#2766). |
 | `issuesmith.pins` | Pin version reading from pyproject.toml text. |
 | `issuesmith.pipeline_comments` | Pipeline comment filter for issuesmith. |
