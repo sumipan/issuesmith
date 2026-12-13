@@ -8,8 +8,8 @@ import pytest
 
 from issuesmith.contract import Andon
 from issuesmith.gate_registry import Violation
-from tests import test_dispatch_requires as _base
-from tests.test_dispatch_requires import (
+from tests import _requires_helpers as _helpers
+from tests._requires_helpers import (
     RepairStepBoundary,
     _fail_gate,
     _make_ctx,
@@ -19,7 +19,7 @@ from tests.test_dispatch_requires import (
     stand_in_repair_step,
 )
 
-nexus_config = _base.nexus_config
+nexus_config = _helpers.nexus_config
 
 pytestmark = pytest.mark.usefixtures("nexus_config")
 

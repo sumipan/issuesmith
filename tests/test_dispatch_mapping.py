@@ -13,7 +13,7 @@ from issuesmith.config import StepConfig
 from issuesmith.contract import Andon, StepResult, StepVerdict
 from issuesmith.engine import RetryReason, RetrySignal
 from issuesmith.ops.dispatch import map_step_result
-from tests.test_dispatch_requires import _fail_gate
+from tests._requires_helpers import _fail_gate
 
 # ---------------------------------------------------------------------------
 # Helpers
