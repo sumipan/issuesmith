@@ -5,13 +5,19 @@ LLM execution (_execute) is mocked throughout.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import subprocess
+import sys
+import types
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
 from ghdag.dag import parse_reply_block
 
+from issuesmith.config import StepConfig, reset_config_cache
 from issuesmith.engine import extract_status_values
 
 
@@ -53,6 +59,76 @@ def _make_step_cfg(requires: list[str] = None):
         input_kind="worktree",
         requires_declared=True,
     )
+
+
+@pytest.fixture(autouse=True)
+def declare_p1_in_steps(monkeypatch):
+    """Refs #9807 — ``requires_step=p1`` must name a declared step after gate auto-resolution."""
+    import issuesmith.config as config_mod
+
+    original_get = config_mod.get_config
+
+    def get_with_p1():
+        cfg = original_get()
+        existing = cfg.steps.get("p1")
+        if existing is not None and existing.requires:
+            return cfg
+        steps = dict(cfg.steps)
+        steps.setdefault(
+            "p1",
+            StepConfig(
+                module="",
+                requires=("lint",),
+                input_kind="worktree",
+                requires_declared=True,
+            ),
+        )
+        return dataclasses.replace(cfg, steps=steps)
+
+    monkeypatch.setattr(config_mod, "get_config", get_with_p1)
+
+
+def _write_task_exec(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    step_name: str,
+    task_uuid: str = "task-9807",
+) -> Path:
+    import issuesmith.config as config_mod
+
+    exec_path = tmp_path / "exec.jsonl"
+    exec_path.write_text(
+        json.dumps(
+            {
+                "uuid": task_uuid,
+                "annotations": {"step_name": step_name},
+                "idempotency_key": "issuesmith:impl:42",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    original_get = config_mod.get_config
+
+    def get_with_exec():
+        cfg = original_get()
+        return dataclasses.replace(
+            cfg,
+            paths=dataclasses.replace(cfg.paths, exec_jsonl=exec_path),
+        )
+
+    monkeypatch.setattr(config_mod, "get_config", get_with_exec)
+    monkeypatch.setenv("GHDAG_TASK_UUID", task_uuid)
+    return exec_path
+
+
+def _write_minimal_config(tmp_path: Path, monkeypatch, steps: dict) -> Path:
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump({"repo": "example/app", "steps": steps}), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    return cfg_path
 
 
 # ---------------------------------------------------------------------------
@@ -596,3 +672,248 @@ MY_GATE = GateEntry(
         {"worktree_path": str(tmp_path), "allow_paths": "- x.py", "base_branch": "main"},
     )
     assert gate_ref in gates
+
+
+# ---------------------------------------------------------------------------
+# #9807: run-guarded evaluates declared gates without --requires-step
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("requires_step_flag", [False, True], ids=["no_flag", "with_flag"])
+def test_declared_gate_blocks_with_and_without_requires_step(
+    tmp_path: Path,
+    monkeypatch,
+    fresh_repo: Path,
+    capsys,
+    requires_step_flag: bool,
+):
+    """Refs #9807 AC1 — declared step gates run with or without --requires-step."""
+    from issuesmith.engine import main as engine_main
+
+    _write_minimal_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "p1": {
+                "requires": ["lint"],
+                "input_kind": "worktree",
+            },
+        },
+    )
+    _write_task_exec(tmp_path, monkeypatch, step_name="p1")
+    template = tmp_path / "order.md"
+    template.write_text("static", encoding="utf-8")
+
+    loop_calls: list[bool] = []
+
+    argv = [
+        "run-guarded",
+        "implementation",
+        str(template),
+        "--success",
+        "IMPL_DONE",
+        "--failure-status",
+        "IMPL_FAILED",
+        "--emit-status",
+        "IMPL_DONE",
+        f"worktree_path={fresh_repo}",
+        "base_branch=main",
+        "allow_paths=- README.md",
+        "workflow_name=issuesmith",
+        "issue_number=42",
+    ]
+    if requires_step_flag:
+        argv.extend(["--requires-step", "p1"])
+
+    with patch("issuesmith.engine._run_emit_order", return_value=(0, "")):
+        with patch(
+            "issuesmith.ops.dispatch.run_requires_loop",
+            side_effect=lambda *a, **k: loop_calls.append(True) or 1,
+        ):
+            rc = engine_main(argv)
+
+    assert loop_calls == [True]
+    assert rc == 1
+    out = capsys.readouterr().out
+    block = parse_reply_block(out)
+    assert block is not None and block.status == "failed" and block.code == "IMPL"
+
+
+def test_order_of_undeclared_step_runs_without_gates(
+    tmp_path: Path, monkeypatch, fresh_repo: Path, capsys
+):
+    """Refs #9807 AC2 — unknown task step name skips gate evaluation."""
+    from issuesmith.engine import main as engine_main
+
+    _write_minimal_config(tmp_path, monkeypatch, {})
+    _write_task_exec(tmp_path, monkeypatch, step_name="orphan_step")
+    template = tmp_path / "order.md"
+    template.write_text("static", encoding="utf-8")
+    loop_calls: list[bool] = []
+
+    with patch("issuesmith.engine._run_emit_order", return_value=(0, "")):
+        with patch(
+            "issuesmith.ops.dispatch.run_requires_loop",
+            side_effect=lambda *a, **k: loop_calls.append(True) or 1,
+        ):
+            rc = engine_main(
+                [
+                    "run-guarded",
+                    "implementation",
+                    str(template),
+                    "--success",
+                    "IMPL_DONE",
+                    "--failure-status",
+                    "IMPL_FAILED",
+                    "--emit-status",
+                    "IMPL_DONE",
+                    f"worktree_path={fresh_repo}",
+                    "base_branch=main",
+                    "issue_number=42",
+                ]
+            )
+
+    assert not loop_calls
+    assert rc == 0
+    block = parse_reply_block(capsys.readouterr().out)
+    assert block is not None and block.status == "ok" and block.code == "IMPL_DONE"
+
+
+@pytest.mark.parametrize(
+    ("requires_step",),
+    [("p9",), ("other",)],
+    ids=["unknown_id", "mismatched_declared_step"],
+)
+def test_requires_step_cannot_name_another_step(
+    tmp_path: Path, monkeypatch, fresh_repo: Path, requires_step: str
+):
+    """Refs #9807 AC3 — invalid --requires-step does not invoke the LLM."""
+    from issuesmith.engine import main as engine_main
+
+    _write_minimal_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "p1": {"requires": ["lint"], "input_kind": "worktree"},
+            "other": {"requires": ["lint"], "input_kind": "worktree"},
+        },
+    )
+    _write_task_exec(tmp_path, monkeypatch, step_name="p1")
+    template = tmp_path / "order.md"
+    template.write_text("static", encoding="utf-8")
+    execute_calls: list[bool] = []
+
+    with patch(
+        "issuesmith.engine._execute",
+        side_effect=lambda *a, **k: execute_calls.append(True) or _make_proc(0, ""),
+    ):
+        rc = engine_main(
+            [
+                "run-guarded",
+                "implementation",
+                str(template),
+                "--success",
+                "IMPL_DONE",
+                "--failure-status",
+                "IMPL_FAILED",
+                f"worktree_path={fresh_repo}",
+                "base_branch=main",
+                "--requires-step",
+                requires_step,
+            ]
+        )
+
+    assert not execute_calls
+    assert rc != 0
+
+
+_GATED_STEP_MODULE = "issuesmith_test_run_guarded_nested"
+
+
+def test_order_inside_step_module_leaves_gates_to_dispatch(
+    tmp_path: Path, monkeypatch, fresh_repo: Path
+):
+    """Refs #9807 AC4 — nested run_guarded does not double-evaluate requires."""
+    from issuesmith.engine import run_guarded
+    from issuesmith.ops import dispatch
+
+    _write_minimal_config(
+        tmp_path,
+        monkeypatch,
+        {
+            "nested": {
+                "module": _GATED_STEP_MODULE,
+                "requires": ["lint"],
+                "input_kind": "worktree",
+            },
+        },
+    )
+
+    loop_calls: list[bool] = []
+
+    nested_template = tmp_path / "nested.md"
+    nested_template.write_text("nested", encoding="utf-8")
+    monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+
+    def run(ctx, step):  # noqa: ARG001
+        from issuesmith.contract import StepResult
+
+        with patch("issuesmith.engine._run_guarded_order", return_value=(0, "")):
+            run_guarded(
+                "implementation",
+                str(nested_template),
+                [f"worktree_path={fresh_repo}", "base_branch=main"],
+                success_statuses=["IMPL_DONE"],
+                failure_status="IMPL_FAILED",
+            )
+        return StepResult(status="done", markers=["IMPL_DONE"])
+
+    mod = types.ModuleType(_GATED_STEP_MODULE)
+    mod.run = run
+    monkeypatch.setitem(sys.modules, _GATED_STEP_MODULE, mod)
+
+    with patch("issuesmith.ops.dispatch.get_forge", return_value=MagicMock()):
+        with patch(
+            "issuesmith.ops.dispatch.run_requires_loop",
+            side_effect=lambda *a, **k: loop_calls.append(True) or None,
+        ):
+            rc = dispatch.main(
+                [
+                    "nested",
+                    f"worktree_path={fresh_repo}",
+                    "base_branch=main",
+                    "issue_number=42",
+                    "workflow_name=issuesmith",
+                ]
+            )
+
+    assert rc == 0
+    assert len(loop_calls) == 1
+
+
+def test_exit_override_ignores_commits_already_on_origin(tmp_path: Path):
+    """Refs #9807 AC5 — only commits past origin/<base> override a failed exit."""
+    from issuesmith.engine import OrderRun
+
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-b", "main")
+    _git(origin, "config", "user.email", "t@t.com")
+    _git(origin, "config", "user.name", "T")
+    (origin / "README.md").write_text("hi\n", encoding="utf-8")
+    _git(origin, "add", "README.md")
+    _git(origin, "commit", "-m", "on origin")
+
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", str(origin), str(clone)], check=True, capture_output=True)
+    _git(clone, "config", "user.email", "t@t.com")
+    _git(clone, "config", "user.name", "T")
+
+    on_origin = OrderRun(1, "PIPELINE_STATUS: IMPL_FAILED\n", ("IMPL_FAILED",))
+    assert not on_origin.exit_overridden(clone, "main")
+
+    (clone / "local.txt").write_text("x\n", encoding="utf-8")
+    _git(clone, "add", "local.txt")
+    _git(clone, "commit", "-m", "ahead of origin")
+    ahead = OrderRun(1, "", ())
+    assert ahead.exit_overridden(clone, "main")

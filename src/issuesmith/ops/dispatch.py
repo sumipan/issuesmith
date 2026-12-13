@@ -21,6 +21,7 @@ Exit code: the exit code of the rendered dispatch body (bash -o pipefail) as is;
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import importlib
 import inspect
@@ -48,6 +49,15 @@ from issuesmith.gate_registry import Violation
 from issuesmith.ops.labels import project_issue
 from issuesmith.projection import IssueState, is_final_step, phase_for_step
 from issuesmith.scope_gate import parse_allow_paths_from_ctx
+
+_step_body_active: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_step_body_active", default=False
+)
+
+
+def step_body_active() -> bool:
+    """True while dispatch is executing a step module body (not bash-only steps)."""
+    return _step_body_active.get()
 
 _cfg = get_config()
 REPO_ROOT = _cfg.root
@@ -212,6 +222,7 @@ def _try_python_step(step_id: str, context: dict[str, str]) -> int | None:
         f"[issuesmith-dispatch] python-step step={step_id} module={step.module}",
         file=sys.stderr,
     )
+    token = _step_body_active.set(True)
     try:
         # Only the step body runs guarded: the runner's own label projection, andon and
         # comments below happen outside (#4807).
@@ -222,6 +233,8 @@ def _try_python_step(step_id: str, context: dict[str, str]) -> int | None:
             status="andon",
             andon=Andon(kind="broken", rule_id="step.label_write_forbidden", summary=str(exc)),
         )
+    finally:
+        _step_body_active.reset(token)
     return map_step_result(result, step_id=step_id, context=context)
 
 
