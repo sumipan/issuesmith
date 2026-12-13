@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 import yaml
 
+import issuesmith.target_checks as target_checks
 from issuesmith.gates.command import run_command
 from issuesmith.target_checks import (
     CHECKS_RELPATH,
@@ -188,3 +192,224 @@ def test_run_command_prepends_setup_path(tmp_path: Path) -> None:
     assert rc == 0
     first = output.strip().split(":")[0]
     assert first == str(bin_dir.resolve())
+
+
+def _append_setup_run_script(target: str) -> list[str]:
+    return [
+        "python3",
+        "-c",
+        f"open({target!r}, 'a').write('x')",
+    ]
+
+
+def _patch_concurrent_flock(
+    monkeypatch: pytest.MonkeyPatch,
+    waiter_at_flock: threading.Event,
+) -> None:
+    real_flock = fcntl.flock
+    lock_ex_count = 0
+
+    def counting_flock(fd: int, op: int) -> None:
+        nonlocal lock_ex_count
+        if op == fcntl.LOCK_EX:
+            lock_ex_count += 1
+            if lock_ex_count == 2:
+                waiter_at_flock.set()
+        real_flock(fd, op)
+
+    monkeypatch.setattr(fcntl, "flock", counting_flock)
+
+
+def test_concurrent_callers_share_one_setup_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9857 — overlapping ensure_setup calls share one setup command run."""
+    worktree = _init_worktree(tmp_path)
+    setup_cmd = _append_setup_run_script("setup-runs.txt")
+    _write_checks(
+        worktree,
+        {"setup": {"command": setup_cmd, "path": ["bin"]}},
+    )
+    expected = (worktree.resolve() / "bin",)
+
+    waiter_at_flock = threading.Event()
+    waiter_finished = threading.Event()
+    _patch_concurrent_flock(monkeypatch, waiter_at_flock)
+
+    real_run = subprocess.run
+    second_started = False
+    second_result: list[tuple[Path, ...]] = []
+    second_error: list[BaseException] = []
+
+    def gated_run(*args, **kwargs):
+        nonlocal second_started
+        cmd = args[0] if args else kwargs.get("args")
+        cwd = kwargs.get("cwd")
+        if (
+            not second_started
+            and cwd == str(worktree)
+            and cmd is not None
+            and list(cmd) == setup_cmd
+        ):
+            second_started = True
+
+            def _second() -> None:
+                try:
+                    second_result.append(ensure_setup(worktree))
+                except BaseException as exc:
+                    second_error.append(exc)
+                finally:
+                    waiter_finished.set()
+                    waiter_at_flock.set()
+
+            threading.Thread(target=_second, daemon=True).start()
+            waiter_at_flock.wait()
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(target_checks.subprocess, "run", gated_run)
+
+    first = ensure_setup(worktree)
+    waiter_finished.wait()
+
+    assert not second_error
+    assert second_result == [expected]
+    assert first == expected
+    assert (worktree / "setup-runs.txt").read_text(encoding="utf-8") == "x"
+
+
+def test_waiting_caller_runs_setup_after_holder_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9857 — waiter reruns setup after holder's command fails."""
+    worktree = _init_worktree(tmp_path)
+    setup_cmd = [
+        "python3",
+        "-c",
+        "import pathlib; p=pathlib.Path('setup-runs.txt'); "
+        "n=len(p.read_text()) if p.exists() else 0; "
+        "p.write_text('x'*(n+1)); raise SystemExit(1 if n == 0 else 0)",
+    ]
+    _write_checks(worktree, {"setup": {"command": setup_cmd}})
+
+    waiter_at_flock = threading.Event()
+    waiter_finished = threading.Event()
+    _patch_concurrent_flock(monkeypatch, waiter_at_flock)
+
+    real_run = subprocess.run
+    second_started = False
+    second_result: list[tuple[Path, ...]] = []
+    second_error: list[BaseException] = []
+
+    def gated_run(*args, **kwargs):
+        nonlocal second_started
+        cmd = args[0] if args else kwargs.get("args")
+        cwd = kwargs.get("cwd")
+        if (
+            not second_started
+            and cwd == str(worktree)
+            and cmd is not None
+            and list(cmd) == setup_cmd
+        ):
+            second_started = True
+
+            def _second() -> None:
+                try:
+                    second_result.append(ensure_setup(worktree))
+                except BaseException as exc:
+                    second_error.append(exc)
+                finally:
+                    waiter_finished.set()
+                    waiter_at_flock.set()
+
+            threading.Thread(target=_second, daemon=True).start()
+            waiter_at_flock.wait()
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(target_checks.subprocess, "run", gated_run)
+
+    with pytest.raises(TargetSetupError):
+        ensure_setup(worktree)
+    waiter_finished.wait()
+
+    assert not second_error
+    assert second_result == [()]
+    assert (worktree / "setup-runs.txt").read_text(encoding="utf-8") == "xx"
+
+
+def test_linked_worktrees_do_not_wait_for_each_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9857 — linked worktrees use separate setup locks and do not block."""
+    worktree1 = _init_worktree(tmp_path)
+    worktree2 = tmp_path / "wt2"
+    _git(worktree1, "worktree", "add", str(worktree2), "-b", "linked")
+
+    slow_cmd = _append_setup_run_script("wt1-setup.txt")
+    fast_cmd = _append_setup_run_script("wt2-setup.txt")
+    _write_checks(worktree1, {"setup": {"command": slow_cmd}})
+    _write_checks(worktree2, {"setup": {"command": fast_cmd}})
+
+    wt1_in_setup = threading.Event()
+    wt2_done = threading.Event()
+    real_run = subprocess.run
+
+    def gated_run(*args, **kwargs):
+        cmd = args[0] if args else kwargs.get("args")
+        cwd = kwargs.get("cwd")
+        if cwd == str(worktree1) and cmd is not None and list(cmd) == slow_cmd:
+            wt1_in_setup.set()
+            wt2_done.wait()
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(target_checks.subprocess, "run", gated_run)
+
+    wt1_error: list[BaseException] = []
+
+    def _run_wt1() -> None:
+        try:
+            ensure_setup(worktree1)
+        except BaseException as exc:
+            wt1_error.append(exc)
+
+    holder = threading.Thread(target=_run_wt1, daemon=True)
+    holder.start()
+    wt1_in_setup.wait()
+
+    second = ensure_setup(worktree2)
+    assert second == ()
+    assert (worktree2 / "wt2-setup.txt").is_file()
+    wt2_done.set()
+    holder.join()
+    assert not wt1_error
+    assert (worktree1 / "wt1-setup.txt").is_file()
+
+
+def test_current_stamp_needs_no_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9857 — valid setup stamp skips locking even when flock would fail."""
+    worktree = _init_worktree(tmp_path)
+    marker_name = "ran.txt"
+    _write_checks(
+        worktree,
+        {
+            "setup": {
+                "command": _append_setup_run_script(marker_name),
+                "path": ["bin"],
+            },
+        },
+    )
+    declared = target_checks.load_target_checks(worktree)
+    assert declared is not None
+    key = target_checks._setup_cache_key(worktree, declared.setup.inputs)
+    marker = target_checks._setup_marker_path(worktree)
+    target_checks._write_setup_stamp(marker, key)
+
+    def broken_flock(fd: int, op: int) -> None:
+        raise OSError(errno.ENOTSUP, "flock disabled in test")
+
+    monkeypatch.setattr(fcntl, "flock", broken_flock)
+
+    paths = ensure_setup(worktree)
+    assert paths == (worktree.resolve() / "bin",)
+    assert not (worktree / marker_name).exists()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -421,8 +422,11 @@ def ensure_setup(worktree: Path) -> tuple[Path, ...]:
     marker = _setup_marker_path(worktree)
     if _read_setup_stamp(marker, key):
         return paths
-    _run_setup_command(worktree, setup.command)
-    _write_setup_stamp(marker, key)
+    with marker.with_suffix(".lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not _read_setup_stamp(marker, key):
+            _run_setup_command(worktree, setup.command)
+            _write_setup_stamp(marker, key)
     return paths
 
 
