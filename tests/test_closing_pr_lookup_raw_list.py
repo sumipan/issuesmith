@@ -11,7 +11,7 @@ from typing import Any
 
 from issuesmith.preconditions import (
     _find_merged_prs_closing_issue,
-    _find_open_prs_closing_issue,
+    find_open_prs_closing_issue,
 )
 
 
@@ -60,7 +60,7 @@ class _NormalizedOnlyForge:
 
 
 def test_open_lookup_falls_back_without_api_request() -> None:
-    matched = _find_open_prs_closing_issue(_NormalizedOnlyForge(), 3)  # type: ignore[arg-type]
+    matched = find_open_prs_closing_issue(_NormalizedOnlyForge(), 3)  # type: ignore[arg-type]
     assert [pr["number"] for pr in matched] == [9]
 
 
@@ -72,8 +72,8 @@ def test_head_match_only_when_issue_repo_given() -> None:
             ]
         }
     )
-    assert _find_open_prs_closing_issue(client, 42) == []  # type: ignore[arg-type]
-    matched = _find_open_prs_closing_issue(
+    assert find_open_prs_closing_issue(client, 42) == []  # type: ignore[arg-type]
+    matched = find_open_prs_closing_issue(
         client,  # type: ignore[arg-type]
         42,
         issue_repo="example/host",

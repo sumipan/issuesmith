@@ -1,6 +1,8 @@
 """Deterministic diagnosis planning: bundle open andons or request one diagnose DAG run."""
 from __future__ import annotations
 
+import fnmatch
+import hashlib
 import importlib
 import json
 import re
@@ -15,7 +17,9 @@ import yaml
 
 from issuesmith.andon import diagnosis_signature, note
 from issuesmith.config import AndonDiagnoseConfig, IssuesmithConfig
+from issuesmith.dep_extractor import check_issue
 from issuesmith.errors import IssuesmithError
+from issuesmith.pr_scope import allow_paths_from_issue_body
 
 DEFAULT_DIAGNOSES_LEDGER_REL = "jobs/issuesmith-diagnoses.jsonl"
 
@@ -238,6 +242,206 @@ def _bundle_ref(
     )
 
 
+_COMPARE_FILE_LIMIT = 300
+
+
+def _pr_head_sha(pr: Mapping[str, Any]) -> str:
+    head = pr.get("head")
+    if isinstance(head, dict):
+        sha = head.get("sha")
+        if isinstance(sha, str) and sha:
+            return sha
+    oid = pr.get("headRefOid")
+    if isinstance(oid, str) and oid:
+        return oid
+    return ""
+
+
+def _ref_commit_sha(client: Any, ref: str) -> str:
+    if not ref:
+        return ""
+    from issuesmith.forge_api import api_request
+
+    try:
+        data = api_request(client, f"commits/{ref}")
+    except Exception:
+        return ""
+    if isinstance(data, dict):
+        sha = data.get("sha")
+        if isinstance(sha, str):
+            return sha
+    return ""
+
+
+def _target_forge_for_body(body: str, client: Any) -> tuple[Any, str, str | None]:
+    from issuesmith.config import get_config
+    from issuesmith.context_hook import parse_issue_metadata
+    from issuesmith.forge import get_forge
+
+    config = get_config()
+    try:
+        metadata = parse_issue_metadata(body)
+    except ValueError:
+        metadata = {}
+    target_repo = str(metadata.get("target_repo") or "").strip()
+    base_branch = str(metadata.get("base_branch") or "main").strip() or "main"
+    issue_repo = config.repo
+    if target_repo and target_repo != issue_repo:
+        return get_forge(repo=target_repo), base_branch, issue_repo
+    return client, base_branch, None
+
+
+def issue_state(client: Any, record: Mapping[str, Any]) -> dict[str, str]:
+    """Snapshot issue step, body hash, PR head, and base branch head for reuse checks."""
+    issue = record.get("issue")
+    if not isinstance(issue, int):
+        raise ValueError("record has no issue number")
+    body = str(client.issue_get(issue, fields=["body"]).get("body") or "")
+    facts_value = record.get("facts")
+    facts: Mapping[str, Any] = facts_value if isinstance(facts_value, Mapping) else {}
+    step = _failed_step_str(facts) or ""
+    body_sha = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    code_client, base_branch, issue_repo = _target_forge_for_body(body, client)
+    from issuesmith.preconditions import find_open_prs_closing_issue
+
+    pr_head = ""
+    prs = find_open_prs_closing_issue(code_client, issue, issue_repo=issue_repo)
+    if prs:
+        pr_head = _pr_head_sha(prs[0])
+        if not pr_head:
+            head_name = prs[0].get("headRefName")
+            if isinstance(head_name, str) and head_name:
+                pr_head = _ref_commit_sha(code_client, head_name)
+    base_head = _ref_commit_sha(code_client, base_branch)
+    return {"step": step, "body": body_sha, "pr_head": pr_head, "base_head": base_head}
+
+
+def _path_touches_allow_paths(path: str, allow_paths: list[str]) -> bool:
+    for pattern in allow_paths:
+        if fnmatch.fnmatch(path, pattern):
+            return True
+    return False
+
+
+def _base_heads_compatible(
+    code_client: Any,
+    *,
+    prev_base: str,
+    curr_base: str,
+    allow_paths: list[str],
+) -> bool:
+    if prev_base == curr_base:
+        return True
+    if not prev_base or not curr_base:
+        return False
+    from issuesmith.forge_api import api_request
+
+    try:
+        data = api_request(code_client, f"compare/{prev_base}...{curr_base}")
+    except Exception:
+        return False
+    if not isinstance(data, dict):
+        return False
+    if str(data.get("status") or "") != "ahead":
+        return False
+    files = data.get("files")
+    if not isinstance(files, list):
+        return False
+    if len(files) >= _COMPARE_FILE_LIMIT:
+        return False
+    for entry in files:
+        if not isinstance(entry, dict):
+            continue
+        for key in ("filename", "previous_filename"):
+            name = entry.get(key)
+            if isinstance(name, str) and name and _path_touches_allow_paths(name, allow_paths):
+                return False
+    return True
+
+
+def _states_match_for_reuse(
+    code_client: Any,
+    *,
+    prior_state: Mapping[str, Any],
+    current_state: Mapping[str, str],
+    allow_paths: list[str],
+) -> bool:
+    for key in ("step", "body", "pr_head"):
+        if str(prior_state.get(key) or "") != str(current_state.get(key) or ""):
+            return False
+    return _base_heads_compatible(
+        code_client,
+        prev_base=str(prior_state.get("base_head") or ""),
+        curr_base=str(current_state.get("base_head") or ""),
+        allow_paths=allow_paths,
+    )
+
+
+def _latest_issue_state_ledger_row(
+    rows: list[dict[str, Any]],
+    *,
+    issue: int,
+    now: datetime,
+    reuse_days: int,
+) -> dict[str, Any] | None:
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    cutoff = now - timedelta(days=reuse_days)
+    best: tuple[datetime, dict[str, Any]] | None = None
+    for row in rows:
+        if row.get("issue") != issue:
+            continue
+        state = row.get("state")
+        if not isinstance(state, dict):
+            continue
+        dt = _parse_iso_datetime(row.get("ts"))
+        if dt is None:
+            continue
+        if dt > now or dt < cutoff:
+            continue
+        if best is None or dt > best[0]:
+            best = (dt, row)
+    return best[1] if best else None
+
+
+def _state_reuse_ref(
+    client: Any,
+    record: Mapping[str, Any],
+    *,
+    ledger_rows: list[dict[str, Any]],
+    now: datetime,
+    reuse_days: int,
+) -> tuple[str, str] | None:
+    issue = record.get("issue")
+    if not isinstance(issue, int):
+        return None
+    prior = _latest_issue_state_ledger_row(
+        ledger_rows, issue=issue, now=now, reuse_days=reuse_days
+    )
+    if prior is None:
+        return None
+    body = str(client.issue_get(issue, fields=["body"]).get("body") or "")
+    code_client, _base_branch, _issue_repo = _target_forge_for_body(body, client)
+    allow_paths = allow_paths_from_issue_body(body)
+    prior_state = prior.get("state")
+    if not isinstance(prior_state, dict):
+        return None
+    current = issue_state(client, record)
+    if not _states_match_for_reuse(
+        code_client,
+        prior_state=prior_state,
+        current_state=current,
+        allow_paths=allow_paths,
+    ):
+        return None
+    andon_id = prior.get("andon_id")
+    if not isinstance(andon_id, str) or not andon_id:
+        return None
+    fix_kind_value = prior.get("fix_kind")
+    fix_kind = fix_kind_value if isinstance(fix_kind_value, str) else ""
+    return andon_id, fix_kind
+
+
 def plan_diagnoses(
     client: Any,
     records: list[dict[str, Any]],
@@ -268,22 +472,62 @@ def plan_diagnoses(
 
     bundled: list[dict[str, Any]] = []
     requested: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
     for record in eligible:
+        andon_id = str(record.get("id") or "")
+        issue = record.get("issue")
+        if not isinstance(issue, int):
+            continue
+        try:
+            dep_result = check_issue(issue, client=client)
+        except Exception as exc:
+            if andon_id:
+                _append_failure(failures, andon_id=andon_id, operation="deps", error=str(exc))
+            continue
+        if dep_result.decision != "PASS":
+            continue
+
         signature = diagnosis_signature(record)
+        base = {
+            "andon_id": record.get("id"),
+            "issue": issue,
+            "signature": signature,
+        }
+
+        state_ref: tuple[str, str] | None = None
+        try:
+            state_ref = _state_reuse_ref(
+                client,
+                record,
+                ledger_rows=ledger_rows,
+                now=now,
+                reuse_days=settings.reuse_days,
+            )
+        except Exception as exc:
+            if andon_id:
+                _append_failure(failures, andon_id=andon_id, operation="state", error=str(exc))
+
+        if state_ref is not None:
+            prev_andon, fix_kind = state_ref
+            bundled.append(
+                {
+                    **base,
+                    "bundled_with": f"andon:{prev_andon}",
+                    "fix_kind": fix_kind,
+                    "reused": prev_andon,
+                }
+            )
+            continue
+
         ref = _bundle_ref(
             signature=signature,
             open_issue_index=issue_index,
             records=records,
-            self_id=str(record.get("id") or ""),
+            self_id=andon_id,
             ledger_rows=ledger_rows,
             now=now,
             settings=settings,
         )
-        base = {
-            "andon_id": record.get("id"),
-            "issue": record.get("issue"),
-            "signature": signature,
-        }
         if ref is not None:
             bundled_with, fix_kind = ref
             bundled.append({**base, "bundled_with": bundled_with, "fix_kind": fix_kind})
@@ -291,7 +535,7 @@ def plan_diagnoses(
             requested.append(
                 {**base, "namespace": _record_namespace(record), "handler": settings.handler}
             )
-    return DiagnosePlan(bundled=bundled, requested=requested)
+    return DiagnosePlan(bundled=bundled, requested=requested, failures=failures)
 
 
 def _diagnosis_comment(
@@ -340,8 +584,14 @@ def apply_diagnose_plan(
         fix_kind = str(entry.get("fix_kind") or "")
         if not andon_id or not isinstance(issue, int):
             continue
+        reused = entry.get("reused")
+        note_value = (
+            f"reused:{reused}"
+            if isinstance(reused, str) and reused
+            else f"bundled:{bundled_with}"
+        )
         try:
-            note(client, andon_id, "diagnosis", f"bundled:{bundled_with}")
+            note(client, andon_id, "diagnosis", note_value)
         except Exception as exc:
             _append_failure(
                 failures, andon_id=andon_id, operation="note", error=str(exc)
@@ -735,6 +985,7 @@ def append_diagnosis_ledger(
     fix_kind: str,
     summary: str,
     diagnosed_at: datetime,
+    state: dict[str, str] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     row = {
@@ -745,6 +996,8 @@ def append_diagnosis_ledger(
         "summary": summary,
         "ts": diagnosed_at.astimezone(timezone.utc).isoformat(),
     }
+    if state is not None:
+        row["state"] = state
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
@@ -782,6 +1035,7 @@ def persist_diagnosis_success(
     andon_record: Mapping[str, Any],
     ledger_path: Path,
     on_proposal: str | None,
+    state: dict[str, str] | None = None,
 ) -> None:
     andon_id = str(andon_record.get("id") or "")
     issue = andon_record.get("issue")
@@ -802,6 +1056,7 @@ def persist_diagnosis_success(
         fix_kind=proposal.fix_kind,
         summary=proposal.summary,
         diagnosed_at=now,
+        state=state,
     )
     if on_proposal:
         try:
@@ -843,6 +1098,7 @@ __all__ = [
     "append_diagnosis_ledger",
     "apply_diagnose_plan",
     "invoke_on_proposal_hook",
+    "issue_state",
     "parse_proposal",
     "persist_diagnosis_failure",
     "persist_diagnosis_success",
