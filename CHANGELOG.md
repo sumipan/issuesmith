@@ -7,6 +7,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Removed
+
+- scope_coupling: remove the caller/test coupling checks (#9167). Violation ids
+  `scope_coupling.tests_outside_allow_paths`, `scope_coupling.callers_outside_allow_paths`,
+  `scope_coupling.code_consts_pinned_outside_allow_paths`,
+  `scope_coupling.behavior_pinned_outside_allow_paths`,
+  `scope_coupling.path_string_outside_allow_paths` and `scope_coupling.root_unavailable`
+  are gone, along with the allow_paths auto-widen (`autofix_note` /
+  `autofix_new_allow_paths`) and the `scope_mode: internal` declaration. The deletion
+  referrer check (`scope_coupling.deletion_reference_uncovered`) and the
+  `paths_must_not_exist` check stay and always run.
+- config: the `scope_coupling` section is removed; configs that still carry it fail
+  with `CONFIG_UNKNOWN_KEY`.
+- language: `LanguagePack.removal_words` is removed; language packs that set it fail
+  with `ConfigError`.
+
 ## 0.244.10 - 2026-12-13
 
 ### Added
