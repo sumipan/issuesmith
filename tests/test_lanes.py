@@ -13,6 +13,7 @@ from issuesmith.lanes import (
     IssueView,
     Ledger,
     apply,
+    count_merge_done_since,
     load_ledger,
     plan,
     plan_to_dict,
@@ -20,7 +21,7 @@ from issuesmith.lanes import (
     save_report_state,
 )
 from issuesmith.queue import PlanEntry, QueuePlan
-from issuesmith.queue_store import QueueRequest, QueueSnapshot
+from issuesmith.queue_store import QueueRequest, QueueSnapshot, QueueStore
 
 _T0 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 _BODY_OK = "```yaml\ntarget_repo: org/repo\nbase_branch: main\n```\n"
@@ -468,5 +469,115 @@ def test_plan_carries_queue_wait_reasons(tmp_path: Path):
     paused = [e for e in lane_plan.escalations if e["kind"] == "engine_paused"]
     assert len(paused) == 1
     assert paused[0]["engine"] == "cursor"
+
+
+def test_lane_candidate_develop_from_record_without_labels(tmp_path: Path):
+    """Refs #9446 AC9 — lane plan picks develop from the phase record alone."""
+    from dataclasses import replace
+
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "org/repo",
+                "phases": [
+                    {
+                        "name": "draft",
+                        "role": "design",
+                        "entry_step": "b1",
+                        "handler": "brushup",
+                        "writes_files": False,
+                        "advance_when": ["deps_terminal"],
+                    },
+                    {
+                        "name": "sub",
+                        "role": "implementation",
+                        "entry_step": "sub-ready",
+                        "handler": "subissue",
+                        "writes_files": False,
+                        "preconditions": ["draft-done", "scope:milestone"],
+                        "advance_when": ["deps_terminal"],
+                    },
+                    {
+                        "name": "develop",
+                        "role": "implementation",
+                        "entry_step": "cp2",
+                        "handler": "impl",
+                        "preconditions": ["draft-done"],
+                        "excludes": ["scope:milestone"],
+                        "advance_when": ["deps_terminal"],
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    import os
+
+    os.environ["ISSUESMITH_CONFIG"] = str(cfg_path)
+    reset_config_cache()
+    cfg = load_config(cfg_path)
+    ledger = Ledger(lanes={"a": [7]})
+    issues = {7: IssueView(7, ())}
+    snap = replace(_snapshot(), issue_phases={7: {"draft": "done"}})
+    lane_plan = _lane_plan(tmp_path, ledger=ledger, issues=issues, config=cfg, snapshot=snap)
+    assert lane_plan.candidates == [
+        {"lane": "a", "issue": 7, "phase": "develop", "depth": 0, "priority": "normal"}
+    ]
+
+
+def test_count_merge_done_since_uses_record_only(tmp_path: Path, monkeypatch):
+    """Refs #9446 AC10 — closed Issues count only when the record shows final phase done."""
+    cfg = _cfg(
+        tmp_path,
+        paths={
+            "queue": str(tmp_path / "queue.jsonl"),
+            "queue_state": str(tmp_path / "state.json"),
+            "queue_lock": str(tmp_path / "lock"),
+        },
+    )
+    merge_done = cfg.phase_labels("merge")[2]
+    since = "2026-01-01T00:00:00+00:00"
+    store = QueueStore(
+        queue_path=tmp_path / "queue.jsonl",
+        state_path=tmp_path / "state.json",
+        lock_path=tmp_path / "lock",
+    )
+    store.set_issue_phases(1, {"draft": "done", "develop": "done", "merge": "done"})
+    store.set_issue_phases(2, {})
+
+    class _Client:
+        def api_request(self, path, paginate=False):
+            if "state=closed" not in path:
+                return []
+            return [
+                {
+                    "number": 1,
+                    "state": "closed",
+                    "closed_at": "2026-01-02T12:00:00Z",
+                    "labels": [{"name": merge_done}],
+                },
+                {
+                    "number": 2,
+                    "state": "closed",
+                    "closed_at": "2026-01-02T12:00:00Z",
+                    "labels": [],
+                },
+                {
+                    "number": 3,
+                    "state": "closed",
+                    "closed_at": "2025-12-31T12:00:00Z",
+                    "labels": [{"name": merge_done}],
+                },
+                {
+                    "number": 4,
+                    "state": "closed",
+                    "closed_at": "2026-01-02T12:00:00Z",
+                    "pull_request": {"url": "http://example/pr"},
+                    "labels": [{"name": merge_done}],
+                },
+            ]
+
+    assert count_merge_done_since(_Client(), since, cfg) == 1
 
 

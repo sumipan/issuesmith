@@ -237,6 +237,28 @@ class TestValidateChildren:
 class TestChainRules:
 
 
+    def test_parent_record_draft_done_enqueues_sub_without_phase_labels(self, tmp_path):
+        """Refs #9446 AC6 — milestone chain reads draft done from the phase record."""
+        store = _store(tmp_path)
+        store.set_issue_phases(100, {"draft": "done"})
+        client = FakeClient(
+            issues={
+                100: {
+                    "number": 100,
+                    "state": "OPEN",
+                    "labels": [{"name": "scope:milestone"}],
+                    "body": _PARENT_BODY,
+                    "milestone": {"number": 1},
+                },
+            },
+        )
+        advance_milestone_chains(store, client, _chain_config())
+        snap = store.snapshot()
+        assert len(snap.active_order) == 1
+        req = snap.requests[snap.active_order[0]]
+        assert req.issue == 100
+        assert req.phase == "sub"
+
     def test_auto_develop_false_skips_develop_enqueue(self, tmp_path):
         store = _store(tmp_path)
         child = {

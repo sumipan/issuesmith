@@ -1463,14 +1463,8 @@ class QueueStore:
         """Return stored phase progress for ``issue``, or ``None`` if never recorded."""
         with self.lock():
             state = self._load_state_unlocked()
-            raw = state.get("issue_phases") or {}
-            key = str(issue)
-            if key not in raw:
-                return None
-            entry = raw[key]
-            if not isinstance(entry, dict):
-                return None
-            return {str(k): str(v) for k, v in entry.items()}
+            phases = _issue_phases_from_state(state)
+            return phases.get(issue)
 
     def set_issue_phases(self, issue: int, phases: Mapping[str, str]) -> None:
         """Replace phase progress for ``issue`` and bump ``revision``."""

@@ -391,6 +391,33 @@ class TestQueueChainEnqueue:
         ]
         assert chained == []
 
+    def test_in_flight_record_draft_done_chains_develop_without_labels(
+        self, tmp_path, monkeypatch, issuesmith_config
+    ):
+        """Refs #9446 AC5 — queue chain uses the phase record when the Issue has no labels."""
+        _patch_paths(tmp_path, monkeypatch, issuesmith_config)
+        from issuesmith import queue as qmod
+
+        store = _store(tmp_path)
+        store.set_issue_phases(42, {"draft": "done"})
+        store.add_in_flight(42, "claude", role="design", phase="draft")
+        client = _Client(
+            {
+                42: {
+                    "state": "OPEN",
+                    "labels": [],
+                    "body": _chain_issue_body(),
+                }
+            }
+        )
+        qmod._release_finished_in_flight(store, client, [])
+        chained = [
+            req
+            for req in store.snapshot().requests.values()
+            if req.phase == "develop" and req.source == "queue-chain"
+        ]
+        assert len(chained) == 1
+
     def test_terminal_issue_does_not_chain(self, tmp_path, monkeypatch, issuesmith_config):
         _patch_paths(tmp_path, monkeypatch, issuesmith_config)
         from issuesmith import queue as qmod

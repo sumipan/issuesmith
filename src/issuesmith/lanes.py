@@ -210,14 +210,11 @@ def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig
     final_phase = config.phases[-1].name
     from issuesmith.queue_store import QueueStore
 
-    store = QueueStore()
+    snap = QueueStore().snapshot()
     try:
         issues = client.api_request("issues?state=closed&since=" + since_iso, paginate=True)
     except Exception:
-        try:
-            issues = client.list_issues(state="closed")
-        except Exception:
-            return None
+        return None
     count = 0
     for item in issues or []:
         if not isinstance(item, dict):
@@ -240,7 +237,7 @@ def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig
             str(lab.get("name") if isinstance(lab, dict) else lab)
             for lab in (item.get("labels") or [])
         ]
-        recorded = store.issue_phases(num)
+        recorded = snap.issue_phases.get(num) if num in snap.issue_phases else None
         progress = issue_progress(labels, recorded, config)
         if progress.status(final_phase) == "done":
             count += 1

@@ -777,12 +777,15 @@ def _detect_failure_marks(
             if issue in snapshot.issue_phases
             else None
         )
+        from issuesmith.projection import issue_progress
+        from issuesmith.queue_triage import label_names
+
+        progress = issue_progress(label_names(issue_data), recorded, config)
         phase = ""
-        if recorded:
-            for ph_name, st in recorded.items():
-                if st == "running":
-                    phase = ph_name
-                    break
+        for ph in config.phases:
+            if progress.status(ph.name) == "running":
+                phase = ph.name
+                break
         namespace = _namespace_for_key(st.key, config)
         from issuesmith.task_failure import failure_details_from_comments
 
