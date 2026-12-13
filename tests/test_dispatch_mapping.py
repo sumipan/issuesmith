@@ -1,7 +1,6 @@
 """Tests for ops/dispatch.py StepResult → exit code + PIPELINE_STATUS mapping (Issue #3505).
 
-Covers: done/retry/andon paths, irreversible gate failure, 3-engine input parity,
-and old compat path.
+Covers: done/retry/andon paths, irreversible gate failure, and requires gate mapping.
 """
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ from issuesmith.config import StepConfig
 from issuesmith.contract import Andon, StepResult, StepVerdict
 from issuesmith.engine import RetryReason, RetrySignal
 from issuesmith.ops.dispatch import map_step_result
-from tests.test_dispatch_requires import _fail_gate, _pass_gate
+from tests.test_dispatch_requires import _fail_gate
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -142,12 +141,12 @@ class TestIrreversibleGateMapping:
 
 
 # ---------------------------------------------------------------------------
-# Old compat path in dispatch
+# Requires gates on done results
 # ---------------------------------------------------------------------------
 
 
-class TestCompatExitZeroRequiresGates:
-    """Refs #9806 AC3–AC5 — compat exit_code=0 results use the markers path."""
+class TestDoneResultRequiresGates:
+    """Done StepResult paths through requires / accepts before markers."""
 
     @pytest.mark.parametrize(
         "step_cfg",
@@ -171,7 +170,7 @@ class TestCompatExitZeroRequiresGates:
         ) as mock_raise:
             mock_forge.return_value = MagicMock()
             rc = map_step_result(
-                StepResult(exit_code=0, pipeline_status="IMPL_DONE"),
+                StepResult.done(["IMPL_DONE"]),
                 step_id="p1",
                 context=_make_context(),
                 step_cfg=step_cfg,
@@ -182,32 +181,11 @@ class TestCompatExitZeroRequiresGates:
         assert "design_lint.x" in full_andon.facts["rule_ids"]
         assert parse_reply_block(capsys.readouterr().out) is None
 
-    def test_declared_gate_pass_emits_single_ok_reply_block(self, capsys):
-        gate = _pass_gate()
-        cfg = StepConfig(module="", requires=("scope",))
-        with patch("issuesmith.ops.dispatch._build_requires_gates", return_value={"scope": gate}), patch(
-            "issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""
-        ), patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]), patch(
-            "issuesmith.ops.dispatch.get_forge"
-        ) as mock_forge:
-            mock_forge.return_value = MagicMock()
-            rc = map_step_result(
-                StepResult(exit_code=0, pipeline_status="IMPL_DONE"),
-                step_id="p1",
-                context=_make_context(),
-                step_cfg=cfg,
-            )
-        assert rc == 0
-        out = capsys.readouterr().out
-        block = parse_reply_block(out)
-        assert block is not None and block.status == "ok" and block.code == "IMPL_DONE"
-        assert out.count("```ghdag") == 1
-
-    def test_two_markers_from_compat_fields_emits_dispatch_failed(self, capsys):
+    def test_two_markers_emits_dispatch_failed(self, capsys):
         with patch("issuesmith.ops.dispatch.get_forge") as mock_forge:
             mock_forge.return_value = MagicMock()
             rc = map_step_result(
-                StepResult(exit_code=0, pipeline_status="A_DONE", markers=["B_DONE"]),
+                StepResult(status="done", markers=["B_DONE", "A_DONE"]),
                 step_id="p1",
                 context=_make_context(),
             )
@@ -217,100 +195,32 @@ class TestCompatExitZeroRequiresGates:
         assert block is not None and block.status == "failed" and block.code == "DISPATCH"
 
 
-class TestOldCompatMapping:
-    def test_old_exit0_pipeline_status_exits_zero(self, capsys):
-        rc = map_step_result(
-            StepResult(exit_code=0, pipeline_status="M1_DONE"),
-            step_id="m1",
-            context=_make_context(),
-        )
-        assert rc == 0
+class _FakeDoneResult:
+    """Non-StepResult value with done-shaped attributes (must not pass type check)."""
+
+    status = "done"
+    markers: list[str] = []
 
 
-    def test_old_exit1_pipeline_status_exits_one(self, capsys):
-        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
-            "issuesmith.ops.dispatch._raise_andon"
-        ):
-            mock_forge.return_value = MagicMock()
-            rc = map_step_result(
-                StepResult(exit_code=1, pipeline_status="MERGE_FAILED"),
-                step_id="m2",
-                context=_make_context(),
-            )
-        assert rc == 1
+class TestMapStepResultTypeCheck:
+    """Refs #9814 AC3 — only StepResult instances are accepted."""
 
-    def test_old_recovery_comment_posted(self):
-        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
-            "issuesmith.ops.dispatch._raise_andon"
-        ):
-            client = MagicMock()
-            mock_forge.return_value = client
-            map_step_result(
-                StepResult(exit_code=1, pipeline_status="MERGE_FAILED", recovery="please check"),
-                step_id="m2",
-                context=_make_context(issue_number="99"),
-            )
-        client.issue_comment.assert_called_once_with(99, "please check")
-
-
-class TestExitNonzeroAndon:
-    """Refs sumipan/nexus#9128 — nonzero exit_code without andon raises step.exit_nonzero."""
-
-    def test_nonzero_exit_code_raises_blocked_andon(self):
-        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
-            "issuesmith.ops.dispatch._raise_andon"
-        ) as mock_raise:
-            mock_forge.return_value = MagicMock()
-            rc = map_step_result(
-                StepResult(exit_code=2),
-                step_id="p1",
-                context={
-                    "issue_number": "42",
-                    "workflow_name": "issuesmith",
-                },
-            )
-        assert rc == 2
-        mock_raise.assert_called_once()
-        _, full_andon = mock_raise.call_args[0]
-        assert full_andon.id == "issuesmith:42:p1:0"
-        assert full_andon.kind == "blocked"
-        assert full_andon.rule_id == "step.exit_nonzero"
-        assert full_andon.facts["trigger"] == "step_exit"
-        assert full_andon.facts["exit_code"] == 2
-
-    def test_zero_exit_code_does_not_raise_andon(self):
-        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
-            "issuesmith.ops.dispatch._raise_andon"
-        ) as mock_raise:
-            mock_forge.return_value = MagicMock()
-            rc = map_step_result(
-                StepResult(exit_code=0),
-                step_id="p1",
-                context={
-                    "issue_number": "42",
-                    "workflow_name": "issuesmith",
-                },
-            )
-        assert rc == 0
-        mock_raise.assert_not_called()
-
-    def test_explicit_andon_does_not_use_exit_nonzero_rule(self):
-        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
-            "issuesmith.ops.dispatch._raise_andon"
-        ) as mock_raise:
-            mock_forge.return_value = MagicMock()
-            rc = map_step_result(
-                StepResult(status="andon", andon=Andon(kind="broken")),
-                step_id="p1",
-                context={
-                    "issue_number": "42",
-                    "workflow_name": "issuesmith",
-                },
-            )
-        assert rc == 1
-        mock_raise.assert_called_once()
-        _, full_andon = mock_raise.call_args[0]
-        assert full_andon.rule_id != "step.exit_nonzero"
+    @pytest.mark.parametrize(
+        "value,expected_type_name",
+        [
+            (None, "NoneType"),
+            (_FakeDoneResult(), "_FakeDoneResult"),
+        ],
+    )
+    def test_non_step_result_raises_type_error(
+        self, value: object, expected_type_name: str
+    ):
+        with pytest.raises(TypeError) as exc_info:
+            map_step_result(value, step_id="p1", context=_make_context())  # type: ignore[arg-type]
+        msg = str(exc_info.value)
+        assert "p1" in msg
+        assert "StepResult" in msg
+        assert expected_type_name in msg
 
 
 # ---------------------------------------------------------------------------

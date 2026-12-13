@@ -28,13 +28,6 @@ def test_contract_exports_step_types() -> None:
     assert StepVerdict is not None
 
 
-def test_step_result_compat_from_contract() -> None:
-    """AC: contract StepResult preserves old exit_code/pipeline_status compat."""
-    r = StepResult(exit_code=0, pipeline_status="M1_DONE")
-    assert "M1_DONE" in r.markers
-    assert r.status == "done"
-
-
 def test_step_context_has_no_stage_result_filename_fields() -> None:
     """Refs sumipan/nexus#8494 — StepContext drops stage-named result path fields."""
     names = {f.name for f in dataclasses.fields(StepContext)}

@@ -97,10 +97,10 @@ def phased(monkeypatch):
 class TestFinalStepDoneProjection:
 
 
-    def test_old_api_non_final_step_writes_nothing(self, phased):
+    def test_non_final_step_done_writes_nothing(self, phased):
         phased()
         forge = _mock_forge()
-        result = StepResult(exit_code=0, pipeline_status="WORKTREE_READY")
+        result = StepResult.done(["WORKTREE_READY"])
         with patch("issuesmith.ops.dispatch.get_forge", return_value=forge):
             dispatch.map_step_result(result, step_id="p0", context=_context())
         forge.issue_update.assert_not_called()

@@ -321,14 +321,15 @@ def map_step_result(
     step_cfg: if None, resolved lazily from step_id (for testing, pass explicitly).
     _repair_count: initial repair count (used in tests to simulate max_repairs state).
     """
-    irreversible = getattr(result, "irreversible", False)
-    status = getattr(result, "status", "done")
-    markers = getattr(result, "markers", [])
-    retry = getattr(result, "retry", None)
-    andon = getattr(result, "andon", None)
-    exit_code = getattr(result, "exit_code", None)
-    pipeline_status = getattr(result, "pipeline_status", None)
-    recovery = getattr(result, "recovery", None)
+    if not isinstance(result, StepResult):
+        raise TypeError(
+            f"step {step_id} must return StepResult, got {type(result).__name__}"
+        )
+    irreversible = result.irreversible
+    status = result.status
+    markers = result.markers
+    retry = result.retry
+    andon = result.andon
 
     # Gate check for irreversible steps
     if irreversible and verdicts and not all(v.passed for v in verdicts):
@@ -343,8 +344,8 @@ def map_step_result(
         if andon is not None:
             issue_num = int(context.get("issue_number") or "0")
             workflow = _workflow_name(context)
-            summary = getattr(andon, "summary", "") or f"step {step_id} raised andon {andon.kind}"
-            contract_rule = getattr(andon, "rule_id", "") or ""
+            summary = andon.summary or f"step {step_id} raised andon {andon.kind}"
+            contract_rule = andon.rule_id or ""
             full_andon = _FullAndon(
                 id=f"{workflow}:{issue_num}:{step_id}:0",
                 kind=andon.kind,
@@ -352,7 +353,7 @@ def map_step_result(
                 step=step_id,
                 summary=summary,
                 rule_id=contract_rule,
-                options=list(getattr(andon, "options", None) or []),
+                options=list(andon.options or []),
                 facts=_make_andon_facts(
                     step_id=step_id,
                     context=context,
@@ -362,36 +363,6 @@ def map_step_result(
             )
             _raise_andon(get_forge(), full_andon)
         return 1
-
-    # Old API: nonzero exit_code still short-circuits; exit_code=0 falls through to gates.
-    if exit_code is not None:
-        if recovery:
-            issue_num = int(context.get("issue_number") or "0")
-            get_forge().issue_comment(issue_num, recovery)
-        if exit_code != 0:
-            if pipeline_status:
-                emit_pipeline_reply(pipeline_status)
-            issue_num = int(context.get("issue_number") or "0")
-            workflow = _workflow_name(context)
-            full_andon = _FullAndon(
-                id=f"{workflow}:{issue_num}:{step_id}:0",
-                kind="blocked",
-                issue=issue_num,
-                step=step_id,
-                summary=(
-                    f"step {step_id} exited with code {exit_code} without an andon"
-                ),
-                rule_id="step.exit_nonzero",
-                facts=_make_andon_facts(
-                    step_id=step_id,
-                    context=context,
-                    trigger="step_exit",
-                    rule_ids=["step.exit_nonzero"],
-                    extra={"exit_code": exit_code},
-                ),
-            )
-            _raise_andon(get_forge(), full_andon)
-            return exit_code
 
     # Evaluate StepConfig.requires then accepts before emitting markers (#3626 / #4886).
     # Repair step: skip requires evaluation (re-evaluation is done by the caller loop).

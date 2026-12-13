@@ -1,10 +1,11 @@
 """Tests for StepResult 3-value contract (Issue #3505).
 
-Covers: construction, compat layer (old exit_code/pipeline_status → new),
-construction-time marker acceptance with all three status values (the R3
-preflight-parity check was removed in #3628), and irreversible flag.
+Covers: construction, construction-time marker acceptance with all three status
+values (the R3 preflight-parity check was removed in #3628), and irreversible flag.
 """
 from __future__ import annotations
+
+import dataclasses
 
 import pytest
 
@@ -103,38 +104,29 @@ class TestStepResultAndonStatus:
         assert r.andon.summary == "gate failed"
 
 
-# ---------------------------------------------------------------------------
-# Compat layer: old exit_code/pipeline_status → new markers
-# ---------------------------------------------------------------------------
+class TestStepResultRemovedCompatFields:
+    """Refs #9814 AC1 — removed compat kwargs raise TypeError at construction."""
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"status": "done", "exit_code": 0},
+            {"status": "done", "pipeline_status": "X_DONE"},
+            {"status": "done", "recovery": "x"},
+        ],
+    )
+    def test_removed_compat_field_raises_type_error(self, kwargs):
+        with pytest.raises(TypeError):
+            StepResult(**kwargs)
 
 
-class TestStepResultCompatLayer:
-    def test_old_exit0_pipeline_status_converts_to_markers(self):
-        r = StepResult(exit_code=0, pipeline_status="M1_DONE")
-        assert "M1_DONE" in r.markers
-        assert r.status == "done"
+class TestStepResultFrozen:
+    """Refs #9814 AC2 — StepResult is immutable after construction."""
 
-    def test_old_exit0_pipeline_status_worktree_ready(self):
-        r = StepResult(exit_code=0, pipeline_status="WORKTREE_READY")
-        assert "WORKTREE_READY" in r.markers
-
-    def test_old_exit1_pipeline_status_not_in_markers(self):
-        # exit_code=1 failures are not converted to markers
-        r = StepResult(exit_code=1, pipeline_status="MERGE_FAILED")
-        assert r.exit_code == 1
-        assert r.pipeline_status == "MERGE_FAILED"
-
-    def test_old_recovery_preserved(self):
-        r = StepResult(exit_code=1, pipeline_status="MERGE_FAILED", recovery="retry later")
-        assert r.recovery == "retry later"
-
-    def test_old_exit0_empty_status_no_markers(self):
-        r = StepResult(exit_code=0, pipeline_status="")
-        assert r.markers == []
-
-    def test_old_exit0_appends_pipeline_status_when_markers_present(self):
-        r = StepResult(exit_code=0, pipeline_status="A_DONE", markers=["B_DONE"])
-        assert r.markers == ["B_DONE", "A_DONE"]
+    def test_assigning_status_raises_frozen_instance_error(self):
+        r = StepResult.done()
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            r.status = "retry"  # type: ignore[misc]
 
 
 # ---------------------------------------------------------------------------
@@ -169,12 +161,6 @@ class TestMarkerAcceptanceWithNewStatus:
         # Regression for #3628: unknown stop markers must not raise anymore
         r = StepResult(status="done", markers=["UNKNOWN_FAILED"])
         assert "UNKNOWN_FAILED" in r.markers
-        c = StepResult(exit_code=1, pipeline_status="UNKNOWN_FAILED")
-        assert c.pipeline_status == "UNKNOWN_FAILED"
-
-    def test_compat_known_stop_pipeline_status_passes(self):
-        r = StepResult(exit_code=1, pipeline_status="MERGE_FAILED")
-        assert r.pipeline_status == "MERGE_FAILED"
 
 
 # ---------------------------------------------------------------------------

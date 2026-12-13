@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from issuesmith.contract import Andon
 from issuesmith.gate_registry import Violation
 from tests import test_dispatch_requires as _base
 from tests.test_dispatch_requires import (
@@ -184,7 +185,7 @@ class TestAutoFixRoundLimit:
             with patch("issuesmith.ops.dispatch.get_forge") as mock_forge:
                 forge = _RecordingForge()
                 mock_forge.return_value = forge
-                with stand_in_repair_step(exit_code=1):
+                with stand_in_repair_step(andon=Andon(kind="blocked")):
                     rc = map_step_result(
                         StepResult(status="done", markers=["IMPL_DONE"]),
                         step_id="p1",
