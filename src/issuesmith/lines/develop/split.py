@@ -7,13 +7,15 @@ import sys
 import tempfile
 from pathlib import Path
 from string import Template
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
-from issuesmith.engine import OrderRun
 from issuesmith.forge import get_forge
 from issuesmith.verbs import children as child_verbs
+
+if TYPE_CHECKING:
+    from issuesmith.engine import OrderRun
 
 _ALLOWED_TEMPLATE_VARS = frozenset(
     {
