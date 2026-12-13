@@ -5,7 +5,6 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 from zoneinfo import ZoneInfo
 
 from ghdag.forge import ForgePort, get_forge
@@ -118,13 +117,6 @@ def _request_dag_cancel(issue: int, *, dry_run: bool) -> list[str]:
     return uuids
 
 
-def _design_phase_name(cfg: Any) -> str:
-    for ph in cfg.phases:
-        if ph.role == "design":
-            return ph.name
-    return cfg.phases[0].name if cfg.phases else "draft"
-
-
 def _sync_labels(client: ForgePort, issue: int, *, dry_run: bool) -> None:
     from dataclasses import replace
 
@@ -137,7 +129,8 @@ def _sync_labels(client: ForgePort, issue: int, *, dry_run: bool) -> None:
         for lab in (data.get("labels") or [])
         if isinstance(lab, dict) and lab.get("name")
     }
-    design = _design_phase_name(cfg)
+    design_phase = cfg.design_phase()
+    phase_record = {design_phase.name: "done"} if design_phase is not None else {}
     to_add = sorted(lab for lab in ("scope:milestone",) if lab not in current)
     if dry_run:
         develop_remove = sorted(
@@ -148,13 +141,13 @@ def _sync_labels(client: ForgePort, issue: int, *, dry_run: bool) -> None:
         )
         print(
             f"[dry-run] labels_add={to_add} "
-            f"phase_record={{{design!r}: 'done'}} labels_remove={develop_remove}"
+            f"phase_record={phase_record} labels_remove={develop_remove}"
         )
         return
     project_issue(
         client,
         issue,
-        lambda st: replace(st, phases={design: "done"}),
+        lambda st: replace(st, phases=dict(phase_record)),
     )
     if to_add:
         client.issue_update(issue, labels_add=to_add)
