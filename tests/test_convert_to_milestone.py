@@ -7,9 +7,12 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 
 from issuesmith import convert_to_milestone as ctm
+from issuesmith.config import reset_config_cache
 from issuesmith.queue_store import QueueStore
+from tests.conftest import NEXUS_DECLARATION_PHASES
 
 
 class FakeClient:
@@ -162,6 +165,58 @@ def test_main_missing_issue_uses_contract(capsys) -> None:
     assert exc_info.value.code == 2
     err = capsys.readouterr().err
     assert err.splitlines()[0].startswith("error[MISSING_ARGUMENT]:")
+
+
+def _other_namespace_phases() -> list[dict]:
+    phases = []
+    for phase in NEXUS_DECLARATION_PHASES:
+        row = dict(phase)
+        if row.get("preconditions"):
+            row["preconditions"] = [
+                "other:parent" if p == "scope:milestone" else p for p in row["preconditions"]
+            ]
+        if row.get("excludes"):
+            row["excludes"] = [
+                "other:parent" if e == "scope:milestone" else e for e in row["excludes"]
+            ]
+        phases.append(row)
+    return phases
+
+
+def test_convert_uses_configured_namespace_and_milestone_label(
+    repo_layout: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Refs #9820 — labels and requeue phase follow label_namespace and milestone_label."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "example/repo",
+                "label_namespace": "other",
+                "milestone_label": "other:parent",
+                "phases": _other_namespace_phases(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    client = FakeClient(labels=["other:develop-running"])
+    store = QueueStore()
+    redispatch = MagicMock(return_value=0)
+    monkeypatch.setattr(ctm, "_github_client", lambda: client)
+    monkeypatch.setattr(ctm, "_queue_store", lambda: store)
+    monkeypatch.setattr(ctm, "requeue_phase", redispatch)
+
+    assert ctm.convert_to_milestone(88, dry_run=False) == 0
+    assert "other:parent" in client.labels
+    assert "other:draft-done" in client.labels
+    assert "other:develop-running" not in client.labels
+    redispatch.assert_called_once_with(88, phase="draft", reason="convert-to-milestone")
 
 
 def test_dry_run_makes_no_side_effects(repo_layout: Path, monkeypatch, capsys) -> None:
