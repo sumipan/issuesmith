@@ -412,70 +412,22 @@ def test_sync_dag_terminated_resumes_after_request_leaves_queue(env):
     assert len(after) == 1
 
 
-def test_result_reason_reads_reply_code_and_reason_line(tmp_path):
-    """Refs #9129 AC1."""
-    from issuesmith.observe import _result_reason
-
-    path = tmp_path / "result.md"
-    path.write_text(
-        "build failed\n"
-        "REASON: no bump commit\n"
-        "\n"
-        "```ghdag\n"
-        "status: failed\n"
-        "code: PIN_FAILED\n"
-        "```\n",
-        encoding="utf-8",
-    )
-    assert _result_reason(str(path)) == ("PIN_FAILED", "REASON: no bump commit")
+_RESULT_TASK_UUID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 
 
-def test_result_reason_prefers_reply_block_reason(tmp_path):
-    """Refs #9129 AC2."""
-    from issuesmith.observe import _result_reason
-
-    path = tmp_path / "result.md"
-    path.write_text(
-        "REASON: other\n"
-        "\n"
-        "```ghdag\n"
-        "status: failed\n"
-        "code: IMPL\n"
-        "reason: tests broke\n"
-        "```\n",
-        encoding="utf-8",
-    )
-    assert _result_reason(str(path)) == ("IMPL", "tests broke")
+def _write_done_marker(done_dir: Path, uuid: str, first_line: str) -> None:
+    done_dir.mkdir(parents=True, exist_ok=True)
+    (done_dir / uuid).write_text(first_line + "\n", encoding="utf-8")
 
 
-def test_result_reason_falls_back_to_last_non_empty_line(tmp_path):
-    """Refs #9129 AC3."""
-    from issuesmith.observe import _result_reason
-
-    path = tmp_path / "result.md"
-    path.write_text("checking...\nFound 3 errors in 2 files\n\n", encoding="utf-8")
-    assert _result_reason(str(path)) == ("", "Found 3 errors in 2 files")
+def _write_jobs_result(jobs_dir: Path, uuid: str, body: str) -> None:
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    name = f"20260101120000-shell-result-{uuid}.md"
+    (jobs_dir / name).write_text(body, encoding="utf-8")
 
 
-def test_result_reason_truncates_to_300_chars(tmp_path):
-    """Refs #9129 AC4."""
-    from issuesmith.observe import _result_reason
-
-    path = tmp_path / "result.md"
-    path.write_text("x" * 400 + "\n", encoding="utf-8")
-    assert _result_reason(str(path)) == ("", "x" * 300)
-
-
-def test_result_reason_missing_file_returns_empty(tmp_path):
-    """Refs #9129 AC5."""
-    from issuesmith.observe import _result_reason
-
-    assert _result_reason("") == ("", "")
-    assert _result_reason(str(tmp_path / "missing.md")) == ("", "")
-
-
-def test_observe_fills_result_reason_on_dag_terminated(env, tmp_path):
-    """Refs #9129 AC6."""
+def test_observe_exposes_failure_code_and_reason_from_result_file(env):
+    """Refs #9808 AC1."""
     from issuesmith.observe import observe
 
     store, client, wt = env
@@ -486,12 +438,19 @@ def test_observe_fills_result_reason_on_dag_terminated(env, tmp_path):
     seed_time = _NOW
     patched = _seed_failure_watch(store, client, cfg, exec_path, done_dir, wt, seed_time)
     fail_time = seed_time + timedelta(seconds=5)
-    failed_uuid = "u-reason"
+    failed_uuid = _RESULT_TASK_UUID
     _write_impl_failure(exec_path, done_dir, issue, failed_uuid, fail_time)
-    result_path = done_dir / failed_uuid
-    result_path.write_text(
-        "build failed\nREASON: no bump commit\n1\n",
-        encoding="utf-8",
+    _write_done_marker(done_dir, failed_uuid, "1")
+    _write_jobs_result(
+        exec_path.parent,
+        failed_uuid,
+        "build failed\n"
+        "REASON: no bump commit\n"
+        "\n"
+        "```ghdag\n"
+        "status: failed\n"
+        "code: PIN_FAILED\n"
+        "```\n",
     )
     evts = [
         e
@@ -499,7 +458,81 @@ def test_observe_fills_result_reason_on_dag_terminated(env, tmp_path):
         if isinstance(e, DagTerminatedEvent) and not e.sync_only
     ]
     assert len(evts) == 1
+    assert evts[0].result_code == "PIN_FAILED"
     assert evts[0].result_reason == "REASON: no bump commit"
+
+
+def test_result_reason_prefers_reply_block_over_body(tmp_path):
+    """Refs #9808 AC2."""
+    from issuesmith.observe import _result_reason
+
+    done_dir = tmp_path / "done"
+    jobs_dir = tmp_path / "jobs"
+    done_dir.mkdir()
+    uuid = _RESULT_TASK_UUID
+    _write_done_marker(done_dir, uuid, "1")
+    _write_jobs_result(
+        jobs_dir,
+        uuid,
+        "REASON: other\n"
+        "\n"
+        "```ghdag\n"
+        "status: failed\n"
+        "code: IMPL\n"
+        "reason: tests broke\n"
+        "```\n",
+    )
+    assert _result_reason(done_dir, jobs_dir, uuid) == ("IMPL", "tests broke")
+
+
+def test_result_reason_uses_last_non_empty_body_line(tmp_path):
+    """Refs #9808 AC3."""
+    from issuesmith.observe import _result_reason
+
+    done_dir = tmp_path / "done"
+    jobs_dir = tmp_path / "jobs"
+    done_dir.mkdir()
+    uuid = _RESULT_TASK_UUID
+    _write_done_marker(done_dir, uuid, "1")
+    _write_jobs_result(jobs_dir, uuid, "checking...\nFound 3 errors in 2 files\n\n")
+    assert _result_reason(done_dir, jobs_dir, uuid) == ("", "Found 3 errors in 2 files")
+
+
+def test_result_reason_truncates_long_body_to_300_chars(tmp_path):
+    """Refs #9808 AC4."""
+    from issuesmith.observe import _result_reason
+
+    done_dir = tmp_path / "done"
+    jobs_dir = tmp_path / "jobs"
+    done_dir.mkdir()
+    uuid = _RESULT_TASK_UUID
+    _write_done_marker(done_dir, uuid, "1")
+    _write_jobs_result(jobs_dir, uuid, "x" * 400 + "\n")
+    assert _result_reason(done_dir, jobs_dir, uuid) == ("", "x" * 300)
+
+
+def test_result_reason_falls_back_to_done_marker_without_result_file(tmp_path):
+    """Refs #9808 AC5."""
+    from issuesmith.observe import _result_reason
+
+    done_dir = tmp_path / "done"
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    uuid = _RESULT_TASK_UUID
+    _write_done_marker(done_dir, uuid, "DEP_FAILED")
+    assert _result_reason(done_dir, jobs_dir, uuid) == ("", "DEP_FAILED")
+
+
+def test_result_reason_returns_empty_when_done_marker_missing(tmp_path):
+    """Refs #9808 AC6."""
+    from issuesmith.observe import _result_reason
+
+    done_dir = tmp_path / "done"
+    jobs_dir = tmp_path / "jobs"
+    done_dir.mkdir()
+    jobs_dir.mkdir()
+    uuid = _RESULT_TASK_UUID
+    assert _result_reason(done_dir, jobs_dir, uuid) == ("", "")
 
 
 def test_sync_dag_terminated_holds_issue_redispatched_after_failure(env):
