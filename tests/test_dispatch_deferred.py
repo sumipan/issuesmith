@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 from ghdag.dag import WaitQuotaSignal, parse_wait_quota_signal
 from ghdag.llm import list_engines
@@ -86,3 +87,33 @@ class _LabelForge:
         self.labels -= set(kwargs.get("labels_remove") or [])
 
 
+def test_retry_signal_adds_waiting_without_queue_state(tmp_path, monkeypatch):
+    """Refs #9890 AC8 — quota wait marks waiting on labels only."""
+
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    state_path = qdir / "issuesmith-queue-state.json"
+    ns = "issuesmith"
+    forge = _LabelForge({f"{ns}:develop-running"})
+    sig = RetrySignal(reason=RetryReason.QUOTA_PAUSED, after=None)
+
+    with patch("issuesmith.ops.dispatch.get_forge", return_value=forge):
+        dispatch_mod._handle_retry_signal(sig, "p1", 42, task_uuid="t")
+
+    assert f"{ns}:waiting" in forge.labels
+    assert f"{ns}:develop-running" in forge.labels
+    assert not state_path.exists()
+
+
+def test_retry_signal_leaves_phase_labels_as_they_are():
+    """Refs #9890 — the waiting mark never rewrites phase-axis labels (even redundant ones)."""
+    ns = "issuesmith"
+    labels = {f"{ns}:design-done", f"{ns}:develop-running", f"{ns}:merge-ready"}
+    forge = _LabelForge(set(labels))
+    sig = RetrySignal(reason=RetryReason.QUOTA_PAUSED, after=None)
+
+    with patch("issuesmith.ops.dispatch.get_forge", return_value=forge):
+        dispatch_mod._handle_retry_signal(sig, "p1", 42, task_uuid="t")
+
+    assert forge.labels == labels | {f"{ns}:waiting"}

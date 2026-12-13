@@ -598,6 +598,33 @@ def test_explicit_legacy_workflow_path_is_kept(tmp_path, monkeypatch):
     assert cfg.paths.workflow == cfg_path.parent / "workflows/issuesmith.yml"
 
 
+def test_line_configs_missing_file_raises(tmp_path, monkeypatch):
+    """Refs #9890 AC9 — line_configs paths must exist when the runner config is loaded."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "example/host",
+                "line_configs": {"lane": "missing-lane.yaml"},
+                "phases": [
+                    {
+                        "name": "design",
+                        "role": "design",
+                        "entry_step": "design",
+                        "handler": "design",
+                    }
+                ],
+                "steps": {"design": {"module": "issuesmith.lines.develop.design"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    with pytest.raises(ConfigError, match="lane") as exc_info:
+        load_config(cfg_path)
+    assert "line_configs" in str(exc_info.value)
+
+
 def test_config_show_formats_config_error(tmp_path, monkeypatch, capsys):
     """Refs sumipan/issuesmith#8128 — config show prints error[CONFIG_ERROR] without traceback."""
     from issuesmith import cli

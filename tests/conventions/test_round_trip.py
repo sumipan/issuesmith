@@ -125,39 +125,27 @@ def test_merge_non_final_step_done_keeps_merge_running(client, merge_steps_confi
 
 @_requires_final_step_projection
 def test_merge_final_step_done_projects_labels_consistent_with_project(client, merge_steps_config, capsys):
-    """The final merge step (m2) done -> merge-done added, merge-running removed, unmanaged kept,
-    and project() agrees (zero drift). No marker is set: projection is decided by the step, not
-    by a marker name."""
+    """Runner hook on the final merge step projects merge-done like labels.project() expects."""
+    from types import SimpleNamespace
+
+    from issuesmith.lines.develop.hooks import DevelopLineHooks
+    from issuesmith.queue_store import QueueStore
+
     number = _merge_running_issue(client)
-
-    rc = map_step_result(
-        StepResult(status="done"),
-        step_id="m2",
-        context={"issue_number": str(number), "workflow_name": "issuesmith"},
+    QueueStore().set_issue_phases(number, {"merge": "running"})
+    task = SimpleNamespace(
+        idempotency_key=f"issuesmith:merge:{number}",
+        annotations={"step_name": "m2"},
     )
-
+    DevelopLineHooks().on_task_success("u-merge", task, SimpleNamespace())
     capsys.readouterr()
-    assert rc == 0
     labels = {lb["name"] for lb in client.issue_get(number, fields=["labels"])["labels"]}
-    assert "bug" in labels  # unmanaged labels are never touched
+    assert "bug" in labels
     actual = _managed(client, number)
     assert "issuesmith:merge-done" in actual
     assert "issuesmith:merge-running" not in actual
     desired = _merge_done_desired(number)
-    assert actual == desired, f"dispatch projection drifts from labels.project(): {actual ^ desired}"
-
-
-def test_merge_final_step_without_issue_context_leaves_labels_untouched(client, merge_steps_config, capsys):
-    """Without an issue context the runner cannot project, so labels stay exactly as they were."""
-    number = _merge_running_issue(client)
-    before = _managed(client, number)
-
-    map_step_result(StepResult(status="done"), step_id="m2", context={})
-
-    capsys.readouterr()
-    actual = _managed(client, number)
-    assert actual == before == {"issuesmith:merge-running"}
-    assert actual != _merge_done_desired(number)
+    assert actual == desired, f"hook projection drifts from labels.project(): {actual ^ desired}"
 
 
 def test_queue_enqueue_dispatch_complete_round_trip(tmp_path: Path):

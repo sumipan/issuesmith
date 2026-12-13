@@ -787,6 +787,38 @@ def _find_andon_in_namespace(client: Any, andon_id: str, namespace: str) -> Ando
     return None
 
 
+def _post_andon_comment(client: Any, andon: Andon) -> None:
+    fetch = getattr(client, "get_issue_comments", None)
+    comments = list(fetch(andon.issue)) if callable(fetch) else []
+    step_s = failed_step(andon)
+    prior = 0
+    if step_s and comments:
+        prior = _prior_reruns_before(comments, failed_step=step_s)
+    client.issue_comment(andon.issue, to_comment(andon, prior_reruns=prior))
+
+
+def raise_step_andon(
+    client: Any,
+    andon: Andon,
+    *,
+    sinks: list[AndonSink] | None = None,
+    metrics_path: Path | None = None,
+) -> None:
+    """Raise andon from a step process: comment, attention label, metrics only (no phase record)."""
+    _post_andon_comment(client, andon)
+    ns = andon_namespace(andon)
+    if ns != _ns():
+        client.issue_update(andon.issue, labels_add=[f"{ns}:andon-{andon.kind}"])
+    else:
+        from issuesmith.ops.labels import add_attention
+
+        add_attention(client, andon.issue, andon_kind=andon.kind)
+    for sink in sinks or []:
+        sink.emit(andon)
+    path = metrics_path if metrics_path is not None else _default_metrics_path()
+    _write_metrics(path, "andon_raised", andon, _andon_raised_fields(andon))
+
+
 def raise_andon(
     client: Any,
     andon: Andon,
@@ -801,13 +833,7 @@ def raise_andon(
     from issuesmith.config import get_config
     from issuesmith.projection import phase_for_step
 
-    fetch = getattr(client, "get_issue_comments", None)
-    comments = list(fetch(andon.issue)) if callable(fetch) else []
-    step_s = failed_step(andon)
-    prior = 0
-    if step_s and comments:
-        prior = _prior_reruns_before(comments, failed_step=step_s)
-    client.issue_comment(andon.issue, to_comment(andon, prior_reruns=prior))
+    _post_andon_comment(client, andon)
     _release_stopped_issue(andon)
     ns = andon_namespace(andon)
     if ns != _ns():

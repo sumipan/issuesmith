@@ -443,3 +443,171 @@ def test_develop_hooks_cli_routes_failures_to_matching_issues(
     assert f"resume {issue_n} --from verify --handler develop" in body_n
     assert f"resume {issue_m} --from prepare --handler bump" in body_m
     reset_config_cache()
+
+
+@pytest.fixture
+def develop_hooks_queue(tmp_path: Path, develop_hooks_forge, monkeypatch: pytest.MonkeyPatch):
+    """Queue dir + phase record store for develop hook projection tests (#9890)."""
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    from issuesmith.config import get_config
+    from issuesmith.queue_store import QueueStore
+
+    return develop_hooks_forge, QueueStore(), get_config().label_namespace
+
+
+def test_hooks_start_marks_develop_running_and_clears_attention(develop_hooks_queue) -> None:
+    """Refs #9890 AC1."""
+    client, store, ns = develop_hooks_queue
+    issue = 50
+    _ensure_issue_number(client, issue)
+    store.set_issue_phases(issue, {"design": "done"})
+    client.issue_update(
+        issue,
+        labels_add=[f"{ns}:design-done", f"{ns}:andon-decision", f"{ns}:waiting"],
+    )
+    task = SimpleNamespace(
+        idempotency_key=f"{ns}:develop:{issue}",
+        annotations={"step_name": "prepare"},
+    )
+    DevelopLineHooks().on_task_start("u-start", task)
+    assert store.issue_phases(issue) == {"design": "done", "develop": "running"}
+    labels = {lb["name"] for lb in client.issue_get(issue, fields=["labels"])["labels"]}
+    assert f"{ns}:develop-running" in labels
+    assert not any(lb.endswith(":andon-decision") for lb in labels)
+    assert f"{ns}:waiting" not in labels
+
+
+def test_hooks_success_only_final_develop_step_marks_done(develop_hooks_queue) -> None:
+    """Refs #9890 AC2."""
+    client, store, ns = develop_hooks_queue
+    issue = 51
+    _ensure_issue_number(client, issue)
+    store.set_issue_phases(issue, {"develop": "running"})
+    client.issue_update(issue, labels_add=[f"{ns}:develop-running"])
+    hooks = DevelopLineHooks()
+    mid = SimpleNamespace(
+        idempotency_key=f"{ns}:develop:{issue}",
+        annotations={"step_name": "verify"},
+    )
+    hooks.on_task_success("u-mid", mid, SimpleNamespace())
+    assert store.issue_phases(issue) == {"develop": "running"}
+    final = SimpleNamespace(
+        idempotency_key=f"{ns}:develop:{issue}",
+        annotations={"step_name": "merge"},
+    )
+    hooks.on_task_success("u-final", final, SimpleNamespace())
+    assert store.issue_phases(issue) == {"develop": "done"}
+    labels = {lb["name"] for lb in client.issue_get(issue, fields=["labels"])["labels"]}
+    assert f"{ns}:develop-done" in labels
+
+
+def test_hooks_failure_with_andon_drops_running_phase(develop_hooks_queue) -> None:
+    """Refs #9890 AC3."""
+    from ghdag.metrics import FailureClass
+
+    client, store, ns = develop_hooks_queue
+    issue = 52
+    _ensure_issue_number(client, issue)
+    store.set_issue_phases(issue, {"develop": "running"})
+    client.issue_update(issue, labels_add=[f"{ns}:develop-running", f"{ns}:andon-blocked"])
+    before = _comment_count(client, issue)
+    task = SimpleNamespace(
+        idempotency_key=f"{ns}:develop:{issue}",
+        annotations={"step_name": "implement"},
+    )
+    metrics = SimpleNamespace(failure_class=FailureClass.ENGINE_ERROR, engine=None, stderr_path=None)
+    DevelopLineHooks().on_task_failure("u-fail", task, 1, "boom", metrics)
+    assert store.issue_phases(issue) == {}
+    labels = {lb["name"] for lb in client.issue_get(issue, fields=["labels"])["labels"]}
+    assert f"{ns}:andon-blocked" in labels
+    assert f"{ns}:develop-running" not in labels
+    assert _comment_count(client, issue) == before + 1
+
+
+def test_hooks_failure_without_andon_keeps_running(develop_hooks_queue) -> None:
+    """Refs #9890 AC4."""
+
+    client, store, ns = develop_hooks_queue
+    issue = 53
+    _ensure_issue_number(client, issue)
+    store.set_issue_phases(issue, {"develop": "running"})
+    client.issue_update(issue, labels_add=[f"{ns}:develop-running"])
+    task = SimpleNamespace(
+        idempotency_key=f"{ns}:develop:{issue}",
+        annotations={"step_name": "implement"},
+    )
+    metrics = SimpleNamespace(failure_class=None, engine=None, stderr_path=None)
+    DevelopLineHooks().on_task_failure("u-fail", task, 1, "stderr", metrics)
+    assert store.issue_phases(issue) == {"develop": "running"}
+    labels = {lb["name"] for lb in client.issue_get(issue, fields=["labels"])["labels"]}
+    assert f"{ns}:develop-running" in labels
+
+
+def test_hooks_line_configs_write_separate_queue_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #9890 AC5 — per-line queue_state via line_configs."""
+    from issuesmith.config import get_config, reset_config_cache
+
+    forge_root = tmp_path / "forge"
+    forge_root.mkdir()
+    lane_state = tmp_path / "lane-queue-state.json"
+    lane_yaml = tmp_path / "lane.yaml"
+    lane_yaml.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "example/lane",
+                "label_namespace": "lane",
+                "paths": {"queue_state": str(lane_state.name)},
+                "phases": [
+                    {
+                        "name": "deploy",
+                        "role": "implementation",
+                        "entry_step": "deploy",
+                        "handler": "deploy",
+                        "steps": ["deploy"],
+                    }
+                ],
+                "steps": {"deploy": {"module": "issuesmith.lines.develop.prepare"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    runner_yaml = tmp_path / "issuesmith.yaml"
+    runner_src = yaml.safe_load((_PACKAGE_FILES / "issuesmith.yaml").read_text(encoding="utf-8"))
+    runner_src["line_configs"] = {"lane": str(lane_yaml.name)}
+    runner_yaml.write_text(yaml.safe_dump(runner_src), encoding="utf-8")
+    monkeypatch.delenv("ISSUESMITH_QUEUE_DIR", raising=False)
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(forge_root))
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(runner_yaml))
+    for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
+        monkeypatch.delenv(key, raising=False)
+    reset_config_cache()
+    runner_cfg = get_config()
+    runner_state_path = runner_cfg.paths.queue_state
+    assert not runner_state_path.exists()
+    client = get_forge()
+    issue = 54
+    _ensure_issue_number(client, issue)
+    hooks = DevelopLineHooks()
+    lane_task = SimpleNamespace(
+        idempotency_key=f"lane:deploy:{issue}",
+        annotations={"step_name": "deploy"},
+    )
+    hooks.on_task_start("u-lane", lane_task)
+    assert lane_state.is_file()
+    assert json.loads(lane_state.read_text(encoding="utf-8"))["issue_phases"].get(str(issue)) == {
+        "deploy": "running"
+    }
+    assert not runner_state_path.exists()
+    other_task = SimpleNamespace(
+        idempotency_key=f"other:deploy:{issue}",
+        annotations={"step_name": "deploy"},
+    )
+    before_lane = lane_state.read_text(encoding="utf-8")
+    hooks.on_task_start("u-other", other_task)
+    assert lane_state.read_text(encoding="utf-8") == before_lane
+    reset_config_cache()

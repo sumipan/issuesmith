@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from ghdag.dag import AuditHooks
 
-from issuesmith.config import get_config
+from issuesmith.config import IssuesmithConfig, get_config
 from issuesmith.forge import get_forge
 from issuesmith.task_failure import COMMENT_MARKER, format_record
 
@@ -105,7 +105,110 @@ def format_failure_comment(
 
 
 class DevelopLineHooks(AuditHooks):
-    """Record develop-line task failures as a single Issue comment."""
+    """Runner hooks for the reference develop line (phase records and failure comments)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._line_configs: dict[str, IssuesmithConfig] = {}
+
+    def _runner_config(self) -> IssuesmithConfig:
+        return get_config()
+
+    def _record_namespaces(self, runner: IssuesmithConfig) -> set[str]:
+        return {runner.label_namespace, runner.workflow_name(), *runner.line_configs.keys()}
+
+    def _comment_namespaces(self, runner: IssuesmithConfig) -> set[str]:
+        namespaces = {runner.label_namespace}
+        namespaces.update(wf.name for wf in runner.observe.workflows)
+        return namespaces
+
+    def _config_for_task(self, task: Task) -> IssuesmithConfig | None:
+        key = task.idempotency_key
+        if not isinstance(key, str):
+            return None
+        workflow = key.split(":", 1)[0]
+        runner = self._runner_config()
+        if workflow == runner.workflow_name():
+            return runner
+        path = runner.line_configs.get(workflow)
+        if path is None:
+            return None
+        cached = self._line_configs.get(workflow)
+        if cached is not None:
+            return cached
+        try:
+            from issuesmith.config import load_config
+
+            loaded = load_config(path)
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors
+            print(f"[develop_hooks] line config {workflow!r} load failed: {exc}", file=sys.stderr)
+            return None
+        self._line_configs[workflow] = loaded
+        return loaded
+
+    def _task_fields(self, task: Task) -> tuple[IssuesmithConfig, int, str] | None:
+        runner = self._runner_config()
+        parsed = parse_line_key(task.idempotency_key, self._record_namespaces(runner))
+        if parsed is None:
+            return None
+        _handler, issue = parsed
+        step = str((task.annotations or {}).get("step_name") or "")
+        if not step or step == "-":
+            return None
+        cfg = self._config_for_task(task)
+        if cfg is None:
+            return None
+        return cfg, issue, step
+
+    def on_task_start(self, uuid: str, task: Task) -> None:
+        super().on_task_start(uuid, task)
+        try:
+            fields = self._task_fields(task)
+            if fields is None:
+                return
+            cfg, issue, step = fields
+            from issuesmith.ops.labels import project_issue
+            from issuesmith.projection import phase_for_step
+
+            phase = phase_for_step(step, cfg)
+
+            def change(st):
+                from dataclasses import replace
+
+                if phase is None:
+                    return replace(st, waiting=False)
+                phases = {**st.phases, phase: "running"}
+                return replace(st, phases=phases, andon_kinds=frozenset(), waiting=False)
+
+            project_issue(get_forge(), issue, change, config=cfg)
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors
+            print(f"[develop_hooks] on_task_start failed: {exc}", file=sys.stderr)
+
+    def on_task_success(self, uuid: str, task: Task, metrics: TaskMetrics) -> None:
+        super().on_task_success(uuid, task, metrics)
+        try:
+            fields = self._task_fields(task)
+            if fields is None:
+                return
+            cfg, issue, step = fields
+            from dataclasses import replace
+
+            from issuesmith.ops.labels import project_issue
+            from issuesmith.projection import is_final_step, phase_for_step
+
+            if not is_final_step(step, cfg):
+                return
+            phase = phase_for_step(step, cfg)
+            if phase is None:
+                return
+            project_issue(
+                get_forge(),
+                issue,
+                lambda st: replace(st, phases={**st.phases, phase: "done"}),
+                config=cfg,
+            )
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors
+            print(f"[develop_hooks] on_task_success failed: {exc}", file=sys.stderr)
 
     def on_task_failure(
         self,
@@ -117,12 +220,34 @@ class DevelopLineHooks(AuditHooks):
     ) -> None:
         super().on_task_failure(uuid, task, returncode, stderr_text, metrics)
         try:
-            config = get_config()
+            runner = self._runner_config()
         except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors
             print(f"[develop_hooks] config load failed: {exc}", file=sys.stderr)
             return
-        namespaces = {config.label_namespace}
-        namespaces.update(wf.name for wf in config.observe.workflows)
+        try:
+            record_fields = self._task_fields(task)
+            if record_fields is not None:
+                cfg, issue_num, step = record_fields
+                from dataclasses import replace
+
+                from issuesmith.ops.labels import project_issue
+                from issuesmith.projection import phase_for_step
+
+                phase = phase_for_step(step, cfg)
+                if phase is not None:
+                    # project_issue reads the labels once; andon_kinds come from those labels.
+                    def change(st):
+                        if not st.andon_kinds or st.phases.get(phase) != "running":
+                            return st
+                        return replace(
+                            st,
+                            phases={k: v for k, v in st.phases.items() if k != phase},
+                        )
+
+                    project_issue(get_forge(), issue_num, change, config=cfg)
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors
+            print(f"[develop_hooks] failure phase record failed: {exc}", file=sys.stderr)
+        namespaces = self._comment_namespaces(runner)
         parsed = parse_line_key(task.idempotency_key, namespaces)
         if parsed is None:
             return

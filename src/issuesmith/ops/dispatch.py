@@ -39,15 +39,14 @@ from typing import Any, Literal
 from ghdag.forge import get_forge
 
 from issuesmith.andon import Andon as _FullAndon
-from issuesmith.andon import raise_andon as _raise_andon
+from issuesmith.andon import raise_step_andon as _raise_andon
 from issuesmith.cli_errors import fail
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, LabelWriteForbidden, StepContext, StepResult, StepVerdict
 from issuesmith.engine import RetrySignal, emit_pipeline_reply, write_reply_block
 from issuesmith.forge_guard import guard_step_forge
 from issuesmith.gate_registry import Violation
-from issuesmith.ops.labels import project_issue
-from issuesmith.projection import IssueState, is_final_step, phase_for_step
+from issuesmith.ops.labels import add_attention
 from issuesmith.scope_gate import parse_allow_paths_from_ctx
 
 _step_body_active: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -254,49 +253,11 @@ def _run_bash_step(step_id: str, context: dict[str, str]) -> int:
             pass
 
 
-# ---------------------------------------------------------------------------
-# Label projection (#4807): dispatch states the change, ops/labels.project_issue writes it
-# ---------------------------------------------------------------------------
-
-
 def _issue_number(context: dict[str, str]) -> int | None:
     try:
         return int(context.get("issue_number") or "0") or None
     except ValueError:
         return None
-
-
-def _project_step_start(issue_number: int, step_id: str) -> None:
-    """Clear waiting; clear andon only when a phased step starts; mark that phase running.
-
-    Steps outside any phase (for example diagnosis) keep andon labels so open andons
-    stay visible while non-phase work runs. A re-run after ``dag recover`` (andon set,
-    running gone) converges here as well.
-    """
-    phase = phase_for_step(step_id, get_config())
-
-    def change(st: IssueState) -> IssueState:
-        if phase is None:
-            return replace(st, waiting=False)
-        phases = {**st.phases, phase: "running"}
-        return replace(st, phases=phases, andon_kinds=frozenset(), waiting=False)
-
-    project_issue(get_forge(), issue_number, change)
-
-
-def _project_step_done(step_id: str, context: dict[str, str]) -> None:
-    """Mark the phase done when ``step_id`` is its final step; other steps write nothing."""
-    issue_number = _issue_number(context)
-    if issue_number is None or not is_final_step(step_id, get_config()):
-        return
-    phase = phase_for_step(step_id, get_config())
-    if phase is None:
-        return
-    project_issue(
-        get_forge(),
-        issue_number,
-        lambda st: replace(st, phases={**st.phases, phase: "done"}),
-    )
 
 
 def map_step_result(
@@ -387,7 +348,6 @@ def map_step_result(
         return 1
     if len(markers) == 1:
         emit_pipeline_reply(markers[0], outcome="ok")
-    _project_step_done(step_id, context)
     return 0
 
 
@@ -1503,7 +1463,7 @@ def _handle_retry_signal(
     engines = _wait_quota_engines(role, ROLE_ENGINES, sig.engines)
     after = _wait_quota_after(sig.after)
     if issue_number:
-        project_issue(get_forge(), issue_number, lambda st: replace(st, waiting=True))
+        add_attention(get_forge(), issue_number, waiting=True)
     print(
         f"[issuesmith-dispatch] waiting step={step_id} uuid={uuid or '-'} "
         f"reason={sig.reason.value} after={after or '-'} role={role or '-'} engines={engines}",
@@ -1579,10 +1539,6 @@ def main(argv: list[str]) -> int:
         )
 
     issue_number = _issue_number(context)
-
-    # Step start: waiting cleared; andon cleared only for phased steps (#4807 / #9647).
-    if issue_number is not None and step_id != _REPAIR_STEP_ID:
-        _project_step_start(issue_number, step_id)
 
     # Module-less step (LLM-only step) guard: must be run via engine run-guarded --requires-step.
     steps = get_config().steps
