@@ -28,7 +28,7 @@ _CUSTOM_OVERRIDES = {
     "sub_design_subsections": ["Area", "Approach", "Touched Files", "Done When"],
     "sub_header_prefix": "Part",
     "sub_plan_columns": ["No", "Name", "Repo", "Work", "After"],
-    "change_table_columns": ["Repo", "Path", "Kind", "Note"],
+    "change_table_columns": ["Codebase", "Path", "Kind", "Note"],
     "no_deps_word": "nil",
     "placeholder_words": ["FILLME"],
     "derived_from_phrase": "spun off from",
@@ -161,6 +161,9 @@ def _normalize(text: str, lang: LanguagePack) -> str:
             "<parent>": lang.parent_issue_label,
             "<deps-header>": lang.dependencies_table_header,
         }
+    )
+    words.update(
+        {f"<ct:{i}>": col for i, col in enumerate(lang.change_table_columns)}
     )
     for token, word in sorted(words.items(), key=lambda kv: len(kv[1]), reverse=True):
         text = text.replace(word, token)

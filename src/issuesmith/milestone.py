@@ -18,7 +18,6 @@ from issuesmith.body_editor import (
     filter_section_by_paths,
     get_section,
     get_section_by_keyword,
-    get_subsections,
 )
 from issuesmith.cli_errors import fail
 from issuesmith.config import IssuesmithConfig, MilestoneChainConfig, get_config
@@ -26,12 +25,14 @@ from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import (
     PLAN_DEP_REF_RE,
     change_paths_for_repo,
+    extract_change_table_rows,
     parse_table_rows,
     sub_block,
 )
 from issuesmith.dep_extractor import check_dependencies, extract_dependencies
 from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
+from issuesmith.gate_rules.milestone_subdesign_rules import subsection_text
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.language import LanguagePack
 from issuesmith.queue_store import QueueSnapshot, QueueStore
@@ -1414,26 +1415,20 @@ def _sub1_build_dep_section(
     return "\n".join(lines) + "\n"
 
 
-def _sub1_sub_content(parent_body: str, row_num: int) -> str | None:
-    """Content of the parent's ``#### <sub_header_prefix><row_num>:`` block under design."""
-    lang = _lang()
-    sub_prefix = f"#### {lang.sub_header_prefix}"
-    for heading, content in get_subsections(parent_body, lang.sections["design"], sub_prefix):
-        if heading.startswith(f"{sub_prefix}{row_num}:"):
-            return content
-    return None
+def _sub1_subsection_value(text: str) -> str:
+    return re.sub(r"\A[^\w\s]", "", text.strip()).strip()
 
 
 def _sub1_section_parts(parent_body: str, row_num: int) -> dict[str, str]:
-    content = _sub1_sub_content(parent_body, row_num)
-    if content is None:
+    block = sub_block(parent_body, row_num)
+    if not block:
         return {}
     scope, design, files, ac = _lang().sub_design_subsections
     return {
-        "scope": (get_section(content, scope) or "").strip(),
-        "design": (get_section(content, design) or "").strip(),
-        "files": (get_section(content, files) or "").strip(),
-        "ac": (get_section(content, ac) or "").strip(),
+        "scope": _sub1_subsection_value(subsection_text(block, scope)),
+        "design": _sub1_subsection_value(subsection_text(block, design)),
+        "files": subsection_text(block, files).strip(),
+        "ac": _sub1_subsection_value(subsection_text(block, ac)),
     }
 
 
@@ -1539,23 +1534,8 @@ def build_child_body(
 def _sub1_filter_parent_section(parent_body: str, row_num: int, heading: str) -> str:
     """Rows of the parent's H2 section whose heading contains ``heading``, filtered to
     the paths in the ``#### <sub_header_prefix><row_num>:`` change table."""
-    lang = _lang()
-    sub_body = _sub1_sub_content(parent_body, row_num) or ""
-    sub_paths: list[str] = []
-    tbl = get_section(sub_body, lang.sub_design_subsections[2]) if sub_body else None
-    if tbl:
-        for line in tbl.splitlines():
-            if not line.startswith("|") or "---|" in line:
-                continue
-            parts = line.split("|")
-            if len(parts) < 2:
-                continue
-            cell = parts[1].strip().strip("`")
-            last = cell.rfind(":")
-            if last >= 0 and cell[last + 1 :].isdigit():
-                cell = cell[:last]
-            if cell and cell != lang.change_table_columns[1]:
-                sub_paths.append(cell)
+    block = sub_block(parent_body, row_num)
+    sub_paths = [path for _repo, path, _kind in extract_change_table_rows(block)]
     # Partial match: hosts may suffix the heading, e.g. ``## <impact survey> (...)``.
     section_content = get_section_by_keyword(parent_body, heading)
     if not section_content or not sub_paths:

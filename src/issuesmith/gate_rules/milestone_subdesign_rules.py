@@ -450,7 +450,7 @@ def change_rows_with_content(text: str) -> list[tuple[str, str, str, str]]:
     ]
 
 
-def _subsection_text(block: str, name: str) -> str:
+def subsection_text(block: str, name: str) -> str:
     """Text of the ``**name**`` subsection up to the next sub-design subsection label."""
     names = "|".join(re.escape(n) for n in get_config().sub_design_subsections)
     match = re.search(
@@ -507,7 +507,7 @@ def _infer_dependency_evidence(
         own_paths = [path for _, path, _, _ in own]
         consumer_repos = {repo for repo, _, _, _ in own} or {""}
         prose = _clean_reference_text(
-            _subsection_text(block, policy_name) + "\n" + _subsection_text(block, ac_name),
+            subsection_text(block, policy_name) + "\n" + subsection_text(block, ac_name),
             own_paths,
         )
         segments = [(repo, prose) for repo in sorted(consumer_repos)]

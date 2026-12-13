@@ -105,6 +105,22 @@ def test_design_failure_rule_ids_classify_cause_and_block_agent_resume(rule_id: 
     assert _resume_may_answer(andon, "design", prior_reruns=0) is False
 
 
+@pytest.mark.parametrize(
+    ("rule_id", "expected"),
+    [
+        ("split.plan_invalid", "issue_design"),
+        ("split.children_failed", "issue_design"),
+        ("split.not_milestone", "issue_design"),
+        ("split.validation_failed", "issue_design"),
+        ("split.misconfigured", "line_defect"),
+    ],
+)
+def test_split_step_rule_ids_classify_cause(rule_id: str, expected: str):
+    """Refs #9451 AC-8 — split andon causes."""
+    andon = _andon({"failed_step": "split", "trigger": "step", "rule_ids": [rule_id]})
+    assert classify_cause(andon) == expected
+
+
 def test_reference_line_and_dispatch_andons_carry_rule_id():
     """Refs #9452 AC-5."""
     pkg = Path(issuesmith.__file__).parent
