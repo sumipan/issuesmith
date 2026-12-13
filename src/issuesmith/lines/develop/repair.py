@@ -232,6 +232,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             status="andon",
             andon=Andon(
                 kind="broken",
+                rule_id="step.repair_reentered",
                 summary="repair step re-entered itself (ISSUESMITH_REPAIR_ACTIVE is set)",
             ),
         )
@@ -239,13 +240,21 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
     if not ctx.repair_violations.strip():
         return StepResult(
             status="andon",
-            andon=Andon(kind="broken", summary="repair launched without violations"),
+            andon=Andon(
+                kind="broken",
+                rule_id="repair.no_violations",
+                summary="repair launched without violations",
+            ),
         )
 
     if step is None or not step.template:
         return StepResult(
             status="andon",
-            andon=Andon(kind="broken", summary="repair step has no template configured"),
+            andon=Andon(
+                kind="broken",
+                rule_id="repair.no_template",
+                summary="repair step has no template configured",
+            ),
         )
 
     template = str(get_config().paths.template_dir / step.template)
@@ -346,6 +355,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
                 status="andon",
                 andon=Andon(
                     kind="broken",
+                    rule_id="repair.push_failed",
                     summary="repair push failed: timeout",
                 ),
             )
@@ -357,6 +367,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
                 status="andon",
                 andon=Andon(
                     kind="broken",
+                    rule_id="repair.push_failed",
                     summary=f"repair push failed: {err_tail}",
                 ),
             )
