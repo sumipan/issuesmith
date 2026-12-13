@@ -8,8 +8,8 @@ from issuesmith.queue import (
     _conflict_entry_for_issue,
     _conflict_overlap_path,
     _format_allow_paths_wait_line,
-    _open_pr_issue_refs,
     _open_pr_occupancy,
+    open_pr_issue_refs,
 )
 from issuesmith.queue_store import QueueSnapshot, QueueStore
 
@@ -42,7 +42,7 @@ class TestOpenPrIssueRefs:
         client.pr_list.return_value = [
             {"number": 9, "headRefName": "feat/issue-100-abc"},
         ]
-        assert _open_pr_issue_refs(client) == [(100, 9)]
+        assert open_pr_issue_refs(client) == [(100, 9)]
 
     def test_body_refs_fallback_uses_pr_get(self):
         client = MagicMock()
@@ -54,7 +54,7 @@ class TestOpenPrIssueRefs:
             "title": "fix",
             "body": "Refs #100",
         }
-        assert _open_pr_issue_refs(client) == [(100, 12)]
+        assert open_pr_issue_refs(client) == [(100, 12)]
 
     def test_dedupes_by_issue_keeps_smaller_pr(self):
         client = MagicMock()
@@ -62,12 +62,12 @@ class TestOpenPrIssueRefs:
             {"number": 20, "headRefName": "feat/issue-100-a"},
             {"number": 5, "headRefName": "feat/issue-100-b"},
         ]
-        assert _open_pr_issue_refs(client) == [(100, 5)]
+        assert open_pr_issue_refs(client) == [(100, 5)]
 
     def test_pr_list_failure_returns_empty(self, capsys):
         client = MagicMock()
         client.pr_list.side_effect = RuntimeError("api down")
-        assert _open_pr_issue_refs(client) == []
+        assert open_pr_issue_refs(client) == []
         err = capsys.readouterr().err
         assert "pr_list failed" in err
 
@@ -78,7 +78,7 @@ class TestOpenPrIssueRefs:
             {"number": 2, "headRefName": "feat/issue-200-x"},
         ]
         client.pr_get.side_effect = RuntimeError("not found")
-        assert _open_pr_issue_refs(client) == [(200, 2)]
+        assert open_pr_issue_refs(client) == [(200, 2)]
         err = capsys.readouterr().err
         assert "pr_get #1 failed" in err
 

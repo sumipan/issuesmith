@@ -710,7 +710,7 @@ def _issue_number_from_pr_text(*parts: str) -> int | None:
     return None
 
 
-def _open_pr_issue_refs(client: ForgePort) -> list[tuple[int, int]]:
+def open_pr_issue_refs(client: ForgePort) -> list[tuple[int, int]]:
     """Return ``(issue_number, pr_number)`` for each open PR linked to an Issue."""
     try:
         prs = client.pr_list(state="open", limit=100)
@@ -769,7 +769,7 @@ def _open_pr_occupancy(client: ForgePort, snap: QueueSnapshot) -> list[dict[str,
         if isinstance(e.get("issue"), int)
     }
     entries: list[dict[str, Any]] = []
-    for issue_num, pr_num in _open_pr_issue_refs(client):
+    for issue_num, pr_num in open_pr_issue_refs(client):
         if issue_num in in_flight_issues:
             continue
         try:
