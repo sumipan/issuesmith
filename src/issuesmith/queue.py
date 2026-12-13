@@ -2243,13 +2243,11 @@ def _apply_plan_dispatch(
     from issuesmith.ops.labels import project_issue
 
     label = READY_LABEL[req.phase]
-    labels = label_names(issue)
-    if label not in labels:
-        project_issue(
-            client,
-            req.issue,
-            lambda st: replace(st, phases={**st.phases, req.phase: "ready"}),
-        )
+    project_issue(
+        client,
+        req.issue,
+        lambda st: replace(st, phases={**st.phases, req.phase: "ready"}),
+    )
     handler = _phase_handler_map().get(req.phase)
     redispatch_note = ""
     if handler and _handler_key_consumed(handler, req.issue):
