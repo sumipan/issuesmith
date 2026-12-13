@@ -6,6 +6,8 @@ label_namespace: issuesmith
 triggers:
   - label: "issuesmith:design-ready"
     handler: design
+  - label: "issuesmith:split-ready"
+    handler: split
   - label: "issuesmith:develop-ready"
     handler: develop
 
@@ -15,6 +17,15 @@ handlers:
     steps:
       - id: design
         template: design
+        engine: shell
+        model: bash
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+
+  split:
+    context_hook: "python3 -m issuesmith context"
+    steps:
+      - id: split
+        template: split
         engine: shell
         model: bash
         env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
