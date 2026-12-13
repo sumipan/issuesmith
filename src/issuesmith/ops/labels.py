@@ -264,7 +264,7 @@ def reconcile(
         if stored_phases is not None:
             phases = stored_phases
         else:
-            phases = from_labels.phases
+            phases = dict(from_labels.phases)
         state = replace(
             from_labels,
             phases=phases,
