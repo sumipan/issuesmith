@@ -46,8 +46,6 @@ class LanguagePack:
     # Change-type words (matched case-insensitively as substrings).
     delete_words: tuple[str, ...]
     new_words: tuple[str, ...]
-    # Verbs in scope text that announce a removal (scope_coupling).
-    removal_words: tuple[str, ...]
     # Placeholder words that mark an unfilled cell (milestone V3).
     placeholder_words: tuple[str, ...]
     # Words that make an acceptance criterion too vague to verify.
@@ -251,13 +249,6 @@ _EN_MESSAGES: dict[str, str] = {
     ),
     "scope_breadth.none": "(none)",
     # gate_rules/scope_coupling
-    "scope_coupling.autofix_note": (
-        "## CP1: missing files added to allow_paths automatically\n\n"
-        "**Reason**: allow_paths did not include files that must change along with this"
-        " change. Added the deterministically detected missing files.\n\n"
-        "- Added files: {added}\n"
-        "- allow_paths file count after change: {count}\n"
-    ),
     "scope_coupling.deletion_refs_item": "{lead}the following files reference deleted `{path}`:",
     "scope_coupling.deletion_refs_footer": "Add them to `allow_paths` or `paths_must_not_exist`.",
     # gates/dep
@@ -354,7 +345,6 @@ EN = LanguagePack(
     no_deps_word="none",
     delete_words=("delete",),
     new_words=("new", "add"),
-    removal_words=("delete", "remove", "replace", "substitute", "deprecate"),
     placeholder_words=("TBD", "TODO", "FIXME", "XXX", "placeholder"),
     vague_ac_words=("works correctly", "properly", "without problems", "as needed"),
     derived_from_phrase="derived",

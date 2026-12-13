@@ -34,7 +34,6 @@ _SYNC_TABLE: list[tuple[tuple[str, ...], frozenset[str], bool]] = [
     (("properties", "scope_gate"), config_module._SCOPE_GATE_KEYS, True),
     (("properties", "milestone_chain"), config_module._MILESTONE_CHAIN_KEYS, True),
     (("properties", "observe"), config_module._OBSERVE_KEYS, True),
-    (("properties", "scope_coupling"), config_module._SCOPE_COUPLING_KEYS, True),
     (("properties", "scope_size"), config_module._SCOPE_SIZE_KEYS, True),
     (("properties", "andon"), config_module._ANDON_KEYS, True),
     (

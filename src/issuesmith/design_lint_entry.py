@@ -31,9 +31,6 @@ def check_gate(body: str, labels: list[str] | None = None) -> dict:
     files table + paths_must_exist (#3487). When narrowing happens, autofix_note /
     autofix_new_allow_paths hold the rewrite for callers that persist the Issue body.
 
-    ScopeCouplingRules detects files missing from allow_paths and adds them with
-    auto-widen (#3520). The coupling autofix wins over the breadth autofix.
-
     Returns:
         {"status": "PASS"|"FAIL", "reasons": list[str], "intentional_hold": bool,
          "autofix_note": str | None, "autofix_new_allow_paths": list[str] | None}
@@ -51,10 +48,8 @@ def check_gate(body: str, labels: list[str] | None = None) -> dict:
     intentional_hold = any(
         rule_id_matches(v.rule_id, "design_lint.intentional_hold") for v in violations
     )
-    autofix_note = coupling_rule.autofix_note or scope_rule.autofix_note
-    autofix_new_allow_paths = (
-        coupling_rule.autofix_new_allow_paths or scope_rule.autofix_new_allow_paths
-    )
+    autofix_note = scope_rule.autofix_note
+    autofix_new_allow_paths = scope_rule.autofix_new_allow_paths
     return {
         "status": "FAIL" if violations else "PASS",
         "reasons": reasons,

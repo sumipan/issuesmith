@@ -292,7 +292,7 @@ _REVIEW_STEP = {
             "paths.diagnoses",
             True,
         ),
-        ({"scope_coupling": {"data_file_tests": False}}, "data_file_tests", True),
+        ({"scope_coupling": {"enabled": False}}, "scope_coupling", True),
         (
             {
                 "steps": {

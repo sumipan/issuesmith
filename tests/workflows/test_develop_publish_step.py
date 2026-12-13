@@ -359,7 +359,6 @@ def test_publish_failure_uses_language_pack_and_truncates_detail(
         no_deps_word=lang.no_deps_word,
         delete_words=lang.delete_words,
         new_words=lang.new_words,
-        removal_words=lang.removal_words,
         placeholder_words=lang.placeholder_words,
         vague_ac_words=lang.vague_ac_words,
         derived_from_phrase=lang.derived_from_phrase,

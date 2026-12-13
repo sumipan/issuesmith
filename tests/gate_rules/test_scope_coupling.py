@@ -158,18 +158,18 @@ def _write_config(tmp_path: Path, monkeypatch, data: dict) -> None:
     reset_config_cache()
 
 
-def test_disabled_coupling_still_checks_deletions(repo, tmp_path, monkeypatch):
-    _write_config(tmp_path, monkeypatch, {"scope_coupling": {"enabled": False}})
+def test_deletion_check_runs_without_config_section(repo, tmp_path, monkeypatch):
+    """Refs #9167 — deletion referrers are checked with no scope_coupling config section."""
+    _write_config(tmp_path, monkeypatch, {})
     body = _body(["scripts/git-sync.py"], rows=_DELETE_ROW)
-    rule = ScopeCouplingRules()
     with mock.patch.object(scope_coupling, "resolve_scope_root", return_value=repo):
-        violations = rule.check(body, [])
+        violations = ScopeCouplingRules().check(body, [])
     assert [v.rule_id for v in violations] == [DELETION_RULE_ID]
-    assert rule.autofix_new_allow_paths is None
 
 
-def test_disabled_coupling_without_clone_passes(tmp_path, monkeypatch):
-    _write_config(tmp_path, monkeypatch, {"scope_coupling": {"enabled": False}})
+def test_without_clone_returns_empty(tmp_path, monkeypatch):
+    """Refs #9167 — missing clone yields an empty violation list."""
+    _write_config(tmp_path, monkeypatch, {})
     body = _body(["scripts/git-sync.py"], rows=_DELETE_ROW)
     with mock.patch.object(scope_coupling, "resolve_scope_root", return_value=None):
         assert ScopeCouplingRules().check(body, []) == []
