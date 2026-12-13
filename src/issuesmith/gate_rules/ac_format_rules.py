@@ -18,7 +18,6 @@ from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.scope_gate import resolve_scope_root
 
-_SCOPE_MILESTONE = "scope:" + "milestone"
 _SCOPE_MIGRATION = "scope:" + "migration"
 
 _ALLOWED_KEYS = frozenset({
@@ -131,7 +130,8 @@ def _extract_new_file_paths_from_design(body: str) -> list[str]:
 
 class AcFormatRules:
     def check(self, body: str, labels: list[str]) -> list[Violation]:
-        is_structured = _SCOPE_MILESTONE in labels or _SCOPE_MIGRATION in labels
+        cfg = get_config()
+        is_structured = cfg.is_milestone(labels) or _SCOPE_MIGRATION in labels
         ac_heading = get_config().sections["acceptance_criteria"]
         section = get_ac_section(body)
 

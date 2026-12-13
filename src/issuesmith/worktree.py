@@ -460,7 +460,7 @@ def handle_milestone(
     *,
     comment: str,
     on_transition: Callable[[int], None] | None = None,
-    stderr_error: str = "scope:milestone issue cannot enter implementation",
+    stderr_error: str = "milestone parent cannot enter implementation",
 ) -> StepResult:
     """Block milestone-scoped issues from entering implementation.
 

@@ -22,7 +22,6 @@ from issuesmith.gate_registry import GATE_REGISTRY, Violation
 
 logger = logging.getLogger(__name__)
 
-_MILESTONE_LABEL = "scope:milestone"
 _EXCLUDE_PREFIXES: tuple[str, ...] = (
     "tests/",
     "docs/",
@@ -171,7 +170,8 @@ def _fix_hint(cfg: ScopeSizeConfig) -> str:
             f"remain valid (for example: create, then rewire callers, then delete). "
             f"Add `## {milestone_name}` > `### {plan_name}`, "
             f"`#### {sub_prefix}N: <title>` sub blocks under "
-            f"`## {sections['design']}`, add `{_MILESTONE_LABEL}`, and keep each "
+            f"`## {sections['design']}`, add the milestone label"
+            f" (`{get_config().milestone_label or 'configured in issuesmith.yaml'}`), and keep each "
             f"sub's counted files at or below scope_size.max_files ({cfg.max_files}). "
             "Plan dependencies must reference only earlier rows. Do not split "
             "mechanically by directory.",
@@ -183,7 +183,7 @@ def _fix_hint(cfg: ScopeSizeConfig) -> str:
 
 class ScopeSizeRules:
     def check(self, body: str, labels: list[str]) -> list[Violation]:
-        if _MILESTONE_LABEL in labels:
+        if get_config().is_milestone(labels):
             return []
         cfg = get_config().scope_size
         if is_atomic(body, cfg):

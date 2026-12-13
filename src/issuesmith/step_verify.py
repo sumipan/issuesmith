@@ -36,19 +36,20 @@ DESIGN_DOC_GATES = (
 )
 _INTENTIONAL_HOLD_ID = normalize_rule_id("design_lint.intentional_hold")
 _EXCLUDED_RULE_IDS = frozenset({_INTENTIONAL_HOLD_ID})
-_MILESTONE_LABEL = "scope:" + "milestone"
 _REAL_LABEL_GATES = frozenset({"milestone_consistency"})
 
 
 def assumed_labels(body: str, labels: list[str]) -> list[str]:
     """Return labels plus the milestone scope label when the body has a split plan but no label."""
-    if _MILESTONE_LABEL in labels:
+    cfg = get_config()
+    milestone = cfg.milestone_label
+    if not milestone or milestone in labels:
         return list(labels)
     from issuesmith.gate_rules.milestone_consistency import MilestoneConsistencyRules
 
     mc = MilestoneConsistencyRules().check(body, labels)
     if any(v.rule_id == "milestone_consistency.label_missing" for v in mc):
-        return [*labels, _MILESTONE_LABEL]
+        return [*labels, milestone]
     return list(labels)
 
 

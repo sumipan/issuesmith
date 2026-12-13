@@ -22,7 +22,7 @@ def check_gate(body: str, labels: list[str] | None = None) -> dict:
     preflight is advisory (B1 does not fail on defects), so this is the enforcement
     point of the mechanical block.
 
-    A contradiction between a split-plan pattern and scope:milestone is always checked
+    A contradiction between a split-plan pattern and the milestone label is always checked
     regardless of labels (the missing label is itself the violation, so a conditional
     skip is not possible).
 

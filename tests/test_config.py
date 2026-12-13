@@ -498,6 +498,76 @@ def test_external_leak_yaml_section_rejected(tmp_path, monkeypatch):
         load_config(cfg_path)
 
 
+def test_milestone_label_loaded_from_yaml(tmp_path, monkeypatch):
+    """Refs #9819 — milestone_label round-trips through load_config."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": _LEGACY_REPO,
+                "milestone_label": "scope:milestone",
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    from issuesmith.config import get_config
+
+    assert get_config().milestone_label == "scope:milestone"
+
+
+def test_milestone_label_defaults_to_none(tmp_path, monkeypatch):
+    """Refs #9819 — omitted milestone_label is None."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump({"repo": _LEGACY_REPO, "milestone_label": None}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    from issuesmith.config import get_config
+
+    assert get_config().milestone_label is None
+
+
+def test_milestone_label_rejects_non_string(tmp_path, monkeypatch):
+    """Refs #9819 — invalid milestone_label raises ConfigError."""
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump({"repo": _LEGACY_REPO, "milestone_label": 1}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    with pytest.raises(ConfigError, match="milestone_label"):
+        load_config(cfg_path)
+
+
+def test_split_and_implementation_phase_names(tmp_path, monkeypatch):
+    """Refs #9819 — phase helpers follow preconditions / excludes."""
+    from tests.conftest import NEXUS_TEST_PHASES
+
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": _LEGACY_REPO,
+                "milestone_label": "scope:milestone",
+                "phases": NEXUS_TEST_PHASES,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    from issuesmith.config import get_config
+
+    cfg = get_config()
+    assert cfg.split_phase().name == "sub"
+    assert cfg.implementation_phase().name == "develop"
+
+
 def test_config_show_formats_config_error(tmp_path, monkeypatch, capsys):
     """Refs sumipan/issuesmith#8128 — config show prints error[CONFIG_ERROR] without traceback."""
     from issuesmith import cli

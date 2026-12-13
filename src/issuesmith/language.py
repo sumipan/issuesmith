@@ -172,7 +172,7 @@ _EN_MESSAGES: dict[str, str] = {
     "dispatch.repair_reentered": "repair step re-entered itself (ISSUESMITH_REPAIR_ACTIVE is set)",
     # lines/develop/prepare
     "prepare.milestone_parent": (
-        "This Issue has the scope:milestone label (a split parent). "
+        "This Issue has the milestone label (a split parent). "
         "The reference develop line does not run implementation on milestone parents; "
         "use the SUB phase and child Issues instead."
     ),
@@ -275,8 +275,8 @@ _EN_MESSAGES: dict[str, str] = {
         "| Directory | Files |\n|---|---|\n{rows}\n\n"
         "### Split hint\n\n"
         "Split the Issue by directory (top entries above) or by feature, narrow each"
-        " child Issue's `allow_paths`, then remove `issuesmith:scope-too-large` and add"
-        " `issuesmith:develop-ready`.\n"
+        " child Issue's `allow_paths`, then remove the scope-too-large label and add"
+        " the implementation-phase ready label.\n"
     ),
     "scope_gate.no_rows": "| (none) | 0 |",
     # ops/publish (PR title / body; callers append the ``Refs`` line)
@@ -304,12 +304,12 @@ _EN_MESSAGES: dict[str, str] = {
     "milestone.no_milestone": "none (sub-issue links only)",
     "milestone.log_resolved": "Resolved plan ref: row {row} -> {target}",
     "milestone.log_unresolved_forward": "Unresolved forward ref: row {row}",
-    "milestone.log_excluded_milestone": "Excluded scope:milestone dependency: #{issue}",
+    "milestone.log_excluded_milestone": "Excluded milestone dependency ({milestone_label}): #{issue}",
     "milestone.v2_missing_path": "V2: not covered by allow_paths ({path})",
     "milestone.v3_cjk_path": "V3: CJK placeholder ({path})",
     "milestone.v4_missing_dep_section": "V4: has dependencies but no ## {dependencies} section",
     "milestone.v5_dep_self": "V5: dependency points to the parent Issue itself (#{issue})",
-    "milestone.v5_dep_milestone": "V5: dependency points to a scope:milestone Issue (#{issue})",
+    "milestone.v5_dep_milestone": "V5: dependency points to a milestone Issue (#{issue})",
     "milestone.v6_dep_section_unresolved": (
         "V6: dependencies section does not carry #{issue}"
     ),

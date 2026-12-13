@@ -43,22 +43,24 @@ from issuesmith.queue_triage import (
     parse_frontmatter_fields,
 )
 
-_MILESTONE_LABEL = "scope:milestone"
+
+def _split_phase_name() -> str | None:
+    try:
+        return get_config().split_phase().name
+    except Exception:
+        return None
 
 
-def _build_sub_labels() -> frozenset[str]:
-    return frozenset(
-        lab
-        for lab in (
-            READY_LABEL.get("sub"),
-            RUNNING_LABEL.get("sub"),
-            DONE_LABEL.get("sub"),
-        )
-        if lab
-    )
+def _implementation_phase_name() -> str | None:
+    try:
+        return get_config().implementation_phase().name
+    except Exception:
+        return None
 
 
-_SUB_LABELS: frozenset[str] = _build_sub_labels()
+def _design_phase_name() -> str | None:
+    ph = get_config().design_phase()
+    return ph.name if ph else None
 
 
 @functools.lru_cache(maxsize=8)
@@ -109,7 +111,19 @@ class ValidateChildrenResult:
 
 
 def has_sub_labels(labels: set[str]) -> bool:
-    return bool(labels & _SUB_LABELS)
+    split = _split_phase_name()
+    if not split:
+        return False
+    sub_labels = frozenset(
+        lab
+        for lab in (
+            READY_LABEL.get(split),
+            RUNNING_LABEL.get(split),
+            DONE_LABEL.get(split),
+        )
+        if lab
+    )
+    return bool(labels & sub_labels)
 
 
 def _issue_is_terminal(client: ForgePort, issue_number: int) -> bool:
@@ -142,10 +156,11 @@ def _is_pre_dispatch(child: dict[str, Any]) -> bool:
     """True when a child is OPEN and carries no develop-or-later phase label."""
     if str(child.get("state", "")).upper() != "OPEN":
         return False
+    impl = _implementation_phase_name()
     names = [p.name for p in get_config().phases]
-    if "develop" not in names:
+    if not impl or impl not in names:
         return True
-    later = names[names.index("develop"):]
+    later = names[names.index(impl) :]
     dispatched = {
         lab
         for phase in later
@@ -526,7 +541,8 @@ def validate_children(
             except Exception:
                 failures.append(f"V4 dependency #{dep} not found")
 
-        _draft_done = DONE_LABEL.get("draft", "")
+        design = _design_phase_name()
+        _draft_done = DONE_LABEL.get(design, "") if design else ""
         if _draft_done and _draft_done not in labels:
             failures.append(f"V5 missing {_draft_done}")
         child_milestone = _milestone_number(child)
@@ -641,16 +657,20 @@ def _enqueue_chain(
 
 
 def _list_scope_milestone_parents(client: ForgePort) -> list[dict[str, Any]]:
-    """Open issues labeled ``scope:milestone`` (candidate chain parents)."""
+    """Open issues labeled with the configured milestone label (candidate chain parents)."""
+    milestone = get_config().milestone_label
+    if not milestone:
+        return []
+    query = f"issues?state=open&labels={milestone}&per_page=100"
     try:
         raw = api_request(
             client,
-            "issues?state=open&labels=scope:milestone&per_page=100",
+            query,
             paginate=True,
         )
     except Exception:
         try:
-            raw = api_request(client, "issues?state=open&labels=scope:milestone&per_page=100")
+            raw = api_request(client, query)
         except Exception:
             return []
     if not isinstance(raw, list):
@@ -754,26 +774,32 @@ def advance_milestone_chains(
             continue
         parent.setdefault("number", parent_num)
         labels = label_names(parent)
-        if _MILESTONE_LABEL not in labels:
+        if not get_config().is_milestone(labels):
+            continue
+
+        split_phase = _split_phase_name()
+        design_phase = _design_phase_name()
+        impl_phase = _implementation_phase_name()
+        if not split_phase or not design_phase or not impl_phase:
             continue
 
         # C1: design-phase done → enqueue sub (creation is host phase responsibility).
         if (
-            DONE_LABEL["draft"] in labels
+            DONE_LABEL[design_phase] in labels
             and not has_sub_labels(labels)
-            and not _has_request(store, snap, parent_num, "sub")
+            and not _has_request(store, snap, parent_num, split_phase)
         ):
             _enqueue_chain(
                 store,
                 issue=parent_num,
-                phase="sub",
+                phase=split_phase,
                 priority=chain_cfg.child_priority,
             )
             store.update_milestone_chain(parent_num, {"stage": "sub_enqueued"})
             snap = store.snapshot()
 
         labels = label_names(parent)
-        if DONE_LABEL["sub"] not in labels:
+        if DONE_LABEL[split_phase] not in labels:
             continue
 
         snap = store.snapshot()
@@ -828,12 +854,12 @@ def advance_milestone_chains(
                 child_num = child.get("number")
                 if not isinstance(child_num, int):
                     continue
-                if _has_request(store, snap, child_num, "develop"):
+                if _has_request(store, snap, child_num, impl_phase):
                     continue
                 _enqueue_chain(
                     store,
                     issue=child_num,
-                    phase="develop",
+                    phase=impl_phase,
                     priority=chain_cfg.child_priority,
                 )
             snap = store.snapshot()
@@ -967,8 +993,10 @@ def _format_chain_waiting_line(
                 return rid[:8]
         return None
 
-    if DONE_LABEL["sub"] not in labels:
-        rid = _active_req(parent, "sub")
+    split_phase = _split_phase_name() or "sub"
+    impl_phase = _implementation_phase_name() or "develop"
+    if DONE_LABEL[split_phase] not in labels:
+        rid = _active_req(parent, split_phase)
         if rid:
             return f"chain: {stage} (sub request {rid} active, waiting for sub-done)"
         return f"chain: {stage} (no sub request yet, waiting to enqueue sub)"
@@ -987,12 +1015,12 @@ def _format_chain_waiting_line(
             if result.decision != "PASS":
                 waiting_deps.append(child_num)
                 continue
-        if not _has_request(store, snap, child_num, "develop"):
+        if not _has_request(store, snap, child_num, impl_phase):
             pending_develop.append(child_num)
 
     if waiting_deps:
         deps_txt = ", ".join(f"#{n}" for n in waiting_deps)
-        rid = _active_req(parent, "sub")
+        rid = _active_req(parent, split_phase)
         if rid:
             return f"chain: {stage} (sub request {rid} active, waiting for deps {deps_txt})"
         return f"chain: {stage} (waiting for deps {deps_txt})"
@@ -1316,9 +1344,15 @@ def resolve_dependencies(
                 labels_cache[k] = sorted(label_names(issue))
             except Exception:
                 labels_cache[k] = []
-        if "scope:milestone" in labels_cache[k]:
+        if get_config().is_milestone(labels_cache[k]):
             if first:
-                state.excluded_milestone_logs.append(_msg("log_excluded_milestone", issue=k))
+                state.excluded_milestone_logs.append(
+                    _msg(
+                        "log_excluded_milestone",
+                        issue=k,
+                        milestone_label=get_config().milestone_label or "the milestone label",
+                    )
+                )
             return ""
         return f"#{k}"
 
@@ -1573,7 +1607,7 @@ def prevalidate_child_body(
                 labels = sorted(label_names(client.issue_get(num, fields=["labels"])))
             except Exception:
                 labels = []
-            if "scope:milestone" in labels:
+            if get_config().is_milestone(labels):
                 failures.append(_msg("v5_dep_milestone", issue=num))
         failures.extend(check_v6_dependency_refs(body, resolved_dep))
     else:

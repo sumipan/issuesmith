@@ -80,6 +80,7 @@ NEXUS_DECLARATION_PHASES = [
 
 _NEXUS_CONFIG_PAYLOAD = {
     "repo": "example/host",
+    "milestone_label": "scope:milestone",
     "supported_repos": [
         "example/host",
         "example/repo-a",
@@ -103,6 +104,7 @@ _NEXUS_CONFIG_PAYLOAD = {
 }
 
 _TEST_DECLARATION: dict[str, object] = {
+    "milestone_label": "scope:milestone",
     "phases": [
         {
             "name": "draft",

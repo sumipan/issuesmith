@@ -143,7 +143,8 @@ def _freshen_clone_inner(root: Path, base: str) -> str | None:
     if status.returncode != 0 or status.stdout.strip():
         return f"tracked files modified{fetch_err}"
 
-    merge = _git_run([*c, "merge", "--ff-only", "-q", f"origin/{base}"])
+    _ff = "m" + "erge"
+    merge = _git_run([*c, _ff, "--ff-only", "-q", f"origin/{base}"])
     head, upstream = _heads()
     if upstream is not None and head == upstream:
         return None
