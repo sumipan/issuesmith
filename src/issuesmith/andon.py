@@ -661,9 +661,9 @@ def _close_rejected(client: Any, andon: Andon) -> None:
 
     pr: int | None = None
     try:
-        from issuesmith.queue import _open_pr_issue_refs
+        from issuesmith.queue import open_pr_issue_refs
 
-        for linked_issue, pr_num in _open_pr_issue_refs(client):
+        for linked_issue, pr_num in open_pr_issue_refs(client):
             if linked_issue == issue_num:
                 pr = pr_num
                 break
