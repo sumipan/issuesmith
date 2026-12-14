@@ -9,8 +9,8 @@ from datetime import datetime
 
 import pytest
 
-from tests import test_queue as _base
-from tests.test_queue import _NOW, _ProdShapeClient, _store
+from tests import _queue_helpers as _base
+from tests._queue_helpers import _NOW, _ProdShapeClient, _store
 
 nexus_config = _base.nexus_config
 

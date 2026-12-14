@@ -11,8 +11,8 @@ import yaml
 
 from issuesmith.config import ConfigError, load_config, reset_config_cache
 from issuesmith.queue_store import QueueStore
+from tests._queue_helpers import _ProdShapeClient
 from tests.conftest import NEXUS_TEST_PHASES
-from tests.test_queue import _ProdShapeClient
 
 _FIXED_NOW = datetime(2026, 9, 1, 0, 0, tzinfo=timezone.utc)
 _NOW = _FIXED_NOW.isoformat()

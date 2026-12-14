@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from issuesmith import queue as qmod
 from issuesmith.queue_store import QueueStore
-from tests.test_queue import _VALID_BODY, _store
+from tests._queue_helpers import _VALID_BODY, _store
 
 _NOW = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc).isoformat()
 

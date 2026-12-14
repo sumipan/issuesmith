@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from issuesmith.config import get_config
 from issuesmith.queue import plan
 from issuesmith.queue_store import QueueStore
-from tests.test_queue import _VALID_BODY, _ProdShapeClient
+from tests._queue_helpers import _VALID_BODY, _ProdShapeClient
 
 _JST = ZoneInfo("Asia/Tokyo")
 _PLAN_NOW = datetime(2026, 11, 9, 12, 0, tzinfo=_JST)
