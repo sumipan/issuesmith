@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from issuesmith.queue import (
     _conflict_entry_for_issue,
     _conflict_overlap_path,
@@ -97,6 +99,58 @@ class TestOpenPrOccupancy:
         }
         snap = _snap([])
         assert _open_pr_occupancy(client, snap) == []
+
+    @pytest.mark.parametrize(
+        "phase_record,labels,expected",
+        [
+            pytest.param({"merge": "done"}, [], [], id="recorded-final-phase-done"),
+            pytest.param(
+                {"merge": "running"},
+                [{"name": "issuesmith:merge-done"}],
+                [(100, 7)],
+                id="phase-label-does-not-override-record",
+            ),
+            pytest.param(
+                {"develop": "running"},
+                [{"name": "issuesmith:rejected"}],
+                [],
+                id="rejected-label",
+            ),
+            pytest.param(
+                {"develop": "running"},
+                [{"name": "bump:done"}],
+                [],
+                id="other-namespace-terminal-label",
+            ),
+            pytest.param(
+                None,
+                [{"name": "issuesmith:merge-done"}],
+                [],
+                id="no-record-reads-labels",
+            ),
+        ],
+    )
+    def test_open_issue_occupies_until_terminal(self, phase_record, labels, expected):
+        """AC-1 to AC-5: open issues leave occupancy when terminal per record or labels."""
+        store = QueueStore()
+        if phase_record is not None:
+            store.set_issue_phases(100, phase_record)
+        snap = store.snapshot()
+
+        client = MagicMock()
+        client.pr_list.return_value = [
+            {"number": 7, "headRefName": "feat/issue-100-abc"},
+        ]
+        client.issue_get.return_value = {
+            "number": 100,
+            "state": "OPEN",
+            "labels": labels,
+            "body": _yaml_body("example/host", ["tools/x.py"]),
+        }
+
+        pairs = [(e["issue"], e["open_pr_number"]) for e in _open_pr_occupancy(client, snap)]
+        assert pairs == expected
+
 
 class TestStatusWaitLine:
     def test_open_pr_conflict_shows_issue_pr_and_path(self):
