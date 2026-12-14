@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.245.0 - 2026-12-14
+
 ### Removed
 
 - merge/publish: remove the per-PR version bump and the rebump-on-conflict loop (#9042).
@@ -27,6 +29,79 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with `CONFIG_UNKNOWN_KEY`.
 - language: `LanguagePack.removal_words` is removed; language packs that set it fail
   with `ConfigError`.
+
+### Added
+
+- scope_coupling: remove caller/test coupling and config section
+- labels: store issue phase progress in queue state (#9445)
+- merge: remove PR-per-version bump and rebump path
+- api: align package __all__ with host usage (#9455)
+- develop: move repair step into reference develop line (#9456)
+- config: drive milestone label and phases from issuesmith.yaml
+- config: adopt ghdag folder-style workflow paths
+- develop: add split step and verb orchestration for milestone children
+- contract: validate StepResult shape and route compat success through gates
+- gates: reject merge commits in base_freshness check
+- config: validate gate ids and andon_when at config load
+- convert: read milestone labels and phases from config (#9820)
+- develop: wire split phase into reference line (#9845)
+- engine: open quota via ghdag task_quota in LLM steps (#9893)
+- diagnose: skip blocked issues and reuse diagnosis by issue state
+- **Breaking:** develop-hooks: move phase records to runner --hooks issuesmith.lines.develop.hooks via line_configs
+- preexisting: record base-branch test failures (#9981)
+
+### Changed
+
+- readme: align ghdag lower bound with pyproject.toml
+- readme: point repair step at issuesmith.lines.develop.repair
+- **Breaking:** contract: remove StepResult exit_code, pipeline_status and recovery; use StepResult.done or StepResult.from_andon
+- **Breaking:** engine: read order status from ghdag reply blocks only
+- queue: read phase progress from issue_phases record (#9446)
+- tests: split tests/test_queue.py for OSS_QUALITY §8.8 (#9916)
+
+### Fixed
+
+- deps: raise ghdag lower bound to 0.163.4
+- repair: restore workflow conventions R4 test for scope_coupling removal (#9167)
+- repair: coerce from_labels.phases to dict for mypy assignment (#9445)
+- address CP2 review findings (#9167)
+- address CP2 review findings (#9445)
+- repair: isolate shared pytest queue dir and always record ready dispatch (#9445)
+- vocab: drop workflow vocabulary from core paths (#9818)
+- address CP2 review findings (#9818)
+- repair: align metrics cause_targets test with dropped cp1 alias (#9818)
+- repair: align publish gate tests with bump commit removal (#9042)
+- address CP2 review findings (#9042)
+- repair: remove stale _bump_before_publish mocks in merge redo tests (#9042)
+- address CP2 review findings (#9455)
+- develop: add rule_id to repair step Andon calls (#9456)
+- develop: rely on run_guarded_output rc for diagnose success
+- address CP2 review findings (#9803)
+- gate-preflight: align --gate exit codes with --step
+- dispatch: call step run once using signature bind
+- tests: wire milestone_label into default pytest config
+- engine: evaluate step gates from the active task without --requires-step
+- address CP2 review findings (#9819)
+- repair: replace sumipan/nexus refs in children verb tests (#9451)
+- repair: remove undefined row_outcomes assignment in split step (#9451)
+- address CP2 review findings (#9451)
+- observe: read task failure details via ghdag read_result
+- address CP2 review findings (#9806)
+- repair: annotate builtin gate rule prefix dict for mypy (#9825)
+- #9820: clear remaining workflow vocabulary and CLI errors
+- repair: narrow issue label names to set[str] for mypy (#9820)
+- target_checks: serialize ensure_setup with per-worktree flock
+- address CP2 review findings (#9857)
+- address CP2 review findings (#9820)
+- address CP2 review findings (#9893)
+- address CP2 review findings (#9908)
+- address CP2 review findings (#9890)
+- andon: clean up Issue and PR when andon is answered reject
+- repair: export open_pr_issue_refs for andon reject cleanup (#9558)
+- address CP2 review findings (#9918)
+- repair: align cp2 review fixes for phase projection (#9446)
+- address CP2 review findings (#9446)
+- repair: rebase onto origin/main for base freshness (#9916)
 
 ## 0.244.10 - 2026-12-13
 
