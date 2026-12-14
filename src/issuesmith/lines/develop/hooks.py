@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Collection
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ghdag.dag import AuditHooks
@@ -160,6 +162,39 @@ class DevelopLineHooks(AuditHooks):
             return None
         return cfg, issue, step
 
+    def _record_preexisting_from_task_result(self, task: Task) -> None:
+        from issuesmith.preexisting_failures import append_records, parse_blocks, record_path
+
+        fields = self._task_fields(task)
+        if fields is None:
+            return
+        _cfg, issue, step = fields
+        result_path = getattr(task, "result_path", None)
+        if not result_path:
+            return
+        path = Path(str(result_path))
+        if not path.is_absolute():
+            path = self._runner_config().root / path
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            print(f"[develop_hooks] preexisting result read failed: {exc}", file=sys.stderr)
+            return
+        reports = parse_blocks(text)
+        if not reports:
+            return
+        out_path = record_path(self._runner_config())
+        try:
+            append_records(
+                out_path,
+                reports,
+                issue=issue,
+                step=step,
+                recorded_at=datetime.now(timezone.utc),
+            )
+        except OSError as exc:
+            print(f"[develop_hooks] preexisting record append failed: {exc}", file=sys.stderr)
+
     def on_task_start(self, uuid: str, task: Task) -> None:
         super().on_task_start(uuid, task)
         try:
@@ -186,6 +221,10 @@ class DevelopLineHooks(AuditHooks):
 
     def on_task_success(self, uuid: str, task: Task, metrics: TaskMetrics) -> None:
         super().on_task_success(uuid, task, metrics)
+        try:
+            self._record_preexisting_from_task_result(task)
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on record errors
+            print(f"[develop_hooks] preexisting success record failed: {exc}", file=sys.stderr)
         try:
             fields = self._task_fields(task)
             if fields is None:
@@ -219,6 +258,10 @@ class DevelopLineHooks(AuditHooks):
         metrics: TaskMetrics,
     ) -> None:
         super().on_task_failure(uuid, task, returncode, stderr_text, metrics)
+        try:
+            self._record_preexisting_from_task_result(task)
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on record errors
+            print(f"[develop_hooks] preexisting failure record failed: {exc}", file=sys.stderr)
         try:
             runner = self._runner_config()
         except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors

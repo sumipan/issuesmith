@@ -611,3 +611,145 @@ def test_hooks_line_configs_write_separate_queue_state(
     hooks.on_task_start("u-other", other_task)
     assert lane_state.read_text(encoding="utf-8") == before_lane
     reset_config_cache()
+
+
+def _preexisting_result(
+    *,
+    target_repo: str,
+    base_branch: str,
+    cases: list[tuple[str, str]],
+    command: tuple[str, ...],
+    base_commit: str,
+) -> str:
+    from issuesmith.preexisting_failures import PreexistingFailure, PreexistingReport, format_block
+
+    failures = tuple(
+        PreexistingFailure(
+            test_id=test_id,
+            file=file_path,
+            base_commit=base_commit,
+            command=command,
+        )
+        for test_id, file_path in cases
+    )
+    return format_block(
+        PreexistingReport(
+            target_repo=target_repo,
+            base_branch=base_branch,
+            failures=failures,
+        )
+    )
+
+
+def test_develop_hooks_appends_preexisting_on_non_final_success(
+    develop_hooks_forge,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9981 AC-3."""
+    from issuesmith.lines.develop.hooks import DevelopLineHooks
+    from issuesmith.preexisting_failures import read_records
+
+    commit = "d" * 40
+    record_file = tmp_path / "issuesmith-preexisting-failures.jsonl"
+    monkeypatch.setattr(
+        "issuesmith.preexisting_failures.record_path",
+        lambda _cfg: record_file,
+    )
+    result_path = tmp_path / "p1-result.md"
+    result_path.write_text(
+        _preexisting_result(
+            target_repo="sumipan/issuesmith",
+            base_branch="main",
+            cases=[("S::one", "tests/one.py"), ("S::two", "tests/two.py")],
+            command=("pytest", "tests"),
+            base_commit=commit,
+        ),
+        encoding="utf-8",
+    )
+    task = SimpleNamespace(
+        idempotency_key="issuesmith:develop:42",
+        annotations={"step_name": "verify"},
+        result_path=str(result_path),
+    )
+    metrics = SimpleNamespace()
+    DevelopLineHooks().on_task_success("u-pre", task, metrics)
+    rows = read_records(record_file)
+    assert len(rows) == 2
+    for row in rows:
+        assert row["target_repo"] == "sumipan/issuesmith"
+        assert row["base_branch"] == "main"
+        assert row["issue"] == 42
+        assert row["step"] == "verify"
+        assert row["base_commit"] == commit
+        assert row["command"] == ["pytest", "tests"]
+    test_ids = {row["test_id"] for row in rows}
+    assert test_ids == {"S::one", "S::two"}
+
+
+def test_develop_hooks_appends_preexisting_on_failure_and_still_comments(
+    develop_hooks_forge,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9981 AC-4."""
+    from issuesmith.lines.develop.hooks import DevelopLineHooks
+    from issuesmith.preexisting_failures import read_records
+
+    client = develop_hooks_forge
+    _ensure_issue_number(client, 42)
+    before = _comment_count(client, 42)
+    commit = "e" * 40
+    record_file = tmp_path / "issuesmith-preexisting-failures.jsonl"
+    monkeypatch.setattr(
+        "issuesmith.preexisting_failures.record_path",
+        lambda _cfg: record_file,
+    )
+    result_path = tmp_path / "fail-result.md"
+    result_path.write_text(
+        _preexisting_result(
+            target_repo="sumipan/issuesmith",
+            base_branch="main",
+            cases=[("S::only", "tests/only.py")],
+            command=("pytest",),
+            base_commit=commit,
+        ),
+        encoding="utf-8",
+    )
+    task = SimpleNamespace(
+        idempotency_key="issuesmith:develop:42",
+        annotations={"step_name": "verify"},
+        result_path=str(result_path),
+    )
+    metrics = SimpleNamespace(failure_class=None, engine=None, stderr_path=None)
+    DevelopLineHooks().on_task_failure("u-fail", task, 1, "boom", metrics)
+    assert _comment_count(client, 42) == before + 1
+    rows = read_records(record_file)
+    assert len(rows) == 1
+    assert rows[0]["test_id"] == "S::only"
+    assert rows[0]["issue"] == 42
+
+
+def test_develop_hooks_skips_record_file_when_result_has_no_preexisting_block(
+    develop_hooks_forge,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9981 AC-5."""
+    from issuesmith.lines.develop.hooks import DevelopLineHooks
+
+    record_file = tmp_path / "issuesmith-preexisting-failures.jsonl"
+    monkeypatch.setattr(
+        "issuesmith.preexisting_failures.record_path",
+        lambda _cfg: record_file,
+    )
+    result_path = tmp_path / "plain-result.md"
+    result_path.write_text("plain stdout\n", encoding="utf-8")
+    task = SimpleNamespace(
+        idempotency_key="issuesmith:develop:42",
+        annotations={"step_name": "verify"},
+        result_path=str(result_path),
+    )
+    metrics = SimpleNamespace()
+    DevelopLineHooks().on_task_success("u-plain", task, metrics)
+    assert not record_file.exists()

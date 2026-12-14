@@ -32,6 +32,7 @@ _USER_TOOL_NAMES = frozenset(
         "issuesmith_lanes_check",
         "issuesmith_metrics_rework",
         "issuesmith_metrics_leadtime",
+        "issuesmith_preexisting_failures",
     }
 )
 
@@ -59,6 +60,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "issuesmith_lanes_check": empty_schema,
         "issuesmith_metrics_rework": since_schema,
         "issuesmith_metrics_leadtime": since_schema,
+        "issuesmith_preexisting_failures": empty_schema,
     }
     descriptions = {
         "issuesmith_andon_list": "Open unanswered andons (same JSON as andon list --json).",
@@ -66,6 +68,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "issuesmith_lanes_check": "Lane check without --apply or --out (lanes check --json).",
         "issuesmith_metrics_rework": "Rework metrics for a period (metrics rework --since … --json).",
         "issuesmith_metrics_leadtime": "Lead-time metrics for a period (metrics leadtime --since … --json).",
+        "issuesmith_preexisting_failures": "Tests failing on the base branch (read-only JSONL records).",
     }
     tools: list[dict[str, Any]] = []
     for name in sorted(_USER_TOOL_NAMES):
@@ -105,6 +108,12 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
         from issuesmith.metrics_leadtime import payload as leadtime_payload
 
         return leadtime_payload(arguments["since"]), False
+
+    if name == "issuesmith_preexisting_failures":
+        from issuesmith.config import get_config
+        from issuesmith.preexisting_failures import read_records, record_path
+
+        return read_records(record_path(get_config())), False
 
     raise IssuesmithError(f"unknown tool: {name}", code="INVALID_VALUE")
 
