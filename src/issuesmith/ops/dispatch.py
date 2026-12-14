@@ -412,6 +412,36 @@ def _collect_flaky_test_cases(gates: dict[str, object]) -> list:
     return cases
 
 
+def _emit_preexisting_failure_blocks(
+    gates: dict[str, object],
+    context: dict[str, str],
+) -> None:
+    """Print machine-readable preexisting-failure blocks to stdout (#9981)."""
+    from issuesmith.gates.command import CommandTestsGate
+    from issuesmith.preexisting_failures import PreexistingReport, format_block
+
+    failures = []
+    for gate in gates.values():
+        if isinstance(gate, CommandTestsGate) and gate.preexisting_failures:
+            failures.extend(gate.preexisting_failures)
+    if not failures:
+        return
+
+    target_repo = (context.get("target_repo") or "").strip()
+    if not target_repo:
+        from issuesmith.config import get_config
+
+        target_repo = get_config().repo
+    base_branch = context.get("base_branch", "main")
+    report = PreexistingReport(
+        target_repo=target_repo,
+        base_branch=base_branch,
+        failures=tuple(failures),
+    )
+    print(file=sys.stdout)
+    print(format_block(report), end="", file=sys.stdout)
+
+
 def _record_flaky_from_gates(
     cases: list,
     context: dict[str, str],
@@ -1060,6 +1090,7 @@ def run_requires_loop(
     flaky_cases = _collect_flaky_test_cases(gates)
     if flaky_cases:
         _record_flaky_from_gates(flaky_cases, eval_context, step_id)
+    _emit_preexisting_failure_blocks(gates, eval_context)
     _merge_derived_allow_paths(context, gates)
 
     issue_num = int(eval_context.get("issue_number") or "0")

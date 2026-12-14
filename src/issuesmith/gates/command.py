@@ -225,6 +225,21 @@ def _baseline_ref(root: Path, base_branch: str) -> str:
     return remote
 
 
+def _baseline_commit(root: Path, base_branch: str) -> str | None:
+    """Return the commit object id for the baseline ref, or None when unresolvable."""
+    ref = _baseline_ref(root, base_branch)
+    proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--verify", f"{ref}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    sha = proc.stdout.strip()
+    return sha or None
+
+
 def _file_exists_at_ref(root: Path, ref: str, rel: str) -> bool:
     proc = subprocess.run(
         ["git", "-C", str(root), "cat-file", "-e", f"{ref}:{rel}"],
@@ -586,6 +601,8 @@ class CommandTestsGate:
         self.derived_allow_paths: list[str] = []
         # Populated by check() when out-of-scope flaky tests are detected (#8993).
         self.flaky_tests: list[FlakyTestCase] = []
+        # Populated when failures are already present on the base branch (#9981).
+        self.preexisting_failures: list = []
 
     def _derive(self, new_ids: list[str]) -> list[str]:
         from issuesmith.config import get_config
@@ -662,6 +679,7 @@ class CommandTestsGate:
     def check(self, body: str, labels: list[str]) -> list[Violation]:
         self.derived_allow_paths = []
         self.flaky_tests = []
+        self.preexisting_failures = []
         rc, output = self._run_cmd()
         try:
             if self._report == "junit" and self._report_path:
@@ -752,6 +770,25 @@ class CommandTestsGate:
                 preexisting_ids.append(test_id)
             else:
                 new_ids.append(test_id)
+
+        if preexisting_ids and not baseline_unavailable:
+            base_commit = _baseline_commit(self._root, self._base)
+            if base_commit:
+                from issuesmith.preexisting_failures import PreexistingFailure
+
+                recorded: list[PreexistingFailure] = []
+                for test_id in preexisting_ids:
+                    raw_file = id_to_file.get(test_id)
+                    norm = normalize_junit_file(self._root, raw_file)
+                    recorded.append(
+                        PreexistingFailure(
+                            test_id=test_id,
+                            file=norm or "",
+                            base_commit=base_commit,
+                            command=self._command,
+                        )
+                    )
+                self.preexisting_failures = recorded
 
         if not new_ids:
             return []

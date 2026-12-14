@@ -300,3 +300,54 @@ def test_in_scope_and_unverified_out_of_scope_are_both_junit_failure(
     assert "baseline unavailable" in messages["C::in"]
     assert "base could not be checked" in messages["C::out"]
     assert sorted(derive.call_args[0][0]) == ["C::in", "C::out"]
+
+
+def test_preexisting_only_failure_is_recorded_on_gate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #9981 AC-1 — sole base failure yields no violation but populates preexisting_failures."""
+
+    origin = _make_repo(tmp_path / "origin", {"tests/a.py": "def test_t1():\n    pass\n"})
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", str(origin), str(clone)], capture_output=True, check=True)
+    _write(clone, {"tests/a.py": "def test_t1():\n    assert False\n"})
+    _commit_all(clone, "fail on head")
+    tools = _install_script(
+        tmp_path,
+        "junit.sh",
+        """\
+        #!/bin/sh
+        mkdir -p reports
+        cat > reports/junit.xml <<'EOF'
+        <?xml version="1.0"?>
+        <testsuites><testsuite>
+        <testcase classname="S" name="T1" file="tests/a.py"><failure/></testcase>
+        </testsuite></testsuites>
+        EOF
+        exit 1
+        """,
+    )
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    cmd = [str(tools / "junit.sh")]
+    _git(origin, "checkout", "main")
+    _git(clone, "fetch", "origin")
+    _git(clone, "merge", "origin/main")
+
+    gate = _gate(clone, cmd)
+    assert isinstance(gate, CommandTestsGate)
+    violations = gate.check("", [])
+    assert violations == []
+    assert len(gate.preexisting_failures) == 1
+    recorded = gate.preexisting_failures[0]
+    assert recorded.test_id == "S::T1"
+    assert recorded.file == "tests/a.py"
+    assert recorded.command == tuple(cmd)
+    proc = subprocess.run(
+        ["git", "-C", str(clone), "rev-parse", "--verify", "origin/main^{commit}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert recorded.base_commit == proc.stdout.strip()

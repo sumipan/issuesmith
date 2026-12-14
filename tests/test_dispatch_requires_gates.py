@@ -451,3 +451,60 @@ class TestFlakyRecording:
 
         record_mock.assert_not_called()
 
+
+class TestPreexistingStdout:
+    def test_emits_parseable_block_when_only_preexisting_failures(self, tmp_path, capsys):
+        """Refs #9981 AC-2 — zero blocking violations still print preexisting block."""
+        from dataclasses import replace
+
+        from issuesmith.config import StepConfig
+        from issuesmith.gates import GATE_REGISTRY, GateBuildContext
+        from issuesmith.gates.command import CommandTestsGate
+        from issuesmith.ops.dispatch import run_requires_loop
+        from issuesmith.preexisting_failures import PreexistingFailure, parse_blocks
+
+        failure = PreexistingFailure(
+            test_id="S::T1",
+            file="tests/a.py",
+            base_commit="a" * 40,
+            command=("pytest",),
+        )
+
+        def fake_tests_check(self, body, labels):
+            self.preexisting_failures = [failure]
+            return []
+
+        cfg = StepConfig(module="", requires=("tests",), input_kind="worktree")
+        context = {
+            "issue_number": "42",
+            "workflow_name": "issuesmith",
+            "base_branch": "main",
+            "worktree_path": str(tmp_path),
+            "target_repo": "example/repo",
+        }
+
+        def _tests_registry_build(ctx: GateBuildContext) -> CommandTestsGate:
+            return CommandTestsGate(ctx.worktree_path, ctx.base_branch, ["true"])
+
+        tests_entry = replace(GATE_REGISTRY["tests"], build=_tests_registry_build)
+
+        with (
+            patch.dict(GATE_REGISTRY, {"tests": tests_entry}),
+            patch.object(CommandTestsGate, "check", fake_tests_check),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+        ):
+            rc = run_requires_loop(cfg, "p1", context)
+
+        assert rc is None
+        reports = parse_blocks(capsys.readouterr().out)
+        assert len(reports) == 1
+        report = reports[0]
+        assert report.target_repo == "example/repo"
+        assert report.base_branch == "main"
+        assert len(report.failures) == 1
+        assert report.failures[0].test_id == failure.test_id
+        assert report.failures[0].file == failure.file
+        assert report.failures[0].base_commit == failure.base_commit
+        assert report.failures[0].command == failure.command
+
