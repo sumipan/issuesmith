@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.245.1 - 2026-12-16
+
+### Added
+
+- engine: return wait_slot when quota deny is not engine pause (#10037)
+
 ## 0.245.0 - 2026-12-14
 
 ### Removed
