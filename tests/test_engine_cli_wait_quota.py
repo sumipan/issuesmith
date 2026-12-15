@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
 from ghdag.dag import parse_reply_block
-from ghdag.quota import QuotaGate
+from ghdag.quota import QuotaGate, build_task_view
 
 from issuesmith.engine import RetryReason, RetrySignal, main
 
@@ -157,12 +158,12 @@ class TestEngineMainNonRetryErrors:
         assert "PIPELINE_STATUS: WAIT_QUOTA" not in captured.out
 
 
-def test_exec_waits_when_task_quota_view_pauses_every_engine(
+def test_exec_route_empty_replies_wait_slot_without_pausing(
     monkeypatch, tmp_path, capsys
 ):
-    """#9893 AC3: engine exec waits on quota when the node view pauses all engines."""
-    design_engines = ("claude", "cursor")
-    resume_at = datetime(2999, 1, 1, tzinfo=timezone.utc)
+    """Refs #10037 AC2 — empty route under node quota view defers with wait_slot only."""
+    design_engines = ("claude", "codex", "cursor-others")
+    claude_resume = datetime(2999, 1, 1, 4, 10, 32, tzinfo=timezone.utc)
     view_path = tmp_path / "task.quota-view.json"
     controller_state = tmp_path / "jobs" / "quota-gate.json"
 
@@ -175,15 +176,19 @@ def test_exec_waits_when_task_quota_view_pauses_every_engine(
         {"design": design_engines},
     )
 
-    view_gate = QuotaGate(view_path)
-    for engine in design_engines:
-        view_gate.report(
-            engine=engine,
-            status="paused",
-            observed_at=_T0,
-            resume_at=resume_at,
-            reason="quota",
-        )
+    controller = QuotaGate(controller_state)
+    controller.report(
+        engine="claude",
+        status="paused",
+        observed_at=_T0,
+        resume_at=claude_resume,
+        reason="quota",
+    )
+    controller.drain(engine="cursor-others", reason="drain", now=_T0)
+    view_payload = build_task_view(
+        controller, node="mbp", unavailable_engines=["codex"], now=_T0
+    )
+    view_path.write_text(json.dumps(view_payload), encoding="utf-8")
 
     monkeypatch.setenv("GHDAG_QUOTA_VIEW", str(view_path))
     monkeypatch.setattr("issuesmith.engine.QUOTA_STATE_PATH", controller_state)
@@ -197,8 +202,10 @@ def test_exec_waits_when_task_quota_view_pauses_every_engine(
 
     assert rc == 0
     call_mock.assert_not_called()
-    assert not controller_state.exists()
     captured = capsys.readouterr()
     block = parse_reply_block(captured.out)
     assert block is not None
-    assert block.status == "wait_quota"
+    assert block.status == "wait_slot"
+    assert set(block.engines) == set(design_engines)
+    assert block.reason == "route_empty"
+    assert block.after is None

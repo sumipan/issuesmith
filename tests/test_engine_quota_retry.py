@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
+from ghdag.dag import parse_reply_block
 from ghdag.llm import LLMResult
+from ghdag.metrics import FailureClass
 from ghdag.quota import AdmissionDecision, EngineQuotaState, QuotaSnapshot
 
 from issuesmith.engine import (
     _RETRY_INTERVAL_SEC_DEFAULT,
     _RETRY_WAIT_MAX_SECONDS,
     _WAIT_MAX_SEC_DEFAULT,
+    RetrySignal,
     RoleSelection,
+    _execute,
     _wait_poll_sec,
 )
+from issuesmith.ops import dispatch as dispatch_mod
 
 _T0 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 
@@ -191,10 +196,72 @@ def test_wait_poll_sec_normalization(monkeypatch, poll, interval, expected):
     assert _wait_poll_sec() == expected
 
 
-def test_run_verified_emit_propagates_quota_retry(execute_mocks, monkeypatch, tmp_path):
-    from ghdag.metrics import FailureClass
+def test_quota_exhausted_waits_only_on_failed_engine(
+    execute_mocks, monkeypatch, capsys
+):
+    """Refs #10037 AC3 — quota exhausted pauses only the engine that failed."""
+    codex_resume = _T0 + timedelta(hours=2)
+    claude_resume = _T0 + timedelta(hours=3)
+    monkeypatch.setattr(
+        "issuesmith.engine.HEAVY_ROUTES",
+        {"design": (("claude", "m"), ("codex", "m"))},
+    )
+    monkeypatch.setattr(
+        "issuesmith.engine.ROLE_ENGINES",
+        {"design": ("claude", "codex")},
+    )
+    monkeypatch.setattr(
+        "issuesmith.engine.resolve",
+        lambda role, tier=None: RoleSelection(engine="codex", model="m"),
+    )
+    execute_mocks["call"].return_value = LLMResult(
+        stdout="",
+        stderr="",
+        body="",
+        usage=None,
+        returncode=1,
+        failure_class=FailureClass.QUOTA_EXHAUSTED,
+        engine_used="codex",
+        model_used="m",
+        attempts=1,
+        quota_reported=True,
+        additional_tags={},
+    )
+    snapshot_calls = {"n": 0}
 
-    from issuesmith.engine import RetrySignal, run_verified
+    def _next_snapshot():
+        snapshot_calls["n"] += 1
+        if snapshot_calls["n"] == 1:
+            return _snapshot(
+                {"claude": _paused(claude_resume), "codex": _available()}
+            )
+        return _snapshot(
+            {"claude": _paused(claude_resume), "codex": _paused(codex_resume)}
+        )
+
+    execute_mocks["quota_gate"].snapshot_side_effect = _next_snapshot
+    monkeypatch.setenv("GHDAG_TASK_UUID", "uuid-exhausted")
+
+    with pytest.raises(RetrySignal) as exc_info:
+        _execute("design", "prompt")
+
+    sig = exc_info.value
+    assert sig.cause == "quota_exhausted"
+    assert sig.engines == ("codex",)
+    assert sig.after == codex_resume
+
+    dispatch_mod._handle_retry_signal(sig, "design", None, task_uuid="uuid-exhausted")
+    captured = capsys.readouterr()
+    block = parse_reply_block(captured.out)
+    assert block is not None
+    assert block.status == "wait_quota"
+    assert block.engines == ("codex",)
+    assert block.reason == "quota_exhausted"
+    assert block.after == codex_resume.isoformat()
+
+
+def test_run_verified_emit_propagates_quota_retry(execute_mocks, monkeypatch, tmp_path):
+    from issuesmith.engine import run_verified
 
     execute_mocks["call"].return_value = LLMResult(stdout="", stderr="",
         body="",

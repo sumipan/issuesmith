@@ -1472,6 +1472,9 @@ def _record_preexisting_violations(
         pass
 
 
+_WAIT_SLOT_CAUSES = frozenset({"route_empty", "paused", "draining", "engine_limit"})
+
+
 def _handle_retry_signal(
     sig: RetrySignal,
     step_id: str,
@@ -1491,19 +1494,40 @@ def _handle_retry_signal(
 
     uuid = (task_uuid if task_uuid is not None else os.environ.get("GHDAG_TASK_UUID", "")).strip()
     role = getattr(sig, "role", "") or ""
-    engines = _wait_quota_engines(role, ROLE_ENGINES, sig.engines)
-    after = _wait_quota_after(sig.after)
+    cause = getattr(sig, "cause", "") or ""
     if issue_number:
         add_attention(get_forge(), issue_number, waiting=True)
+    if cause in _WAIT_SLOT_CAUSES and sig.engines:
+        engines = sorted(set(sig.engines))
+        wait_kind = "slot"
+        after_display = "-"
+        print(
+            f"[issuesmith-dispatch] waiting step={step_id} uuid={uuid or '-'} "
+            f"reason={sig.reason.value} cause={cause or '-'} wait={wait_kind} "
+            f"after={after_display} role={role or '-'} engines={engines}",
+            file=sys.stderr,
+        )
+        write_reply_block(
+            outcome="wait_slot",
+            engines=engines,
+            reason=cause,
+        )
+        return
+    engines = _wait_quota_engines(role, ROLE_ENGINES, sig.engines)
+    after = _wait_quota_after(sig.after)
+    wait_kind = "quota"
+    reply_reason = cause or sig.reason.value
     print(
         f"[issuesmith-dispatch] waiting step={step_id} uuid={uuid or '-'} "
-        f"reason={sig.reason.value} after={after or '-'} role={role or '-'} engines={engines}",
+        f"reason={sig.reason.value} cause={cause or '-'} wait={wait_kind} "
+        f"after={after or '-'} role={role or '-'} engines={engines}",
         file=sys.stderr,
     )
     write_reply_block(
         outcome="wait_quota",
         engines=engines,
         after=after or None,
+        reason=reply_reason,
     )
 
 
