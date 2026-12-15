@@ -1095,7 +1095,11 @@ def _earliest_paused_resume_at(
 
 
 def _declare_begin(
-    quota_gate: QuotaGate, task_uuid: str, engine: str, role: str
+    quota_gate: QuotaGate,
+    task_uuid: str,
+    engine: str,
+    role: str,
+    route_engines: tuple[str, ...] = (),
 ) -> None:
     """Declare the LLM run on the ghdag task's running row; deny -> RetrySignal."""
     if not task_uuid:
@@ -1110,7 +1114,11 @@ def _declare_begin(
         return
     if not decision.allowed:
         raise RetrySignal(
-            reason=RetryReason.QUOTA_PAUSED, after=decision.resume_at, role=role
+            reason=RetryReason.QUOTA_PAUSED,
+            after=decision.resume_at,
+            role=role,
+            engines=route_engines,
+            cause=decision.cause or "",
         )
 
 
@@ -1337,6 +1345,7 @@ def _execute(
             after=after,
             role=role,
             engines=candidates,
+            cause="route_empty",
         )
 
     remaining_timeout = total_deadline - time.monotonic()
@@ -1345,7 +1354,8 @@ def _execute(
     timeout_sec = remaining_timeout
 
     task_uuid = os.environ.get("GHDAG_TASK_UUID", "").strip()
-    _declare_begin(quota_gate, task_uuid, llm_route[0][0], role)
+    route_engines = tuple(dict.fromkeys(eng for eng, _ in llm_route))
+    _declare_begin(quota_gate, task_uuid, llm_route[0][0], role, route_engines)
 
     route_engine, route_model = llm_route[0]
     print(
@@ -1512,8 +1522,15 @@ def _execute(
     ):
         _maybe_wip(_wip_reason_retry(RetryReason.QUOTA_PAUSED))
         post_quota_snap = quota_gate.snapshot()
-        after = _earliest_paused_resume_at(list(ROLE_ENGINES[role]), post_quota_snap)
-        raise RetrySignal(reason=RetryReason.QUOTA_PAUSED, after=after, role=role)
+        engine_used = result.engine_used
+        after = _earliest_paused_resume_at([engine_used], post_quota_snap)
+        raise RetrySignal(
+            reason=RetryReason.QUOTA_PAUSED,
+            after=after,
+            role=role,
+            engines=(engine_used,),
+            cause="quota_exhausted",
+        )
     if (
         result.returncode != 0
         and result.failure_class is FailureClass.ENGINE_ERROR
@@ -1617,6 +1634,7 @@ def write_reply_block(
     code: str | None = None,
     engines: Iterable[str] | None = None,
     after: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """Write one top-level ghdag reply block to *sink* (stdout by default)."""
     out = sink if sink is not None else sys.stdout
@@ -1640,6 +1658,21 @@ def write_reply_block(
             lines.append("engines: [" + ", ".join(engine_list) + "]")
         if after:
             lines.append(f"after: {after}")
+        if reason:
+            lines.append(f"reason: {reason}")
+    elif outcome == "wait_slot":
+        engine_list = list(engines or ())
+        if not engine_list:
+            raise ValueError("write_reply_block outcome wait_slot requires engines")
+        if after is not None:
+            raise ValueError("write_reply_block outcome wait_slot must not include after")
+        lines.append("status: wait_slot")
+        if len(engine_list) == 1:
+            lines.append(f"engines: [{engine_list[0]}]")
+        else:
+            lines.append("engines: [" + ", ".join(engine_list) + "]")
+        if reason:
+            lines.append(f"reason: {reason}")
     else:
         raise ValueError(f"unknown reply block outcome: {outcome!r}")
     lines.append("```")

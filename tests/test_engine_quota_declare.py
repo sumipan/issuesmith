@@ -6,6 +6,7 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from ghdag.dag import parse_reply_block
 from ghdag.llm import LLMResult
 from ghdag.quota import AdmissionDecision, EngineQuotaState, QuotaSnapshot
 
@@ -15,8 +16,10 @@ from issuesmith.engine import (
     RoleSelection,
     _execute,
 )
+from issuesmith.ops import dispatch as dispatch_mod
 
 ENGINES = ["claude", "cursor", "codex"]
+ROUTE_ENGINES = ("claude", "cursor", "codex")
 ROLE = "implementation"
 TASK_UUID = "uuid-1"
 
@@ -146,6 +149,46 @@ def _use_engine(monkeypatch, engine: str) -> None:
         "issuesmith.engine.resolve",
         lambda role, tier=None: RoleSelection(engine=engine, model="m"),
     )
+
+
+@pytest.mark.parametrize("cause", ["paused", "draining", "engine_limit"])
+def test_begin_run_denial_replies_wait_slot_for_route_engines(
+    mocks, monkeypatch, capsys, cause
+):
+    """Refs #10037 AC1 — begin_run denial with admission cause defers via wait_slot."""
+    monkeypatch.setattr(
+        "issuesmith.engine.HEAVY_ROUTES",
+        {ROLE: tuple((engine, "m") for engine in ENGINES)},
+    )
+    monkeypatch.setattr(
+        "issuesmith.engine.ROLE_ENGINES",
+        {ROLE: ROUTE_ENGINES},
+    )
+    _use_engine(monkeypatch, "claude")
+    resume_at = _T0 + timedelta(minutes=30)
+    mocks["gate"].begin_run_result = AdmissionDecision(
+        allowed=False,
+        status="DEFERRED",
+        reason="quota",
+        resume_at=resume_at,
+        cause=cause,
+    )
+
+    with pytest.raises(RetrySignal) as exc_info:
+        _execute(ROLE, "prompt")
+
+    sig = exc_info.value
+    assert sig.cause == cause
+    assert sig.engines == ROUTE_ENGINES
+
+    dispatch_mod._handle_retry_signal(sig, "implement", None, task_uuid=TASK_UUID)
+    captured = capsys.readouterr()
+    block = parse_reply_block(captured.out)
+    assert block is not None
+    assert block.status == "wait_slot"
+    assert set(block.engines) == set(ROUTE_ENGINES)
+    assert block.reason == cause
+    assert block.after is None
 
 
 @pytest.mark.parametrize("engine", ENGINES)

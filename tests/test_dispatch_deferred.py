@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from ghdag.dag import WaitQuotaSignal, parse_wait_quota_signal
+from ghdag.dag import WaitQuotaSignal, parse_reply_block, parse_wait_quota_signal
 from ghdag.llm import list_engines
 
 from issuesmith.engine import ROLE_ENGINES, RetryReason, RetrySignal
@@ -104,6 +104,39 @@ def test_retry_signal_adds_waiting_without_queue_state(tmp_path, monkeypatch):
     assert f"{ns}:waiting" in forge.labels
     assert f"{ns}:develop-running" in forge.labels
     assert not state_path.exists()
+
+
+def test_wait_reply_and_stderr_carry_cause(capsys):
+    """Refs #10037 AC4 — stderr cause= matches reply reason for slot and quota waits."""
+    slot_sig = RetrySignal(
+        reason=RetryReason.QUOTA_PAUSED,
+        after=None,
+        role="design",
+        engines=("claude", "codex"),
+        cause="route_empty",
+    )
+    dispatch_mod._handle_retry_signal(slot_sig, "design", None, task_uuid="t-slot")
+    slot_captured = capsys.readouterr()
+    slot_block = parse_reply_block(slot_captured.out)
+    assert slot_block is not None
+    assert slot_block.status == "wait_slot"
+    assert slot_block.reason == "route_empty"
+    assert "cause=route_empty" in slot_captured.err
+    assert "wait=slot" in slot_captured.err
+
+    rate_sig = RetrySignal(
+        reason=RetryReason.RATE_LIMITED,
+        after=datetime(2026, 1, 1, 13, 0, tzinfo=timezone.utc),
+        role="design",
+    )
+    dispatch_mod._handle_retry_signal(rate_sig, "design", None, task_uuid="t-rate")
+    rate_captured = capsys.readouterr()
+    rate_block = parse_reply_block(rate_captured.out)
+    assert rate_block is not None
+    assert rate_block.status == "wait_quota"
+    assert rate_block.reason == "RATE_LIMITED"
+    assert "cause=-" in rate_captured.err
+    assert "wait=quota" in rate_captured.err
 
 
 def test_retry_signal_leaves_phase_labels_as_they_are():
