@@ -399,6 +399,8 @@ def _wait_pr_checks(
                 )
             rerun_passed_names = names
             polls_left = _CHECK_WAIT_ATTEMPTS
+            # Give GitHub time to register the new attempt before re-reading checks.
+            _sleep(_CHECK_WAIT_SECONDS)
             continue
         if pending:
             if polls_left <= 0:
