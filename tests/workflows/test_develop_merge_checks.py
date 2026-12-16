@@ -24,10 +24,24 @@ def _passing_check(**overrides: object) -> dict:
     return base
 
 
+def _failed_actions_check(**overrides: object) -> dict:
+    base = {
+        "name": "test (3.15)",
+        "status": "completed",
+        "conclusion": "failure",
+        "html_url": "https://github.com/example/repo/actions/runs/101/job/9",
+    }
+    base.update(overrides)
+    return base
+
+
 def _merge_via_pr(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     client: MagicMock,
+    *,
+    issue_client: MagicMock | None = None,
+    issue: int = 0,
 ) -> tuple[object, list[tuple[object, ...]]]:
     worktree = tmp_path / "wt"
     worktree.mkdir()
@@ -50,6 +64,8 @@ def _merge_via_pr(
         7,
         "feat/x",
         "main",
+        issue_client=issue_client,
+        issue=issue,
     )
     return result, merge_calls
 
@@ -91,6 +107,114 @@ def test_neutral_and_skipped_count_as_passed(
     assert result is None
     assert merge_calls == [(client, "example/repo", 7)]
     assert client.pr_checks.call_count == 1
+
+
+def test_reruns_failed_ci_once_then_merges_and_comments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10152 — failed Actions run is rerun once; passing CI posts a comment."""
+    client = MagicMock()
+    issue_client = MagicMock()
+    client.pr_checks.side_effect = [[_failed_actions_check()], [_passing_check()]]
+    client.run_get.return_value = {"status": "completed", "run_attempt": 1}
+    result, merge_calls = _merge_via_pr(
+        tmp_path,
+        monkeypatch,
+        client,
+        issue_client=issue_client,
+        issue=99,
+    )
+    assert result is None
+    assert merge_calls == [(client, "example/repo", 7)]
+    client.run_rerun_failed.assert_called_once_with(101, repo="example/repo")
+    issue_client.issue_comment.assert_called_once()
+    assert "test (3.15)" in issue_client.issue_comment.call_args[0][1]
+
+
+def test_still_failing_after_rerun_raises_andon_with_ci_rerun_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10152 — after one rerun, still-failing checks set ci_rerun_done."""
+    client = MagicMock()
+    client.pr_checks.side_effect = [[_failed_actions_check()], [_failed_actions_check()]]
+    client.run_get.side_effect = [
+        {"status": "completed", "run_attempt": 1},
+        {"status": "completed", "run_attempt": 2},
+    ]
+    result, merge_calls = _merge_via_pr(tmp_path, monkeypatch, client)
+    assert merge_calls == []
+    assert result is not None
+    assert result.andon is not None
+    assert result.andon.rule_id == "merge.pr_checks_failed"
+    assert result.andon.facts.get("ci_rerun_done") is True
+    assert client.run_rerun_failed.call_count == 1
+
+
+def test_run_already_rerun_skips_rerun_and_marks_ci_rerun_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10152 — run_attempt 2 means CI was already rerun."""
+    client = MagicMock()
+    client.pr_checks.return_value = [_failed_actions_check()]
+    client.run_get.return_value = {"status": "completed", "run_attempt": 2}
+    result, merge_calls = _merge_via_pr(tmp_path, monkeypatch, client)
+    assert merge_calls == []
+    client.run_rerun_failed.assert_not_called()
+    assert result is not None
+    assert result.andon is not None
+    assert result.andon.facts.get("ci_rerun_done") is True
+
+
+def test_failed_check_without_run_id_skips_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10152 — checks without an Actions run id are not rerun."""
+    client = MagicMock()
+    client.pr_checks.return_value = [_failed_actions_check(html_url="")]
+    result, merge_calls = _merge_via_pr(tmp_path, monkeypatch, client)
+    assert merge_calls == []
+    client.run_get.assert_not_called()
+    client.run_rerun_failed.assert_not_called()
+    assert result is not None
+    assert result.andon is not None
+    assert result.andon.facts.get("ci_rerun_done") is False
+
+
+def test_rerun_api_failure_surfaces_in_andon_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10152 — run_rerun_failed errors become a blocked andon."""
+    client = MagicMock()
+    client.pr_checks.return_value = [_failed_actions_check()]
+    client.run_get.return_value = {"status": "completed", "run_attempt": 1}
+    client.run_rerun_failed.side_effect = RuntimeError("boom")
+    result, merge_calls = _merge_via_pr(tmp_path, monkeypatch, client)
+    assert merge_calls == []
+    assert result is not None
+    assert result.andon is not None
+    assert "boom" in result.andon.summary
+    assert result.andon.facts.get("ci_rerun_done") is False
+
+
+def test_in_progress_run_waits_before_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10152 — in-progress runs are polled before rerun_failed."""
+    client = MagicMock()
+    client.pr_checks.side_effect = [
+        [_failed_actions_check()],
+        [_failed_actions_check()],
+        [_passing_check()],
+    ]
+    client.run_get.side_effect = [
+        {"status": "in_progress", "run_attempt": 1},
+        {"status": "completed", "run_attempt": 1},
+    ]
+    result, merge_calls = _merge_via_pr(tmp_path, monkeypatch, client)
+    assert result is None
+    assert merge_calls == [(client, "example/repo", 7)]
+    client.run_rerun_failed.assert_called_once_with(101, repo="example/repo")
+    assert client.pr_checks.call_count == 3
 
 
 def test_failed_check_stops_with_andon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

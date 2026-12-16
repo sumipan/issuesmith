@@ -284,6 +284,11 @@ _EN_MESSAGES: dict[str, str] = {
     "publish.pr_title": "Implement Issue #{issue}",
     "publish.pr_body": "Auto-generated from the P1/P2 result.",
     "publish.step_failed": "Publish step failed ({status}): {detail}",
+    # lines/develop/merge
+    "merge.ci_rerun_passed": (
+        "PR #{pr}: CI passed after rerunning the failed jobs once ({checks}). "
+        "A test may be flaky."
+    ),
     # milestone (parent comments and SUB1 results)
     "milestone.child_no_milestone_no_link": (
         "## Child link error: no milestone and sub-issue link failed\n\n"

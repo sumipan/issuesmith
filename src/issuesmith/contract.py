@@ -445,6 +445,7 @@ class Andon:
     summary: str = ""
     rule_id: str = ""
     options: list[str] = field(default_factory=list)
+    facts: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
