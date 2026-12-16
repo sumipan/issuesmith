@@ -402,7 +402,7 @@ def _wait_pr_checks(
             continue
         if pending:
             if polls_left <= 0:
-                names = ", ".join(pending)
+                names_pending = ", ".join(pending)
                 return (
                     StepResult(
                         status="andon",
@@ -410,7 +410,8 @@ def _wait_pr_checks(
                             kind="blocked",
                             rule_id="merge.pr_checks_timeout",
                             summary=(
-                                f"PR #{pr} checks not completed after {max_wait_seconds}s: {names}"
+                                f"PR #{pr} checks not completed after {max_wait_seconds}s: "
+                                f"{names_pending}"
                             ),
                         ),
                     ),
