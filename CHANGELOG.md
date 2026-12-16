@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.245.2 - 2026-12-17
+
+### Added
+
+- merge: rerun failed CI once per head in m1
+
+### Fixed
+
+- repair: use names_pending for pending check timeout summary (#10152)
+- address CP2 review findings (#10152)
+
 ## 0.245.1 - 2026-12-16
 
 ### Added
