@@ -58,6 +58,7 @@ _CHECK_WAIT_SECONDS = 15.0
 _CHECK_WAIT_ATTEMPTS = 28
 _CHECK_GRACE_ATTEMPTS = 3
 _PASSING_CHECK_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+_ACTIONS_RUN_ID_RE = re.compile(r"/actions/runs/(\d+)")
 _BASE_CHANGED_MAX = 3
 _REDO_MAX = 2
 _REDOABLE_RULE_IDS = frozenset({"merge.rebase_conflict", "merge.push_rejected"})
@@ -245,14 +246,76 @@ def _classify_checks(checks: list[dict]) -> tuple[list[str], list[str]]:
     return pending, failed
 
 
+def _run_id_from_html_url(url: str) -> int | None:
+    match = _ACTIONS_RUN_ID_RE.search(url)
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _failed_check_rerun_info(checks: list[dict]) -> tuple[list[str], list[str], list[int | None]]:
+    """Display lines, bare names, and Actions run id per failed completed check."""
+    display: list[str] = []
+    names: list[str] = []
+    run_ids: list[int | None] = []
+    for check in checks:
+        name = str(check.get("name") or "unknown")
+        status = str(check.get("status") or "").lower()
+        if status != "completed":
+            continue
+        conclusion = check.get("conclusion")
+        if conclusion is None:
+            display.append(name)
+            names.append(name)
+            run_ids.append(None)
+            continue
+        conclusion_l = str(conclusion).lower()
+        if conclusion_l in _PASSING_CHECK_CONCLUSIONS:
+            continue
+        url = str(check.get("html_url") or "").strip()
+        display.append(f"{name} ({url})" if url else name)
+        names.append(name)
+        run_ids.append(_run_id_from_html_url(url))
+    return display, names, run_ids
+
+
+def _ci_rerun_done(run_ids: list[int | None], runs: dict[int, dict]) -> bool:
+    if not run_ids or any(rid is None for rid in run_ids):
+        return False
+    unique = {rid for rid in run_ids if rid is not None}
+    return all(int(runs[rid].get("run_attempt") or 0) >= 2 for rid in unique)
+
+
+def _pr_checks_failed_andon(
+    pr: int,
+    parts: str,
+    *,
+    ci_rerun_done: bool,
+    rerun_error: str = "",
+) -> StepResult:
+    summary = f"PR #{pr} checks failed: {parts}"
+    if rerun_error:
+        summary = f"{summary}; rerun failed: {rerun_error}"
+    return StepResult(
+        status="andon",
+        andon=Andon(
+            kind="blocked",
+            rule_id="merge.pr_checks_failed",
+            summary=summary,
+            facts={"ci_rerun_done": ci_rerun_done},
+        ),
+    )
+
+
 def _wait_pr_checks(
     client,
     repo: str,
     pr: int,
     polls_left: int,
-) -> tuple[StepResult | None, int]:
+) -> tuple[StepResult | None, int, list[str]]:
     grace_empty = 0
     max_wait_seconds = int(_CHECK_WAIT_ATTEMPTS * _CHECK_WAIT_SECONDS)
+    rerun_passed_names: list[str] = []
     while polls_left > 0:
         polls_left -= 1
         try:
@@ -264,29 +327,79 @@ def _wait_pr_checks(
                     andon=Andon(kind="broken", rule_id="merge.pr_checks_error", summary=f"pr_checks failed: {exc}"),
                 ),
                 polls_left,
+                [],
             )
         if not checks:
             grace_empty += 1
             if grace_empty >= _CHECK_GRACE_ATTEMPTS:
-                return None, polls_left
+                return None, polls_left, rerun_passed_names
             if polls_left > 0:
                 _sleep(_CHECK_WAIT_SECONDS)
             continue
         grace_empty = 0
         pending, failed = _classify_checks(checks)
         if failed:
-            parts = ", ".join(failed)
-            return (
-                StepResult(
-                    status="andon",
-                    andon=Andon(
-                        kind="blocked",
-                        rule_id="merge.pr_checks_failed",
-                        summary=f"PR #{pr} checks failed: {parts}",
+            display, names, run_ids = _failed_check_rerun_info(checks)
+            parts = ", ".join(display)
+            if any(rid is None for rid in run_ids):
+                return (
+                    _pr_checks_failed_andon(pr, parts, ci_rerun_done=False),
+                    polls_left,
+                    [],
+                )
+            unique_run_ids = {rid for rid in run_ids if rid is not None}
+            try:
+                runs: dict[int, dict] = {}
+                for run_id in unique_run_ids:
+                    runs[run_id] = client.run_get(run_id, repo=repo or None)
+            except Exception as exc:  # noqa: BLE001
+                return (
+                    _pr_checks_failed_andon(pr, parts, ci_rerun_done=False, rerun_error=str(exc)),
+                    polls_left,
+                    [],
+                )
+            if any(str(runs[rid].get("status") or "").lower() != "completed" for rid in unique_run_ids):
+                if polls_left <= 0:
+                    names_pending = ", ".join(pending or failed)
+                    return (
+                        StepResult(
+                            status="andon",
+                            andon=Andon(
+                                kind="blocked",
+                                rule_id="merge.pr_checks_timeout",
+                                summary=(
+                                    f"PR #{pr} checks not completed after {max_wait_seconds}s: "
+                                    f"{names_pending}"
+                                ),
+                            ),
+                        ),
+                        polls_left,
+                        [],
+                    )
+                _sleep(_CHECK_WAIT_SECONDS)
+                continue
+            if any(int(runs[rid].get("run_attempt") or 0) >= 2 for rid in unique_run_ids):
+                return (
+                    _pr_checks_failed_andon(
+                        pr,
+                        parts,
+                        ci_rerun_done=_ci_rerun_done(run_ids, runs),
                     ),
-                ),
-                polls_left,
-            )
+                    polls_left,
+                    [],
+                )
+            try:
+                for run_id in unique_run_ids:
+                    client.run_rerun_failed(run_id, repo=repo or None)
+            except Exception as exc:  # noqa: BLE001
+                return (
+                    _pr_checks_failed_andon(pr, parts, ci_rerun_done=False, rerun_error=str(exc)),
+                    polls_left,
+                    [],
+                )
+            rerun_passed_names = names
+            polls_left = _CHECK_WAIT_ATTEMPTS
+            continue
         if pending:
             if polls_left <= 0:
                 names = ", ".join(pending)
@@ -302,10 +415,11 @@ def _wait_pr_checks(
                         ),
                     ),
                     polls_left,
+                    [],
                 )
             _sleep(_CHECK_WAIT_SECONDS)
             continue
-        return None, polls_left
+        return None, polls_left, rerun_passed_names
     return (
         StepResult(
             status="andon",
@@ -316,6 +430,7 @@ def _wait_pr_checks(
             ),
         ),
         polls_left,
+        [],
     )
 
 
@@ -347,6 +462,9 @@ def _merge_via_pr(
     pr: int,
     branch: str,
     base: str,
+    *,
+    issue_client=None,
+    issue: int = 0,
 ) -> StepResult | None:
     base_changed_tries = 0
     polls_left = _CHECK_WAIT_ATTEMPTS
@@ -362,9 +480,20 @@ def _merge_via_pr(
         if _mergeable_blocked(state):
             return _blocked_andon(pr, state)
 
-        wait_result, polls_left = _wait_pr_checks(pr_client, pr_repo, pr, polls_left)
+        wait_result, polls_left, rerun_checks = _wait_pr_checks(pr_client, pr_repo, pr, polls_left)
         if wait_result is not None:
             return wait_result
+
+        if rerun_checks and issue_client is not None and issue:
+            try:
+                body = get_config().language.message(
+                    "merge.ci_rerun_passed",
+                    pr=pr,
+                    checks=", ".join(rerun_checks),
+                )
+                issue_client.issue_comment(issue, body)
+            except Exception as exc:  # noqa: BLE001
+                print(f"merge: could not post ci rerun comment: {exc}", file=sys.stderr)
 
         try:
             merge_pr(pr_client, pr_repo, pr)
@@ -831,7 +960,16 @@ def _merge_pr_path(
                 andon=Andon(kind="broken", rule_id="merge.pr_not_found", summary="PR not found after create"),
             )
 
-    merge_result = _merge_via_pr(worktree, pr_client, pr_repo, pr, branch, base)
+    merge_result = _merge_via_pr(
+        worktree,
+        pr_client,
+        pr_repo,
+        pr,
+        branch,
+        base,
+        issue_client=issue_client,
+        issue=issue,
+    )
     if merge_result is not None:
         return merge_result
 

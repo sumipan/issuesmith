@@ -315,12 +315,15 @@ def map_step_result(
                 summary=summary,
                 rule_id=contract_rule,
                 options=list(andon.options or []),
-                facts=_make_andon_facts(
-                    step_id=step_id,
-                    context=context,
-                    trigger="step",
-                    rule_ids=[contract_rule] if contract_rule else (),
-                ),
+                facts={
+                    **andon.facts,
+                    **_make_andon_facts(
+                        step_id=step_id,
+                        context=context,
+                        trigger="step",
+                        rule_ids=[contract_rule] if contract_rule else (),
+                    ),
+                },
             )
             _raise_andon(get_forge(), full_andon)
         return 1

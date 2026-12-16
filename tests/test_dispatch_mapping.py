@@ -95,6 +95,29 @@ class TestAndonMapping:
         _, full_andon = mock_raise.call_args[0]
         assert full_andon.id.startswith("issuesmith:42:p1:")
 
+    def test_step_andon_facts_merged_without_overwriting_dispatch_fields(self):
+        """Refs #10152 — step facts merge into full andon; dispatch owns trigger/rule_ids."""
+        with patch("issuesmith.ops.dispatch.get_forge") as mock_forge, patch(
+            "issuesmith.ops.dispatch._raise_andon"
+        ) as mock_raise:
+            mock_forge.return_value = MagicMock()
+            map_step_result(
+                StepResult(
+                    status="andon",
+                    andon=Andon(
+                        kind="blocked",
+                        rule_id="merge.pr_checks_failed",
+                        facts={"ci_rerun_done": True, "trigger": "x"},
+                    ),
+                ),
+                step_id="m1",
+                context=_make_context(),
+            )
+        _, full_andon = mock_raise.call_args[0]
+        assert full_andon.facts["ci_rerun_done"] is True
+        assert full_andon.facts["trigger"] == "step"
+        assert full_andon.facts["rule_ids"] == ["merge.pr_checks_failed"]
+
 
 # ---------------------------------------------------------------------------
 # irreversible gate failure → andon(broken), no merge
