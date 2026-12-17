@@ -223,18 +223,18 @@ class TestRecheckGates:
         assert ("scope", "recheck_stub") in built
         assert _raised_andons(forge)
 
-    def test_recheck_after_requires_gate_commits_mid_evaluation(self, tmp_path: Path) -> None:
-        """Refs sumipan/issuesmith#7676 AC5 — late commit triggers recheck before pass."""
+    def test_passed_requires_gate_not_rerun_after_head_move(self, tmp_path: Path) -> None:
+        """Refs #10187 AC1 — passed requires gates are skipped after HEAD moves."""
         from issuesmith.ops.dispatch import run_requires_loop
 
         wt = _init_git_worktree(tmp_path)
         built: list[tuple[str, ...]] = []
-        calls = {"n": 0}
+        scope_calls = {"n": 0}
 
         class _CommittingGate:
             def check(self, body, labels):
-                calls["n"] += 1
-                if calls["n"] == 1:
+                scope_calls["n"] += 1
+                if scope_calls["n"] == 1:
                     (wt / "mid.txt").write_text("y\n", encoding="utf-8")
                     subprocess.run(["git", "add", "mid.txt"], cwd=wt, check=True, capture_output=True)
                     subprocess.run(
@@ -248,7 +248,9 @@ class TestRecheckGates:
 
         def _capture_build(gate_ids, *_args, **_kwargs):
             built.append(tuple(gate_ids))
-            out = {"scope": _CommittingGate()}
+            out: dict[str, object] = {}
+            if "scope" in gate_ids:
+                out["scope"] = _CommittingGate()
             if "recheck_stub" in gate_ids:
                 out["recheck_stub"] = _pass_gate()
             return out
@@ -272,7 +274,153 @@ class TestRecheckGates:
         ):
             rc = run_requires_loop(cfg, "review", context)
         assert rc is None
-        assert built == [("scope",), ("scope", "recheck_stub")]
+        assert built == [("scope",), ("recheck_stub",)]
+        assert scope_calls["n"] == 1
+
+    def test_recheck_failure_after_head_move_fails_step(self, tmp_path: Path) -> None:
+        """Refs #10187 AC2 — recheck failure after HEAD move raises andon."""
+        from issuesmith.ops.dispatch import run_requires_loop
+
+        wt = _init_git_worktree(tmp_path)
+        built: list[tuple[str, ...]] = []
+        scope_calls = {"n": 0}
+        recheck_calls = {"n": 0}
+
+        class _CommittingGate:
+            def check(self, body, labels):
+                scope_calls["n"] += 1
+                if scope_calls["n"] == 1:
+                    (wt / "mid.txt").write_text("y\n", encoding="utf-8")
+                    subprocess.run(["git", "add", "mid.txt"], cwd=wt, check=True, capture_output=True)
+                    subprocess.run(
+                        ["git", "commit", "-m", "mid-eval commit"],
+                        cwd=wt, check=True, capture_output=True,
+                    )
+                return []
+
+            def fix(self, inp):
+                return inp
+
+        class _FailingRecheck:
+            def check(self, body, labels):
+                recheck_calls["n"] += 1
+                return [_v(rule_id="recheck_stub.fail")]
+
+            def fix(self, inp):
+                return inp
+
+        def _capture_build(gate_ids, *_args, **_kwargs):
+            built.append(tuple(gate_ids))
+            out: dict[str, object] = {}
+            if "scope" in gate_ids:
+                out["scope"] = _CommittingGate()
+            if "recheck_stub" in gate_ids:
+                out["recheck_stub"] = _FailingRecheck()
+            return out
+
+        cfg = StepConfig(
+            module="",
+            requires=("scope",),
+            recheck=("recheck_stub",),
+            input_kind="worktree",
+            repair=RepairConfig(max=0),
+        )
+        context = {
+            "issue_number": "42",
+            "workflow_name": "issuesmith",
+            "base_branch": "main",
+            "worktree_path": str(wt),
+        }
+        with (
+            patch("issuesmith.ops.dispatch._build_requires_gates", side_effect=_capture_build),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+        ):
+            forge = _RecordingForge()
+            mock_forge.return_value = forge
+            rc = run_requires_loop(cfg, "review", context)
+        assert rc == 1
+        assert scope_calls["n"] == 1
+        assert recheck_calls["n"] == 1
+        assert _raised_andons(forge)
+
+    def test_passed_requires_gate_not_rerun_after_recheck_repair(self, tmp_path: Path) -> None:
+        """Refs #10187 AC3 — scope not re-run when recheck is repaired after HEAD move."""
+        from issuesmith.ops.dispatch import run_requires_loop
+
+        wt = _init_git_worktree(tmp_path)
+        built: list[tuple[str, ...]] = []
+        scope_calls = {"n": 0}
+        recheck_calls = {"n": 0}
+
+        class _CommittingGate:
+            def check(self, body, labels):
+                scope_calls["n"] += 1
+                if scope_calls["n"] == 1:
+                    (wt / "mid.txt").write_text("y\n", encoding="utf-8")
+                    subprocess.run(["git", "add", "mid.txt"], cwd=wt, check=True, capture_output=True)
+                    subprocess.run(
+                        ["git", "commit", "-m", "mid-eval commit"],
+                        cwd=wt, check=True, capture_output=True,
+                    )
+                return []
+
+            def fix(self, inp):
+                return inp
+
+        def _recheck_gate():
+            recheck_calls["n"] += 1
+            if recheck_calls["n"] == 1:
+                return _fail_gate(rule_id="recheck_stub.fail")
+            return _pass_gate()
+
+        def _capture_build(gate_ids, *_args, **_kwargs):
+            built.append(tuple(gate_ids))
+            out: dict[str, object] = {}
+            if "scope" in gate_ids:
+                out["scope"] = _CommittingGate()
+            if "recheck_stub" in gate_ids:
+                out["recheck_stub"] = _recheck_gate()
+            return out
+
+        repair = RepairStepBoundary()
+
+        def _commit_on_repair(ctx):
+            (wt / "repair.txt").write_text("z\n", encoding="utf-8")
+            subprocess.run(["git", "add", "repair.txt"], cwd=wt, check=True, capture_output=True)
+            subprocess.run(
+                ["git", "commit", "-m", "recheck repair"],
+                cwd=wt, check=True, capture_output=True,
+            )
+
+        repair.on_run = _commit_on_repair
+
+        cfg = StepConfig(
+            module="",
+            requires=("scope",),
+            recheck=("recheck_stub",),
+            input_kind="worktree",
+            repair=RepairConfig(max=1),
+        )
+        context = {
+            "issue_number": "42",
+            "workflow_name": "issuesmith",
+            "base_branch": "main",
+            "worktree_path": str(wt),
+        }
+        with (
+            patch("issuesmith.ops.dispatch._build_requires_gates", side_effect=_capture_build),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            stand_in_repair_step(repair),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+        ):
+            mock_forge.return_value = _RecordingForge()
+            rc = run_requires_loop(cfg, "review", context)
+        assert rc is None
+        assert built == [("scope",), ("recheck_stub",), ("recheck_stub",)]
+        assert scope_calls["n"] == 1
 
     def test_recheck_from_first_eval_when_head_unreadable(self, tmp_path: Path) -> None:
         """Refs sumipan/issuesmith#7676 AC6 — non-repo worktree_path always includes recheck."""

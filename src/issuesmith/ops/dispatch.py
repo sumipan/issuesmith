@@ -939,12 +939,23 @@ def _merge_gate_ids(
     return tuple(out)
 
 
+def _gates_passed_this_eval(result, gates: dict[str, object]) -> frozenset[str]:
+    """Gate ids that did not contribute a blocking violation in this evaluation."""
+    blocking_sources = {
+        _violation_source_gate(v, result, gates)
+        for v in result.blocking
+    }
+    blocking_sources.discard(None)
+    return frozenset(set(gates.keys()) - blocking_sources)
+
+
 def _resolve_requires_gate_ids(
     step_cfg: StepConfig,
     context: dict[str, str],
     *,
     origin: Literal["requires", "accepts"],
     initial_head: str | None,
+    passed_gate_ids: frozenset[str] = frozenset(),
 ) -> tuple[tuple[str, ...], str | None, bool]:
     """Gate ids for this evaluation, captured initial HEAD, and whether recheck is included."""
     if origin == "accepts":
@@ -957,7 +968,12 @@ def _resolve_requires_gate_ids(
             captured = _worktree_head(wt)
         current = _worktree_head(wt)
         if _heads_differ(captured, current):
-            merged = _merge_gate_ids(step_cfg.requires, step_cfg.recheck)
+            recheck_set = set(step_cfg.recheck)
+            remaining_requires = tuple(
+                g for g in step_cfg.requires
+                if g not in passed_gate_ids or g in recheck_set
+            )
+            merged = _merge_gate_ids(remaining_requires, step_cfg.recheck)
             included_recheck = bool(step_cfg.recheck)
             return merged, captured, included_recheck
     return step_cfg.requires, captured, False
@@ -975,6 +991,7 @@ def _maybe_rerun_after_head_move(
     auto_fix_round: int,
     _total_repair_count: int | None,
     _initial_blocking_count: int | None,
+    _passed_gate_ids: frozenset[str],
 ) -> int | bool | None:
     """Re-run requires with recheck when HEAD moved mid-pass without recheck in the set."""
     if origin != "requires" or not step_cfg.recheck or not context.get("worktree_path"):
@@ -993,6 +1010,7 @@ def _maybe_rerun_after_head_move(
         _total_repair_count=_total_repair_count,
         _initial_blocking_count=_initial_blocking_count,
         _initial_head=initial_head,
+        _passed_gate_ids=_passed_gate_ids,
         origin=origin,
     )
 
@@ -1023,6 +1041,7 @@ def run_requires_loop(
     _total_repair_count: int | None = None,
     _initial_blocking_count: int | None = None,
     _initial_head: str | None = None,
+    _passed_gate_ids: frozenset[str] = frozenset(),
     origin: Literal["requires", "accepts"] = "requires",
 ) -> int | None:
     """Evaluate requires gates; auto-fix, repair, or raise andon as needed.
@@ -1038,7 +1057,11 @@ def run_requires_loop(
         _total_repair_count = repair_count
 
     gate_ids, _initial_head, _included_recheck = _resolve_requires_gate_ids(
-        step_cfg, context, origin=origin, initial_head=_initial_head,
+        step_cfg,
+        context,
+        origin=origin,
+        initial_head=_initial_head,
+        passed_gate_ids=_passed_gate_ids,
     )
     if not gate_ids:
         return None
@@ -1123,6 +1146,8 @@ def run_requires_loop(
     if result.preexisting:
         _record_preexisting_violations(result.preexisting, step_id, eval_context, issue_num)
 
+    _passed_gate_ids = _passed_gate_ids | _gates_passed_this_eval(result, gates)
+
     if not result.blocking:
         print(
             _format_pass_summary(step_id, gates, [*result.blocking, *result.preexisting]),
@@ -1140,6 +1165,7 @@ def run_requires_loop(
             auto_fix_round=auto_fix_round,
             _total_repair_count=_total_repair_count,
             _initial_blocking_count=_initial_blocking_count,
+            _passed_gate_ids=_passed_gate_ids,
         )
         if rerun is not False:
             return rerun
@@ -1168,6 +1194,7 @@ def run_requires_loop(
                 _total_repair_count=_total_repair_count,
                 _initial_blocking_count=_initial_blocking_count,
                 _initial_head=_initial_head,
+                _passed_gate_ids=_passed_gate_ids,
                 origin=origin,
             )
 
@@ -1188,6 +1215,7 @@ def run_requires_loop(
             auto_fix_round=auto_fix_round,
             _total_repair_count=_total_repair_count,
             _initial_blocking_count=_initial_blocking_count,
+            _passed_gate_ids=_passed_gate_ids,
         )
         if rerun is not False:
             return rerun
@@ -1228,6 +1256,7 @@ def run_requires_loop(
                 auto_fix_round=auto_fix_round,
                 _total_repair_count=_total_repair_count,
                 _initial_blocking_count=_initial_blocking_count,
+                _passed_gate_ids=_passed_gate_ids,
             )
             if rerun is not False:
                 return rerun
@@ -1451,6 +1480,7 @@ def run_requires_loop(
         _total_repair_count=_total_repair_count + 1,
         _initial_blocking_count=_initial_blocking_count,
         _initial_head=_initial_head,
+        _passed_gate_ids=_passed_gate_ids,
         origin=origin,
     )
 
