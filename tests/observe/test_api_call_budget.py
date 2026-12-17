@@ -75,3 +75,20 @@ def test_budget_exhausted_caps_calls_and_warns_once(tmp_path, caplog):
     assert max(client.issue_get_counts().values()) == 1
     warns = [r for r in caplog.records if r.levelno == logging.WARNING and 'max_api_calls' in r.getMessage()]
     assert len(warns) == 1
+
+
+def test_comment_read_failure_logs_debug(caplog):
+    """#10209: transient comment read errors are DEBUG (retried next tick)."""
+    from issuesmith.observe import ObserveSnapshot
+
+    class FailingForge:
+        def get_issue_comments(self, _number: int) -> list[dict]:
+            raise RuntimeError("forge unavailable")
+
+    snap = ObserveSnapshot(max_api_calls=4)
+    with caplog.at_level(logging.DEBUG, logger='issuesmith.observe'):
+        snap.get_issue_comments(FailingForge(), 101)
+    debug_lines = [r for r in caplog.records if r.name == 'issuesmith.observe' and r.levelno == logging.DEBUG]
+    assert debug_lines
+    loud = [r for r in caplog.records if r.name == 'issuesmith.observe' and r.levelno >= logging.WARNING]
+    assert loud == []

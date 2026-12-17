@@ -1282,7 +1282,7 @@ def _recover_untracked_in_flight(
                 issue_num, fields=["state", "labels", "body", "number"]
             )
         except Exception as exc:
-            logger.warning(
+            logger.debug(
                 "in_flight_recovered skipped issue=#%s: issue_get failed: %s",
                 issue_num,
                 exc,

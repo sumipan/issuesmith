@@ -65,7 +65,8 @@ class ObserveSnapshot:
         if self.api_calls + reserve >= self.max_api_calls:
             if not self._warned:
                 logger.warning(
-                    "observe: max_api_calls=%d reached; skipping remaining forge reads",
+                    "observe: max_api_calls=%d reached; skipping remaining forge reads; "
+                    "raise observe.max_api_calls if more forge reads are needed",
                     self.max_api_calls,
                 )
                 self._warned = True
@@ -97,7 +98,7 @@ class ObserveSnapshot:
             try:
                 self.comments[issue_num] = client.get_issue_comments(issue_num)
             except Exception:
-                logger.warning(
+                logger.debug(
                     "observe: failed to read comments for issue #%s",
                     issue_num,
                     exc_info=True,
@@ -326,7 +327,12 @@ def github_api_status(
     try:
         changed = write_github_api_notified(config.paths.quota_state, low)
     except (OSError, ValueError):
-        logger.warning("observe: failed to persist github_api_notified", exc_info=True)
+        logger.warning(
+            "observe: failed to persist github_api_notified at %s; "
+            "ensure the path is writable",
+            config.paths.quota_state,
+            exc_info=True,
+        )
         return low, []
     if not changed:
         return low, []
