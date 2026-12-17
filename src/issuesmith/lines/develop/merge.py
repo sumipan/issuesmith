@@ -123,6 +123,20 @@ def _git(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _merge_commit_on_base(repo_dir: Path, sha: str, base: str) -> str | None:
+    fetch = _git(repo_dir, "fetch", "origin", base)
+    if fetch.returncode != 0:
+        detail = (fetch.stderr or fetch.stdout or "").strip()
+        return detail or f"git fetch origin {base} failed"
+    ancestor = _git(repo_dir, "merge-base", "--is-ancestor", sha, f"origin/{base}")
+    if ancestor.returncode == 0:
+        return None
+    detail = (ancestor.stderr or ancestor.stdout or "").strip()
+    if detail:
+        return detail
+    return f"merge_commit {sha} is not on origin/{base}"
+
+
 def _push_rejected(stderr: str) -> bool:
     lower = stderr.lower()
     return any(marker in lower for marker in _PUSH_REJECT_MARKERS)
@@ -1024,7 +1038,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                     summary=f"merge: could not read existing result: {exc}",
                 ),
             )
-        if existing_result is None or any(existing_result.get(key) != "-" for key in ("pr", "merge_commit", "version")):
+        if existing_result is None:
             return StepResult(
                 status="andon",
                 andon=Andon(
@@ -1033,16 +1047,54 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                     summary=f"merge: worktree does not exist: {worktree}",
                 ),
             )
-        err = _cleanup_and_close_issue(
-            ctx,
-            worktree,
-            issue_client=issue_client,
-            issue=issue,
-            cross=cross,
+        result_keys = ("pr", "merge_commit", "version")
+        all_dash = all(existing_result.get(key, "-") == "-" for key in result_keys)
+        if all_dash:
+            err = _cleanup_and_close_issue(
+                ctx,
+                worktree,
+                issue_client=issue_client,
+                issue=issue,
+                cross=cross,
+            )
+            if err is not None:
+                return err
+            return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
+
+        merge_commit = existing_result.get("merge_commit", "-")
+        if merge_commit != "-":
+            base = ctx.base_branch.strip() or "main"
+            repo_dir = _target_clone(ctx) if cross else get_config().root
+            on_base_err = _merge_commit_on_base(repo_dir, merge_commit, base)
+            if on_base_err is None:
+                err = _cleanup_and_close_issue(
+                    ctx,
+                    worktree,
+                    issue_client=issue_client,
+                    issue=issue,
+                    cross=cross,
+                )
+                if err is not None:
+                    return err
+                return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
+            summary = f"merge: worktree does not exist: {worktree}; {on_base_err}"
+            return StepResult(
+                status="andon",
+                andon=Andon(
+                    kind="broken",
+                    rule_id="merge.worktree_missing",
+                    summary=summary,
+                ),
+            )
+
+        return StepResult(
+            status="andon",
+            andon=Andon(
+                kind="broken",
+                rule_id="merge.worktree_missing",
+                summary=f"merge: worktree does not exist: {worktree}",
+            ),
         )
-        if err is not None:
-            return err
-        return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
     target_repo = ctx.target_repo.strip()
     use_no_pr = get_config().merges_without_pr(target_repo)
     branch = ctx.branch.strip()

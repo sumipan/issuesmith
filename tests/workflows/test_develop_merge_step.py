@@ -275,6 +275,184 @@ def test_merge_step_writes_result_before_close(
     assert develop_merge.run(ctx, StepConfig()).status == "done"
     assert states == ["OPEN"]
 
+def _target_origin_and_clone(tmp_path: Path) -> tuple[Path, Path]:
+    seed = tmp_path / "seed"
+    origin = tmp_path / "origin.git"
+    seed.mkdir()
+    _git(seed, "init", "-q", "-b", "main")
+    _git(seed, "config", "user.email", "t@example.com")
+    _git(seed, "config", "user.name", "T")
+    (seed / "README").write_text("base\n", encoding="utf-8")
+    _git(seed, "add", "README")
+    _git(seed, "commit", "-m", "init")
+    subprocess.run(["git", "clone", "--bare", str(seed), str(origin)], check=True, capture_output=True)
+    clone = tmp_path / "target_clone"
+    subprocess.run(["git", "clone", str(origin), str(clone)], check=True, capture_output=True)
+    _git(clone, "config", "user.email", "t@example.com")
+    _git(clone, "config", "user.name", "T")
+    return origin, clone
+
+
+def _patch_merge_cross_repo_config(
+    monkeypatch: pytest.MonkeyPatch, develop_merge, root: Path
+) -> None:
+    lang = get_config().language
+    monkeypatch.setattr(
+        develop_merge,
+        "get_config",
+        lambda: SimpleNamespace(
+            merges_without_pr=lambda _repo: False,
+            host_is_repo_checkout=False,
+            root=root,
+            language=lang,
+            paths=get_config().paths,
+        ),
+    )
+
+
+def _missing_worktree_merge_ctx(
+    issue_number: str,
+    *,
+    target_clone: Path,
+    host_root: Path,
+) -> StepContext:
+    missing = host_root / "missing-worktree"
+    return StepContext(
+        issue_number=issue_number,
+        base_branch="main",
+        handler_name="develop",
+        is_cross_repo="true",
+        target_clone_path=str(target_clone),
+        target_repo="example/target",
+        issue_repo="example/host",
+        source="",
+        workflow_name="issuesmith",
+        worktree_path=str(missing),
+        branch=f"feat/issue-{issue_number}",
+    )
+
+
+def test_merge_step_worktree_missing_done_when_merge_commit_on_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10220 — merge step finishes when result merge_commit is already on origin/main."""
+    from ghdag.forge import LocalForge
+
+    from issuesmith.lines.develop import merge as develop_merge
+    from issuesmith.verbs.finalize import close_issue, write_result
+
+    _target_origin_and_clone(tmp_path)
+    target_clone = tmp_path / "target_clone"
+    _git(target_clone, "checkout", "main")
+    (target_clone / "README").write_text("merged\n", encoding="utf-8")
+    _git(target_clone, "add", "README")
+    _git(target_clone, "commit", "-m", "merge")
+    _git(target_clone, "push", "origin", "main")
+    merge_sha = _git(target_clone, "rev-parse", "HEAD").stdout.strip()
+
+    forge = LocalForge(tmp_path / "forge")
+    number = forge.issue_create("done", "b")
+    write_result(
+        forge,
+        number,
+        target_repo="example/target",
+        pr="-",
+        merge_commit=merge_sha,
+        version="-",
+    )
+    close_issue(forge, number)
+
+    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: forge)
+    monkeypatch.setattr(develop_merge, "cleanup_worktrees", lambda *_a, **_k: None)
+    monkeypatch.setattr(develop_merge, "cleanup_branches", lambda *_a, **_k: None)
+    _patch_merge_cross_repo_config(monkeypatch, develop_merge, tmp_path)
+
+    ctx = _missing_worktree_merge_ctx(str(number), target_clone=target_clone, host_root=tmp_path)
+    result = develop_merge.run(ctx, StepConfig())
+    assert result.status == "done"
+    assert result.markers == ["MERGE_DONE"]
+    assert result.irreversible is True
+    assert result.andon is None
+
+
+def test_merge_step_worktree_missing_andon_when_merge_commit_not_on_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10220 — missing worktree with off-base merge_commit raises merge.worktree_missing."""
+    from ghdag.forge import LocalForge
+
+    from issuesmith.lines.develop import merge as develop_merge
+    from issuesmith.verbs.finalize import write_result
+
+    _target_origin_and_clone(tmp_path)
+    target_clone = tmp_path / "target_clone"
+    _git(target_clone, "checkout", "-b", "side")
+    (target_clone / "side.txt").write_text("side\n", encoding="utf-8")
+    _git(target_clone, "add", "side.txt")
+    _git(target_clone, "commit", "-m", "side")
+    _git(target_clone, "push", "-u", "origin", "side")
+    side_sha = _git(target_clone, "rev-parse", "HEAD").stdout.strip()
+
+    forge = LocalForge(tmp_path / "forge2")
+    number = forge.issue_create("andon", "b")
+    write_result(
+        forge,
+        number,
+        target_repo="example/target",
+        pr="-",
+        merge_commit=side_sha,
+        version="-",
+    )
+
+    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: forge)
+    monkeypatch.setattr(develop_merge, "cleanup_worktrees", lambda *_a, **_k: None)
+    monkeypatch.setattr(develop_merge, "cleanup_branches", lambda *_a, **_k: None)
+    _patch_merge_cross_repo_config(monkeypatch, develop_merge, tmp_path)
+
+    ctx = _missing_worktree_merge_ctx(str(number), target_clone=target_clone, host_root=tmp_path)
+    result = develop_merge.run(ctx, StepConfig())
+    assert result.status == "andon"
+    assert result.andon is not None
+    assert result.andon.rule_id == "merge.worktree_missing"
+    assert f"merge_commit {side_sha}" in result.andon.summary
+    assert "origin/main" in result.andon.summary
+
+
+def test_merge_step_worktree_missing_closes_when_result_all_dash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10220 — missing worktree with empty result still closes the issue."""
+    from ghdag.forge import LocalForge
+
+    from issuesmith.lines.develop import merge as develop_merge
+    from issuesmith.verbs.finalize import write_result
+
+    _target_origin_and_clone(tmp_path)
+    target_clone = tmp_path / "target_clone"
+
+    forge = LocalForge(tmp_path / "forge3")
+    number = forge.issue_create("dash", "b")
+    write_result(
+        forge,
+        number,
+        target_repo="example/target",
+        pr="-",
+        merge_commit="-",
+        version="-",
+    )
+
+    monkeypatch.setattr(develop_merge, "get_forge", lambda **_k: forge)
+    monkeypatch.setattr(develop_merge, "cleanup_worktrees", lambda *_a, **_k: None)
+    monkeypatch.setattr(develop_merge, "cleanup_branches", lambda *_a, **_k: None)
+    _patch_merge_cross_repo_config(monkeypatch, develop_merge, tmp_path)
+
+    ctx = _missing_worktree_merge_ctx(str(number), target_clone=target_clone, host_root=tmp_path)
+    result = develop_merge.run(ctx, StepConfig())
+    assert result.status == "done"
+    assert result.markers == ["MERGE_DONE"]
+    assert forge.issue_get(number, fields=["state"])["state"] == "CLOSED"
+
+
 def test_merge_step_closes_when_result_comment_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
