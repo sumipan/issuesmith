@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 from issuesmith import projection
 from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.contract import ANDON_KINDS, ANDON_PREFIX, PHASE_STATUSES
+from issuesmith.errors import IssuesmithError
 from issuesmith.projection import IssueState
 
 if TYPE_CHECKING:
@@ -93,8 +94,10 @@ def _state(
     return IssueState(phases=phases, andon_kinds=frozenset(andon_kinds), queued=queued)
 
 
-class LabelProjectionError(RuntimeError):
+class LabelProjectionError(IssuesmithError, RuntimeError):
     """Label projection failed after ``project_issue(..., raise_on_error=True)``."""
+
+    code = "FAILED"
 
 
 # ---------------------------------------------------------------------------
