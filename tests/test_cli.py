@@ -245,6 +245,29 @@ def test_gen_live_dispatch_module_removed() -> None:
     assert not path.is_file()
 
 
+def test_labels_reset_uses_forge_and_prints_removed_labels(monkeypatch, capsys) -> None:
+    """Refs #10172: labels reset calls reset_issue with forge client and issue number."""
+    from issuesmith.cli import _cmd_labels
+
+    forge = object()
+    calls: list[tuple[object, int]] = []
+
+    def fake_get_forge():
+        return forge
+
+    def fake_reset_issue(client, issue_number: int):
+        calls.append((client, issue_number))
+        return [], ["issuesmith:draft-running"]
+
+    monkeypatch.setattr("ghdag.forge.get_forge", fake_get_forge)
+    monkeypatch.setattr("issuesmith.ops.labels.reset_issue", fake_reset_issue)
+
+    assert _cmd_labels(["reset", "10155"]) == 0
+    assert calls == [(forge, 10155)]
+    out = capsys.readouterr().out
+    assert out == "issuesmith:draft-running\n"
+
+
 def test_dispatch_sets_caller_step_env_for_python_steps(monkeypatch) -> None:
     import os
 
