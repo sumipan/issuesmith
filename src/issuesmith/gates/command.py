@@ -11,6 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 from urllib.parse import unquote
@@ -30,6 +31,15 @@ _OUTPUT_TAIL = 2000
 _PYTEST_TIMEOUT_ENV = "ISSUESMITH_PYTEST_TIMEOUT_SEC"
 _PYTEST_TIMEOUT_DEFAULT_SEC = 1500.0
 _INTERRUPTED_RC: frozenset[int] = frozenset({143, 137, -15, -9})
+
+
+@dataclass(frozen=True)
+class BaselineUnavailable:
+    reason: str
+
+
+def _first_line(text: str) -> str:
+    return text.strip().split("\n", 1)[0]
 
 
 class CommandStartError(IssuesmithError, RuntimeError):
@@ -270,10 +280,10 @@ def _run_on_baseline(
     base_branch: str,
     command: Sequence[str],
     report_path: str,
-    worker: Callable[[Path], T | None],
+    worker: Callable[[Path], T | BaselineUnavailable],
     *,
     extra_env: Mapping[str, str] | None = None,
-) -> T | None:
+) -> T | BaselineUnavailable:
     """Run ``command`` on a detached baseline worktree; pass its root to ``worker``."""
     tmp = tempfile.mkdtemp(dir=str(root.parent))
     baseline_ref = _baseline_ref(root, base_branch)
@@ -285,20 +295,35 @@ def _run_on_baseline(
             check=False,
         )
         if result.returncode != 0:
-            return None
+            err = (result.stderr or result.stdout or "").strip()
+            first = _first_line(err)
+            detail = first if first else "unknown"
+            return BaselineUnavailable(f"worktree add failed: {detail}")
         wt = Path(tmp)
         _prepare_report(wt, report_path)
         try:
             rc, _ = run_command(
                 wt, command, python_root=root, extra_env=extra_env
             )
-        except CommandStartError:
-            return None
+        except CommandStartError as exc:
+            return BaselineUnavailable(
+                f"command could not be started: {_first_line(str(exc))}"
+            )
         if rc in _INTERRUPTED_RC:
-            return None
-        return worker(wt)
-    except Exception:
-        return None
+            return BaselineUnavailable(f"command interrupted (rc={rc})")
+        report = wt / report_path
+        if report_path and not report.is_file():
+            return BaselineUnavailable(
+                f"report not found: {report_path} (rc={rc})"
+            )
+        out = worker(wt)
+        if isinstance(out, BaselineUnavailable):
+            return out
+        return out
+    except Exception as exc:
+        return BaselineUnavailable(
+            f"unexpected error: {type(exc).__name__}: {_first_line(str(exc))}"
+        )
     finally:
         subprocess.run(
             ["git", "-C", str(root), "worktree", "remove", "--force", tmp],
@@ -320,8 +345,8 @@ def _baseline_junit_failed(
     report_path: str,
     *,
     head_cases: Sequence[FlakyTestCase] = (),
-) -> set[str] | None:
-    """Return func-level IDs failing on the baseline ref, or None when unavailable."""
+) -> set[str] | BaselineUnavailable:
+    """Return func-level IDs failing on the baseline ref, or unavailable with reason."""
 
     baseline_ref = _baseline_ref(root, base_branch)
     on_base = [
@@ -333,11 +358,11 @@ def _baseline_junit_failed(
         return set()
 
     if not head_cases:
-        def worker_legacy(wt: Path) -> set[str] | None:
+        def worker_legacy(wt: Path) -> set[str] | BaselineUnavailable:
             report = wt / report_path
             ids = read_junit_failed_ids(report)
             if ids is None:
-                return None
+                return BaselineUnavailable(f"report unreadable: {report_path}")
             return {_func_id(i) for i in ids}
 
         return _run_on_baseline(
@@ -349,16 +374,19 @@ def _baseline_junit_failed(
         "ISSUESMITH_FAILED_JUNIT_CASES": diagnostic_cases_json(on_base),
     }
 
-    def worker(wt: Path) -> set[str] | None:
+    def worker(wt: Path) -> set[str] | BaselineUnavailable:
         report = wt / report_path
         ran_ids = _junit_all_testcase_ids(report)
         if ran_ids is None:
-            return None
+            return BaselineUnavailable(f"report unreadable: {report_path}")
         if not requested_ids <= ran_ids:
-            return None
+            missing = ", ".join(sorted(requested_ids - ran_ids))
+            return BaselineUnavailable(
+                f"requested tests not in report: {missing}"
+            )
         ids = read_junit_failed_ids(report)
         if ids is None:
-            return None
+            return BaselineUnavailable(f"report unreadable: {report_path}")
         return {_func_id(i) for i in ids}
 
     return _run_on_baseline(
@@ -452,10 +480,13 @@ def _baseline_sarif_results(
     base_branch: str,
     command: Sequence[str],
     report_path: str,
-) -> Counter[tuple[str, str, str]] | None:
+) -> Counter[tuple[str, str, str]] | BaselineUnavailable:
 
-    def worker(wt: Path) -> Counter[tuple[str, str, str]] | None:
-        return read_sarif_results(wt / report_path, wt)
+    def worker(wt: Path) -> Counter[tuple[str, str, str]] | BaselineUnavailable:
+        parsed = read_sarif_results(wt / report_path, wt)
+        if parsed is None:
+            return BaselineUnavailable(f"report unreadable: {report_path}")
+        return parsed
 
     return _run_on_baseline(root, base_branch, command, report_path, worker)
 
@@ -547,8 +578,10 @@ class CommandLintGate:
             self._command,
             self._report_path,
         )
-        baseline_unavailable = baseline is None
-        if baseline is None:
+        baseline_unavailable = isinstance(baseline, BaselineUnavailable)
+        if isinstance(baseline, BaselineUnavailable):
+            new = head
+        elif baseline is None:
             new = head
         else:
             new = head - baseline
@@ -561,8 +594,8 @@ class CommandLintGate:
             entry = f"{uri}:{line}: {rule_id} {text}"
             lines_out.extend([entry] * new[(rule_id, uri, text)])
         message = "\n".join(lines_out)
-        if baseline_unavailable:
-            message += "\nbaseline unavailable"
+        if baseline_unavailable and isinstance(baseline, BaselineUnavailable):
+            message += f"\nbaseline unavailable: {baseline.reason}"
         auto_fixable = bool(self._fix_command)
         return [Violation(
             rule_id="lint.command_failure",
@@ -730,10 +763,23 @@ class CommandTestsGate:
         report = self._root / self._report_path
         ids = read_junit_failed_ids(report)
         if ids is None or not ids:
+            if not report.is_file():
+                reason = (
+                    f"junit report not found: {self._report_path} (rc={rc})"
+                )
+            elif ids is None:
+                reason = (
+                    f"junit report unreadable: {self._report_path} (rc={rc})"
+                )
+            else:
+                reason = (
+                    "junit report has no failed testcase:"
+                    f" {self._report_path} (rc={rc})"
+                )
             return [Violation(
                 rule_id="tests.command_failure",
                 severity="fail",
-                message=_tail(output),
+                message=f"{_tail(output)}\n{reason}",
                 location=None,
                 auto_fixable=False,
                 fix_hint="Fix failing tests before proceeding",
@@ -757,15 +803,22 @@ class CommandTestsGate:
             self._report_path,
             head_cases=head_cases,
         )
-        baseline_unavailable = baseline_failed is None
+        baseline_unavailable = isinstance(baseline_failed, BaselineUnavailable)
+        baseline_set = (
+            baseline_failed if isinstance(baseline_failed, set) else None
+        )
+        baseline_reason = (
+            baseline_failed.reason
+            if isinstance(baseline_failed, BaselineUnavailable)
+            else ""
+        )
 
         new_ids: list[str] = []
         preexisting_ids: list[str] = []
         for test_id in ids:
             if (
-                baseline_failed is not None
-                and not baseline_unavailable
-                and _func_id(test_id) in baseline_failed
+                baseline_set is not None
+                and _func_id(test_id) in baseline_set
             ):
                 preexisting_ids.append(test_id)
             else:
@@ -858,12 +911,13 @@ class CommandTestsGate:
         for test_id in junit_failure_ids:
             message = test_id
             if baseline_unavailable and test_id in in_scope_failures:
-                message += " baseline unavailable"
+                message += f" baseline unavailable: {baseline_reason}"
             elif baseline_unavailable and test_id in out_scope_failed:
                 case = case_by_id[test_id]
                 message = (
                     f"{test_id} (out of change scope; still failing on rerun;"
-                    f" base could not be checked; file={case.file})"
+                    f" base could not be checked: {baseline_reason};"
+                    f" file={case.file})"
                 )
             violations.append(Violation(
                 rule_id="tests.junit_failure",

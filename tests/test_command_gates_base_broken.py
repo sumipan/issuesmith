@@ -14,7 +14,11 @@ import yaml
 
 from issuesmith.config import reset_config_cache
 from issuesmith.flaky_tests import FlakyTestCase
-from issuesmith.gates.command import CommandTestsGate, _baseline_junit_failed
+from issuesmith.gates.command import (
+    BaselineUnavailable,
+    CommandTestsGate,
+    _baseline_junit_failed,
+)
 from issuesmith.gates.worktree import WORKTREE_GATES
 from tests.test_command_gates_derived_allow import (
     _junit_command,
@@ -197,7 +201,8 @@ def test_baseline_unavailable_when_requested_case_not_run(
         "reports/junit.xml",
         head_cases=[FlakyTestCase(test_id="C::a", file="tests/a.py")],
     )
-    assert result is None
+    assert isinstance(result, BaselineUnavailable)
+    assert result.reason == "requested tests not in report: C::a"
 
 
 @pytest.fixture()
@@ -230,7 +235,10 @@ def test_out_of_scope_unverified_failure_is_junit_failure(
     gate = WORKTREE_GATES["tests"](mod_repo, ["src/pkg/mod.py"], "main")
     assert isinstance(gate, CommandTestsGate)
     with (
-        patch("issuesmith.gates.command._baseline_junit_failed", return_value=None),
+        patch(
+            "issuesmith.gates.command._baseline_junit_failed",
+            return_value=BaselineUnavailable("test"),
+        ),
         patch.object(gate, "_diagnose_out_of_scope", return_value=["ignored::test_total"]),
     ):
         violations = gate.check("", [])
@@ -284,7 +292,10 @@ def test_in_scope_and_unverified_out_of_scope_are_both_junit_failure(
         allow_paths=["tests/in_scope.py"],
     )
     with (
-        patch("issuesmith.gates.command._baseline_junit_failed", return_value=None),
+        patch(
+            "issuesmith.gates.command._baseline_junit_failed",
+            return_value=BaselineUnavailable("test"),
+        ),
         patch("issuesmith.gates.worktree.changed_files", return_value=[]),
         patch.object(gate, "_diagnose_out_of_scope", return_value=["C::out"]),
         patch.object(
@@ -351,3 +362,122 @@ def test_preexisting_only_failure_is_recorded_on_gate(
         check=True,
     )
     assert recorded.base_commit == proc.stdout.strip()
+
+
+def test_head_report_missing_names_report_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #10262 AC1 — missing head junit report explains path in command_failure."""
+    repo = _make_repo(tmp_path, {"tests/a.py": "def test_a():\n    pass\n"})
+    tools = _install_script(
+        tmp_path,
+        "wrong_place.sh",
+        """\
+        #!/bin/sh
+        mkdir -p elsewhere
+        cat > elsewhere/junit.xml <<'EOF'
+        <?xml version="1.0"?>
+        <testsuites><testsuite>
+        <testcase classname="C" name="a" file="tests/a.py"><failure/></testcase>
+        </testsuite></testsuites>
+        EOF
+        exit 1
+        """,
+    )
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    gate = _gate(repo, [str(tools / "wrong_place.sh")])
+    violations = gate.check("", [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "tests.command_failure"
+    lines = violations[0].message.rstrip().split("\n")
+    assert lines[-1] == "junit report not found: reports/junit.xml (rc=1)"
+
+
+def test_head_report_without_failed_testcase_names_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #10262 AC2 — junit with no failures explains empty report in command_failure."""
+    repo = _make_repo(tmp_path, {"tests/a.py": "def test_a():\n    pass\n"})
+    tools = _install_script(
+        tmp_path,
+        "empty_failures.sh",
+        """\
+        #!/bin/sh
+        mkdir -p reports
+        cat > reports/junit.xml <<'EOF'
+        <?xml version="1.0"?>
+        <testsuites><testsuite>
+        <testcase classname="C" name="a" file="tests/a.py"/>
+        </testsuite></testsuites>
+        EOF
+        exit 1
+        """,
+    )
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    gate = _gate(repo, [str(tools / "empty_failures.sh")])
+    violations = gate.check("", [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "tests.command_failure"
+    lines = violations[0].message.rstrip().split("\n")
+    assert lines[-1] == (
+        "junit report has no failed testcase: reports/junit.xml (rc=1)"
+    )
+
+
+def test_baseline_report_missing_reason_in_violation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #10262 AC4 — baseline missing report yields reason on in-scope junit_failure."""
+    origin = _make_repo(
+        tmp_path / "origin",
+        {"tests/in_scope.py": "def test_t():\n    pass\n"},
+    )
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", str(origin), str(clone)],
+        capture_output=True,
+        check=True,
+    )
+    _write(clone, {".head_marker": "1", "tests/in_scope.py": "def test_t():\n    assert False\n"})
+    _commit_all(clone, "head-only marker and failure")
+    tools = _install_script(
+        tmp_path,
+        "head_only_junit.sh",
+        """\
+        #!/bin/sh
+        if [ -f .head_marker ]; then
+          mkdir -p reports
+          cat > reports/junit.xml <<'EOF'
+        <?xml version="1.0"?>
+        <testsuites><testsuite>
+        <testcase classname="C" name="t" file="tests/in_scope.py"><failure/></testcase>
+        </testsuite></testsuites>
+        EOF
+        fi
+        exit 1
+        """,
+    )
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    _git(clone, "fetch", "origin")
+    _git(clone, "merge", "origin/main")
+    gate = CommandTestsGate(
+        clone,
+        "main",
+        [str(tools / "head_only_junit.sh")],
+        report="junit",
+        report_path="reports/junit.xml",
+        allow_paths=["tests/in_scope.py"],
+    )
+    violations = gate.check("", [])
+    assert len(violations) == 1
+    assert violations[0].rule_id == "tests.junit_failure"
+    assert violations[0].message == (
+        "C::t baseline unavailable: report not found: reports/junit.xml (rc=1)"
+    )
+    assert gate.preexisting_failures == []
