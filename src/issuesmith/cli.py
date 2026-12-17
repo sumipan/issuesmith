@@ -602,9 +602,9 @@ def _cmd_labels(argv: list[str]) -> int:
     if isinstance(parsed, int):
         return parsed
     args = parsed
-    if args.subcmd == "reconcile":
-        from ghdag.forge import get_forge
+    from ghdag.forge import get_forge
 
+    if args.subcmd == "reconcile":
         from issuesmith.ops.labels import reconcile
 
         reconcile(get_forge(), fix=args.fix, as_json=args.json)
