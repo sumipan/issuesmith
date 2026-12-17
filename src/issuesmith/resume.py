@@ -752,7 +752,13 @@ def _steps_accept_resume(
         return True
     exec_pairs = _exec_step_handlers(issue)
     if not exec_pairs:
-        return True
+        print(
+            f"no steps to reset: #{issue} has no exec.jsonl record (cleaned up?); "
+            "to start a new run from main, discarding the worktree changes: "
+            f'ghdag trigger --issue {issue} --handler {handler} --redispatch --reason "..."',
+            file=sys.stderr,
+        )
+        return False
     candidates = sorted({h for h, s in exec_pairs if s == from_step} - {handler})
     print(
         f"no steps to reset: step {from_step} not found in handler {handler}"
@@ -894,11 +900,14 @@ def _resume_from_step(
         )
         return 1
 
+    steps = _load_step_statuses(issue, handler, workflow)
+    if steps is None:
+        return 1
+    if not _steps_accept_resume(issue, from_step, handler, steps):
+        return 1
+
     phase = _phase_for_handler(handler)
     if phase is None:
-        steps = _load_step_statuses(issue, handler, workflow)
-        if steps is None:
-            return 1
         return _validate_and_recover_from_step(
             issue,
             from_step,
@@ -942,11 +951,6 @@ def _resume_from_step(
             allow_paths=allow_paths,
             target_repo=target_repo,
         )
-
-    steps = _load_step_statuses(issue, handler, workflow)
-    if steps is None:
-        store.remove_in_flight(issue)
-        return 1
 
     rc = _validate_and_recover_from_step(
         issue,
