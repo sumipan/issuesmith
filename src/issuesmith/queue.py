@@ -2167,6 +2167,7 @@ def _apply_plan_dispatch(
         client,
         req.issue,
         lambda st: replace(st, phases={**st.phases, req.phase: "ready"}),
+        raise_on_error=True,
     )
     handler = _phase_handler_map().get(req.phase)
     redispatch_note = ""
@@ -2239,11 +2240,24 @@ def apply(
 ) -> list[DispatchStarted]:
     if store.snapshot().revision != queue_plan.revision:
         return []
+    from issuesmith.ops.labels import LabelProjectionError
+
     started: list[DispatchStarted] = []
     for entry in queue_plan.entries:
         if entry.decision != "dispatch":
             continue
-        started.append(_apply_plan_dispatch(store, client, entry))
+        try:
+            started.append(_apply_plan_dispatch(store, client, entry))
+        except LabelProjectionError as exc:
+            store.update_meta(
+                entry.request_id,
+                {
+                    "label_projection_error": {
+                        "issue": entry.issue,
+                        "message": str(exc),
+                    }
+                },
+            )
     return started
 
 

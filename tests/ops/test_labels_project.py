@@ -2,11 +2,31 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from issuesmith.ops.labels import ExecRecord, apply, project, project_issue, reconcile, reset_issue
+import pytest
+
+from issuesmith.ops.labels import (
+    ExecRecord,
+    LabelProjectionError,
+    apply,
+    project,
+    project_issue,
+    reconcile,
+    reset_issue,
+)
 
 NS = 'issuesmith'
+
+
+@pytest.fixture
+def queue_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    qdir = tmp_path / "queue"
+    qdir.mkdir()
+    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(qdir))
+    return qdir
+
 
 def _mk_issue(number, label_names):
     return {'number': number, 'labels': [{'name': name} for name in label_names], 'state': 'OPEN'}
@@ -332,6 +352,59 @@ class TestProjectIssue:
         client.issue_update.side_effect = RuntimeError('boom')
         assert project_issue(client, 7, lambda st: replace(st, waiting=True)) == ([], [])
         assert 'WARNING' in capsys.readouterr().err
+
+
+def _mark_develop_ready(st):
+    from dataclasses import replace
+
+    return replace(st, phases={**st.phases, "develop": "ready"})
+
+
+def test_project_issue_update_failure_keeps_phase_record(queue_dir):
+    """Refs #10171 — failed GitHub update must not advance stored phase progress."""
+    from issuesmith.queue_store import QueueStore
+
+    store = QueueStore()
+    store.set_issue_phases(44, {"draft": "done"})
+    forge = _Forge([f"{NS}:draft-done"])
+
+    def issue_update(_number, **kwargs):
+        raise RuntimeError("boom")
+
+    forge.issue_update = issue_update  # type: ignore[method-assign]
+    project_issue(forge, 44, _mark_develop_ready)
+    assert store.issue_phases(44) == {"draft": "done"}
+    assert "develop" not in (store.issue_phases(44) or {})
+
+
+def test_project_issue_update_success_commits_phase_record(queue_dir):
+    """Refs #10171 — phase record updates only after a successful GitHub update."""
+    from issuesmith.queue_store import QueueStore
+
+    store = QueueStore()
+    store.set_issue_phases(45, {"draft": "done"})
+    forge = _Forge([f"{NS}:draft-done"])
+    project_issue(forge, 45, _mark_develop_ready)
+    assert store.issue_phases(45) == {"draft": "done", "develop": "ready"}
+
+
+def test_project_issue_raises_projection_error_when_requested(queue_dir):
+    """Refs #10171 — raise_on_error surfaces LabelProjectionError with cause."""
+    from issuesmith.queue_store import QueueStore
+
+    forge = _Forge([f"{NS}:draft-done"])
+    store = QueueStore()
+    store.set_issue_phases(46, {"draft": "done"})
+
+    def issue_update(_number, **kwargs):
+        raise RuntimeError("boom")
+
+    forge.issue_update = issue_update  # type: ignore[method-assign]
+    with pytest.raises(LabelProjectionError) as caught:
+        project_issue(forge, 46, _mark_develop_ready, raise_on_error=True)
+    assert "#46" in str(caught.value)
+    assert "boom" in str(caught.value)
+    assert isinstance(caught.value.__cause__, RuntimeError)
 
 
 def test_github_failure_is_structured_json():
