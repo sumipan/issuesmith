@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import yaml
+from ghdag.status import StepStatus
 
 from issuesmith.config import reset_config_cache
 
@@ -62,7 +63,10 @@ def test_resume_from_step_default_workflow_is_yaml_name(tmp_path, monkeypatch):
         patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
         patch("issuesmith.resume._generation_keys_available", return_value=True),
         patch("issuesmith.resume._phase_for_handler", return_value=None),
-        patch("issuesmith.resume._load_step_statuses", return_value=[]),
+        patch(
+            "issuesmith.resume._load_step_statuses",
+            return_value=[StepStatus("u-p1", "p1", [], "failed", None, None, None)],
+        ),
         patch("issuesmith.resume._run_ghdag_recover", recover),
         patch("issuesmith.resume.handler_for_failed_step", return_value="impl"),
     ):

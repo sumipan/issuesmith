@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 import yaml
+from ghdag.status import StepStatus
 
 from issuesmith.config import load_config, reset_config_cache
 from issuesmith.queue_store import QueueStore, in_flight_by_engine
@@ -446,9 +447,12 @@ def test_resume_waits_when_engine_slot_is_full(
     store.add_in_flight(8903, "cursor", role="implementation", phase="develop")
     recover_calls: list[tuple] = []
 
+    one_step = [StepStatus("u-p1", "p1", [], "failed", None, None, None)]
+
     with (
         patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
         patch("issuesmith.resume._generation_keys_available", return_value=True),
+        patch("issuesmith.resume._load_step_statuses", return_value=one_step),
         patch("issuesmith.resume._recover_and_restore", side_effect=lambda *a, **k: recover_calls.append((a, k)) or 0),
         patch("issuesmith.resume.QueueStore", return_value=store),
         patch("issuesmith.resume.get_forge") as mock_forge,
@@ -489,7 +493,10 @@ def test_queued_resume_dispatches_after_slot_release(tmp_path, monkeypatch, issu
     with (
         patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
         patch("issuesmith.resume._generation_keys_available", return_value=True),
-        patch("issuesmith.resume._load_step_statuses", return_value=[]),
+        patch(
+            "issuesmith.resume._load_step_statuses",
+            return_value=[StepStatus("u-p1", "p1", [], "failed", None, None, None)],
+        ),
         patch(
             "issuesmith.resume._recover_and_restore",
             side_effect=lambda issue, handler, from_step, workflow, steps, *, force=False: (

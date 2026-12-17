@@ -125,6 +125,37 @@ def test_phase_for_handler_returns_none_for_unknown_or_undeclared_phase(env):
     assert resume_mod._phase_for_handler("subissue") is None  # env has no sub phase
 
 
+def test_from_step_without_exec_record_takes_no_slot_or_label(env, monkeypatch):
+    """refs #10230: missing exec rows must not reserve in_flight or running labels."""
+    tmp_path, client, number = env
+    jobs = tmp_path / "jobs"
+    jobs.mkdir(exist_ok=True)
+    (jobs / "done").mkdir(exist_ok=True)
+    (jobs / "running").mkdir(exist_ok=True)
+    (tmp_path / ".pipeline-state").mkdir(exist_ok=True)
+
+    labels_before = {
+        lb["name"] for lb in client.issue_get(number, fields=["labels"])["labels"]
+    }
+    recover_calls: list = []
+    monkeypatch.setattr(resume_mod, "_catch_up_base_before_resume", lambda *a, **k: 0)
+    monkeypatch.setattr(resume_mod, "_generation_keys_available", lambda: True)
+    monkeypatch.setattr(
+        resume_mod,
+        "_run_ghdag_recover",
+        lambda *a, **k: recover_calls.append(a) or 0,
+    )
+
+    assert resume_mod.resume(number, from_step="p2", handler="impl") == 1
+    assert recover_calls == []
+    labels_after = {
+        lb["name"] for lb in client.issue_get(number, fields=["labels"])["labels"]
+    }
+    assert "issuesmith:develop-running" not in labels_after
+    assert labels_after == labels_before
+    assert QueueStore().snapshot().in_flight == []
+
+
 def test_restore_running_state_warns_when_phase_is_unknown(env, capsys):
     _tmp_path, client, number = env
     before = {lb["name"] for lb in client.issue_get(number, fields=["labels"])["labels"]}

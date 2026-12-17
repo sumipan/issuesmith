@@ -1,13 +1,16 @@
 """Tests for issuesmith.resume — central resume entry point (#3509)."""
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 import yaml
+from ghdag.status import StepStatus
 
 from issuesmith.config import reset_config_cache
-from issuesmith.queue_store import in_flight_by_engine
+from issuesmith.queue_store import ResumePayload, in_flight_by_engine
 from tests.conftest import NEXUS_DECLARATION_PHASES
 from tests.test_queue_concurrency import (
     _VALID_BODY,
@@ -28,6 +31,62 @@ def _make_store_mock():
     enqueue_result.created = True
     store.enqueue.return_value = enqueue_result
     return store
+
+
+def _one_failed_p1_step() -> list[StepStatus]:
+    return [StepStatus("u-p1", "p1", [], "failed", None, None, None)]
+
+
+def _impl_from_step_host(tmp_path: Path, monkeypatch) -> None:
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "example/host",
+                "label_namespace": "issuesmith",
+                "timezone": "Asia/Tokyo",
+                "supported_repos": ["example/host"],
+                "paths": {
+                    "queue": "jobs/issuesmith-queue.jsonl",
+                    "queue_state": "logs/issuesmith-queue-state.json",
+                    "queue_lock": "logs/issuesmith-queue.lock",
+                    "seed": "configs/night-queue.yaml",
+                    "night_state": "logs/night-queue-state.json",
+                    "exec_jsonl": "jobs/exec.jsonl",
+                    "done_dir": "jobs/done",
+                    "quota_state": "jobs/quota-gate.json",
+                    "metrics": "jobs/metrics.jsonl",
+                    "worktrees_dir": ".claude/worktrees",
+                    "external_dir": ".claude/external",
+                    "workflow": "workflows/issuesmith.yml",
+                    "template_dir": "workflows/issuesmith",
+                    "engine_state": ".pipeline-state/issuesmith-engine.yml",
+                },
+                "engines": {
+                    "design": {
+                        "heavy": [["claude", "claude-sonnet-4-6"]],
+                        "timeout_sec": 1800,
+                    },
+                    "implementation": {
+                        "heavy": [["claude", "claude-sonnet-4-6"], ["cursor", "auto"]],
+                        "timeout_sec": 3600,
+                    },
+                },
+                "concurrency": {"default": 1, "per_engine": {"cursor": 1}},
+                "phases": NEXUS_DECLARATION_PHASES,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    _patch_paths(tmp_path, monkeypatch, cfg_path)
+    _write_engine_state(tmp_path, design="claude", implementation="cursor")
+    jobs = tmp_path / "jobs"
+    jobs.mkdir(parents=True, exist_ok=True)
+    (jobs / "done").mkdir(exist_ok=True)
+    (jobs / "running").mkdir(exist_ok=True)
+    (tmp_path / ".pipeline-state").mkdir(parents=True, exist_ok=True)
 
 
 def _make_client_mock(labels=None):
@@ -140,50 +199,7 @@ def test_resume_phase_clears_in_flight_before_enqueue(tmp_path):
 
 def test_resume_starts_immediately_when_engine_slot_is_free(tmp_path, monkeypatch):
     """refs #8961: immediate from_step resume reserves cursor in_flight before recover."""
-    cfg_path = tmp_path / "issuesmith.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump(
-            {
-                "repo": "example/host",
-                "label_namespace": "issuesmith",
-                "timezone": "Asia/Tokyo",
-                "supported_repos": ["example/host"],
-                "paths": {
-                    "queue": "jobs/issuesmith-queue.jsonl",
-                    "queue_state": "logs/issuesmith-queue-state.json",
-                    "queue_lock": "logs/issuesmith-queue.lock",
-                    "seed": "configs/night-queue.yaml",
-                    "night_state": "logs/night-queue-state.json",
-                    "exec_jsonl": "jobs/exec.jsonl",
-                    "done_dir": "jobs/done",
-                    "quota_state": "jobs/quota-gate.json",
-                    "metrics": "jobs/metrics.jsonl",
-                    "worktrees_dir": ".claude/worktrees",
-                    "external_dir": ".claude/external",
-                    "workflow": "workflows/issuesmith.yml",
-                    "template_dir": "workflows/issuesmith",
-                    "engine_state": ".pipeline-state/issuesmith-engine.yml",
-                },
-                "engines": {
-                    "design": {
-                        "heavy": [["claude", "claude-sonnet-4-6"]],
-                        "timeout_sec": 1800,
-                    },
-                    "implementation": {
-                        "heavy": [["claude", "claude-sonnet-4-6"], ["cursor", "auto"]],
-                        "timeout_sec": 3600,
-                    },
-                },
-                "concurrency": {"default": 1, "per_engine": {"cursor": 1}},
-                "phases": NEXUS_DECLARATION_PHASES,
-            }
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
-    reset_config_cache()
-    _patch_paths(tmp_path, monkeypatch, cfg_path)
-    _write_engine_state(tmp_path, design="claude", implementation="cursor")
+    _impl_from_step_host(tmp_path, monkeypatch)
 
     store = _store(tmp_path)
     recover_calls: list[tuple[int, str, str, bool]] = []
@@ -199,7 +215,7 @@ def test_resume_starts_immediately_when_engine_slot_is_free(tmp_path, monkeypatc
     with (
         patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
         patch("issuesmith.resume._generation_keys_available", return_value=True),
-        patch("issuesmith.resume._load_step_statuses", return_value=[]),
+        patch("issuesmith.resume._load_step_statuses", return_value=_one_failed_p1_step()),
         patch("issuesmith.resume._recover_and_restore", side_effect=fake_recover),
         patch("issuesmith.resume._restore_running_state"),
         patch("issuesmith.resume.QueueStore", return_value=store),
@@ -220,5 +236,122 @@ def test_resume_starts_immediately_when_engine_slot_is_free(tmp_path, monkeypatc
     assert cursor_count == 1
     assert any(e.get("issue") == 200 for e in in_flight_at_recover[0])
     assert store.snapshot().active_order == []
+
+
+def test_from_step_without_exec_record_exits_1_without_recover(tmp_path, monkeypatch):
+    """refs #10230: missing exec rows for the issue must not call ghdag recover."""
+    _impl_from_step_host(tmp_path, monkeypatch)
+    issue = 10230
+    exec_path = tmp_path / "jobs" / "exec.jsonl"
+    exec_path.write_text(
+        json.dumps(
+            {
+                "idempotency_key": "issuesmith:impl:99999",
+                "annotations": {"step_name": "p1"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    store = _store(tmp_path)
+    recover = MagicMock(return_value=0)
+
+    with (
+        patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
+        patch("issuesmith.resume._generation_keys_available", return_value=True),
+        patch("issuesmith.resume._run_ghdag_recover", recover),
+        patch("issuesmith.resume._recover_and_restore", recover),
+        patch("issuesmith.resume.QueueStore", return_value=store),
+        patch("issuesmith.resume.get_forge") as mock_forge,
+    ):
+        mock_forge.return_value.issue_get.return_value = {"body": _VALID_BODY, "number": issue}
+        from issuesmith.resume import resume
+
+        rc = resume(issue, from_step="p1", handler="impl")
+
+    assert rc == 1
+    recover.assert_not_called()
+    assert not any(e.get("issue") == issue for e in store.snapshot().in_flight)
+
+
+def test_from_step_without_exec_record_is_not_queued_when_slot_full(
+    tmp_path, monkeypatch, capsys,
+):
+    """refs #10230: no exec record must not enqueue a from_step resume when the engine is full."""
+    _impl_from_step_host(tmp_path, monkeypatch)
+    issue = 10231
+    store = _store(tmp_path)
+    store.add_in_flight(8903, "cursor", role="implementation", phase="develop")
+    recover = MagicMock(return_value=0)
+
+    with (
+        patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
+        patch("issuesmith.resume._generation_keys_available", return_value=True),
+        patch("issuesmith.resume._run_ghdag_recover", recover),
+        patch("issuesmith.resume._recover_and_restore", recover),
+        patch("issuesmith.resume.QueueStore", return_value=store),
+        patch("issuesmith.resume.get_forge") as mock_forge,
+    ):
+        mock_forge.return_value.issue_get.return_value = {"body": _VALID_BODY, "number": issue}
+        from issuesmith.resume import resume
+
+        rc = resume(issue, from_step="p1", handler="impl")
+
+    assert rc == 1
+    recover.assert_not_called()
+    snap = store.snapshot()
+    assert not any(
+        (req := store.effective_request(snap, rid)) is not None and req.issue == issue
+        for rid in snap.active_order
+    )
+    assert capsys.readouterr().out.strip() == ""
+
+
+def test_from_step_without_exec_record_prints_redispatch_command(tmp_path, monkeypatch, capsys):
+    """refs #10230: stderr guides redispatch when exec rows were cleaned up."""
+    _impl_from_step_host(tmp_path, monkeypatch)
+    issue = 10232
+
+    with (
+        patch("issuesmith.resume._catch_up_base_before_resume", return_value=0),
+        patch("issuesmith.resume._generation_keys_available", return_value=True),
+        patch("issuesmith.resume._run_ghdag_recover", MagicMock(return_value=0)),
+        patch("issuesmith.resume.QueueStore") as mock_store_cls,
+        patch("issuesmith.resume.get_forge") as mock_forge,
+    ):
+        mock_store_cls.return_value = _make_store_mock()
+        mock_forge.return_value.issue_get.return_value = {"body": _VALID_BODY, "number": issue}
+        from issuesmith.resume import resume
+
+        rc = resume(issue, from_step="p1", handler="impl")
+
+    assert rc == 1
+    err = capsys.readouterr().err
+    assert f"ghdag trigger --issue {issue} --handler impl --redispatch" in err
+    assert "no exec.jsonl record" in err
+
+
+def test_queued_resume_without_exec_record_returns_1(tmp_path, monkeypatch):
+    """refs #10230: queued tick must fail closed when exec rows disappeared."""
+    _impl_from_step_host(tmp_path, monkeypatch)
+    issue = 10233
+    payload = ResumePayload(
+        from_step="p1",
+        handler="impl",
+        workflow="issuesmith",
+        force=False,
+    )
+    recover = MagicMock(return_value=0)
+
+    with (
+        patch("issuesmith.resume._run_ghdag_recover", recover),
+        patch("issuesmith.resume._recover_and_restore", recover),
+    ):
+        from issuesmith.resume import dispatch_queued_from_step_resume
+
+        rc = dispatch_queued_from_step_resume(issue, payload)
+
+    assert rc == 1
+    recover.assert_not_called()
 
 
