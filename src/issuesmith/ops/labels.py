@@ -93,6 +93,10 @@ def _state(
     return IssueState(phases=phases, andon_kinds=frozenset(andon_kinds), queued=queued)
 
 
+class LabelProjectionError(RuntimeError):
+    """Label projection failed after ``project_issue(..., raise_on_error=True)``."""
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -213,22 +217,38 @@ def apply(client: Any, issue: dict[str, Any], desired: set[str]) -> None:
         client.issue_update(issue["number"], labels_add=to_add, labels_remove=to_remove)
 
 
+def _label_projection_failure(
+    issue_number: int,
+    exc: BaseException,
+    *,
+    raise_on_error: bool,
+) -> tuple[list[str], list[str]]:
+    if raise_on_error:
+        raise LabelProjectionError(
+            f"label projection failed for #{issue_number}: {exc}"
+        ) from exc
+    print(
+        f"WARNING: label projection failed for #{issue_number}: {exc}",
+        file=sys.stderr,
+    )
+    return [], []
+
+
 def project_issue(
     client: Any,
     issue_number: int,
     change: Callable[[IssueState], IssueState],
     *,
     config: IssuesmithConfig | None = None,
+    raise_on_error: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Apply a state change to an Issue's labels; the only label writer of the runner (#4807).
 
     Phase-axis state is read from the queue store when present (seeded from labels once);
     attention axes and markers still come from labels. Forge errors are reported on stderr
-    and swallowed. Returns ``(add, remove)``.
+    and swallowed unless ``raise_on_error`` is set. Returns ``(add, remove)``.
     """
     cfg = config if config is not None else _config()
-    add: list[str] = []
-    remove: list[str] = []
     store = _queue_store_for_config(cfg)
     try:
         data = client.issue_get(issue_number, fields=["labels"])
@@ -250,8 +270,7 @@ def project_issue(
         state = replace(from_labels, phases=phases_record)
         new_state = change(state)
         new_phases = dict(new_state.phases)
-        if new_phases != dict(phases_record):
-            store.set_issue_phases(issue_number, new_phases)
+        phases_changed = new_phases != dict(phases_record)
 
         add, remove = projection.diff(
             current, projection.project(new_state, cfg), cfg
@@ -262,10 +281,22 @@ def project_issue(
                 delta["labels_add"] = add
             if remove:
                 delta["labels_remove"] = remove
-            client.issue_update(issue_number, **delta)
+            try:
+                client.issue_update(issue_number, **delta)
+            except Exception as exc:  # noqa: BLE001 - optional raise to caller
+                return _label_projection_failure(
+                    issue_number, exc, raise_on_error=raise_on_error
+                )
+            if phases_changed:
+                store.set_issue_phases(issue_number, new_phases)
+        elif phases_changed:
+            store.set_issue_phases(issue_number, new_phases)
+    except LabelProjectionError:
+        raise
     except Exception as exc:  # noqa: BLE001 - label projection must not fail the caller
-        print(f"WARNING: label projection failed for #{issue_number}: {exc}", file=sys.stderr)
-        return [], []
+        return _label_projection_failure(
+            issue_number, exc, raise_on_error=raise_on_error
+        )
     return add, remove
 
 
