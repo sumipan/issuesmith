@@ -1,6 +1,7 @@
 """main_red / main_green evaluate and execute: halt, andon, resume (#3664)."""
 from __future__ import annotations
 
+import logging
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -91,6 +92,24 @@ def test_resume_without_event_kind_clears_any_halt(env):
     store.set_halt(True, 'systemic', scope='all', event='systemic_step_failure')
     execute([ResumeAction()], store, sinks=[])
     assert store.snapshot().halt is False
+
+
+def test_resume_with_no_matching_block_logs_debug(env, caplog):
+    _, store = env
+    with caplog.at_level(logging.DEBUG, logger='issuesmith.observe.policy'):
+        execute([ResumeAction(event_kind='main_red')], store, sinks=[])
+    no_block = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.DEBUG and 'no blocks removed' in r.getMessage()
+    ]
+    assert len(no_block) == 1
+    info_no_block = [
+        r
+        for r in caplog.records
+        if r.levelno >= logging.INFO and 'no blocks removed' in r.getMessage()
+    ]
+    assert info_no_block == []
 
 def _observe_halt_on_red_false(config) -> ObserveConfig:
     mh = config.observe.main_health

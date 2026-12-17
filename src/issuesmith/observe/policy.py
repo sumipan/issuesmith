@@ -684,7 +684,7 @@ def execute(
             if action.event_kind:
                 removed = store.remove_blocks(kind=action.event_kind)
                 if not removed:
-                    logger.info("no blocks removed for kind=%s", action.event_kind)
+                    logger.debug("no blocks removed for kind=%s", action.event_kind)
             else:
                 store.remove_blocks()
             logger.info("blocks cleared: %s", action.reason)

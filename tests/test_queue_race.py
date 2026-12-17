@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -421,6 +422,48 @@ def test_recover_untracked_skips_closed_issue(tmp_path, monkeypatch):
     assert qmod._find_untracked_running(FakeClient(), snap) == [3050]
     assert qmod._recover_untracked_in_flight(FakeClient(), store, snap) == 0
     assert store.snapshot().in_flight == []
+
+
+def test_recover_issue_get_failure_logs_debug(tmp_path, monkeypatch, caplog):
+    """#10209: issue_get failures during recover are DEBUG (retried on next dispatch)."""
+    import json
+
+    from issuesmith import queue as qmod
+
+    store = _store(tmp_path)
+    store.set_issue_phases(3051, {"develop": "running"})
+
+    exec_path = tmp_path / "exec.jsonl"
+    done_dir = tmp_path / "done"
+    done_dir.mkdir()
+    running_dir = tmp_path / "running"
+    running_dir.mkdir()
+    exec_path.write_text(
+        json.dumps({"uuid": "impl-3051", "idempotency_key": "issuesmith:impl:3051"}) + "\n",
+        encoding="utf-8",
+    )
+    (running_dir / "impl-3051.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(qmod, "EXEC_PATH", exec_path)
+    monkeypatch.setattr(qmod, "DONE_DIR", done_dir)
+
+    class FakeClient:
+        def list_issues(self, label, state="open"):
+            raise AssertionError("list_issues must not be called")
+
+        def issue_get(self, number, fields=None):
+            raise RuntimeError("forge read failed")
+
+    snap = store.snapshot()
+    assert qmod._find_untracked_running(FakeClient(), snap) == [3051]
+    with caplog.at_level(logging.DEBUG, logger="issuesmith.queue"):
+        recovered = qmod._recover_untracked_in_flight(FakeClient(), store, snap)
+    assert recovered == 0
+    debug_lines = [
+        r for r in caplog.records if r.name == "issuesmith.queue" and r.levelno == logging.DEBUG
+    ]
+    assert debug_lines
+    loud = [r for r in caplog.records if r.name == "issuesmith.queue" and r.levelno >= logging.WARNING]
+    assert loud == []
 
 
 # ---------------------------------------------------------------------------

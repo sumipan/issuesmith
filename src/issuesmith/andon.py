@@ -669,7 +669,8 @@ def _close_rejected(client: Any, andon: Andon) -> None:
                 break
     except Exception:
         logger.warning(
-            "reject cleanup: failed to find open PR for issue #%s (%s)",
+            "reject cleanup: could not list open PRs for issue #%s (%s); "
+            "verify and manually close any open PR for this issue",
             issue_num,
             andon_id,
             exc_info=True,
@@ -686,10 +687,12 @@ def _close_rejected(client: Any, andon: Andon) -> None:
             api_request(client, f"pulls/{pr}", method="PATCH", fields={"state": "closed"})
         except Exception:
             logger.warning(
-                "reject cleanup: failed to close PR #%s for issue #%s (%s)",
+                "reject cleanup: failed to close PR #%s for issue #%s (%s); "
+                "manually close PR #%s",
                 pr,
                 issue_num,
                 andon_id,
+                pr,
                 exc_info=True,
             )
 
@@ -703,9 +706,11 @@ def _close_rejected(client: Any, andon: Andon) -> None:
         project_issue(client, issue_num, change)
     except Exception:
         logger.warning(
-            "reject cleanup: failed to project labels for issue #%s (%s)",
+            "reject cleanup: failed to project labels for issue #%s (%s); "
+            "run `issuesmith labels reset %s` to fix labels",
             issue_num,
             andon_id,
+            issue_num,
             exc_info=True,
         )
 
@@ -713,7 +718,8 @@ def _close_rejected(client: Any, andon: Andon) -> None:
         QueueStore().drop_stopped_issue(issue_num, f"rejected: andon {andon_id}")
     except Exception:
         logger.warning(
-            "reject cleanup: failed to drop issue #%s from queue (%s)",
+            "reject cleanup: failed to drop issue #%s from queue (%s); "
+            "remove any queue request for this issue from queue state",
             issue_num,
             andon_id,
             exc_info=True,
@@ -723,7 +729,8 @@ def _close_rejected(client: Any, andon: Andon) -> None:
         client.issue_close(issue_num, reason="not_planned")
     except Exception:
         logger.warning(
-            "reject cleanup: failed to close issue #%s (%s)",
+            "reject cleanup: failed to close issue #%s (%s); "
+            "manually close the issue as not planned",
             issue_num,
             andon_id,
             exc_info=True,
@@ -944,7 +951,11 @@ def _release_stopped_issue(andon: Andon) -> None:
         QueueStore().drop_stopped_issue(andon.issue, f"stopped: andon {andon.id}")
     except Exception:
         logger.warning(
-            "failed to drop stopped issue #%s (%s)", andon.issue, andon.id, exc_info=True
+            "failed to drop stopped issue #%s (%s); "
+            "remove this issue from queue state manually",
+            andon.issue,
+            andon.id,
+            exc_info=True,
         )
 
 

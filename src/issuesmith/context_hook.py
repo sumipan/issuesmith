@@ -39,6 +39,8 @@ from issuesmith.cli_errors import fail
 from issuesmith.config import ConfigError, get_config
 from issuesmith.errors import IssuesmithError
 
+logger = logging.getLogger(__name__)
+
 _PIPELINE_BRANCH_RE = re.compile(
     r"<!--\s*pipeline-branch:\s*feat/issue-(\d+)-([a-f0-9]+)\s*-->",
     re.IGNORECASE,
@@ -595,7 +597,12 @@ def build_context(
             metadata = parse_issue_metadata(body)
             metadata_parsed = True
         except (ValueError, Exception) as exc:
-            logging.warning("Issue #%s: YAML metadata parse failed: %s", issue_number, exc)
+            logger.warning(
+                "Issue #%s: YAML metadata parse failed (%s); "
+                "fix the leading ```yaml``` block in the Issue body",
+                issue_number,
+                exc,
+            )
             metadata = {}
 
     configured_repo = get_config().repo

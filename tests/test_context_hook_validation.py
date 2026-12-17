@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -121,5 +122,20 @@ def test_unicode_allow_paths_accepted(path: str):
 def test_allow_path_rejections(path: str, expected_code: str):
     violations = validate_context_hook_security(_metadata(allow_paths=[path]))
     assert any(v.code == expected_code for v in violations)
+
+
+def test_yaml_parse_failure_warns_on_module_logger(caplog):
+    broken = "# Title\n```yaml\nallow_paths: [\n```\n"
+    with caplog.at_level(logging.WARNING):
+        build_context(42, body=broken)
+    module_warns = [
+        r
+        for r in caplog.records
+        if r.name == "issuesmith.context_hook" and r.levelno == logging.WARNING
+    ]
+    assert len(module_warns) == 1
+    assert "yaml" in module_warns[0].getMessage().lower()
+    root_records = [r for r in caplog.records if r.name == "root"]
+    assert root_records == []
 
 
