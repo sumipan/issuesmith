@@ -506,3 +506,21 @@ def test_resume_stops_when_rebased_branch_push_fails(tmp_path, monkeypatch, caps
     err = capsys.readouterr().err
     assert any(line.startswith("error[FAILED]: resume push failed:") for line in err.splitlines())
     recover.assert_not_called()
+
+
+def test_resume_reports_worktree_not_on_this_host(tmp_path, monkeypatch, capsys):
+    """Refs #10320 AC7 — missing local worktree logs a skip warning."""
+    missing = tmp_path / "missing-wt"
+    issue_num = 20
+    exec_path = _exec_record(tmp_path, issue_num, missing)
+    _resume_cfg(tmp_path, monkeypatch, exec_path=exec_path)
+    client = MagicMock()
+    client.issue_get.return_value = {
+        "body": "```yaml\nbase_branch: main\n```\n",
+        "number": issue_num,
+    }
+    with patch("issuesmith.resume.get_forge", return_value=client):
+        rc = resume_mod._catch_up_base_before_resume(issue_num, caller_step="m1")
+    assert rc == 0
+    err = capsys.readouterr().err
+    assert f"warning: resume base catch-up skipped: worktree not on this host ({missing})" in err
