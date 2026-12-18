@@ -1420,28 +1420,73 @@ def _list_open_issues(client: ForgePort) -> list[dict[str, Any]]:
 MAX_REPAIR_PER_REQUEST = 1
 
 
-def _step_to_handler_map() -> dict[str, str]:
-    """Map step_id to handler_name by reading the workflow YAML."""
+def _workflow_handler_steps() -> dict[str, list[dict]]:
+    """Return handler_name -> step dicts from the workflow YAML."""
     from issuesmith.config import get_config
+
     workflow_path = get_config().paths.workflow
     if not workflow_path.exists():
         return {}
     try:
         import yaml as _yaml
+
         yml = _yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-        result: dict[str, str] = {}
+        result: dict[str, list[dict]] = {}
         for handler_name, handler_cfg in (yml.get("handlers") or {}).items():
             if not isinstance(handler_cfg, dict):
                 continue
-            for step in (handler_cfg.get("steps") or []):
-                if not isinstance(step, dict):
-                    continue
-                sid = step.get("id")
-                if isinstance(sid, str):
-                    result[sid] = handler_name
+            steps = handler_cfg.get("steps") or []
+            if isinstance(steps, list):
+                result[handler_name] = [s for s in steps if isinstance(s, dict)]
         return result
     except Exception:
         return {}
+
+
+def _step_to_handler_map() -> dict[str, str]:
+    """Map step_id to handler_name by reading the workflow YAML."""
+    result: dict[str, str] = {}
+    for handler_name, steps in _workflow_handler_steps().items():
+        for step in steps:
+            sid = step.get("id")
+            if isinstance(sid, str):
+                result[sid] = handler_name
+    return result
+
+
+def step_before(step_id: str) -> str | None:
+    """Latest ``depends`` predecessor of ``step_id`` within its handler's step order."""
+    handler = _step_to_handler_map().get(step_id)
+    if handler is None:
+        return None
+    steps = _workflow_handler_steps().get(handler, [])
+    step_cfg: dict | None = None
+    for step in steps:
+        if step.get("id") == step_id:
+            step_cfg = step
+            break
+    if step_cfg is None:
+        return None
+    raw_dep = step_cfg.get("depends")
+    if not raw_dep:
+        return None
+    if isinstance(raw_dep, str):
+        deps = [raw_dep]
+    elif isinstance(raw_dep, list):
+        deps = [d for d in raw_dep if isinstance(d, str)]
+    else:
+        return None
+    order = [s.get("id") for s in steps if isinstance(s.get("id"), str)]
+    best: str | None = None
+    best_idx = -1
+    for dep in deps:
+        if dep not in order:
+            continue
+        idx = order.index(dep)
+        if idx > best_idx:
+            best_idx = idx
+            best = dep
+    return best
 
 
 def _phase_handler_map() -> dict[str, str]:

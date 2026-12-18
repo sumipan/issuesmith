@@ -259,15 +259,36 @@ def _parse_action_string(action: str, andon: Andon) -> dict[str, Any]:
     return entry
 
 
-def answer_actions(andon: Andon, *, prior_reruns: int = 0) -> list[dict[str, Any]]:
+def answer_actions(
+    andon: Andon,
+    *,
+    prior_reruns: int = 0,
+    repeats: int = 0,
+) -> list[dict[str, Any]]:
     auto_max = _AUTO_RERUN_MAX
     step_s = failed_step(andon)
     cause = classify_cause(andon)
     actions: list[dict[str, Any]] = []
-    if step_s:
+    resume_step_action = f"resume_from_{step_s}" if step_s else None
+
+    if repeats == 0 and step_s:
         resume_default = f"resume_from_{step_s}"
         if resume_default not in andon.options:
             actions.append({**_parse_action_string(resume_default, andon), "source": "default"})
+    elif repeats == 1 and step_s:
+        from issuesmith.queue import step_before
+
+        prev = step_before(step_s)
+        if prev:
+            before_default = f"resume_from_{prev}"
+            if before_default not in andon.options:
+                actions.append({**_parse_action_string(before_default, andon), "source": "default"})
+        if resume_step_action and resume_step_action not in andon.options:
+            actions.append({**_parse_action_string(resume_step_action, andon), "source": "repeated"})
+    elif repeats >= 2 and step_s:
+        if resume_step_action and resume_step_action not in andon.options:
+            actions.append({**_parse_action_string(resume_step_action, andon), "source": "repeated"})
+
     for opt in andon.options:
         actions.append(_parse_action_string(opt, andon))
     if not andon.options:
@@ -281,6 +302,7 @@ def answer_actions(andon: Andon, *, prior_reruns: int = 0) -> list[dict[str, Any
             and from_step == step_s
             and cause in ("transient", "contention")
             and prior_reruns < auto_max
+            and repeats == 0
         )
         entry["agent_may_answer"] = bool(may) if step_s else False
     return actions
@@ -350,7 +372,44 @@ def andon_namespace(andon: Andon) -> str:
     return andon.namespace or _ns()
 
 
-def to_comment(andon: Andon, *, prior_reruns: int = 0) -> str:
+def to_comment(
+    andon: Andon,
+    *,
+    prior_reruns: int = 0,
+    repeats: int = 0,
+    last_action: str = "",
+) -> str:
+    prefix = ""
+    if repeats >= 1:
+        from issuesmith.config import get_config
+
+        lang = get_config().language
+        action_s = last_action or "resume"
+        if repeats == 1:
+            defaults = [
+                a for a in answer_actions(andon, prior_reruns=prior_reruns, repeats=repeats)
+                if a.get("source") == "default" and a.get("op") == "resume"
+            ]
+            if defaults:
+                recommended = str(defaults[0].get("action") or "")
+                prefix = lang.message(
+                    "andon.repeated_previous",
+                    action=action_s,
+                    recommended=recommended,
+                ) + "\n"
+            else:
+                prefix = lang.message(
+                    "andon.repeated_no_default",
+                    count=repeats,
+                    action=action_s,
+                ) + "\n"
+        else:
+            prefix = lang.message(
+                "andon.repeated_no_default",
+                count=repeats,
+                action=action_s,
+            ) + "\n"
+
     data = asdict(andon)
     if not data.get("namespace"):
         data.pop("namespace", None)
@@ -358,13 +417,14 @@ def to_comment(andon: Andon, *, prior_reruns: int = 0) -> str:
         data.pop("facts", None)
     if data.get("facts"):
         cause = classify_cause(andon)
-        actions = answer_actions(andon, prior_reruns=prior_reruns)
+        actions = answer_actions(andon, prior_reruns=prior_reruns, repeats=repeats)
         data["cause"] = cause
         data["fix_kinds"] = fix_kinds_for(andon, actions, cause=cause)
         data["prior_reruns"] = prior_reruns
+        data["repeated"] = repeats >= 1
         data["actions"] = actions
     body = yaml.dump(data, allow_unicode=True, sort_keys=False, default_flow_style=False)
-    return f"{_FENCE_OPEN}\n{body}{_FENCE_CLOSE}\n"
+    return f"{prefix}{_FENCE_OPEN}\n{body}{_FENCE_CLOSE}\n"
 
 
 def from_comment(text: str) -> Andon | None:
@@ -444,24 +504,66 @@ def _parse_answer_comment(body: str) -> tuple[str, str | None] | None:
     return andon_id, action
 
 
-def _prior_reruns_before(
+def _action_is_resume(action: str | None) -> bool:
+    if not action:
+        return False
+    return action == "resume" or action.startswith("resume_from_")
+
+
+def _rerun_history(
     comments: list[dict],
     *,
-    failed_step: str,
+    andon: Andon,
     stop_before_index: int | None = None,
-) -> int:
-    target_action = f"resume_from_{failed_step}"
-    count = 0
-    for index, comment in enumerate(comments):
-        if stop_before_index is not None and index >= stop_before_index:
-            break
+) -> tuple[int, int, str]:
+    """Return (prior_reruns, repeats, last_action) from Issue comments before this andon."""
+    step_s = failed_step(andon)
+    rule_id = andon.rule_id
+    prior = 0
+    if step_s:
+        target_action = f"resume_from_{step_s}"
+        for index, comment in enumerate(comments):
+            if stop_before_index is not None and index >= stop_before_index:
+                break
+            body = str(comment.get("body") or "")
+            ans = _parse_answer_comment(body)
+            if ans is not None:
+                _, action = ans
+                if action == target_action:
+                    prior += 1
+
+    if not step_s or not rule_id:
+        return prior, 0, ""
+
+    open_entries: list[Andon] = []
+    completed: list[tuple[Andon, str | None]] = []
+    limit = len(comments) if stop_before_index is None else stop_before_index
+    for index in range(limit):
+        comment = comments[index]
         body = str(comment.get("body") or "")
+        parsed = from_comment(body)
+        if parsed is not None:
+            open_entries.append(parsed)
+            continue
         ans = _parse_answer_comment(body)
         if ans is not None:
-            _, action = ans
-            if action == target_action:
-                count += 1
-    return count
+            andon_id, action = ans
+            for i in range(len(open_entries) - 1, -1, -1):
+                if open_entries[i].id == andon_id:
+                    completed.append((open_entries.pop(i), action))
+                    break
+
+    repeats = 0
+    last_action = ""
+    for prev_andon, action in reversed(completed):
+        if failed_step(prev_andon) != step_s or prev_andon.rule_id != rule_id:
+            break
+        if not _action_is_resume(action):
+            break
+        repeats += 1
+        if repeats == 1:
+            last_action = action or ""
+    return prior, repeats, last_action
 
 
 def _note_comment(andon_id: str, key: str, value: str) -> str:
@@ -586,21 +688,19 @@ def _enrich_andon_record(
     *,
     comment_index: int,
 ) -> dict[str, Any]:
-    step_s = failed_step(andon)
-    prior = 0
-    if step_s:
-        prior = _prior_reruns_before(
-            comments,
-            failed_step=step_s,
-            stop_before_index=comment_index,
-        )
+    prior, repeats, _last_action = _rerun_history(
+        comments,
+        andon=andon,
+        stop_before_index=comment_index,
+    )
     cause = classify_cause(andon)
-    actions = answer_actions(andon, prior_reruns=prior)
+    actions = answer_actions(andon, prior_reruns=prior, repeats=repeats)
     return {
         **asdict(andon),
         "cause": cause,
         "fix_kinds": fix_kinds_for(andon, actions, cause=cause),
         "prior_reruns": prior,
+        "repeated": repeats >= 1,
         "actions": actions,
     }
 
@@ -873,11 +973,11 @@ def _find_andon_in_namespace(client: Any, andon_id: str, namespace: str) -> Ando
 def _post_andon_comment(client: Any, andon: Andon) -> None:
     fetch = getattr(client, "get_issue_comments", None)
     comments = list(fetch(andon.issue)) if callable(fetch) else []
-    step_s = failed_step(andon)
-    prior = 0
-    if step_s and comments:
-        prior = _prior_reruns_before(comments, failed_step=step_s)
-    client.issue_comment(andon.issue, to_comment(andon, prior_reruns=prior))
+    prior, repeats, last_action = _rerun_history(comments, andon=andon)
+    client.issue_comment(
+        andon.issue,
+        to_comment(andon, prior_reruns=prior, repeats=repeats, last_action=last_action),
+    )
 
 
 def raise_step_andon(

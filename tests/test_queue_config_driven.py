@@ -81,6 +81,33 @@ def test_handler_for_failed_step_uses_workflow_yaml(tmp_path, monkeypatch):
     assert qmod.handler_for_failed_step("impl-entry", set()) == "impl"
 
 
+def test_step_before_reads_workflow_depends(tmp_path, monkeypatch):
+    """Refs #10321 AC-9."""
+    wf_content = {
+        "label_namespace": "issuesmith",
+        "handlers": {
+            "impl": {
+                "steps": [
+                    {"id": "p0"},
+                    {"id": "p1", "depends": "p0"},
+                    {"id": "p3", "depends": "p1"},
+                    {"id": "cp2", "depends": ["p1", "p3"]},
+                    {"id": "m1", "depends": ["cp2", "p3"]},
+                ],
+            },
+        },
+    }
+    wf_path = tmp_path / "workflow.yml"
+    wf_path.write_text(yaml.safe_dump(wf_content), encoding="utf-8")
+    _write_cfg(tmp_path, monkeypatch, {"repo": "test/repo", "paths": {"workflow": str(wf_path)}})
+    import issuesmith.queue as qmod
+
+    assert qmod.step_before("m1") == "cp2"
+    assert qmod.step_before("cp2") == "p3"
+    assert qmod.step_before("p0") is None
+    assert qmod.step_before("missing-step") is None
+
+
 # ---------------------------------------------------------------------------
 # phase_preconditions -- declaration-driven
 # ---------------------------------------------------------------------------
