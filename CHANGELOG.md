@@ -7,6 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.245.3 - 2026-12-18
+
+### Fixed
+
+- queue: abort dispatch when label projection fails
+- address CP2 review findings (#10171)
+- cli: import get_forge before labels subcommand branches
+- dispatch: skip passed requires gates when HEAD moves after recheck
+- develop: treat on-base merge_commit as done when worktree is gone
+- logging: align levels with LG1–LG7 and add convention tests (#10209)
+- resume: fail closed when exec.jsonl has no rows for the issue
+- gates: surface baseline and junit report unavailability reasons
+- merge: catch up PR branches on base before CI wait
+
 ## 0.245.2 - 2026-12-17
 
 ### Added
