@@ -106,6 +106,13 @@ _EN_MESSAGES: dict[str, str] = {
         "Requested files: {files}"
     ),
     "andon.answered": "andon `{andon_id}` answered: **{action}**",
+    "andon.repeated_previous": (
+        "This andon came back after {action}; recommending {recommended} instead."
+    ),
+    "andon.repeated_no_default": (
+        "This andon came back {count} time(s) in a row after {action}; "
+        "no rerun is recommended. Choose an action."
+    ),
     # engine
     "engine.pre_llm_gate_violation": "pre-LLM gate violation in step {step}: {messages}",
     # ops/dispatch

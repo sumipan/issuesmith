@@ -80,3 +80,85 @@ def test_widen_failed_comment_uses_custom_pack(make_client):
     assert body.startswith("<!-- andon-widen-failed -->\n")
     assert "no metadata block; wanted ['src/new.py']" in body
     assert "Cannot widen" not in body
+
+
+def test_repeated_line_uses_language_pack(tmp_path, monkeypatch):
+    """Refs #10321 AC-10."""
+    from unittest.mock import patch
+
+    from ghdag.forge import get_forge
+
+    from issuesmith.andon import Andon, answer, raise_andon
+    from issuesmith.config import reset_config_cache
+
+    custom_line = "CUSTOM after {action} try {recommended}"
+    _write_pack(
+        tmp_path / "pack.yaml",
+        {
+            **_CUSTOM_MESSAGES,
+            "andon.repeated_previous": custom_line,
+        },
+    )
+
+    wf_path = tmp_path / "workflow.yml"
+    wf_path.write_text(
+        yaml.safe_dump(
+            {
+                "handlers": {
+                    "impl": {
+                        "steps": [
+                            {"id": "p0"},
+                            {"id": "p1", "depends": "p0"},
+                            {"id": "p3", "depends": "p1"},
+                            {"id": "cp2", "depends": ["p1", "p3"]},
+                            {"id": "m1", "depends": ["cp2", "p3"]},
+                        ],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "repo": "example/repo",
+                "language_pack": "pack.yaml",
+                "paths": {"workflow": str(wf_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+    reset_config_cache()
+    client = get_forge()
+
+    number = client.issue_create("lang", "body")
+    first = Andon(
+        id=f"wf:{number}:m1:0",
+        kind="blocked",
+        issue=number,
+        step="m1",
+        summary="one",
+        rule_id="merge.pr_checks_failed",
+        facts={"failed_step": "m1", "rule_ids": ["merge.pr_checks_failed"]},
+    )
+    raise_andon(client, first, metrics_path=tmp_path / "m.jsonl")
+    with patch("issuesmith.andon._call_resume_hook"):
+        answer(client, first.id, "resume_from_m1", metrics_path=tmp_path / "m.jsonl")
+    second = Andon(
+        id=first.id,
+        kind="blocked",
+        issue=number,
+        step="m1",
+        summary="two",
+        rule_id="merge.pr_checks_failed",
+        facts={"failed_step": "m1", "rule_ids": ["merge.pr_checks_failed"]},
+    )
+    raise_andon(client, second, metrics_path=tmp_path / "m.jsonl")
+    bodies = [str(c.get("body") or "") for c in client.get_issue_comments(number)]
+    line = next(b.splitlines()[0] for b in reversed(bodies) if "```andon" in b)
+    assert line == "CUSTOM after resume_from_m1 try resume_from_cp2"

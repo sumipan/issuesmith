@@ -689,6 +689,244 @@ def test_prior_reruns_and_answer_markers(local_client, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# repeated andon recommendations (#10321)
+# ---------------------------------------------------------------------------
+
+
+def _write_impl_workflow(tmp_path) -> str:
+    import yaml
+
+    wf_path = tmp_path / "workflow.yml"
+    wf_path.write_text(
+        yaml.safe_dump(
+            {
+                "label_namespace": "issuesmith",
+                "handlers": {
+                    "impl": {
+                        "steps": [
+                            {"id": "p0"},
+                            {"id": "p1", "depends": "p0"},
+                            {"id": "p3", "depends": "p1"},
+                            {"id": "cp2", "depends": ["p1", "p3"]},
+                            {"id": "m1", "depends": ["cp2", "p3"]},
+                        ],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    return str(wf_path)
+
+
+def _andon_client_with_workflow(tmp_path, monkeypatch):
+    import yaml
+    from ghdag.forge import get_forge
+
+    from issuesmith.config import reset_config_cache
+
+    wf_path = _write_impl_workflow(tmp_path)
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump({"repo": "example/repo", "paths": {"workflow": wf_path}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+    reset_config_cache()
+    return get_forge()
+
+
+def _m1_checks_andon(issue: int, *, summary: str = "pr checks failed") -> Andon:
+    return Andon(
+        id=f"wf:{issue}:m1:0",
+        kind="blocked",
+        issue=issue,
+        step="m1",
+        summary=summary,
+        rule_id="merge.pr_checks_failed",
+        facts={
+            "failed_step": "m1",
+            "trigger": "gate",
+            "rule_ids": ["merge.pr_checks_failed"],
+        },
+    )
+
+
+def _latest_andon_comment_body(client, issue: int) -> str:
+    bodies = [str(c.get("body") or "") for c in client.get_issue_comments(issue)]
+    return next(b for b in reversed(bodies) if "```andon" in b)
+
+
+def _raise_answer_resume(client, andon: Andon, action: str, tmp_path):
+    from issuesmith.andon import answer, raise_andon
+
+    raise_andon(client, andon, metrics_path=tmp_path / "m.jsonl")
+    with patch("issuesmith.andon._call_resume_hook"):
+        answer(client, andon.id, action, metrics_path=tmp_path / "m.jsonl")
+
+
+def test_first_andon_defaults_to_failed_step(tmp_path, monkeypatch):
+    """Refs #10321 AC-1."""
+    from issuesmith.andon import list_open_records, raise_andon
+
+    client = _andon_client_with_workflow(tmp_path, monkeypatch)
+    number = client.issue_create("m1 andon", "body")
+    andon = _m1_checks_andon(number)
+    raise_andon(client, andon, metrics_path=tmp_path / "m.jsonl")
+    record = next(r for r in list_open_records(client) if r["id"] == andon.id)
+    defaults = [a for a in record["actions"] if a.get("source") == "default" and a.get("op") == "resume"]
+    assert [a["action"] for a in defaults] == ["resume_from_m1"]
+    assert record.get("repeated") is False
+
+
+def test_repeated_andon_defaults_to_step_before(tmp_path, monkeypatch):
+    """Refs #10321 AC-2."""
+    from issuesmith.andon import list_open_records, raise_andon
+
+    client = _andon_client_with_workflow(tmp_path, monkeypatch)
+    number = client.issue_create("repeat", "body")
+    first = _m1_checks_andon(number, summary="first")
+    _raise_answer_resume(client, first, "resume_from_m1", tmp_path)
+    second = _m1_checks_andon(number, summary="second")
+    raise_andon(client, second, metrics_path=tmp_path / "m.jsonl")
+    record = next(r for r in list_open_records(client) if r["summary"] == "second")
+    actions = record["actions"]
+    assert actions[0]["action"] == "resume_from_cp2"
+    assert actions[0]["source"] == "default"
+    repeated = next(a for a in actions if a["action"] == "resume_from_m1")
+    assert repeated["source"] == "repeated"
+
+
+def test_repeated_andon_comment_says_rerun_did_not_help(tmp_path, monkeypatch):
+    """Refs #10321 AC-3."""
+    client = _andon_client_with_workflow(tmp_path, monkeypatch)
+    number = client.issue_create("comment", "body")
+    first = _m1_checks_andon(number)
+    _raise_answer_resume(client, first, "resume_from_m1", tmp_path)
+    second = _m1_checks_andon(number, summary="again")
+    from issuesmith.andon import from_comment, raise_andon
+
+    raise_andon(client, second, metrics_path=tmp_path / "m.jsonl")
+    comment_body = _latest_andon_comment_body(client, number)
+    assert "resume_from_m1" in comment_body
+    assert "resume_from_cp2" in comment_body
+    assert comment_body.index("resume_from_cp2") < comment_body.index("```andon")
+    parsed = from_comment(comment_body)
+    assert parsed is not None
+    assert parsed.rule_id == second.rule_id
+
+
+def test_repeated_andon_record_has_repeated(tmp_path, monkeypatch):
+    """Refs #10321 AC-4."""
+    from issuesmith.andon import list_open_records, raise_andon
+
+    client = _andon_client_with_workflow(tmp_path, monkeypatch)
+    number = client.issue_create("repeated field", "body")
+    _raise_answer_resume(client, _m1_checks_andon(number), "resume_from_m1", tmp_path)
+    second = _m1_checks_andon(number, summary="second")
+    raise_andon(client, second, metrics_path=tmp_path / "m.jsonl")
+    comment_body = _latest_andon_comment_body(client, number)
+    assert "repeated: true" in comment_body
+    record = next(r for r in list_open_records(client) if r["summary"] == "second")
+    assert record["repeated"] is True
+
+
+def test_repeated_andon_not_agent_answerable(tmp_path, monkeypatch):
+    """Refs #10321 AC-5."""
+    from issuesmith.andon import Andon, answer_actions
+
+    andon = Andon(
+        id="wf:1:m1:0",
+        kind="blocked",
+        issue=1,
+        step="m1",
+        summary="s",
+        rule_id="tests.interrupted",
+        facts={"failed_step": "m1", "rule_ids": ["tests.interrupted"]},
+    )
+    actions = answer_actions(andon, prior_reruns=0, repeats=1)
+    assert actions
+    assert all(not a.get("agent_may_answer") for a in actions)
+
+
+def test_other_rule_id_is_not_repeated(tmp_path, monkeypatch):
+    """Refs #10321 AC-6."""
+    from issuesmith.andon import list_open_records, raise_andon
+
+    client = _andon_client_with_workflow(tmp_path, monkeypatch)
+    number = client.issue_create("other rule", "body")
+    _raise_answer_resume(client, _m1_checks_andon(number), "resume_from_m1", tmp_path)
+    other = Andon(
+        id=f"wf:{number}:m1:0",
+        kind="blocked",
+        issue=number,
+        step="m1",
+        summary="other rule",
+        rule_id="merge.pr_checks_timeout",
+        facts={
+            "failed_step": "m1",
+            "trigger": "gate",
+            "rule_ids": ["merge.pr_checks_timeout"],
+        },
+    )
+    raise_andon(client, other, metrics_path=tmp_path / "m.jsonl")
+    record = next(r for r in list_open_records(client) if r["rule_id"] == "merge.pr_checks_timeout")
+    assert record.get("repeated") is False
+    default = next(
+        a for a in record["actions"] if a.get("source") == "default" and a.get("op") == "resume"
+    )
+    assert default["action"] == "resume_from_m1"
+
+
+def test_second_repeat_has_no_default(tmp_path, monkeypatch):
+    """Refs #10321 AC-7."""
+    from issuesmith.andon import list_open_records, raise_andon
+
+    client = _andon_client_with_workflow(tmp_path, monkeypatch)
+    number = client.issue_create("twice", "body")
+    _raise_answer_resume(client, _m1_checks_andon(number, summary="a"), "resume_from_m1", tmp_path)
+    _raise_answer_resume(client, _m1_checks_andon(number, summary="b"), "resume_from_cp2", tmp_path)
+    third = _m1_checks_andon(number, summary="c")
+    raise_andon(client, third, metrics_path=tmp_path / "m.jsonl")
+    comment_body = _latest_andon_comment_body(client, number)
+    assert "2 time(s) in a row" in comment_body
+    record = next(r for r in list_open_records(client) if r["summary"] == "c")
+    assert not any(a.get("source") == "default" and a.get("op") == "resume" for a in record["actions"])
+
+
+def test_repeated_head_step_has_no_default(tmp_path, monkeypatch):
+    """Refs #10321 AC-8."""
+    from issuesmith.andon import Andon, list_open_records, raise_andon
+
+    client = _andon_client_with_workflow(tmp_path, monkeypatch)
+    number = client.issue_create("p0", "body")
+    first = Andon(
+        id=f"wf:{number}:p0:0",
+        kind="blocked",
+        issue=number,
+        step="p0",
+        summary="head",
+        rule_id="tests.interrupted",
+        facts={"failed_step": "p0", "rule_ids": ["tests.interrupted"]},
+    )
+    _raise_answer_resume(client, first, "resume_from_p0", tmp_path)
+    second = Andon(
+        id=first.id,
+        kind="blocked",
+        issue=number,
+        step="p0",
+        summary="head again",
+        rule_id="tests.interrupted",
+        facts={"failed_step": "p0", "rule_ids": ["tests.interrupted"]},
+    )
+    raise_andon(client, second, metrics_path=tmp_path / "m.jsonl")
+    record = next(r for r in list_open_records(client) if r["summary"] == "head again")
+    assert not any(a.get("source") == "default" and a.get("op") == "resume" for a in record["actions"])
+
+
+# ---------------------------------------------------------------------------
 # answer reject cleanup (#9558)
 # ---------------------------------------------------------------------------
 
