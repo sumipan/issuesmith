@@ -142,6 +142,66 @@ def _push_rejected(stderr: str) -> bool:
     return any(marker in lower for marker in _PUSH_REJECT_MARKERS)
 
 
+def _rebase_onto_base(worktree: Path, base: str) -> None:
+    """Rebase HEAD onto origin/<base> (fetch is the caller's responsibility).
+
+    On conflict: ``rebase --abort`` then ``_RebaseConflict(files)``; other failures are
+    ``RuntimeError``.
+    """
+    rebase = _git(worktree, "rebase", f"origin/{base}")
+    if rebase.returncode != 0:
+        conflict_proc = _git(worktree, "diff", "--name-only", "--diff-filter=U")
+        files = [line.strip() for line in (conflict_proc.stdout or "").splitlines() if line.strip()]
+        _git(worktree, "rebase", "--abort")
+        if not files:
+            detail = (rebase.stderr or rebase.stdout or "").strip()
+            raise RuntimeError(detail or "git rebase failed")
+        raise _RebaseConflict(files)
+
+
+def _catch_up_branch(worktree: Path, branch: str, base: str) -> tuple[str, str] | None:
+    """Rebase and push when HEAD does not contain origin/<base>; else return None."""
+    remote = _git(worktree, "remote", "get-url", "origin")
+    if remote.returncode != 0:
+        return None
+
+    fetch = _git(worktree, "fetch", "origin", base)
+    if fetch.returncode != 0:
+        detail = (fetch.stderr or fetch.stdout or "").strip()
+        raise RuntimeError(detail or f"git fetch origin {base} failed")
+
+    ancestor = _git(worktree, "merge-base", "--is-ancestor", f"origin/{base}", "HEAD")
+    if ancestor.returncode == 0:
+        return None
+
+    remote_sha = _remote_branch_sha(worktree, branch)
+
+    old_proc = _git(worktree, "rev-parse", "HEAD")
+    if old_proc.returncode != 0:
+        detail = (old_proc.stderr or old_proc.stdout or "").strip()
+        raise RuntimeError(detail or "git rev-parse HEAD failed")
+    old_head = old_proc.stdout.strip()
+
+    _rebase_onto_base(worktree, base)
+
+    new_proc = _git(worktree, "rev-parse", "HEAD")
+    if new_proc.returncode != 0:
+        detail = (new_proc.stderr or new_proc.stdout or "").strip()
+        raise RuntimeError(detail or "git rev-parse HEAD failed")
+    new_head = new_proc.stdout.strip()
+
+    if remote_sha:
+        push_err = _push_branch_with_lease(worktree, branch, remote_sha)
+        if push_err:
+            raise _PushRejected(push_err)
+
+    print(
+        f"MERGE_REBASE: {branch} {old_head}..{new_head} onto origin/{base}",
+        file=sys.stderr,
+    )
+    return old_head, new_head
+
+
 def _merge_without_pr(worktree: Path, base: str, *, attempts: int = 3) -> tuple[str, str]:
     """Rebase onto origin/<base> and fast-forward push to origin/<base>."""
     last_stderr = ""
@@ -157,15 +217,7 @@ def _merge_without_pr(worktree: Path, base: str, *, attempts: int = 3) -> tuple[
             raise RuntimeError(detail or f"git rev-parse origin/{base} failed")
         old_sha = old_proc.stdout.strip()
 
-        rebase = _git(worktree, "rebase", f"origin/{base}")
-        if rebase.returncode != 0:
-            conflict_proc = _git(worktree, "diff", "--name-only", "--diff-filter=U")
-            files = [line.strip() for line in (conflict_proc.stdout or "").splitlines() if line.strip()]
-            _git(worktree, "rebase", "--abort")
-            if not files:
-                detail = (rebase.stderr or rebase.stdout or "").strip()
-                raise RuntimeError(detail or "git rebase failed")
-            raise _RebaseConflict(files)
+        _rebase_onto_base(worktree, base)
 
         push = _git(worktree, "push", "origin", f"HEAD:refs/heads/{base}")
         if push.returncode == 0:
@@ -635,7 +687,12 @@ def _commits_ahead(worktree: Path, base: str) -> int | None:
 
 
 def _remote_branch_sha(worktree: Path, branch: str) -> str | None:
-    fetch = _git(worktree, "fetch", "origin", branch)
+    fetch = _git(
+        worktree,
+        "fetch",
+        "origin",
+        f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+    )
     if fetch.returncode != 0:
         return None
     proc = _git(worktree, "rev-parse", f"origin/{branch}")
@@ -936,6 +993,38 @@ def _merge_pr_path(
                 ),
             )
     else:
+        try:
+            _catch_up_branch(worktree, branch, base)
+        except _RebaseConflict as exc:
+            files = ", ".join(exc.files) if exc.files else "(unknown)"
+            return StepResult(
+                status="andon",
+                andon=Andon(
+                    kind="blocked",
+                    rule_id="merge.rebase_conflict",
+                    summary=f"rebase onto origin/{base} conflicts: {files}",
+                ),
+            )
+        except _PushRejected as exc:
+            return StepResult(
+                status="andon",
+                andon=Andon(
+                    kind="blocked",
+                    rule_id="merge.push_rejected",
+                    summary=(
+                        f"push of {branch} after rebase onto origin/{base} was rejected: {exc.detail}"
+                    ),
+                ),
+            )
+        except RuntimeError as exc:
+            return StepResult(
+                status="andon",
+                andon=Andon(
+                    kind="broken",
+                    rule_id="merge.base_catch_up_failed",
+                    summary=f"base catch-up failed: {exc}",
+                ),
+            )
         try:
             publish_branch(worktree, branch)
         except Exception as exc:  # noqa: BLE001

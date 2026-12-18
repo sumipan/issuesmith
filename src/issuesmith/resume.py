@@ -283,7 +283,13 @@ def _catch_up_base_before_resume(issue: int, *, caller_step: str) -> int:
     for handler in sorted(handlers):
         records.extend(_dispatch_records_for_handler(handler, issue))
     worktree = _worktree_path_for_resume(issue, records)
-    if worktree is None or not worktree.is_dir():
+    if worktree is None:
+        return 0
+    if not worktree.is_dir():
+        print(
+            f"warning: resume base catch-up skipped: worktree not on this host ({worktree})",
+            file=sys.stderr,
+        )
         return 0
 
     top = subprocess.run(
