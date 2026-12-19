@@ -278,7 +278,6 @@ def host_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner_procs):
         "ISSUESMITH_QUEUE_DIR": str(tmp_path / "queue"),
         "PYTHONDONTWRITEBYTECODE": "1",
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-        "GHDAG_TASK_ENV_ALLOW": "*",
     }
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
         env.pop(key, None)
@@ -308,7 +307,6 @@ def command_gate_host_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runne
         "ISSUESMITH_QUEUE_DIR": str(tmp_path / "queue_cmd"),
         "PYTHONDONTWRITEBYTECODE": "1",
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-        "GHDAG_TASK_ENV_ALLOW": "*",
     }
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
         env.pop(key, None)
@@ -353,7 +351,6 @@ def _cross_repo_env(
         "ISSUESMITH_QUEUE_DIR": str(tmp_path / "queue"),
         "PYTHONDONTWRITEBYTECODE": "1",
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-        "GHDAG_TASK_ENV_ALLOW": "*",
     }
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
         env.pop(key, None)
@@ -438,7 +435,6 @@ def no_pr_target_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runner_pro
         "ISSUESMITH_QUEUE_DIR": str(tmp_path / "queue"),
         "PYTHONDONTWRITEBYTECODE": "1",
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-        "GHDAG_TASK_ENV_ALLOW": "*",
     }
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
         env.pop(key, None)
