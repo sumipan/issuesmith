@@ -15,6 +15,7 @@ from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runti
 import yaml
 
 from issuesmith.contract import ANDON_KINDS
+from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
 from issuesmith.resume import resume
@@ -338,6 +339,7 @@ class Andon:
     rule_id: str = ""
     namespace: str = ""
     facts: dict[str, Any] = field(default_factory=dict)
+    incident: str = ""
 
 
 @dataclass
@@ -413,6 +415,8 @@ def to_comment(
     data = asdict(andon)
     if not data.get("namespace"):
         data.pop("namespace", None)
+    if not data.get("incident"):
+        data.pop("incident", None)
     if not data.get("facts"):
         data.pop("facts", None)
     if data.get("facts"):
@@ -460,6 +464,7 @@ def from_comment(text: str) -> Andon | None:
             rule_id=str(data.get("rule_id") or ""),
             namespace=str(data.get("namespace") or ""),
             facts=_normalize_facts(data.get("facts")),
+            incident=str(data.get("incident") or ""),
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -477,6 +482,8 @@ _ANSWER_RE = re.compile(
 _ANSWER_ACTION_RE = re.compile(r"<!-- andon-answer-action: (.+?) -->")
 _ANSWERED_BY_TAG_RE = re.compile(r"<!-- andon-answered-by: (.+?) -->")
 _ANSWERED_BY_RE = re.compile(r"^(?:human|agent|rule:.+|observe)$")
+_VIA_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_VIA_JOB_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
 def _answer_comment(andon_id: str, action: str, answered_by: str) -> str:
@@ -626,7 +633,7 @@ def _without_andon(kind: str) -> Callable[[IssueState], IssueState]:
     return lambda st: replace(st, andon_kinds=st.andon_kinds - {kind})
 
 
-def _iter_open_andon_issues(client: Any) -> Iterator[dict]:
+def iter_open_andon_issues(client: Any) -> Iterator[dict]:
     """Yield open Issues that carry at least one andon-* attention label."""
     ns = _ns()
     seen: set[int] = set()
@@ -677,7 +684,7 @@ def _fold_open_entries(comments: list[dict]) -> list[_OpenEntry]:
 
 def _iter_open_entries(client: Any) -> Iterator[_OpenEntry]:
     """Yield unanswered andons of open andon Issues, fetching each Issue's comments once."""
-    for issue in _iter_open_andon_issues(client):
+    for issue in iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
         yield from _fold_open_entries(comments)
 
@@ -709,6 +716,32 @@ def _validate_answered_by(value: str) -> str:
     if not _ANSWERED_BY_RE.fullmatch(value):
         raise ValueError(f"invalid answered_by: {value!r}")
     return value
+
+
+def _validate_via(value: str) -> str:
+    if value and not _VIA_RE.fullmatch(value):
+        raise ValueError(f"invalid via: {value!r}")
+    return value
+
+
+def _validate_via_job(value: str) -> str:
+    if value and not _VIA_JOB_RE.fullmatch(value):
+        raise ValueError(f"invalid via_job: {value!r}")
+    return value
+
+
+def _open_incident(comments: list[dict], andon_id: str) -> str:
+    matching = [e for e in _fold_open_entries(comments) if e.andon.id == andon_id]
+    if not matching:
+        return ""
+    return matching[-1].andon.incident or ""
+
+
+@dataclass
+class _Posted:
+    andon: Andon
+    repeats: int
+    superseded: Andon | None
 
 
 def _andon_raised_fields(andon: Andon) -> dict[str, Any]:
@@ -970,14 +1003,50 @@ def _find_andon_in_namespace(client: Any, andon_id: str, namespace: str) -> Ando
     return None
 
 
-def _post_andon_comment(client: Any, andon: Andon) -> None:
+def _resolve_incident(andon: Andon, *, task_uuid: str = "") -> str:
+    if andon.incident:
+        return andon.incident
+    if task_uuid:
+        return f"task:{task_uuid}"
+    return f"andon:{andon.id}@{utc_ts()}"
+
+
+def _post_andon_comment(
+    client: Any,
+    andon: Andon,
+    *,
+    task_uuid: str = "",
+) -> _Posted:
     fetch = getattr(client, "get_issue_comments", None)
     comments = list(fetch(andon.issue)) if callable(fetch) else []
+    open_same_id = [e for e in _fold_open_entries(comments) if e.andon.id == andon.id]
+    superseded = open_same_id[-1].andon if open_same_id else None
     prior, repeats, last_action = _rerun_history(comments, andon=andon)
+    posted_andon = replace(andon, incident=_resolve_incident(andon, task_uuid=task_uuid))
     client.issue_comment(
         andon.issue,
-        to_comment(andon, prior_reruns=prior, repeats=repeats, last_action=last_action),
+        to_comment(
+            posted_andon,
+            prior_reruns=prior,
+            repeats=repeats,
+            last_action=last_action,
+        ),
     )
+    return _Posted(andon=posted_andon, repeats=repeats, superseded=superseded)
+
+
+def _write_raise_metrics(path: Path, posted: _Posted) -> None:
+    extra = _andon_raised_fields(posted.andon)
+    if posted.andon.incident:
+        extra["incident"] = posted.andon.incident
+    extra["repeats"] = posted.repeats
+    _write_metrics(path, "andon_raised", posted.andon, extra)
+    if posted.superseded is None:
+        return
+    closed: dict[str, Any] = {"reason": "superseded"}
+    if posted.superseded.incident:
+        closed["incident"] = posted.superseded.incident
+    _write_metrics(path, "andon_closed", posted.superseded, closed)
 
 
 def raise_step_andon(
@@ -988,18 +1057,22 @@ def raise_step_andon(
     metrics_path: Path | None = None,
 ) -> None:
     """Raise andon from a step process: comment, attention label, metrics only (no phase record)."""
-    _post_andon_comment(client, andon)
-    ns = andon_namespace(andon)
+    task_uuid = parent_uuid()
+    posted = _post_andon_comment(client, andon, task_uuid=task_uuid)
+    ns = andon_namespace(posted.andon)
     if ns != _ns():
-        client.issue_update(andon.issue, labels_add=[f"{ns}:andon-{andon.kind}"])
+        client.issue_update(
+            posted.andon.issue,
+            labels_add=[f"{ns}:andon-{posted.andon.kind}"],
+        )
     else:
         from issuesmith.ops.labels import add_attention
 
-        add_attention(client, andon.issue, andon_kind=andon.kind)
+        add_attention(client, posted.andon.issue, andon_kind=posted.andon.kind)
     for sink in sinks or []:
-        sink.emit(andon)
+        sink.emit(posted.andon)
     path = metrics_path if metrics_path is not None else _default_metrics_path()
-    _write_metrics(path, "andon_raised", andon, _andon_raised_fields(andon))
+    _write_raise_metrics(path, posted)
 
 
 def raise_andon(
@@ -1016,33 +1089,36 @@ def raise_andon(
     from issuesmith.config import get_config
     from issuesmith.projection import phase_for_step
 
-    _post_andon_comment(client, andon)
-    _release_stopped_issue(andon)
-    ns = andon_namespace(andon)
+    posted = _post_andon_comment(client, andon)
+    _release_stopped_issue(posted.andon)
+    ns = andon_namespace(posted.andon)
     if ns != _ns():
-        client.issue_update(andon.issue, labels_add=[f"{ns}:andon-{andon.kind}"])
+        client.issue_update(
+            posted.andon.issue,
+            labels_add=[f"{ns}:andon-{posted.andon.kind}"],
+        )
         for sink in sinks or []:
-            sink.emit(andon)
+            sink.emit(posted.andon)
         path = metrics_path if metrics_path is not None else _default_metrics_path()
-        _write_metrics(path, "andon_raised", andon, _andon_raised_fields(andon))
+        _write_raise_metrics(path, posted)
         return
 
-    phase = phase_for_step(andon.step, get_config())
+    phase = phase_for_step(posted.andon.step, get_config())
     running = "running"
 
     def change(st: IssueState) -> IssueState:
-        st = _with_andon(andon.kind)(st)
+        st = _with_andon(posted.andon.kind)(st)
         if phase is not None and st.phases.get(phase) == running:
             st = replace(st, phases={k: v for k, v in st.phases.items() if k != phase})
         return st
 
-    project_issue(client, andon.issue, change)
+    project_issue(client, posted.andon.issue, change)
 
     for sink in sinks or []:
-        sink.emit(andon)
+        sink.emit(posted.andon)
 
     path = metrics_path if metrics_path is not None else _default_metrics_path()
-    _write_metrics(path, "andon_raised", andon, _andon_raised_fields(andon))
+    _write_raise_metrics(path, posted)
 
 
 def _release_stopped_issue(andon: Andon) -> None:
@@ -1067,7 +1143,7 @@ def list_open(client: Any) -> list[Andon]:
 def list_open_records(client: Any) -> list[dict[str, Any]]:
     """Return list_open() as dicts with enrichment fields and comment metadata."""
     records: list[dict[str, Any]] = []
-    for issue in _iter_open_andon_issues(client):
+    for issue in iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
         for e in _fold_open_entries(comments):
             row = _enrich_andon_record(
@@ -1102,15 +1178,21 @@ def answer(
     *,
     metrics_path: Path | None = None,
     answered_by: str = "human",
+    via: str = "",
+    via_job: str = "",
 ) -> str | None:
     """Post answer comment, drop the andon kind from the projected labels, call resume hook."""
     _validate_answered_by(answered_by)
+    _validate_via(via)
+    _validate_via_job(via_job)
 
-    # Find the andon in open issues
     target: Andon | None = None
-    for issue in _iter_open_andon_issues(client):
-        for comment in client.get_issue_comments(issue["number"]):
-            parsed = from_comment(comment.get("body", ""))
+    incident = ""
+    for issue in iter_open_andon_issues(client):
+        comments = list(client.get_issue_comments(issue["number"]))
+        incident = _open_incident(comments, andon_id)
+        for comment in comments:
+            parsed = from_comment(str(comment.get("body") or ""))
             if parsed is not None and parsed.id == andon_id:
                 target = parsed
                 break
@@ -1125,12 +1207,17 @@ def answer(
     project_issue(client, target.issue, _without_andon(target.kind))
 
     path = metrics_path if metrics_path is not None else _default_metrics_path()
-    _write_metrics(
-        path,
-        "andon_answered",
-        target,
-        {"action": action, "answered_by": answered_by},
-    )
+    recorded_via = via if via else "unknown"
+    extra: dict[str, Any] = {
+        "action": action,
+        "answered_by": answered_by,
+        "via": recorded_via,
+    }
+    if incident:
+        extra["incident"] = incident
+    if via_job:
+        extra["via_job"] = via_job
+    _write_metrics(path, "andon_answered", target, extra)
     hook_result = _call_resume_hook(client, andon_id, action)
     if action == "reject":
         _close_rejected(client, target)
@@ -1159,12 +1246,18 @@ def answer_if_open(
     )
 
     target: Andon | None = None
+    incident = ""
     if external_namespace is not None:
         target = _find_andon_in_namespace(client, andon_id, external_namespace)
+        if target is not None:
+            comments = list(client.get_issue_comments(target.issue))
+            incident = _open_incident(comments, andon_id)
     else:
-        for issue in _iter_open_andon_issues(client):
-            for comment in client.get_issue_comments(issue["number"]):
-                parsed = from_comment(comment.get("body", ""))
+        for issue in iter_open_andon_issues(client):
+            comments = list(client.get_issue_comments(issue["number"]))
+            incident = _open_incident(comments, andon_id)
+            for comment in comments:
+                parsed = from_comment(str(comment.get("body") or ""))
                 if parsed is not None and parsed.id == andon_id:
                     target = parsed
                     break
@@ -1186,12 +1279,14 @@ def answer_if_open(
         project_issue(client, target.issue, _without_andon(target.kind))
 
     path = metrics_path if metrics_path is not None else _default_metrics_path()
-    _write_metrics(
-        path,
-        "andon_answered",
-        target,
-        {"action": action, "answered_by": "observe"},
-    )
+    answered_extra: dict[str, Any] = {
+        "action": action,
+        "answered_by": "observe",
+        "via": "observe",
+    }
+    if incident:
+        answered_extra["incident"] = incident
+    _write_metrics(path, "andon_answered", target, answered_extra)
 
 def _count_auto_answer_notes(client: Any, issue: int, rule_name: str) -> int:
     count = 0
@@ -1280,8 +1375,51 @@ def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
         rule_name = str(entry["rule"])
         issue = int(entry["issue"])
         client.issue_comment(issue, _note_comment(andon_id, "auto_answer", rule_name))
-        answer(client, andon_id, action, answered_by=f"rule:{rule_name}")
+        answer(
+            client,
+            andon_id,
+            action,
+            answered_by=f"rule:{rule_name}",
+            via="auto_answer",
+        )
     return plan
+
+
+def write_closed_andons(
+    client: Any,
+    issue: int,
+    *,
+    after: str = "",
+    metrics_path: Path | None = None,
+) -> str:
+    """Write andon_closed rows for unanswered andons on an Issue that lost andon labels."""
+    data = client.issue_get(issue, fields=["state", "state_reason"])
+    raw_state = str(data.get("state") or "") if isinstance(data, dict) else ""
+    state = raw_state.lower()
+    state_reason = data.get("state_reason") if isinstance(data, dict) else None
+    comments = list(client.get_issue_comments(issue))
+    by_id: dict[str, _OpenEntry] = {}
+    for entry in _fold_open_entries(comments):
+        by_id[entry.andon.id] = entry
+    path = metrics_path if metrics_path is not None else _default_metrics_path()
+    newest = after
+    for entry in by_id.values():
+        raised_at = entry.raised_at
+        if not raised_at:
+            continue
+        if after and raised_at <= after:
+            continue
+        closed: dict[str, Any] = {
+            "reason": "issue_closed" if state == "closed" else "label_removed",
+        }
+        if entry.andon.incident:
+            closed["incident"] = entry.andon.incident
+        if state == "closed" and state_reason:
+            closed["state_reason"] = state_reason
+        _write_metrics(path, "andon_closed", entry.andon, closed)
+        if raised_at > newest:
+            newest = raised_at
+    return newest
 
 
 __all__ = [

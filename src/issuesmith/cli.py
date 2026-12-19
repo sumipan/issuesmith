@@ -364,6 +364,8 @@ def _andon_parser() -> ContractParser:
     p_answer.add_argument("andon_id")
     p_answer.add_argument("action")
     p_answer.add_argument("--by", default="human", choices=["human", "agent"])
+    p_answer.add_argument("--via", default="cli")
+    p_answer.add_argument("--via-job", default="")
     p_auto = sub.add_parser("auto-answer")
     p_auto.add_argument("--apply", action="store_true")
     p_auto.add_argument("--json", action="store_true")
@@ -550,7 +552,14 @@ def _cmd_andon(argv: list[str]) -> int:
 
     if args.subcmd == "answer":
         try:
-            resume_failure = answer(client, args.andon_id, args.action, answered_by=args.by)
+            resume_failure = answer(
+                client,
+                args.andon_id,
+                args.action,
+                answered_by=args.by,
+                via=args.via,
+                via_job=args.via_job,
+            )
         except ValueError as exc:
             return fail("INVALID_VALUE", str(exc))
         if resume_failure is not None:

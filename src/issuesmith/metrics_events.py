@@ -22,11 +22,11 @@ def metrics_sink(default: Path) -> Path:
     return default
 
 
-def _utc_ts() -> str:
+def utc_ts() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _parent_uuid() -> str:
+def parent_uuid() -> str:
     return os.environ.get("GHDAG_TASK_UUID", "").strip()
 
 
@@ -53,8 +53,8 @@ def append_event(path: Path, event: dict) -> None:
     """Append one metrics line with ``ts`` and optional ``parent_uuid``."""
     path = metrics_sink(path)
     record = dict(event)
-    record["ts"] = _utc_ts()
-    parent = _parent_uuid()
+    record["ts"] = utc_ts()
+    parent = parent_uuid()
     if parent:
         record["parent_uuid"] = parent
     try:
@@ -104,7 +104,7 @@ class _PathsLike(Protocol):
 
 def running_step(paths: _PathsLike | None = None) -> str | None:
     """Return ``annotations.step_name`` for the current GHDAG task, if any."""
-    task_uuid = _parent_uuid()
+    task_uuid = parent_uuid()
     if not task_uuid:
         return None
     try:
@@ -130,7 +130,7 @@ def running_step(paths: _PathsLike | None = None) -> str | None:
 
 def record_step_started(paths: _PathsLike) -> None:
     """Write ``step_started`` when exec.jsonl has a matching GHDAG_TASK_UUID row."""
-    task_uuid = _parent_uuid()
+    task_uuid = parent_uuid()
     if not task_uuid:
         return
     try:

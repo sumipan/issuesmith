@@ -75,7 +75,7 @@ def test_dispatch_event_not_called_on_answer():
     a = _make_andon()
     client = _fake_client_with_andon(a)
     with (
-        patch("issuesmith.andon._iter_open_andon_issues") as mock_iter,
+        patch("issuesmith.andon.iter_open_andon_issues") as mock_iter,
         patch("issuesmith.andon._write_metrics"),
         patch("issuesmith.resume.resume", return_value=0),
     ):
@@ -201,7 +201,7 @@ def test_cli_answer_resume_nonzero_exits_1(capsys):
         patch("issuesmith.andon._write_metrics"),
         patch("issuesmith.andon.resume", return_value=1),
         patch(
-            "issuesmith.andon._iter_open_andon_issues",
+            "issuesmith.andon.iter_open_andon_issues",
             return_value=iter([{"number": andon.issue}]),
         ),
     ):
@@ -224,7 +224,7 @@ def test_cli_answer_resume_exception_exits_1(capsys):
         patch("issuesmith.andon._write_metrics"),
         patch("issuesmith.andon.resume", side_effect=RuntimeError("boom")),
         patch(
-            "issuesmith.andon._iter_open_andon_issues",
+            "issuesmith.andon.iter_open_andon_issues",
             return_value=iter([{"number": andon.issue}]),
         ),
     ):
@@ -247,7 +247,7 @@ def test_cli_answer_resume_ok_prints_answered(capsys):
         patch("issuesmith.andon._write_metrics"),
         patch("issuesmith.andon.resume", return_value=0),
         patch(
-            "issuesmith.andon._iter_open_andon_issues",
+            "issuesmith.andon.iter_open_andon_issues",
             return_value=iter([{"number": andon.issue}]),
         ),
     ):
@@ -623,4 +623,116 @@ handlers:
     ]
     redispatch = [row for row in audit_rows if row.get("event_type") == "redispatch"]
     assert redispatch[0]["reason"] == f"diagnose {andon.id}"
+    reset_config_cache()
+
+
+def test_answer_records_via_and_job(tmp_path, monkeypatch):
+    """Refs #10377 AC4."""
+    import yaml
+    from ghdag.forge import get_forge
+
+    from issuesmith.andon import Andon, raise_andon
+    from issuesmith.cli import _cmd_andon
+    from issuesmith.config import get_config, reset_config_cache
+
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump({"repo": "example/repo"}), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+    reset_config_cache()
+    client = get_forge()
+    metrics = get_config().paths.metrics
+    number = client.issue_create("via cli", "body")
+    andon = Andon(
+        id=f"wf:{number}:p1:0",
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="via",
+        incident="inc-1",
+    )
+    raise_andon(client, andon, metrics_path=metrics)
+    with patch("issuesmith.andon._call_resume_hook", return_value=None):
+        assert (
+            _cmd_andon(
+                [
+                    "answer",
+                    andon.id,
+                    "resume",
+                    "--by",
+                    "agent",
+                    "--via",
+                    "patrol",
+                    "--via-job",
+                    "J",
+                ]
+            )
+            == 0
+        )
+    answered = json.loads(metrics.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert answered["via"] == "patrol"
+    assert answered["via_job"] == "J"
+    assert answered["incident"] == "inc-1"
+
+    andon2 = Andon(
+        id=f"wf:{number}:p2:0",
+        kind="blocked",
+        issue=number,
+        step="p2",
+        summary="default via",
+    )
+    raise_andon(client, andon2, metrics_path=metrics)
+    with patch("issuesmith.andon._call_resume_hook", return_value=None):
+        assert _cmd_andon(["answer", andon2.id, "resume"]) == 0
+    answered_lines = [
+        json.loads(line)
+        for line in metrics.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    answered_default = next(
+        r for r in answered_lines if r.get("event") == "andon_answered" and r["andon_id"] == andon2.id
+    )
+    assert answered_default["via"] == "cli"
+    assert "via_job" not in answered_default
+    reset_config_cache()
+
+
+def test_answer_rejects_invalid_via(tmp_path, monkeypatch, capsys):
+    """Refs #10377 AC5."""
+    import yaml
+    from ghdag.forge import get_forge
+
+    from issuesmith.andon import Andon, raise_andon
+    from issuesmith.cli import _cmd_andon
+    from issuesmith.config import get_config, reset_config_cache
+
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump({"repo": "example/repo"}), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+    reset_config_cache()
+    client = get_forge()
+    metrics = get_config().paths.metrics
+    number = client.issue_create("invalid via", "body")
+    andon = Andon(
+        id=f"wf:{number}:p1:0",
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="s",
+    )
+    raise_andon(client, andon, metrics_path=metrics)
+    before = len(client.get_issue_comments(number))
+    rc = _cmd_andon(["answer", andon.id, "resume", "--via", "Patrol!"])
+    assert rc != 0
+    _, err = capsys.readouterr()
+    assert "INVALID_VALUE" in err
+    assert len(client.get_issue_comments(number)) == before
+    assert not any(
+        json.loads(line).get("event") == "andon_answered"
+        for line in metrics.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    )
     reset_config_cache()

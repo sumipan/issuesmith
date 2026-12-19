@@ -59,6 +59,7 @@ class AndonAction:
     namespace: str = ""
     rule_id: str = ""
     facts: dict[str, Any] = field(default_factory=dict)
+    incident: str = ""
 
     @property
     def andon_id(self) -> str:
@@ -173,6 +174,7 @@ def _dag_terminated_andon(event: DagTerminatedEvent, *, reason: str) -> AndonAct
     summary = reason
     if event.result_reason:
         summary = f"{reason}\n{event.result_reason}"
+    incident = f"task:{event.failed_uuid}" if event.failed_uuid else ""
     return AndonAction(
         kind="blocked",
         issue=event.issue,
@@ -182,6 +184,7 @@ def _dag_terminated_andon(event: DagTerminatedEvent, *, reason: str) -> AndonAct
         namespace=event.namespace,
         rule_id=event.result_code,
         facts=_dag_terminated_facts(event),
+        incident=incident,
     )
 
 
@@ -703,6 +706,7 @@ def execute(
                 rule_id=action.rule_id,
                 namespace=action.namespace,
                 facts=dict(action.facts),
+                incident=action.incident,
             )
             if client is not None and action.issue:
                 try:
@@ -765,3 +769,29 @@ def execute(
 
         elif isinstance(action, WaitAction):
             logger.debug("wait: %s", action.reason)
+
+    if client is not None:
+        try:
+            from issuesmith.andon import iter_open_andon_issues, write_closed_andons
+
+            open_numbers = {int(issue["number"]) for issue in iter_open_andon_issues(client)}
+            dropped = store.sync_open_andon_issues(open_numbers, commit=False)
+            if dropped is None:
+                store.sync_open_andon_issues(open_numbers, commit=True)
+            else:
+                retain: set[int] = set()
+                if dropped:
+                    for issue_num, closed_after in dropped.items():
+                        try:
+                            through = write_closed_andons(
+                                client, issue_num, after=closed_after
+                            )
+                            store.mark_andon_closed(issue_num, through)
+                        except Exception:
+                            logger.exception(
+                                "write_closed_andons failed for #%s", issue_num
+                            )
+                            retain.add(issue_num)
+                store.sync_open_andon_issues(open_numbers | retain, commit=True)
+        except Exception:
+            logger.exception("sync_open_andon_issues / write_closed_andons failed")

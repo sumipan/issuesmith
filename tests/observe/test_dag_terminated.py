@@ -673,3 +673,66 @@ def test_failure_mark_redispatched_after_failure_marks_seen_without_andon(env):
     assert actions
     assert all(isinstance(a, ObserveLedgerPatchAction) for a in actions)
     assert not any(isinstance(a, AndonAction) for a in actions)
+
+
+def test_dag_terminated_copy_shares_step_incident(env, monkeypatch):
+    """Refs #10377 AC2."""
+    from issuesmith.andon import Andon, raise_step_andon
+    from issuesmith.config import ObserveConfig, get_config
+
+    store, client, _tmp_path = env
+    task_uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    monkeypatch.setenv("GHDAG_TASK_UUID", task_uuid)
+    cfg = get_config()
+    metrics = cfg.paths.metrics
+    issue = client.issue_create("shared incident", "body")
+    from unittest.mock import patch
+
+    from issuesmith.andon import answer
+
+    step_id = f"issuesmith:{issue}:p1:0"
+    raise_step_andon(
+        client,
+        Andon(
+            id=step_id,
+            kind="blocked",
+            issue=issue,
+            step="p1",
+            summary="step stop",
+            facts={"failed_step": "p1", "trigger": "step"},
+        ),
+        metrics_path=metrics,
+    )
+    shared = f"task:{task_uuid}"
+    with patch("issuesmith.andon._call_resume_hook", return_value=None):
+        answer(client, step_id, "resume_from_p1", metrics_path=metrics)
+    event = DagTerminatedEvent(
+        issue=issue,
+        key=f"issuesmith:impl:{issue}",
+        failed_step="p1",
+        failed_uuid=task_uuid,
+        namespace=cfg.label_namespace,
+    )
+    execute(evaluate([event], ObserveConfig()), store, sinks=[], client=client)
+    raised = [
+        json.loads(line)
+        for line in metrics.read_text(encoding="utf-8").splitlines()
+        if line.strip() and json.loads(line).get("event") == "andon_raised"
+    ]
+    assert len(raised) >= 2
+    assert raised[-2]["incident"] == shared
+    assert raised[-1]["incident"] == shared
+
+    other_uuid = "bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    issue_v = client.issue_create("other uuid", "body")
+    event_v = DagTerminatedEvent(
+        issue=issue_v,
+        key=f"issuesmith:impl:{issue_v}",
+        failed_step="p1",
+        failed_uuid=other_uuid,
+        namespace=cfg.label_namespace,
+    )
+    execute(evaluate([event_v], ObserveConfig()), store, sinks=[], client=client)
+    last = json.loads(metrics.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert last["event"] == "andon_raised"
+    assert last["incident"] == f"task:{other_uuid}"

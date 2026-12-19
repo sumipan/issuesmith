@@ -1383,6 +1383,38 @@ class QueueStore:
             state["observe_andons"] = sorted(known | set(ids))
             self._save_state_unlocked(state)
 
+    def sync_open_andon_issues(
+        self, numbers: set[int], *, commit: bool = True
+    ) -> dict[int, str] | None:
+        """Remember open andon Issues; return dropped issues and closed-through times."""
+        with self.lock():
+            state = self._load_state_unlocked()
+            if "open_andon_issues" not in state:
+                if commit:
+                    state["open_andon_issues"] = sorted(numbers)
+                    self._save_state_unlocked(state)
+                return None
+            previous = set(state.get("open_andon_issues") or [])
+            dropped = previous - numbers
+            through = state.get("andon_closed_through") or {}
+            if commit:
+                state["open_andon_issues"] = sorted(numbers)
+                self._save_state_unlocked(state)
+            if not dropped:
+                return {}
+            return {
+                issue: str(through.get(str(issue), "")) for issue in sorted(dropped)
+            }
+
+    def mark_andon_closed(self, issue: int, through: str) -> None:
+        """Remember the newest raised_at already written as andon_closed for ``issue``."""
+        with self.lock():
+            state = self._load_state_unlocked()
+            closed_through = dict(state.get("andon_closed_through") or {})
+            closed_through[str(issue)] = through
+            state["andon_closed_through"] = closed_through
+            self._save_state_unlocked(state)
+
     def merge_observe_ledger(
         self,
         *,
