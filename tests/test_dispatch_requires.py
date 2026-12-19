@@ -5,6 +5,7 @@ Covers: gate-exception→broken / preexisting-non-blocking / derived allow_paths
 
 from __future__ import annotations
 
+import inspect
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +27,75 @@ from tests._requires_helpers import (
 class TestDispatchGateException:
     """AC-5: gate exception → andon(broken), no repair attempted."""
 
+    @staticmethod
+    def _unicode_decode_gate():
+        class _Gate:
+            def check(self, body, labels):
+                b"\x89".decode("utf-8")
+                return []
+
+        return _Gate()
+
+    def test_gate_exception_summary_names_gate_and_type(self):
+        """Refs #10479 AC2 — summary names gate id and exception type."""
+        from issuesmith.contract import StepResult
+        from issuesmith.ops.dispatch import map_step_result
+
+        gate = self._unicode_decode_gate()
+        cfg = StepConfig(
+            module="issuesmith.steps.test",
+            requires=("host.mod:GATE",),
+        )
+        with patch(
+            "issuesmith.ops.dispatch._build_requires_gates",
+            return_value={"host.mod:GATE": gate},
+        ):
+            with patch("issuesmith.ops.dispatch.get_forge") as mock_forge:
+                forge = _RecordingForge()
+                mock_forge.return_value = forge
+                rc = map_step_result(
+                    StepResult(status="done", markers=["IMPL_DONE"]),
+                    step_id="p1",
+                    context=_make_ctx(),
+                    step_cfg=cfg,
+                )
+        assert rc == 1
+        andon = _raised_andons(forge)[0]
+        assert "host.mod:GATE" in andon.summary
+        assert "UnicodeDecodeError" in andon.summary
+
+    def test_gate_exception_evidence_has_file_and_line(self):
+        """Refs #10479 AC3 — evidence includes test file and raise line."""
+        from issuesmith.contract import StepResult
+        from issuesmith.ops.dispatch import map_step_result
+
+        gate = self._unicode_decode_gate()
+        lines, start = inspect.getsourcelines(gate.check)
+        decode_line = next(
+            start + offset
+            for offset, line in enumerate(lines)
+            if 'decode("utf-8")' in line
+        )
+        cfg = StepConfig(
+            module="issuesmith.steps.test",
+            requires=("host.mod:GATE",),
+        )
+        with patch(
+            "issuesmith.ops.dispatch._build_requires_gates",
+            return_value={"host.mod:GATE": gate},
+        ):
+            with patch("issuesmith.ops.dispatch.get_forge") as mock_forge:
+                forge = _RecordingForge()
+                mock_forge.return_value = forge
+                map_step_result(
+                    StepResult(status="done", markers=["IMPL_DONE"]),
+                    step_id="p1",
+                    context=_make_ctx(),
+                    step_cfg=cfg,
+                )
+        andon = _raised_andons(forge)[0]
+        assert "test_dispatch_requires.py" in andon.evidence
+        assert f"line {decode_line}" in andon.evidence
 
     def test_gate_exception_does_not_emit_markers(self, capsys):
         from issuesmith.config import StepConfig

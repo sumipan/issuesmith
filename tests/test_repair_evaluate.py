@@ -54,6 +54,25 @@ class TestEvaluateRequires:
         assert r.gate_error is not None
         assert not r.blocking
 
+    def test_gate_exception_records_gate_id(self):
+        """Refs #10479 AC1 — gate_error_id names the gate that raised."""
+
+        class _OkGate:
+            def check(self, body, labels):
+                return []
+
+        class _BadGate:
+            def check(self, body, labels):
+                b"\x89".decode("utf-8")
+                return []
+
+        r = evaluate_requires(
+            {"ok": _OkGate(), "host.mod:GATE": _BadGate()},
+            "body",
+            [],
+        )
+        assert r.gate_error_id == "host.mod:GATE"
+        assert isinstance(r.gate_error, UnicodeDecodeError)
 
     def test_first_error_gate_aborts_remaining(self):
         gates = {
