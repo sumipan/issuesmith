@@ -293,6 +293,7 @@ LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` 
 
 - `requires_repair` may include optional `violations`: a list of `{"rule_id", "location", "message"}` objects (same shape as `serialize_violations`).
 - `verify_check` is written by design-doc verify (`issuesmith verify <step> <issue>`): `event`, `step`, `issue`, `rule_ids`, and `violations` (empty lists on PASS). Rework aggregation ignores `verify_check` rows.
+- `requires_waived` is written when requires evaluation reaches the auto-fix round limit (`_MAX_AUTO_FIX_ROUNDS`) and waives allowed violations at that cap: `event`, `step`, `issue`, `rule_ids` (waived rule ids), `origin` (`requires` or `accepts`), and `violations` (waived violations as `{"rule_id", "location", "message"}` objects, same shape as `serialize_violations`). Only `base_freshness.behind_base` is waivable (`_WAIVABLE_AT_AUTO_FIX_LIMIT`); other auto-fixable violations at the cap go to repair instead. Rework aggregation ignores `requires_waived` rows (not in `metrics_rework` `_EVENT_NAMES`).
 - `andon_answered` rows (from `andon.answer` / `andon answer`, `apply_auto_answers`, or `answer_if_open`) include `action` (the chosen action string) and `answered_by` (who answered). Vocabulary for `answered_by`:
 
   | Value | Meaning | Written by |
