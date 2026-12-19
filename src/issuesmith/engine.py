@@ -34,6 +34,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
+from ghdag.config import project as ghdag_project
 from ghdag.dag import (
     PIPELINE_REPLY_BLOCK_FAILED,
     PIPELINE_WAIT_QUOTA,
@@ -44,7 +45,7 @@ from ghdag.dag import (
     split_reply_block,
 )
 from ghdag.forge import get_forge
-from ghdag.llm import DANGEROUS_FULL_ACCESS, Permission, call
+from ghdag.llm import DANGEROUS_FULL_ACCESS, Permission, call, load_engine_models
 from ghdag.metrics import FailureClass, MetricsRecorder, TaskMetrics
 from ghdag.quota import QuotaGate, task_quota
 from ruamel.yaml import YAML
@@ -735,7 +736,7 @@ def _apply_light_or_fallback(
         # back to heavy and continue (2026-09-09, prevents #2968 / #2986 / #2981).
         print(
             f"[issuesmith-engine] light model {light_model!r} ({source}) is not in "
-            f"configs/llm-models.yml allowlist for engine={engine}; "
+            f"the ghdag model allowlist (.ghdag/models.yml) for engine={engine}; "
             f"falling back to {heavy_model}",
             file=sys.stderr,
         )
@@ -755,7 +756,7 @@ def light_allowlist_status(role: str) -> tuple[bool, str | None]:
         return True, None
     reason = (
         f"light model {light_model!r} ({source}) is not in "
-        f"configs/llm-models.yml allowlist for engine={engine}"
+        f"the ghdag model allowlist (.ghdag/models.yml) for engine={engine}"
     )
     return False, reason
 
@@ -773,8 +774,8 @@ def light_model_errors(state: dict[str, dict[str, Any]] | None = None) -> list[s
                 continue
             yaml_key = f"engines.{role}.light ({eng})"
             errors.append(
-                f"{role}: light_model (config default) not in configs/llm-models.yml "
-                f"allowlist for {eng}: {model}; "
+                f"{role}: light_model (config default) not in the ghdag model allowlist "
+                f"(.ghdag/models.yml) for {eng}: {model}; "
                 f"fix issuesmith.yaml `{yaml_key}` to an allowlisted model"
             )
 
@@ -787,8 +788,8 @@ def light_model_errors(state: dict[str, dict[str, Any]] | None = None) -> list[s
             continue
         if not _light_model_allowed(eng, str(from_state)):
             errors.append(
-                f"{role}: light_model (state) not in configs/llm-models.yml "
-                f"allowlist for {eng}: {from_state}"
+                f"{role}: light_model (state) not in the ghdag model allowlist "
+                f"(.ghdag/models.yml) for {eng}: {from_state}"
             )
     return errors
 
@@ -874,21 +875,21 @@ def _cursor_models() -> set[str]:
 
 
 def _allowed_models(engine: str) -> set[str] | None:
-    """Return the allowlist of configs/llm-models.yml. None when unreadable (check skipped)."""
-    path = REPO_ROOT / "configs" / "llm-models.yml"
-    if not path.exists():
-        return None
+    """Return the ghdag model allowlist for engine (resolved from REPO_ROOT/.ghdag).
+
+    None when unreadable (check skipped).
+    """
     try:
-        with path.open(encoding="utf-8") as stream:
-            data = _yaml_loader().load(stream)
+        models_path = ghdag_project.resolve_settings(REPO_ROOT).llm_models
+        if models_path is None:
+            return None
+        path = Path(models_path)
+        if not path.is_file():
+            return None
+        data = load_engine_models(path)
     except Exception:
         return None
-    if not isinstance(data, dict):
-        return None
-    engines = data.get("engines")
-    if not isinstance(engines, dict):
-        return None
-    models = engines.get(engine)
+    models = data.get(engine)
     if not isinstance(models, list):
         return None
     return {str(model) for model in models}
