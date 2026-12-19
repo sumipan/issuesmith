@@ -1,6 +1,7 @@
 setup:
-  command: [sh, -c, "python3 -m venv .venv && .venv/bin/pip install -q 'ghdag @ git+https://github.com/sumipan/ghdag.git@main' && .venv/bin/pip install -q -e '.[dev]'"]
+  command: [sh, -c, "python3 -m venv .venv && .venv/bin/pip install -q 'ghdag @ git+https://github.com/sumipan/ghdag.git@main' && .venv/bin/pip install -q -e '.[dev]' && .venv/bin/pip install -q --force-reinstall --no-deps 'ghdag @ git+https://github.com/sumipan/ghdag.git@main'"]
   inputs: [pyproject.toml]
+  key_command: [git, ls-remote, https://github.com/sumipan/ghdag.git, refs/heads/main]
   path: [.venv/bin]
 lint:
   command: [sh, -c, "ruff check src/ tests/ && mypy src/issuesmith/"]
