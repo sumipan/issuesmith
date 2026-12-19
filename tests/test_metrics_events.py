@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -297,16 +296,15 @@ class TestMetricsSink:
 
     def test_src_does_not_spell_task_records_env(self):
         """#10355 AC5"""
+        forbidden = "GHDAG_TASK_RECORDS"
         repo_root = Path(__file__).resolve().parents[1]
         src = repo_root / "src" / "issuesmith"
-        result = subprocess.run(
-            ["rg", "-l", "GHDAG_TASK_RECORDS", str(src)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 1
-        assert not result.stdout.strip()
+        hits = [
+            path.relative_to(repo_root).as_posix()
+            for path in src.rglob("*.py")
+            if forbidden in path.read_text(encoding="utf-8")
+        ]
+        assert not hits
 
 
 class TestConftestGuards:
