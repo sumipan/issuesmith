@@ -31,7 +31,8 @@ _LINT_KEYS = frozenset({"command", "fix_command", "report", "report_path"})
 _TEST_KEYS = frozenset({"command", "report", "report_path"})
 _REPORT_JUNIT = frozenset({"junit"})
 _REPORT_SARIF = frozenset({"sarif"})
-_SETUP_KEYS = frozenset({"command", "inputs", "path"})
+_SETUP_KEYS = frozenset({"command", "inputs", "key_command", "path"})
+_SETUP_KEY_COMMAND_TIMEOUT_SEC = 30.0
 _VERSION_KEYS = frozenset({"policy", "bump_command"})
 _VERSION_POLICIES: dict[str, Literal["none", "pyproject", "command"]] = {
     "none": "none",
@@ -72,6 +73,7 @@ class SetupChecks:
     command: tuple[str, ...]
     inputs: tuple[str, ...]
     path: tuple[str, ...]
+    key_command: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -280,13 +282,24 @@ def _parse_setup(raw: Any) -> SetupChecks:
     command = _string_list(raw.get("command"), field="setup.command")
     inputs = _parse_relative_path_list(raw.get("inputs"), field="setup.inputs")
     path = _parse_relative_path_list(raw.get("path"), field="setup.path")
-    return SetupChecks(command=command, inputs=inputs, path=path)
+    key_command = _string_list(raw.get("key_command"), field="setup.key_command")
+    return SetupChecks(
+        command=command,
+        inputs=inputs,
+        path=path,
+        key_command=key_command,
+    )
 
 
 class TargetSetupError(CommandStartError):
     """Declared setup command failed or its stamp file could not be resolved."""
 
     code = "FAILED"
+
+
+class _KeyCommandError(Exception):
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
 
 
 def _setup_marker_path(worktree: Path) -> Path:
@@ -350,19 +363,55 @@ def child_env(
     return env
 
 
-def _read_setup_stamp(marker: Path, key: str) -> bool:
+def _read_setup_stamp(
+    marker: Path,
+    key: str,
+    output_digest: str | None = None,
+) -> bool:
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return False
     if not isinstance(data, Mapping):
         return False
-    return data.get("key") == key
+    if data.get("key") != key:
+        return False
+    if output_digest is None:
+        return True
+    return data.get("key_output") == output_digest
 
 
-def _write_setup_stamp(marker: Path, key: str) -> None:
+def _write_setup_stamp(
+    marker: Path,
+    key: str,
+    output_digest: str | None = None,
+) -> None:
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(json.dumps({"key": key}), encoding="utf-8")
+    payload: dict[str, str] = {"key": key}
+    if output_digest is not None:
+        payload["key_output"] = output_digest
+    marker.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _key_command_digest(worktree: Path, command: tuple[str, ...]) -> str:
+    limit = _SETUP_KEY_COMMAND_TIMEOUT_SEC
+    try:
+        proc = subprocess.run(
+            list(command),
+            capture_output=True,
+            check=False,
+            cwd=str(worktree),
+            env=child_env(os.environ, ()),
+            stdin=subprocess.DEVNULL,
+            timeout=limit,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise _KeyCommandError(f"timed out after {limit:.0f} s") from exc
+    except OSError as exc:
+        raise _KeyCommandError(f"could not be started: {exc}") from exc
+    if proc.returncode != 0:
+        raise _KeyCommandError(f"exit code {proc.returncode}")
+    return hashlib.sha256(proc.stdout or b"").hexdigest()
 
 
 def _setup_command_timeout_sec() -> float:
@@ -420,13 +469,33 @@ def ensure_setup(worktree: Path) -> tuple[Path, ...]:
         return paths
     key = _setup_cache_key(worktree, setup.inputs)
     marker = _setup_marker_path(worktree)
-    if _read_setup_stamp(marker, key):
+    output_digest: str | None = None
+    key_command_failed: str | None = None
+    if setup.key_command:
+        try:
+            output_digest = _key_command_digest(worktree, setup.key_command)
+        except _KeyCommandError as exc:
+            key_command_failed = exc.reason
+
+    if _read_setup_stamp(marker, key, output_digest):
+        if key_command_failed is not None:
+            print(
+                f"issuesmith: setup key_command failed ({key_command_failed}); "
+                "reusing existing setup",
+                file=sys.stderr,
+            )
         return paths
+    if key_command_failed is not None:
+        print(
+            f"issuesmith: setup key_command failed ({key_command_failed}); "
+            "running setup without its output",
+            file=sys.stderr,
+        )
     with marker.with_suffix(".lock").open("a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if not _read_setup_stamp(marker, key):
+        if not _read_setup_stamp(marker, key, output_digest):
             _run_setup_command(worktree, setup.command)
-            _write_setup_stamp(marker, key)
+            _write_setup_stamp(marker, key, output_digest)
     return paths
 
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -413,3 +415,137 @@ def test_current_stamp_needs_no_lock(
     paths = ensure_setup(worktree)
     assert paths == (worktree.resolve() / "bin",)
     assert not (worktree / marker_name).exists()
+
+
+def _setup_run_count(worktree: Path, marker: str = "setup-runs.txt") -> int:
+    path = worktree / marker
+    return len(path.read_text(encoding="utf-8")) if path.is_file() else 0
+
+
+def test_stamp_without_key_command_keeps_todays_key(tmp_path: Path) -> None:
+    """Refs #10364 AC1 — stamp without key_output skips setup when key_command is absent."""
+    worktree = _init_worktree(tmp_path)
+    marker_name = "setup-runs.txt"
+    _write_checks(
+        worktree,
+        {
+            "setup": {
+                "command": _append_setup_run_script(marker_name),
+            },
+        },
+    )
+    checks_bytes = (worktree / CHECKS_RELPATH).read_bytes()
+    key = hashlib.sha256(checks_bytes).hexdigest()
+    marker = target_checks._setup_marker_path(worktree)
+    target_checks._write_setup_stamp(marker, key)
+
+    ensure_setup(worktree)
+    assert _setup_run_count(worktree) == 0
+
+
+def test_key_command_output_change_reruns_setup(tmp_path: Path) -> None:
+    """Refs #10364 AC2 — key_command stdout change reruns setup once more."""
+    worktree = _init_worktree(tmp_path)
+    (worktree / "ver.txt").write_text("a", encoding="utf-8")
+    marker_name = "setup-runs.txt"
+    _write_checks(
+        worktree,
+        {
+            "setup": {
+                "command": _append_setup_run_script(marker_name),
+                "key_command": ["sh", "-c", "cat ver.txt"],
+            },
+        },
+    )
+    ensure_setup(worktree)
+    ensure_setup(worktree)
+    assert _setup_run_count(worktree) == 1
+    (worktree / "ver.txt").write_text("b", encoding="utf-8")
+    ensure_setup(worktree)
+    assert _setup_run_count(worktree) == 2
+
+
+def test_failing_key_command_reuses_existing_setup(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Refs #10364 AC3 — failed key_command reuses stamp without rerunning setup."""
+    worktree = _init_worktree(tmp_path)
+    (worktree / "ver.txt").write_text("a", encoding="utf-8")
+    marker_name = "setup-runs.txt"
+    _write_checks(
+        worktree,
+        {
+            "setup": {
+                "command": _append_setup_run_script(marker_name),
+                "key_command": ["sh", "-c", "cat ver.txt"],
+            },
+        },
+    )
+    ensure_setup(worktree)
+    (worktree / "ver.txt").unlink()
+    ensure_setup(worktree)
+    assert _setup_run_count(worktree) == 1
+    err = capsys.readouterr().err
+    matching = [
+        line
+        for line in err.splitlines()
+        if "setup key_command failed" in line and "reusing existing setup" in line
+    ]
+    assert len(matching) == 1
+
+
+def test_timed_out_key_command_reuses_existing_setup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Refs #10364 AC4 — timed out key_command reuses stamp and does not hang."""
+    monkeypatch.setattr(target_checks, "_SETUP_KEY_COMMAND_TIMEOUT_SEC", 0.5)
+    worktree = _init_worktree(tmp_path)
+    marker_name = "setup-runs.txt"
+    _write_checks(
+        worktree,
+        {
+            "setup": {
+                "command": _append_setup_run_script(marker_name),
+                "key_command": [
+                    "sh",
+                    "-c",
+                    "if [ -f slow ]; then sleep 5; fi; echo v",
+                ],
+            },
+        },
+    )
+    ensure_setup(worktree)
+    (worktree / "slow").write_text("", encoding="utf-8")
+    ensure_setup(worktree)
+    assert _setup_run_count(worktree) == 1
+    err = capsys.readouterr().err
+    assert any(
+        "setup key_command failed" in line and "timed out" in line
+        for line in err.splitlines()
+    )
+
+
+def test_failing_key_command_without_stamp_runs_setup(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Refs #10364 AC5 — failed key_command without stamp runs setup once."""
+    worktree = _init_worktree(tmp_path)
+    marker_name = "setup-runs.txt"
+    _write_checks(
+        worktree,
+        {
+            "setup": {
+                "command": _append_setup_run_script(marker_name),
+                "key_command": ["sh", "-c", "exit 3"],
+            },
+        },
+    )
+    ensure_setup(worktree)
+    assert _setup_run_count(worktree) == 1
+    err = capsys.readouterr().err
+    assert any("running setup without its output" in line for line in err.splitlines())
+    marker = target_checks._setup_marker_path(worktree)
+    stamp = json.loads(marker.read_text(encoding="utf-8"))
+    assert "key_output" not in stamp
