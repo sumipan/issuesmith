@@ -30,6 +30,7 @@ import string
 import subprocess
 import sys
 import tempfile
+import traceback
 from collections.abc import Collection, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -1154,15 +1155,25 @@ def run_requires_loop(
 
     # Gate exception → andon(broken), no repair attempted.
     if result.gate_error is not None:
+        gate_exc = result.gate_error
         summary = (
-            f"requires gate raised exception in step {step_id}: {result.gate_error}"
+            f"requires gate raised exception in step {step_id}: "
+            f"{result.gate_error_id}: {type(gate_exc).__name__}: {gate_exc}"
         )
+        tb = gate_exc.__traceback__
+        if tb is None:
+            evidence = ""
+        else:
+            evidence = "".join(
+                traceback.format_list(traceback.extract_tb(tb)[-3:])
+            )
         full_andon = _FullAndon(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="broken",
             issue=issue_num,
             step=step_id,
             summary=summary,
+            evidence=evidence,
             facts=_make_andon_facts(
                 step_id=step_id,
                 context=eval_context,

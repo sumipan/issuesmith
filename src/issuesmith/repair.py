@@ -36,6 +36,7 @@ class RequiresResult:
     warnings: list = field(default_factory=list)    # non-fail severity (e.g. tests.flaky)
     auto_fixed: list = field(default_factory=list)  # rule_ids auto-fixed this pass
     gate_error: Exception | None = None             # set if any gate raised
+    gate_error_id: str = ""                         # gate id that set gate_error
     source_gate: dict[tuple[str, str, str], str] = field(default_factory=dict)
 
 
@@ -64,7 +65,7 @@ def evaluate_requires(
 
             if isinstance(exc, RetrySignal):
                 raise
-            return RequiresResult(gate_error=exc)
+            return RequiresResult(gate_error=exc, gate_error_id=gate_id)
 
     preexisting = [v for v in all_violations if v.rule_id in preexisting_rule_ids]
     non_preexisting = [
