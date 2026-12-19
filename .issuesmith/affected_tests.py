@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 TIMEOUT_SECONDS = 300
+_CONVENTIONS_DIR = "tests/conventions"
 _FAILED_CASES_ENV = "ISSUESMITH_FAILED_JUNIT_CASES"
 _ALLOWED_CASE_KEYS = frozenset({"id", "file"})
 
@@ -69,6 +70,12 @@ def _module_name(posix_path: str) -> str | None:
 
 def _is_under_fixtures(posix: str) -> bool:
     return posix == "tests/fixtures" or posix.startswith("tests/fixtures/")
+
+
+def _change_triggers_convention_tests(posix: str) -> bool:
+    if posix.startswith("src/"):
+        return True
+    return posix.startswith("tests/") and not _is_under_fixtures(posix)
 
 
 def _collect_tests_under(directory: Path, repo: Path) -> list[str]:
@@ -172,8 +179,11 @@ def parse_failed_junit_cases(root: Path, raw: str) -> list[str]:
 def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
     """Pick existing test_*.py paths for changed files (no git calls)."""
     selected: set[str] = set()
+    include_conventions = False
     for raw in changed:
         posix = raw.replace("\\", "/")
+        if _change_triggers_convention_tests(posix):
+            include_conventions = True
         if _is_under_fixtures(posix):
             continue
 
@@ -193,6 +203,10 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
             mod = _module_name(posix)
             if mod is not None:
                 selected.update(_tests_for_module(root, mod))
+
+    conventions_root = root / _CONVENTIONS_DIR
+    if include_conventions and conventions_root.is_dir():
+        selected.update(_collect_tests_under(conventions_root, root))
 
     return sorted(selected)
 
