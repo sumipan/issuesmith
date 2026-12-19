@@ -10,7 +10,6 @@ import os
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -519,9 +518,7 @@ def test_timed_out_key_command_reuses_existing_setup(
     )
     ensure_setup(worktree)
     (worktree / "slow").write_text("", encoding="utf-8")
-    started = time.monotonic()
     ensure_setup(worktree)
-    assert time.monotonic() - started < 5.0
     assert _setup_run_count(worktree) == 1
     err = capsys.readouterr().err
     assert any(

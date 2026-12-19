@@ -33,6 +33,7 @@ _REPORT_JUNIT = frozenset({"junit"})
 _REPORT_SARIF = frozenset({"sarif"})
 _SETUP_KEYS = frozenset({"command", "inputs", "key_command", "path"})
 _SETUP_KEY_COMMAND_TIMEOUT_SEC = 30.0
+_STDERR_LOG_TAG = "issuesmith"
 _VERSION_KEYS = frozenset({"policy", "bump_command"})
 _VERSION_POLICIES: dict[str, Literal["none", "pyproject", "command"]] = {
     "none": "none",
@@ -480,14 +481,14 @@ def ensure_setup(worktree: Path) -> tuple[Path, ...]:
     if _read_setup_stamp(marker, key, output_digest):
         if key_command_failed is not None:
             print(
-                f"issuesmith: setup key_command failed ({key_command_failed}); "
+                f"{_STDERR_LOG_TAG}: setup key_command failed ({key_command_failed}); "
                 "reusing existing setup",
                 file=sys.stderr,
             )
         return paths
     if key_command_failed is not None:
         print(
-            f"issuesmith: setup key_command failed ({key_command_failed}); "
+            f"{_STDERR_LOG_TAG}: setup key_command failed ({key_command_failed}); "
             "running setup without its output",
             file=sys.stderr,
         )
