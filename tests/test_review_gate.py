@@ -189,6 +189,121 @@ def test_check_transient_over_limit_returns_engine_error(
     assert f"{task_uuid}:cp2.md" not in state
 
 
+_MALFORMED_CP2_REPLY = (
+    "```ghdag\n"
+    "status: failed\n"
+    "code: CP2_FAIL\n"
+    "problems:\n"
+    "  - run: [scripts/start] と commands: を消す\n"
+    "```\n"
+)
+_QUOTED_CP2_REPLY = (
+    "```ghdag\n"
+    "status: failed\n"
+    "code: CP2_FAIL\n"
+    "problems:\n"
+    '  - "run: [scripts/start] と commands: を消す"\n'
+    "```\n"
+)
+
+
+def test_check_malformed_reply_rewritten_returns_review_violation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10353 AC1 — malformed review reply is retried once then mapped to violations."""
+    _patch_review_template_dir(monkeypatch, tmp_path)
+    execute = MagicMock(
+        side_effect=[
+            _EngineProcess(
+                args=[],
+                returncode=0,
+                stdout=_MALFORMED_CP2_REPLY,
+                stderr="",
+                failure_class=None,
+                engine_used="codex",
+            ),
+            _EngineProcess(
+                args=[],
+                returncode=0,
+                stdout=_QUOTED_CP2_REPLY,
+                stderr="",
+                failure_class=None,
+                engine_used="codex",
+            ),
+        ]
+    )
+    monkeypatch.setattr("issuesmith.engine._execute", execute)
+    monkeypatch.setattr(
+        "issuesmith.engine._render_template", lambda *args, **kwargs: "order"
+    )
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {})
+    vs = gate.check("", [])
+    assert execute.call_count == 2
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2"
+    assert vs[0].message == "run: [scripts/start] と commands: を消す"
+
+
+def test_check_malformed_reply_twice_returns_engine_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10353 AC4 — twice-unparseable review reply yields engine_error."""
+    _patch_review_template_dir(monkeypatch, tmp_path)
+    execute = MagicMock(
+        side_effect=[
+            _EngineProcess(
+                args=[],
+                returncode=0,
+                stdout=_MALFORMED_CP2_REPLY,
+                stderr="",
+                failure_class=None,
+                engine_used="codex",
+            ),
+            _EngineProcess(
+                args=[],
+                returncode=0,
+                stdout=_MALFORMED_CP2_REPLY,
+                stderr="",
+                failure_class=None,
+                engine_used="codex",
+            ),
+        ]
+    )
+    monkeypatch.setattr("issuesmith.engine._execute", execute)
+    monkeypatch.setattr(
+        "issuesmith.engine._render_template", lambda *args, **kwargs: "order"
+    )
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {})
+    vs = gate.check("", [])
+    assert execute.call_count == 2
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2.engine_error"
+
+
+def test_check_readable_reply_not_rewritten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10353 AC5 — readable failed reply is not retried."""
+    _patch_review_template_dir(monkeypatch, tmp_path)
+    execute = MagicMock(
+        return_value=_EngineProcess(
+            args=[],
+            returncode=0,
+            stdout=_QUOTED_CP2_REPLY,
+            stderr="",
+            failure_class=None,
+            engine_used="codex",
+        )
+    )
+    monkeypatch.setattr("issuesmith.engine._execute", execute)
+    monkeypatch.setattr(
+        "issuesmith.engine._render_template", lambda *args, **kwargs: "order"
+    )
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {})
+    gate.check("", [])
+    execute.assert_called_once()
+
+
 def test_check_failure_marker_still_returns_review_violation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

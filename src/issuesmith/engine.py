@@ -1806,15 +1806,16 @@ _REPLY_PROBLEMS_EXAMPLE = (
 )
 
 
-def _reply_parse_error_detail(stdout: str) -> str:
-    """Return ghdag parse error text when stdout has a malformed reply block."""
+def _reply_block_error_detail(stdout: str) -> str | None:
+    """Return ghdag reply-block parse error as code and message when parsing fails."""
     try:
         parse_reply_block(stdout)
     except ReplyBlockError as exc:
+        detail = f"{exc.code}: {exc.message}"
         if exc.hint:
-            return f"{exc.message} (hint: {exc.hint})"
-        return exc.message
-    return ""
+            detail += f" (hint: {exc.hint})"
+        return detail
+    return None
 
 
 def _reply_contract_violation(statuses: list[str]) -> str | None:
@@ -1852,6 +1853,10 @@ def _render_reply_retry_order(
         f"- Allowed success codes: {success_list}\n"
         f"- On failure use status: failed with code: {failure_code} "
         f"(from {failure_status})\n"
+        "- Keep the same status, code and every problems item; "
+        "change only the YAML formatting\n"
+        '- Quote any value that contains ": " with double quotes, '
+        "or write it as a block scalar (|)\n"
         "- Each problems entry must be one string: wrap it in single quotes "
         "(double any single quotes inside) or use a block scalar with - |\n"
         "- Quoted or block form lets colons, leading - or *, etc. appear "
@@ -1939,7 +1944,7 @@ def _run_guarded_order(
             violation == "reply block could not be parsed"
             and statuses == [PIPELINE_REPLY_BLOCK_FAILED]
         ):
-            if detail := _reply_parse_error_detail(proc.stdout):
+            if detail := _reply_block_error_detail(proc.stdout):
                 violation = f"{violation}: {detail}"
     if violation is not None:
         print(
@@ -1962,6 +1967,20 @@ def _run_guarded_order(
         _maybe_raise_guarded_transient(
             proc, role=role, tier=tier, template_path=template_path
         )
+        retry_violation = _reply_contract_violation(
+            extract_status_values(proc.stdout)
+        )
+        if retry_violation is None:
+            print(
+                "[issuesmith-engine] reply contract retry result: parsed",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "[issuesmith-engine] reply contract retry result: still invalid: "
+                f"{retry_violation}",
+                file=sys.stderr,
+            )
     _write_llm_output(proc.stdout)
     sys.stderr.write(proc.stderr)
     statuses = extract_status_values(proc.stdout)
