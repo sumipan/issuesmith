@@ -216,10 +216,10 @@ def test_missing_state_uses_first_available_route_engine(
     assert entry.engine == "cursor"
 
 
-def test_explicit_state_engine_remains_pinned_when_paused(
+def test_paused_pinned_engine_falls_back_to_next_route_engine(
     tmp_path, monkeypatch, route_queue_config
 ):
-    """Refs #7837 AC2 — explicit state engine does not fall back when paused."""
+    """Refs #10480 AC1 — paused pinned engine falls back to next route candidate."""
     from issuesmith import queue as qmod
 
     quota_path = tmp_path / "quota.json"
@@ -240,10 +240,114 @@ def test_explicit_state_engine_remains_pinned_when_paused(
     )
     queue_plan = plan(store, _develop_ready_client(101), now=_FIXED_NOW)
     entry = queue_plan.entries[0]
+    assert entry.decision == "dispatch"
+    assert entry.engine == "cursor"
+    assert entry.reason != "engine_paused"
+
+
+def test_paused_pinned_engine_waits_when_every_route_engine_paused(
+    tmp_path, monkeypatch, route_queue_config
+):
+    """Refs #10480 AC2 — all route engines paused waits with full candidate list."""
+    from issuesmith import queue as qmod
+
+    quota_path = tmp_path / "quota.json"
+    engine_path = tmp_path / "engine.yml"
+    _write_quota(quota_path, {"claude": "paused", "cursor": "paused"})
+    _write_explicit_engine_state(engine_path, "implementation", "claude")
+    _patch_plan_gates(monkeypatch, qmod, quota_path, engine_path)
+
+    store = _store(tmp_path)
+    store.enqueue(
+        issue=102,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    queue_plan = plan(store, _develop_ready_client(102), now=_FIXED_NOW)
+    entry = queue_plan.entries[0]
     assert entry.decision == "wait"
     assert entry.reason == "engine_paused"
-    assert "required engine paused: claude (role=implementation)" in entry.detail
-    assert "cursor" not in entry.detail
+    assert (
+        "required engine paused: claude, cursor (role=implementation)" in entry.detail
+    )
+
+
+def test_available_pinned_engine_is_selected(
+    tmp_path, monkeypatch, route_queue_config
+):
+    """Refs #10480 AC3 — available pinned engine wins over route head."""
+    from issuesmith import queue as qmod
+
+    quota_path = tmp_path / "quota.json"
+    engine_path = tmp_path / "engine.yml"
+    _write_quota(quota_path, {"claude": "available", "cursor": "available"})
+    _write_explicit_engine_state(engine_path, "implementation", "cursor")
+    _patch_plan_gates(monkeypatch, qmod, quota_path, engine_path)
+
+    store = _store(tmp_path)
+    store.enqueue(
+        issue=104,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    queue_plan = plan(store, _develop_ready_client(104), now=_FIXED_NOW)
+    entry = queue_plan.entries[0]
+    assert entry.decision == "dispatch"
+    assert entry.engine == "cursor"
+
+
+def test_status_shows_fallback_from_paused_pinned_engine(
+    tmp_path, monkeypatch, route_queue_config, capsys
+):
+    """Refs #10480 AC4 — queue status notes fallback from paused pin."""
+    from issuesmith import queue as qmod
+
+    quota_path = tmp_path / "quota.json"
+    engine_path = tmp_path / "engine.yml"
+    _write_quota(quota_path, {"claude": "paused", "cursor": "available"})
+    _write_explicit_engine_state(engine_path, "implementation", "claude")
+    monkeypatch.setattr(qmod, "QUOTA_STATE_PATH", quota_path)
+    monkeypatch.setattr(qmod, "ENGINE_STATE_PATH", engine_path)
+    monkeypatch.setattr(
+        qmod,
+        "get_forge",
+        lambda **kw: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+
+    store = _store(tmp_path)
+    store.enqueue(
+        issue=105,
+        phase="develop",
+        source="skill",
+        actor_kind="human",
+        priority="normal",
+        requested_by=["alice"],
+        requested_at=_NOW,
+    )
+    code = qmod.main(
+        [
+            "--queue-path",
+            str(tmp_path / "queue.jsonl"),
+            "--state-path",
+            str(tmp_path / "state.json"),
+            "--lock-path",
+            str(tmp_path / "lock"),
+            "status",
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "engine=cursor" in out
+    assert "fallback: pinned engine claude paused (role=implementation)" in out
+    assert "required engine paused" not in out
 
 
 def test_all_route_engines_paused_lists_every_engine(

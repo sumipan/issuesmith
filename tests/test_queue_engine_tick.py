@@ -147,15 +147,6 @@ def _write_engine_state(path, design: str, implementation: str) -> None:
     path.write_text(f"design:\n  engine: {design}\n  model: m\nimplementation:\n  engine: {implementation}\n  model: m\n", encoding="utf-8")
 
 
-def test_required_engines_paused_blocks_on_design_engine(tmp_path):
-    from issuesmith import queue as qmod
-    q = tmp_path / "quota.json"
-    e = tmp_path / "engine.yml"
-    _write_quota(q, {"claude": "paused", "codex": "available"})
-    _write_engine_state(e, "claude", "cursor")
-    assert qmod._required_engines_paused(q, e) == ["claude"]
-
-
 def test_required_engines_paused_ignores_fallback_only_engine(tmp_path):
     from issuesmith import queue as qmod
     q = tmp_path / "quota.json"
@@ -199,42 +190,6 @@ def test_required_engines_paused_same_path_no_duplicate(tmp_path, monkeypatch):
 
 class TestRoleScopedPausedDispatch:
     """AC-4: claude paused with resume_at=null still allows develop(cursor) (#3091)."""
-
-    def test_status_shows_role_in_paused_wait_reason(self, tmp_path, monkeypatch, capsys):
-        from issuesmith import queue as qmod
-
-        quota_path = tmp_path / "quota.json"
-        engine_path = tmp_path / "engine.yml"
-        _write_quota(quota_path, {"claude": "paused"})
-        _write_engine_state(engine_path, "claude", "cursor")
-
-        store = _store(tmp_path)
-        store.enqueue(
-            issue=3086, phase="draft", source="skill", actor_kind="human",
-            priority="normal", requested_by=["alice"], requested_at=_NOW,
-        )
-        monkeypatch.setattr(qmod, "QUOTA_STATE_PATH", quota_path)
-        monkeypatch.setattr(qmod, "ENGINE_STATE_PATH", engine_path)
-        monkeypatch.setattr(
-            qmod,
-            "get_forge",
-            lambda **kw: (_ for _ in ()).throw(RuntimeError("offline")),
-        )
-        code = qmod.main(
-            [
-                "--queue-path",
-                str(tmp_path / "queue.jsonl"),
-                "--state-path",
-                str(tmp_path / "state.json"),
-                "--lock-path",
-                str(tmp_path / "lock"),
-                "status",
-            ]
-        )
-        assert code == 0
-        out = capsys.readouterr().out
-        assert "required engine paused: claude (role=design)" in out
-
 
 # ---------------------------------------------------------------------------
 # #3759: tick API call budget (issue_get memoization / list unification)
