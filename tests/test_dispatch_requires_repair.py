@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -170,6 +171,155 @@ class TestAutoFixRoundLimit:
         block = parse_reply_block(out)
         assert block is not None and block.status == "ok" and block.code == "IMPL_DONE"
         assert repair.launches == []
+        import json
+
+        from issuesmith.config import get_config
+
+        metrics_path = get_config().paths.metrics
+        waived_rows = [
+            json.loads(line)
+            for line in metrics_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+            and json.loads(line).get("event") == "requires_waived"
+        ]
+        assert len(waived_rows) == 1
+        assert waived_rows[0]["rule_ids"] == ["base_freshness.behind_base"]
+        assert (
+            waived_rows[0]["violations"][0]["message"]
+            == gate.check("", [])[0].message
+        )
+
+    def test_lint_fix_without_effect_goes_to_repair(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    ):
+        """Refs #10366 AC4 — ineffective lint fix routes to repair, not waived."""
+        from issuesmith.config import StepConfig
+        from issuesmith.gates.command import CommandLintGate
+        from issuesmith.ops.dispatch import run_requires_loop
+        from tests.test_command_gates import (
+            _install_script,
+            _load_config,
+            _prefix_path,
+            _setup_repo,
+        )
+
+        _origin, clone = _setup_repo(tmp_path)
+        tools = _install_script(
+            tmp_path,
+            "lint.sh",
+            """\
+            #!/bin/sh
+            cat state.txt
+            exit 1
+            """,
+        )
+        _install_script(
+            tmp_path,
+            "fix.sh",
+            """\
+            #!/bin/sh
+            echo after-fix > state.txt
+            exit 0
+            """,
+        )
+        (clone / "state.txt").write_text("before-fix\n", encoding="utf-8")
+        _load_config(tmp_path, monkeypatch)
+        _prefix_path(tools, monkeypatch)
+        gate = CommandLintGate(
+            clone,
+            [str(tools / "lint.sh")],
+            [str(tools / "fix.sh")],
+        )
+        cfg = StepConfig(module="issuesmith.steps.test", requires=("lint",))
+        ctx = {**_make_ctx(), "worktree_path": str(clone)}
+        repair = RepairStepBoundary()
+        with (
+            patch(
+                "issuesmith.ops.dispatch._build_requires_gates",
+                return_value={"lint": gate},
+            ),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+            stand_in_repair_step(repair, andon=Andon(kind="blocked")),
+        ):
+            mock_forge.return_value = _RecordingForge()
+            rc = run_requires_loop(cfg, "p1", ctx)
+        out = capsys.readouterr().out
+        assert rc not in (0, None)
+        assert len(repair.launches) == 1
+        assert "waiving:" not in out
+
+    def test_non_waivable_auto_fixable_at_limit_goes_to_repair(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+    ):
+        """Refs #10366 AC5 — recurring lint fix hits cap then repair, no waiver."""
+        import json
+
+        from issuesmith.config import StepConfig, get_config
+        from issuesmith.gates.command import CommandLintGate
+        from issuesmith.ops.dispatch import run_requires_loop
+        from tests.test_command_gates import (
+            _install_script,
+            _load_config,
+            _prefix_path,
+            _setup_repo,
+        )
+
+        _origin, clone = _setup_repo(tmp_path)
+        tools = _install_script(
+            tmp_path,
+            "lint.sh",
+            """\
+            #!/bin/sh
+            if [ -f .fixed ]; then
+              rm -f .fixed
+              exit 0
+            fi
+            echo broken
+            exit 1
+            """,
+        )
+        _install_script(
+            tmp_path,
+            "fix.sh",
+            """\
+            #!/bin/sh
+            touch .fixed
+            exit 0
+            """,
+        )
+        _load_config(tmp_path, monkeypatch)
+        _prefix_path(tools, monkeypatch)
+        gate = CommandLintGate(
+            clone,
+            [str(tools / "lint.sh")],
+            [str(tools / "fix.sh")],
+        )
+        cfg = StepConfig(module="issuesmith.steps.test", requires=("lint",))
+        ctx = {**_make_ctx(), "worktree_path": str(clone)}
+        repair = RepairStepBoundary()
+        with (
+            patch(
+                "issuesmith.ops.dispatch._build_requires_gates",
+                return_value={"lint": gate},
+            ),
+            patch("issuesmith.ops.dispatch._fetch_fresh_issue_body", return_value=""),
+            patch("issuesmith.ops.dispatch._get_issue_labels", return_value=[]),
+            patch("issuesmith.ops.dispatch.get_forge") as mock_forge,
+            stand_in_repair_step(repair, andon=Andon(kind="blocked")),
+        ):
+            mock_forge.return_value = _RecordingForge()
+            rc = run_requires_loop(cfg, "p1", ctx)
+        out = capsys.readouterr().out
+        assert rc not in (0, None)
+        assert len(repair.launches) == 1
+        assert "waiving:" not in out
+        metrics_path = get_config().paths.metrics
+        if metrics_path.exists():
+            for line in metrics_path.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    assert json.loads(line).get("event") != "requires_waived"
 
     def test_gate_fix_raising_keeps_violation_and_does_not_recurse(self):
         from issuesmith.config import StepConfig

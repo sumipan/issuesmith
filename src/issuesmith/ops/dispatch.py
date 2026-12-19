@@ -907,6 +907,7 @@ def _format_pass_summary(step_id: str, gates: dict[str, object], violations: lis
 
 
 _MAX_AUTO_FIX_ROUNDS = 2
+_WAIVABLE_AT_AUTO_FIX_LIMIT = frozenset({"base_freshness.behind_base"})
 
 
 def _violation_fingerprint(v) -> tuple[str, str, str]:
@@ -1213,18 +1214,36 @@ def run_requires_loop(
         return None
 
     # Try deterministic auto-fixes for auto_fixable violations.
-    # Bounded: every round re-evaluates all gates (full pytest included), and a base
-    # branch that moves every few seconds re-creates base_freshness.behind_base each
-    # time. After _MAX_AUTO_FIX_ROUNDS the remaining auto-fixable violations are
-    # waived (publish rebases onto the base at P3 anyway).
+    # Bounded: every round re-evaluates all gates (full pytest included). Only
+    # rule_ids in _WAIVABLE_AT_AUTO_FIX_LIMIT may be waived at the cap (base is
+    # rebased at P3). Other auto-fixable violations at the cap go to repair.
     has_auto_fixable = any(v.auto_fixable for v in result.blocking)
     if has_auto_fixable and auto_fix_round >= _MAX_AUTO_FIX_ROUNDS:
-        waived = [v for v in result.blocking if v.auto_fixable]
-        print(
-            f"[issuesmith-dispatch] auto-fix round limit ({_MAX_AUTO_FIX_ROUNDS}) reached in step {step_id}; "
-            "waiving: " + ", ".join(v.rule_id for v in waived)
-        )
-        result = replace(result, blocking=[v for v in result.blocking if not v.auto_fixable])
+        waived = [
+            v
+            for v in result.blocking
+            if v.auto_fixable and v.rule_id in _WAIVABLE_AT_AUTO_FIX_LIMIT
+        ]
+        if waived:
+            print(
+                f"[issuesmith-dispatch] auto-fix round limit ({_MAX_AUTO_FIX_ROUNDS}) reached in step {step_id}; "
+                "waiving: " + ", ".join(v.rule_id for v in waived)
+            )
+            _safe_record_metrics(
+                "requires_waived",
+                step_id,
+                issue_num,
+                rule_ids=[v.rule_id for v in waived],
+                origin=origin,
+                violations=waived,
+            )
+        demoted = [
+            replace(v, auto_fixable=False, fix_hint=None)
+            for v in result.blocking
+            if v.auto_fixable and v.rule_id not in _WAIVABLE_AT_AUTO_FIX_LIMIT
+        ]
+        kept = [v for v in result.blocking if not v.auto_fixable]
+        result = replace(result, blocking=[*kept, *demoted])
     elif has_auto_fixable:
         result, inp = apply_auto_fixes(result, gates, inp)
         if not result.blocking:
