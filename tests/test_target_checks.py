@@ -188,6 +188,25 @@ def test_invalid_declaration_raises_config_error(declared_worktree: Path) -> Non
     assert build_exc.value.hint
 
 
+def test_setup_key_command_must_be_string_list(declared_worktree: Path) -> None:
+    """Refs #10364 AC6 — setup.key_command must be a YAML string list."""
+    _write_checks(
+        declared_worktree,
+        {
+            "setup": {
+                "command": ["true"],
+                "key_command": "echo x",
+            },
+        },
+    )
+    with pytest.raises(TargetChecksError) as exc_info:
+        load_target_checks(declared_worktree)
+    assert exc_info.value.code == "CONFIG_ERROR"
+    assert "setup.key_command" in str(exc_info.value)
+    assert exc_info.value.hint is not None
+    assert "list" in exc_info.value.hint.lower()
+
+
 @pytest.mark.parametrize(
     "payload",
     [
