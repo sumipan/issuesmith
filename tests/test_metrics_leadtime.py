@@ -591,3 +591,225 @@ def test_weekly_wait_by_reason_text_matches_json_order(tmp_path, monkeypatch):
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
     assert payload["weeks"][0]["wait_by_reason"] == week["wait_by_reason"]
+
+
+def _andon_raised(*, andon_id: str, issue: int, kind: str, ts: str) -> dict:
+    return {
+        "event": "andon_raised",
+        "ts": ts,
+        "issue": issue,
+        "kind": kind,
+        "andon_id": andon_id,
+    }
+
+
+def _andon_answered(*, andon_id: str, issue: int, kind: str, ts: str) -> dict:
+    return {
+        "event": "andon_answered",
+        "ts": ts,
+        "issue": issue,
+        "kind": kind,
+        "andon_id": andon_id,
+    }
+
+
+def _leadtime_andon_fixture(
+    tmp_path: Path,
+    monkeypatch,
+    *,
+    metrics_rows: list[dict],
+    include_answered: bool,
+) -> tuple[Path, Path, int]:
+    metrics = tmp_path / "metrics.jsonl"
+    queue = tmp_path / "queue.jsonl"
+    issue = 10001
+    andon_id = "a-decision-1"
+    _write_config(tmp_path, monkeypatch, metrics=metrics, queue=queue)
+    _write_jsonl(
+        queue,
+        [_queue_row(issue=issue, requested_at="2026-12-01T10:00:00+09:00")],
+    )
+    parent = "u-10001"
+    rows = [
+        _andon_raised(
+            andon_id=andon_id,
+            issue=issue,
+            kind="decision",
+            ts="2026-12-01T10:05:00+09:00",
+        ),
+        _step_started(
+            parent=parent,
+            issue=issue,
+            step=_DONE_STEP,
+            ts="2026-12-01T10:20:00+09:00",
+        ),
+        _shell(
+            uuid=parent,
+            issue=issue,
+            step=_DONE_STEP,
+            finished="2026-12-01T10:30:00+09:00",
+            wall_time_sec=0,
+        ),
+    ]
+    if include_answered:
+        rows.insert(
+            1,
+            _andon_answered(
+                andon_id=andon_id,
+                issue=issue,
+                kind="decision",
+                ts="2026-12-01T10:25:00+09:00",
+            ),
+        )
+    rows.extend(metrics_rows)
+    _write_jsonl(metrics, rows)
+    return metrics, queue, issue
+
+
+def test_answered_andon_wait_counted_by_kind(tmp_path, monkeypatch):
+    """Refs #10392 AC4."""
+    metrics, queue, _issue = _leadtime_andon_fixture(
+        tmp_path, monkeypatch, metrics_rows=[], include_answered=True
+    )
+    from issuesmith.config import get_config
+
+    result = compute(metrics, queue, config=get_config())
+    week = result["weeks"][0]
+    by_reason = {row["reason"]: row["wait_min"] for row in week["wait_by_reason"]}
+    assert by_reason["andon:decision"] == pytest.approx(20.0)
+    assert by_reason[None] == pytest.approx(10.0)
+
+
+def test_unanswered_andon_counted_until_done(tmp_path, monkeypatch):
+    """Refs #10392 AC5."""
+    metrics, queue, _issue = _leadtime_andon_fixture(
+        tmp_path, monkeypatch, metrics_rows=[], include_answered=False
+    )
+    from issuesmith.config import get_config
+
+    result = compute(metrics, queue, config=get_config())
+    week = result["weeks"][0]
+    by_reason = {row["reason"]: row["wait_min"] for row in week["wait_by_reason"]}
+    assert by_reason["andon:decision"] == pytest.approx(25.0)
+    assert by_reason[None] == pytest.approx(5.0)
+
+
+def test_wait_ratio_excludes_waiting_deps(tmp_path, monkeypatch):
+    """Refs #10392 AC6."""
+    metrics = tmp_path / "metrics.jsonl"
+    queue = tmp_path / "queue.jsonl"
+    issue = 10002
+    request_id = "00000000-0000-4000-8000-000000010002"
+    _write_config(tmp_path, monkeypatch, metrics=metrics, queue=queue)
+    submitted = "2026-12-01T10:00:00+09:00"
+    _write_jsonl(
+        queue,
+        [
+            {
+                **_queue_row(issue=issue, requested_at=submitted),
+                "request_id": request_id,
+                "source": "test",
+                "actor_kind": "automation",
+            },
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason="waiting_deps",
+                observed_at=submitted,
+            ),
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason=None,
+                observed_at="2026-12-01T10:40:00+09:00",
+            ),
+        ],
+    )
+    parent = "u-10002"
+    _write_jsonl(
+        metrics,
+        [
+            _step_started(
+                parent=parent,
+                issue=issue,
+                step=_DONE_STEP,
+                ts="2026-12-01T10:50:00+09:00",
+            ),
+            _shell(
+                uuid=parent,
+                issue=issue,
+                step=_DONE_STEP,
+                finished="2026-12-01T11:00:00+09:00",
+                wall_time_sec=600,
+            ),
+        ],
+    )
+    from issuesmith.config import get_config
+
+    result = compute(metrics, queue, config=get_config())
+    issue_row = result["issues"][0]
+    assert issue_row["deps_wait_min"] == pytest.approx(40.0)
+    assert issue_row["wait_ratio"] == pytest.approx(0.83)
+    assert issue_row["wait_ratio_excl_deps"] == pytest.approx(0.5)
+    week = result["weeks"][0]
+    assert week["wait_ratio_excl_deps_median"] == pytest.approx(0.5)
+
+
+def test_text_shows_wait_ratio_excl_deps(tmp_path, monkeypatch):
+    """Refs #10392 AC7."""
+    metrics = tmp_path / "metrics.jsonl"
+    queue = tmp_path / "queue.jsonl"
+    issue = 10003
+    request_id = "00000000-0000-4000-8000-000000010003"
+    _write_config(tmp_path, monkeypatch, metrics=metrics, queue=queue)
+    submitted = "2026-12-01T10:00:00+09:00"
+    _write_jsonl(
+        queue,
+        [
+            {
+                **_queue_row(issue=issue, requested_at=submitted),
+                "request_id": request_id,
+                "source": "test",
+                "actor_kind": "automation",
+            },
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason="waiting_deps",
+                observed_at=submitted,
+            ),
+            _wait_reason_event(
+                request_id=request_id,
+                issue=issue,
+                reason=None,
+                observed_at="2026-12-01T10:40:00+09:00",
+            ),
+        ],
+    )
+    parent = "u-10003"
+    _write_jsonl(
+        metrics,
+        [
+            _step_started(
+                parent=parent,
+                issue=issue,
+                step=_DONE_STEP,
+                ts="2026-12-01T10:50:00+09:00",
+            ),
+            _shell(
+                uuid=parent,
+                issue=issue,
+                step=_DONE_STEP,
+                finished="2026-12-01T11:00:00+09:00",
+                wall_time_sec=600,
+            ),
+        ],
+    )
+    from issuesmith.config import get_config
+    from issuesmith.metrics_leadtime import format_text
+
+    result = compute(metrics, queue, config=get_config())
+    text = format_text(result)
+    lines = text.splitlines()
+    median_idx = next(i for i, line in enumerate(lines) if line.startswith("  Wait ratio median:"))
+    assert lines[median_idx + 1] == "  Wait ratio median (excl. waiting_deps): 50%"

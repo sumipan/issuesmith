@@ -27,6 +27,8 @@ from issuesmith.metrics_rework import (
     week_info,
 )
 
+WAITING_DEPS_REASON = "waiting_deps"
+
 
 def _queue_requests(queue_path: Path, tz: ZoneInfo) -> dict[int, list[datetime]]:
     by_issue: dict[int, list[datetime]] = defaultdict(list)
@@ -143,6 +145,56 @@ def _dedupe_wait_reason_events(events: list[_WaitReasonEvent]) -> list[_WaitReas
             deduped.append(event)
             prev = key
     return deduped
+
+
+def _andon_wait_intervals(
+    event_rows: list[dict[str, Any]],
+    tz: ZoneInfo,
+) -> list[_WaitReasonEvent]:
+    raised: dict[str, tuple[int, str, datetime]] = {}
+    answered: dict[str, datetime] = {}
+    for row in event_rows:
+        event = row.get("event")
+        andon_id = row.get("andon_id")
+        if not isinstance(andon_id, str) or not andon_id:
+            continue
+        issue = row.get("issue")
+        if not isinstance(issue, int) or isinstance(issue, bool):
+            continue
+        if event == "andon_raised":
+            kind = row.get("kind")
+            if not isinstance(kind, str):
+                continue
+            ts = parse_timestamp(row.get("ts"), tz)
+            if ts is None:
+                continue
+            raised[andon_id] = (issue, kind, ts)
+        elif event == "andon_answered":
+            ts = parse_timestamp(row.get("ts"), tz)
+            if ts is not None:
+                answered[andon_id] = ts
+    out: list[_WaitReasonEvent] = []
+    for andon_id, (issue, kind, start_ts) in raised.items():
+        request_id = f"andon:{andon_id}"
+        out.append(
+            _WaitReasonEvent(
+                request_id=request_id,
+                issue=issue,
+                reason=f"andon:{kind}",
+                observed_at=start_ts,
+            )
+        )
+        end_ts = answered.get(andon_id)
+        if end_ts is not None:
+            out.append(
+                _WaitReasonEvent(
+                    request_id=request_id,
+                    issue=issue,
+                    reason=None,
+                    observed_at=end_ts,
+                )
+            )
+    return out
 
 
 def _clip_interval(
@@ -279,7 +331,9 @@ def compute(
     done_pairs = done_times(all_executions, shell_rows_by_uuid, done_step, tz)
     done_by_issue = _last_done_per_issue(done_pairs)
     queue_by_issue = _queue_requests(queue_path, tz)
-    wait_events = _dedupe_wait_reason_events(_load_wait_reason_events(queue_path, tz))
+    queue_wait_events = _load_wait_reason_events(queue_path, tz)
+    andon_wait_events = _andon_wait_intervals(event_rows, tz)
+    wait_events = _dedupe_wait_reason_events(queue_wait_events + andon_wait_events)
 
     issues_out: list[dict[str, Any]] = []
     no_submission_by_week: dict[str, int] = defaultdict(int)
@@ -298,6 +352,19 @@ def compute(
         run_sec = _run_seconds(issue, submitted, done_ts, all_executions, shell_rows_by_uuid)
         wait_sec = max(lead_sec - run_sec, 0.0)
         wait_ratio = (wait_sec / lead_sec) if lead_sec > 0 else 0.0
+        by_reason = _recorded_wait_seconds_by_reason(
+            wait_events,
+            issue=issue,
+            submitted=submitted,
+            done_ts=done_ts,
+            wait_cap_sec=wait_sec,
+        )
+        deps_sec = by_reason.get(WAITING_DEPS_REASON, 0.0)
+        denom = lead_sec - deps_sec
+        if denom > 0:
+            wait_ratio_excl_deps = round((wait_sec - deps_sec) / denom, 2)
+        else:
+            wait_ratio_excl_deps = 0.0
         row = {
             "issue": issue,
             "submitted_at": submitted.isoformat(),
@@ -307,6 +374,8 @@ def compute(
             "run_min": run_sec / 60.0,
             "wait_min": wait_sec / 60.0,
             "wait_ratio": round(wait_ratio, 2),
+            "deps_wait_min": deps_sec / 60.0,
+            "wait_ratio_excl_deps": wait_ratio_excl_deps,
         }
         issues_out.append(row)
         by_week[week_label].append(row)
@@ -320,6 +389,7 @@ def compute(
         rows = by_week.get(week_label, [])
         leadtimes = [r["leadtime_min"] for r in rows]
         wait_ratios = [r["wait_ratio"] for r in rows]
+        wait_ratios_excl_deps = [r["wait_ratio_excl_deps"] for r in rows]
         top_wait = sorted(
             rows,
             key=lambda r: (-r["wait_min"], r["issue"]),
@@ -349,6 +419,11 @@ def compute(
                 "leadtime_median_min": statistics.median(leadtimes) if leadtimes else None,
                 "leadtime_p90_min": _nearest_rank_percentile(leadtimes, 0.9),
                 "wait_ratio_median": statistics.median(wait_ratios) if wait_ratios else None,
+                "wait_ratio_excl_deps_median": (
+                    statistics.median(wait_ratios_excl_deps)
+                    if wait_ratios_excl_deps
+                    else None
+                ),
                 "no_submission": no_submission_by_week.get(week_label, 0),
                 "top_wait": top_payload,
                 "wait_by_reason": wait_by_reason,
@@ -377,6 +452,11 @@ def format_text(result: Mapping[str, Any]) -> str:
         wr = week.get("wait_ratio_median")
         wr_text = f"{wr:.0%}" if wr is not None else "n/a"
         lines.append(f"  Wait ratio median: {wr_text}")
+        wr_excl = week.get("wait_ratio_excl_deps_median")
+        wr_excl_text = f"{wr_excl:.0%}" if wr_excl is not None else "n/a"
+        lines.append(
+            f"  Wait ratio median (excl. waiting_deps): {wr_excl_text}"
+        )
         lines.append(f"  No submission record: {week.get('no_submission', 0)}")
         lines.append("  Top waits:")
         for row in week.get("top_wait") or []:

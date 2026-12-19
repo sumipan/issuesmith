@@ -76,6 +76,8 @@ DONE_DIR = _cfg.paths.done_dir
 EXEC_PATH = _cfg.paths.exec_jsonl
 QUOTA_STATE_PATH = _cfg.paths.quota_state
 
+WAITING_DEPS_REASON = "waiting_deps"
+
 
 def _global_blocks(snap: QueueSnapshot) -> tuple[QueueBlock, ...]:
     return tuple(b for b in snap.blocks if b.scope == "all")
@@ -1097,6 +1099,13 @@ def _sync_waiting_deps(
     verdicts = _waiting_deps_verdicts(store, client, snap, only=only)
     transition = waiting_deps_transition(snap, verdicts, now=now)
     applied = store.apply_waiting_deps(transition)
+    transitions: dict[str, tuple[int, str | None]] = {}
+    for entry in applied.park:
+        transitions[entry.request_id] = (entry.issue, WAITING_DEPS_REASON)
+    for entry in applied.restore:
+        transitions[entry.request_id] = (entry.issue, None)
+    if transitions:
+        store.record_wait_reasons(transitions, _plan_observed_at(now))
     _apply_waiting_deps_labels(client, applied)
     return applied
 
@@ -2893,6 +2902,8 @@ def _cmd_dequeue(args: argparse.Namespace) -> int:
 
     req = store.effective_request(snap, request_id)
     issue_num = req.issue if req is not None else None
+    if req is not None:
+        _record_wait_reason_ended(store, request_id, req.issue, now=_now_jst())
     store.complete(request_id, "dequeued", extra_meta={"reason": reason})
 
     if req is not None:
