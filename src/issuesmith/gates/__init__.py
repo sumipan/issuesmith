@@ -28,7 +28,7 @@ def is_non_repairable_rule_id(rule_id: str) -> bool:
     if rule_id in ENVIRONMENT_RULE_IDS:
         return True
     return rule_id.startswith("review.") and rule_id.endswith(
-        (".engine_error", ".revert_failed")
+        (".engine_error", ".revert_failed", ".write_failed")
     )
 
 

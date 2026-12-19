@@ -264,6 +264,15 @@ _EN_MESSAGES: dict[str, str] = {
         " (re-check after dependency #{dep} merged)\n\n{references}"
     ),
     "dep.deletion_refs_lead": "After #{dep} merged, ",
+    # gates/review
+    "review.passed": (
+        "## Review result: PASS\n\n"
+        "Step {step} passed review. The acceptance criteria are checked."
+    ),
+    "review.passed_rereview": (
+        "## Review result: PASS (re-review)\n\n"
+        "Step {step} passed re-review. Previous findings:\n{findings}"
+    ),
     # scope_gate
     "scope_gate.preflight_contradiction": (
         "\n**Exceeded after passing the pre-gate = gate contradiction**: this Issue passed"
