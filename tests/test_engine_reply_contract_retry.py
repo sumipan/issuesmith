@@ -10,7 +10,9 @@ import pytest
 from ghdag.dag import REPLY_BLOCK_INFO, ReplyBlockError, parse_reply_block
 
 from issuesmith.engine import (
+    _REPLY_PROBLEMS_EXAMPLE,
     PIPELINE_REPLY_BLOCK_FAILED,
+    _render_reply_retry_order,
     _run_guarded_order,
     extract_status_values,
 )
@@ -210,3 +212,123 @@ def test_retry_writes_only_retry_stdout_to_sink() -> None:
     block = parse_reply_block(body)
     assert block is not None and block.code == "REPAIR_DONE"
     assert REPLY_BLOCK_INFO in body
+
+
+_UNQUOTED_COLON_PROBLEMS = (
+    "```ghdag\n"
+    "status: failed\n"
+    "code: CP2\n"
+    "problems:\n"
+    "  - a: b c: d\n"
+    "```\n"
+)
+_NON_STRING_PROBLEMS = (
+    "```ghdag\n"
+    "status: failed\n"
+    "code: CP2\n"
+    "problems:\n"
+    "  - file: a.py\n"
+    "```\n"
+)
+_CP2_WELLFORMED = "```ghdag\nstatus: failed\ncode: CP2\n```\n"
+
+
+def test_retry_order_carries_yaml_error_for_unquoted_colons() -> None:
+    """Refs #10350 AC1 — retry order cites YAML parse location for bad problems."""
+    calls: list[dict[str, object]] = []
+
+    def fake_execute(role, content, **kwargs):
+        calls.append({"role": role, "content": content, **kwargs})
+        if len(calls) == 1:
+            return _make_proc(0, _UNQUOTED_COLON_PROBLEMS)
+        return _make_proc(0, _CP2_WELLFORMED)
+
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch("issuesmith.engine._execute", side_effect=fake_execute),
+    ):
+        _run_guarded_order(
+            "review",
+            "fake.md",
+            [],
+            ["CP2_DONE"],
+            "CP2_FAILED",
+        )
+
+    retry = str(calls[1]["content"])
+    assert "reply block could not be parsed: invalid YAML in reply block" in retry
+    assert "line 4" in retry
+
+
+def test_retry_order_carries_non_string_problems_error() -> None:
+    """Refs #10350 AC2 — retry order cites non-string problems entries."""
+    calls: list[dict[str, object]] = []
+
+    def fake_execute(role, content, **kwargs):
+        calls.append({"role": role, "content": content, **kwargs})
+        if len(calls) == 1:
+            return _make_proc(0, _NON_STRING_PROBLEMS)
+        return _make_proc(0, _CP2_WELLFORMED)
+
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch("issuesmith.engine._execute", side_effect=fake_execute),
+    ):
+        _run_guarded_order(
+            "review",
+            "fake.md",
+            [],
+            ["CP2_DONE"],
+            "CP2_FAILED",
+        )
+
+    retry = str(calls[1]["content"])
+    assert "problems entries must be strings" in retry
+
+
+def test_retry_order_problems_example_parses_as_strings() -> None:
+    """Refs #10350 AC3 — embedded problems example is valid reply-block YAML."""
+    retry = _render_reply_retry_order(
+        "body", "reply block could not be parsed", ["CP2_DONE"], "CP2_FAILED"
+    )
+    assert _REPLY_PROBLEMS_EXAMPLE in retry
+    text = (
+        f"```ghdag\nstatus: failed\ncode: CP2\n{_REPLY_PROBLEMS_EXAMPLE}```\n"
+    )
+    block = parse_reply_block(text)
+    assert block is not None
+    assert block.status == "failed"
+    assert block.code == "CP2"
+    assert block.problems == (
+        "src/a.py: the check is missing: add it",
+        "- multi-line finding: kept as one string",
+    )
+
+
+def test_missing_reply_block_retry_keeps_violation_and_single_retry() -> None:
+    """Refs #10350 AC4 — missing block keeps summary; only one retry."""
+    plain_body = "Completed review with no reply fence.\n"
+    execute = MagicMock(
+        side_effect=[
+            _make_proc(0, plain_body),
+            _make_proc(0, plain_body),
+        ]
+    )
+
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch("issuesmith.engine._execute", execute),
+    ):
+        rc, _stdout = _run_guarded_order(
+            "review",
+            "fake.md",
+            [],
+            ["CP2_DONE"],
+            "CP2_FAILED",
+        )
+
+    assert rc == 1
+    assert execute.call_count == 2
+    retry = str(execute.call_args_list[1].args[1])
+    assert "no reply block with a status code was found" in retry
+    assert "invalid YAML" not in retry
