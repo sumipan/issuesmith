@@ -1798,6 +1798,24 @@ def _write_llm_output(text: str) -> None:
 
 _REPLY_RETRY_TAIL_CHARS = 4000
 
+_REPLY_PROBLEMS_EXAMPLE = (
+    "problems:\n"
+    "  - 'src/a.py: the check is missing: add it'\n"
+    "  - |\n"
+    "    - multi-line finding: kept as one string\n"
+)
+
+
+def _reply_parse_error_detail(stdout: str) -> str:
+    """Return ghdag parse error text when stdout has a malformed reply block."""
+    try:
+        parse_reply_block(stdout)
+    except ReplyBlockError as exc:
+        if exc.hint:
+            return f"{exc.message} (hint: {exc.hint})"
+        return exc.message
+    return ""
+
 
 def _reply_contract_violation(statuses: list[str]) -> str | None:
     """Return a one-line violation summary when reply shape is malformed, else None."""
@@ -1834,6 +1852,12 @@ def _render_reply_retry_order(
         f"- Allowed success codes: {success_list}\n"
         f"- On failure use status: failed with code: {failure_code} "
         f"(from {failure_status})\n"
+        "- Each problems entry must be one string: wrap it in single quotes "
+        "(double any single quotes inside) or use a block scalar with - |\n"
+        "- Quoted or block form lets colons, leading - or *, etc. appear "
+        "literally inside an entry\n"
+        "Example problems list:\n"
+        f"{_REPLY_PROBLEMS_EXAMPLE}"
     )
 
 
@@ -1911,6 +1935,12 @@ def _run_guarded_order(
     violation: str | None = None
     if proc.returncode == 0 and (proc.stdout or "").strip():
         violation = _reply_contract_violation(statuses)
+        if (
+            violation == "reply block could not be parsed"
+            and statuses == [PIPELINE_REPLY_BLOCK_FAILED]
+        ):
+            if detail := _reply_parse_error_detail(proc.stdout):
+                violation = f"{violation}: {detail}"
     if violation is not None:
         print(
             f"[issuesmith-engine] reply contract retry: {violation}",
