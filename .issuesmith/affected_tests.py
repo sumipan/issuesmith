@@ -72,12 +72,6 @@ def _is_under_fixtures(posix: str) -> bool:
     return posix == "tests/fixtures" or posix.startswith("tests/fixtures/")
 
 
-def _change_triggers_convention_tests(posix: str) -> bool:
-    if posix.startswith("src/"):
-        return True
-    return posix.startswith("tests/") and not _is_under_fixtures(posix)
-
-
 def _collect_tests_under(directory: Path, repo: Path) -> list[str]:
     if not directory.is_dir():
         return []
@@ -182,7 +176,9 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
     include_conventions = False
     for raw in changed:
         posix = raw.replace("\\", "/")
-        if _change_triggers_convention_tests(posix):
+        if posix.startswith("src/") or (
+            posix.startswith("tests/") and not _is_under_fixtures(posix)
+        ):
             include_conventions = True
         if _is_under_fixtures(posix):
             continue
@@ -204,9 +200,8 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
             if mod is not None:
                 selected.update(_tests_for_module(root, mod))
 
-    conventions_root = root / _CONVENTIONS_DIR
-    if include_conventions and conventions_root.is_dir():
-        selected.update(_collect_tests_under(conventions_root, root))
+    if include_conventions:
+        selected.update(_collect_tests_under(root / _CONVENTIONS_DIR, root))
 
     return sorted(selected)
 
