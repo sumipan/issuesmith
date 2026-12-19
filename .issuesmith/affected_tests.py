@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
 TIMEOUT_SECONDS = 300
+_CONVENTIONS_DIR = "tests/conventions"
 _FAILED_CASES_ENV = "ISSUESMITH_FAILED_JUNIT_CASES"
 _ALLOWED_CASE_KEYS = frozenset({"id", "file"})
 
@@ -172,8 +173,13 @@ def parse_failed_junit_cases(root: Path, raw: str) -> list[str]:
 def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
     """Pick existing test_*.py paths for changed files (no git calls)."""
     selected: set[str] = set()
+    include_conventions = False
     for raw in changed:
         posix = raw.replace("\\", "/")
+        if posix.startswith("src/") or (
+            posix.startswith("tests/") and not _is_under_fixtures(posix)
+        ):
+            include_conventions = True
         if _is_under_fixtures(posix):
             continue
 
@@ -193,6 +199,9 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
             mod = _module_name(posix)
             if mod is not None:
                 selected.update(_tests_for_module(root, mod))
+
+    if include_conventions:
+        selected.update(_collect_tests_under(root / _CONVENTIONS_DIR, root))
 
     return sorted(selected)
 

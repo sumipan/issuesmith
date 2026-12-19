@@ -225,3 +225,90 @@ def test_changed_files_without_origin_main_raises(
     _git(repo, "init", "-q")
     with pytest.raises(RuntimeError):
         affected_tests.changed_files(repo)
+
+
+def test_conventions_added_when_src_changes(
+    tmp_path: Path, affected_tests
+) -> None:
+    """Refs #10490 — src/ changes include tests under tests/conventions/."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "src/pkg/foo.py")
+    _touch(repo, "tests/test_foo.py")
+    _touch(repo, "tests/conventions/test_x.py")
+
+    with_foo = affected_tests.select_tests(repo, ["src/pkg/foo.py"])
+    assert with_foo == [
+        "tests/conventions/test_x.py",
+        "tests/test_foo.py",
+    ]
+
+    only_new = affected_tests.select_tests(repo, ["src/pkg/new.py"])
+    assert only_new == ["tests/conventions/test_x.py"]
+
+
+def test_conventions_added_when_test_changes(
+    tmp_path: Path, affected_tests
+) -> None:
+    """Refs #10490 — tests/ changes include tests under tests/conventions/."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "tests/a/test_b.py")
+    _touch(repo, "tests/conventions/test_x.py")
+
+    assert affected_tests.select_tests(repo, ["tests/a/test_b.py"]) == [
+        "tests/a/test_b.py",
+        "tests/conventions/test_x.py",
+    ]
+
+
+def test_conventions_not_added_for_docs_only(
+    tmp_path: Path, affected_tests
+) -> None:
+    """Refs #10490 — doc-only changes do not select convention tests."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "docs/guide.md", "# guide\n")
+    _touch(repo, "README.md", "# readme\n")
+    _touch(repo, "tests/conventions/test_x.py")
+
+    assert affected_tests.select_tests(
+        repo, ["docs/guide.md", "README.md"]
+    ) == []
+
+
+def test_no_conventions_dir_keeps_selection(
+    tmp_path: Path, affected_tests
+) -> None:
+    """Refs #10490 — without tests/conventions/, selection is unchanged."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "src/pkg/foo.py")
+    _touch(repo, "tests/test_foo.py")
+
+    assert affected_tests.select_tests(repo, ["src/pkg/foo.py"]) == [
+        "tests/test_foo.py",
+    ]
+
+
+def test_diagnostic_cases_skip_conventions(
+    tmp_path: Path, affected_tests, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #10490 — diagnostic JUnit path does not pull in convention tests."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "tests/test_foo.py")
+    _touch(repo, "tests/conventions/test_x.py")
+    run_mock = mock.MagicMock(return_value=0)
+
+    raw = '[{"id":"tests.test_foo::test_foo","file":"tests/test_foo.py"}]'
+    monkeypatch.setenv("ISSUESMITH_FAILED_JUNIT_CASES", raw)
+    monkeypatch.chdir(repo)
+    with mock.patch.object(affected_tests, "run_pytest", run_mock):
+        code = affected_tests.main(["-q"])
+
+    assert code == 0
+    run_mock.assert_called_once()
+    args = run_mock.call_args[0][0]
+    assert args.count("tests/test_foo.py::test_foo") == 1
+    assert not any("tests/conventions" in arg for arg in args)
