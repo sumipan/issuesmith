@@ -11,7 +11,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Sequence, TypeVar
 from urllib.parse import unquote
@@ -607,9 +607,29 @@ class CommandLintGate:
         )]
 
     def fix(self, inp: ContractInput) -> ContractInput:
-        if self._fix_command:
-            run_command(self._root, self._fix_command)
-        return inp
+        if not self._fix_command:
+            return inp
+        from issuesmith.repair import AutoFixIncomplete
+
+        fix_rc, fix_output = run_command(self._root, self._fix_command)
+        remaining = self.check(inp.body, inp.labels)
+        if fix_rc == 0 and not remaining:
+            return inp
+        if fix_rc != 0 and not remaining:
+            remaining = [
+                Violation(
+                    rule_id="lint.command_failure",
+                    severity="fail",
+                    message=f"fix_command exited with {fix_rc}\n{_tail(fix_output)}",
+                    location=None,
+                    auto_fixable=False,
+                    fix_hint=None,
+                )
+            ]
+        remaining = [
+            replace(v, auto_fixable=False, fix_hint=None) for v in remaining
+        ]
+        raise AutoFixIncomplete(remaining)
 
 
 class CommandTestsGate:

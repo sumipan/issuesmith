@@ -226,6 +226,95 @@ def test_lint_fix_command_runs_once_then_check_passes(
     assert gate.check("", []) == []
 
 
+def test_lint_fix_without_effect_raises_incomplete(
+    command_repo: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #10366 AC1 — fix_command succeeds but lint still fails."""
+    _origin, clone = command_repo
+    tools = _install_script(
+        tmp_path,
+        "lint.sh",
+        """\
+        #!/bin/sh
+        cat state.txt
+        exit 1
+        """,
+    )
+    _install_script(
+        tmp_path,
+        "fix.sh",
+        """\
+        #!/bin/sh
+        echo after-fix > state.txt
+        exit 0
+        """,
+    )
+    (clone / "state.txt").write_text("before-fix\n", encoding="utf-8")
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    from issuesmith.gates.base import ContractInput
+    from issuesmith.repair import AutoFixIncomplete
+
+    gate = CommandLintGate(
+        clone,
+        [str(tools / "lint.sh")],
+        [str(tools / "fix.sh")],
+    )
+    with pytest.raises(AutoFixIncomplete) as raised:
+        gate.fix(ContractInput(body=""))
+    remaining = raised.value.remaining
+    assert len(remaining) == 1
+    assert remaining[0].rule_id == "lint.command_failure"
+    assert remaining[0].auto_fixable is False
+    assert "after-fix" in remaining[0].message
+    assert "before-fix" not in remaining[0].message
+
+
+def test_lint_fix_command_failure_raises_incomplete(
+    command_repo: tuple[Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refs #10366 AC2 — fix_command exits non-zero while lint still fails."""
+    _origin, clone = command_repo
+    tools = _install_script(
+        tmp_path,
+        "lint.sh",
+        """\
+        #!/bin/sh
+        echo broken
+        exit 1
+        """,
+    )
+    _install_script(
+        tmp_path,
+        "fix.sh",
+        """\
+        #!/bin/sh
+        echo fix crashed
+        exit 3
+        """,
+    )
+    _load_config(tmp_path, monkeypatch)
+    _prefix_path(tools, monkeypatch)
+    from issuesmith.gates.base import ContractInput
+    from issuesmith.repair import AutoFixIncomplete
+
+    gate = CommandLintGate(
+        clone,
+        [str(tools / "lint.sh")],
+        [str(tools / "fix.sh")],
+    )
+    with pytest.raises(AutoFixIncomplete) as raised:
+        gate.fix(ContractInput(body=""))
+    remaining = raised.value.remaining
+    assert len(remaining) == 1
+    assert remaining[0].rule_id == "lint.command_failure"
+    assert remaining[0].auto_fixable is False
+
+
 def test_missing_executable_raises_command_start_error(
     command_repo: tuple[Path, Path],
     tmp_path: Path,

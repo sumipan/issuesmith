@@ -16,15 +16,26 @@ because they need the same raise_andon / RetrySignal machinery.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import Violation
 
 
 def _violation_fingerprint(v) -> tuple[str, str, str]:
     return (v.rule_id, v.location or "", v.message)
+
+
+class AutoFixIncomplete(IssuesmithError, Exception):
+    """Gate fix() ran but violations remain."""
+
+    code = "FAILED"
+
+    def __init__(self, remaining: list) -> None:
+        self.remaining = remaining
+        super().__init__("auto-fix incomplete")
 
 
 @dataclass
@@ -97,6 +108,7 @@ def apply_auto_fixes(
     """
     still_blocking = []
     auto_fixed = list(result.auto_fixed)
+    source_gate = dict(result.source_gate)
 
     for v in result.blocking:
         if not v.auto_fixable:
@@ -109,6 +121,12 @@ def apply_auto_fixes(
                 inp = gate.fix(inp)
                 auto_fixed.append(v.rule_id)
                 continue
+            except AutoFixIncomplete as exc:
+                for rv in exc.remaining:
+                    replaced = replace(rv, auto_fixable=False, fix_hint=None)
+                    still_blocking.append(replaced)
+                    source_gate[_violation_fingerprint(replaced)] = gate_id
+                continue
             except Exception:
                 pass
         still_blocking.append(v)
@@ -118,7 +136,7 @@ def apply_auto_fixes(
         preexisting=result.preexisting,
         warnings=result.warnings,
         auto_fixed=auto_fixed,
-        source_gate=result.source_gate,
+        source_gate=source_gate,
     )
     return updated, inp
 
@@ -133,7 +151,7 @@ def record_metrics(
     origin: str | None = None,
     violations: Sequence[Violation] | None = None,
 ) -> None:
-    """Append a requires_check or requires_repair event to the metrics file."""
+    """Append requires_check, requires_repair, or requires_waived to the metrics file."""
     from issuesmith.metrics_events import append_event, serialize_violations
 
     payload: dict = {"event": event, "step": step_id, "issue": issue_num}
@@ -146,4 +164,10 @@ def record_metrics(
     append_event(path, payload)
 
 
-__all__ = ["RequiresResult", "evaluate_requires", "apply_auto_fixes", "record_metrics"]
+__all__ = [
+    "AutoFixIncomplete",
+    "RequiresResult",
+    "evaluate_requires",
+    "apply_auto_fixes",
+    "record_metrics",
+]
