@@ -239,7 +239,7 @@ def test_list_open_skips_comments_without_andon_block():
         issues=[{"number": 5}],
         comments=[{"body": "regular comment", "id": 1}],
     )
-    with patch("issuesmith.andon._iter_open_andon_issues") as mock_iter:
+    with patch("issuesmith.andon.iter_open_andon_issues") as mock_iter:
         mock_iter.return_value = iter([{"number": 5}])
         client._stored_comments = [{"body": "regular comment", "id": 1}]
         result = list_open(client)
@@ -262,7 +262,7 @@ def test_answer_rejects_unknown_answered_by(tmp_path):
 def test_answer_raises_if_andon_not_found():
     client = _fake_client(comments=[{"body": "no andon here", "id": 1}])
     with (
-        patch("issuesmith.andon._iter_open_andon_issues") as mock_iter,
+        patch("issuesmith.andon.iter_open_andon_issues") as mock_iter,
     ):
         mock_iter.return_value = iter([{"number": 5}])
         client._stored_comments = [{"body": "no andon here", "id": 1}]

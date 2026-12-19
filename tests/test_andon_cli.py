@@ -75,7 +75,7 @@ def test_dispatch_event_not_called_on_answer():
     a = _make_andon()
     client = _fake_client_with_andon(a)
     with (
-        patch("issuesmith.andon._iter_open_andon_issues") as mock_iter,
+        patch("issuesmith.andon.iter_open_andon_issues") as mock_iter,
         patch("issuesmith.andon._write_metrics"),
         patch("issuesmith.resume.resume", return_value=0),
     ):
@@ -201,7 +201,7 @@ def test_cli_answer_resume_nonzero_exits_1(capsys):
         patch("issuesmith.andon._write_metrics"),
         patch("issuesmith.andon.resume", return_value=1),
         patch(
-            "issuesmith.andon._iter_open_andon_issues",
+            "issuesmith.andon.iter_open_andon_issues",
             return_value=iter([{"number": andon.issue}]),
         ),
     ):
@@ -224,7 +224,7 @@ def test_cli_answer_resume_exception_exits_1(capsys):
         patch("issuesmith.andon._write_metrics"),
         patch("issuesmith.andon.resume", side_effect=RuntimeError("boom")),
         patch(
-            "issuesmith.andon._iter_open_andon_issues",
+            "issuesmith.andon.iter_open_andon_issues",
             return_value=iter([{"number": andon.issue}]),
         ),
     ):
@@ -247,7 +247,7 @@ def test_cli_answer_resume_ok_prints_answered(capsys):
         patch("issuesmith.andon._write_metrics"),
         patch("issuesmith.andon.resume", return_value=0),
         patch(
-            "issuesmith.andon._iter_open_andon_issues",
+            "issuesmith.andon.iter_open_andon_issues",
             return_value=iter([{"number": andon.issue}]),
         ),
     ):

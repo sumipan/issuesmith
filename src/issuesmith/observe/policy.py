@@ -772,9 +772,9 @@ def execute(
 
     if client is not None:
         try:
-            from issuesmith.andon import _iter_open_andon_issues, write_closed_andons
+            from issuesmith.andon import iter_open_andon_issues, write_closed_andons
 
-            open_numbers = {int(issue["number"]) for issue in _iter_open_andon_issues(client)}
+            open_numbers = {int(issue["number"]) for issue in iter_open_andon_issues(client)}
             dropped = store.sync_open_andon_issues(open_numbers, commit=False)
             if dropped is None:
                 store.sync_open_andon_issues(open_numbers, commit=True)

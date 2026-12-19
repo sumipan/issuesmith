@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runtime_checkable
 
@@ -632,7 +634,7 @@ def _without_andon(kind: str) -> Callable[[IssueState], IssueState]:
     return lambda st: replace(st, andon_kinds=st.andon_kinds - {kind})
 
 
-def _iter_open_andon_issues(client: Any) -> Iterator[dict]:
+def iter_open_andon_issues(client: Any) -> Iterator[dict]:
     """Yield open Issues that carry at least one andon-* attention label."""
     ns = _ns()
     seen: set[int] = set()
@@ -683,7 +685,7 @@ def _fold_open_entries(comments: list[dict]) -> list[_OpenEntry]:
 
 def _iter_open_entries(client: Any) -> Iterator[_OpenEntry]:
     """Yield unanswered andons of open andon Issues, fetching each Issue's comments once."""
-    for issue in _iter_open_andon_issues(client):
+    for issue in iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
         yield from _fold_open_entries(comments)
 
@@ -1007,9 +1009,7 @@ def _resolve_incident(andon: Andon, *, task_uuid: str = "") -> str:
         return andon.incident
     if task_uuid:
         return f"task:{task_uuid}"
-    from issuesmith.metrics_events import _utc_ts
-
-    return f"andon:{andon.id}@{_utc_ts()}"
+    return f"andon:{andon.id}@{datetime.now(timezone.utc).isoformat()}"
 
 
 def _post_andon_comment(
@@ -1058,9 +1058,8 @@ def raise_step_andon(
     metrics_path: Path | None = None,
 ) -> None:
     """Raise andon from a step process: comment, attention label, metrics only (no phase record)."""
-    from issuesmith.metrics_events import _parent_uuid
-
-    posted = _post_andon_comment(client, andon, task_uuid=_parent_uuid())
+    task_uuid = os.environ.get("GHDAG_TASK_UUID", "").strip()
+    posted = _post_andon_comment(client, andon, task_uuid=task_uuid)
     ns = andon_namespace(posted.andon)
     if ns != _ns():
         client.issue_update(
@@ -1145,7 +1144,7 @@ def list_open(client: Any) -> list[Andon]:
 def list_open_records(client: Any) -> list[dict[str, Any]]:
     """Return list_open() as dicts with enrichment fields and comment metadata."""
     records: list[dict[str, Any]] = []
-    for issue in _iter_open_andon_issues(client):
+    for issue in iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
         for e in _fold_open_entries(comments):
             row = _enrich_andon_record(
@@ -1190,7 +1189,7 @@ def answer(
 
     target: Andon | None = None
     incident = ""
-    for issue in _iter_open_andon_issues(client):
+    for issue in iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
         incident = _open_incident(comments, andon_id)
         for comment in comments:
@@ -1255,7 +1254,7 @@ def answer_if_open(
             comments = list(client.get_issue_comments(target.issue))
             incident = _open_incident(comments, andon_id)
     else:
-        for issue in _iter_open_andon_issues(client):
+        for issue in iter_open_andon_issues(client):
             comments = list(client.get_issue_comments(issue["number"]))
             incident = _open_incident(comments, andon_id)
             for comment in comments:
@@ -1426,5 +1425,6 @@ def write_closed_andons(
 
 __all__ = [
     "Andon",
+    "iter_open_andon_issues",
     "raise_andon",
 ]

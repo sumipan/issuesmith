@@ -491,12 +491,12 @@ def test_execute_label_removed_not_repeated(tmp_path, monkeypatch):
         incident=f"andon:{issue}:p2@2026-01-01T00:00:02Z",
     )
     raise_andon(client, second, metrics_path=metrics)
-    from issuesmith.andon import _iter_open_andon_issues
+    from issuesmith.andon import iter_open_andon_issues
 
-    assert list(_iter_open_andon_issues(client))
+    assert list(iter_open_andon_issues(client))
     execute([], store, sinks=[], client=client)
     project_issue(client, issue, clear_andon_labels)
-    assert not list(_iter_open_andon_issues(client))
+    assert not list(iter_open_andon_issues(client))
     execute([], store, sinks=[], client=client)
     closed_all = _closed_rows(metrics)
     assert len(closed_all) == 2
