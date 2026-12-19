@@ -37,6 +37,8 @@ issuesmith gate-preflight --step <step> --body-file <file> [--labels-file <file>
 
 `<step>` is a key from `issuesmith config show` → `steps`. On failure, fix the body using `fix_hint` from the command.
 
+For Issue bodies produced at a `steps.<id>.verify: design_doc` step, run the full design-doc gate bundle on the draft with `issuesmith verify <step> --body-file <file> --json` (not `gate-preflight --step`, which only covers that step's `requires` issue gates). Read scope limits from the JSON `limits` field instead of copying threshold numbers into the document.
+
 ## Create the Issue
 
 ```bash

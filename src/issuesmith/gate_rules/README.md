@@ -182,3 +182,15 @@ Stdout is one JSON object: `step`, `violations`, and `skipped`. Each violation i
   "skipped": ["base_freshness", "deps", "tests"]
 }
 ```
+
+## verify --body-file
+
+Use `python -m issuesmith verify <step> --body-file <path>` to run the same design-doc checks as post-step `verify` on a draft body without a forge Issue number. This calls `collect_violations` (the shared B1 gate bundle plus host `requires` issue gates), not `gate-preflight --step`, which only runs `steps.<id>.requires` issue-kind gates.
+
+```bash
+python -m issuesmith verify b1 --body-file body.md
+python -m issuesmith verify b1 --body-file body.md --labels-file labels.txt --json
+python -m issuesmith verify b1 42 --body-file body.md --json
+```
+
+With `--json`, stdout is one object: `step`, `issue` (int or null), `violations` (each element is a `Violation` via `dataclasses.asdict`), and `limits`. The `limits.scope_size` fields come from `issuesmith.yaml` `scope_size`. The `limits.scope_gate` fields follow the same metadata override path as the `scope_breadth` gate (`scope_gate` in the Issue YAML front matter overrides config defaults). Deterministic recovery is not applied on this path; `auto_fixable` on each violation indicates what full `verify` could fix on GitHub. Exit code is **1** when any violation has `severity: fail`, otherwise **0**. Missing `--body-file` or `--labels-file` paths yield `error[NOT_FOUND]:` with exit code **1** and empty stdout.
