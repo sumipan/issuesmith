@@ -439,7 +439,6 @@ def test_execute_first_run_writes_no_andon_closed(tmp_path, monkeypatch):
 
 def test_execute_label_removed_not_repeated(tmp_path, monkeypatch):
     """Refs #10377 AC9."""
-    import time
     from dataclasses import replace
 
     from issuesmith.andon import Andon, raise_andon
@@ -448,6 +447,18 @@ def test_execute_label_removed_not_repeated(tmp_path, monkeypatch):
     from issuesmith.projection import IssueState
 
     client, cfg, store = _policy_forge_env(tmp_path, monkeypatch)
+    _original_get_comments = client.get_issue_comments
+
+    def _comments_with_monotonic_times(issue_num: int) -> list[dict]:
+        return [
+            {
+                **row,
+                "created_at": f"2026-01-01T00:00:{index + 1:02d}Z",
+            }
+            for index, row in enumerate(_original_get_comments(issue_num))
+        ]
+
+    monkeypatch.setattr(client, "get_issue_comments", _comments_with_monotonic_times)
     metrics = cfg.paths.metrics
     issue = client.issue_create("label removed", "body")
     first = Andon(
@@ -470,8 +481,6 @@ def test_execute_label_removed_not_repeated(tmp_path, monkeypatch):
     assert len(closed_first) == 1
     assert closed_first[0]["reason"] == "label_removed"
     assert closed_first[0]["andon_id"] == first.id
-
-    time.sleep(1.1)  # LocalForge comment created_at is second-granularity
 
     second = Andon(
         id=f"wf:{issue}:p2:0",
