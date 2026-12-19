@@ -6,7 +6,6 @@ import json
 from argparse import Namespace
 from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 pytest_plugins = ("tests.test_queue_phase_chain",)
 
@@ -19,7 +18,6 @@ from tests.test_queue_waiting_deps import (  # noqa: E402
 )
 
 _FIXED_NOW = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
-_JST = ZoneInfo("Asia/Tokyo")
 
 
 def _wait_reason_rows(queue_path: Path) -> list[dict]:
