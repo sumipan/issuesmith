@@ -1672,11 +1672,17 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
 
+    step_id, raw_context = argv[0], argv[1:]
+    issue_for_metrics: int | None = None
+    try:
+        issue_for_metrics = _issue_number(parse_context(raw_context))
+    except ValueError:
+        pass
+
     from issuesmith.metrics_events import record_step_started
 
-    record_step_started(get_config().paths)
+    record_step_started(get_config().paths, step=step_id, issue=issue_for_metrics)
 
-    step_id, raw_context = argv[0], argv[1:]
     try:
         context = parse_context(raw_context)
     except ValueError as exc:

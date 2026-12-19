@@ -128,28 +128,42 @@ def running_step(paths: _PathsLike | None = None) -> str | None:
         return None
 
 
-def record_step_started(paths: _PathsLike) -> None:
-    """Write ``step_started`` when exec.jsonl has a matching GHDAG_TASK_UUID row."""
+def record_step_started(
+    paths: _PathsLike,
+    *,
+    step: str | None = None,
+    issue: int | None = None,
+) -> None:
+    """Write ``step_started`` for the current GHDAG task."""
     task_uuid = parent_uuid()
     if not task_uuid:
         return
     try:
         row = _find_exec_row(paths.exec_jsonl, task_uuid)
-        if row is None:
+
+        row_step: str | None = None
+        row_issue: int | None = None
+        workflow = ""
+        if row is not None:
+            annotations = row.get("annotations")
+            if isinstance(annotations, dict):
+                step_name = annotations.get("step_name")
+                if step_name:
+                    row_step = str(step_name)
+            parsed = _parse_idempotency_key(str(row.get("idempotency_key", "")))
+            if parsed is not None:
+                workflow, row_issue = parsed
+
+        final_step = row_step if row_step is not None else step
+        final_issue = row_issue if row_issue is not None else issue
+        if not final_step or final_issue is None:
             return
-        step = running_step(paths)
-        if not step:
-            return
-        parsed = _parse_idempotency_key(str(row.get("idempotency_key", "")))
-        if parsed is None:
-            return
-        workflow, issue = parsed
         append_event(
             paths.metrics,
             {
                 "event": "step_started",
-                "issue": issue,
-                "step": step,
+                "issue": final_issue,
+                "step": final_step,
                 "workflow": workflow,
             },
         )
