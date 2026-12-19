@@ -1383,19 +1383,23 @@ class QueueStore:
             state["observe_andons"] = sorted(known | set(ids))
             self._save_state_unlocked(state)
 
-    def sync_open_andon_issues(self, numbers: set[int]) -> dict[int, str] | None:
+    def sync_open_andon_issues(
+        self, numbers: set[int], *, commit: bool = True
+    ) -> dict[int, str] | None:
         """Remember open andon Issues; return dropped issues and closed-through times."""
         with self.lock():
             state = self._load_state_unlocked()
             if "open_andon_issues" not in state:
-                state["open_andon_issues"] = sorted(numbers)
-                self._save_state_unlocked(state)
+                if commit:
+                    state["open_andon_issues"] = sorted(numbers)
+                    self._save_state_unlocked(state)
                 return None
             previous = set(state.get("open_andon_issues") or [])
             dropped = previous - numbers
             through = state.get("andon_closed_through") or {}
-            state["open_andon_issues"] = sorted(numbers)
-            self._save_state_unlocked(state)
+            if commit:
+                state["open_andon_issues"] = sorted(numbers)
+                self._save_state_unlocked(state)
             if not dropped:
                 return {}
             return {

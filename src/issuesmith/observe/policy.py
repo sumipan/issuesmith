@@ -775,10 +775,23 @@ def execute(
             from issuesmith.andon import _iter_open_andon_issues, write_closed_andons
 
             open_numbers = {int(issue["number"]) for issue in _iter_open_andon_issues(client)}
-            dropped = store.sync_open_andon_issues(open_numbers)
-            if dropped:
-                for issue_num, closed_after in dropped.items():
-                    through = write_closed_andons(client, issue_num, after=closed_after)
-                    store.mark_andon_closed(issue_num, through)
+            dropped = store.sync_open_andon_issues(open_numbers, commit=False)
+            if dropped is None:
+                store.sync_open_andon_issues(open_numbers, commit=True)
+            else:
+                retain: set[int] = set()
+                if dropped:
+                    for issue_num, closed_after in dropped.items():
+                        try:
+                            through = write_closed_andons(
+                                client, issue_num, after=closed_after
+                            )
+                            store.mark_andon_closed(issue_num, through)
+                        except Exception:
+                            logger.exception(
+                                "write_closed_andons failed for #%s", issue_num
+                            )
+                            retain.add(issue_num)
+                store.sync_open_andon_issues(open_numbers | retain, commit=True)
         except Exception:
             logger.exception("sync_open_andon_issues / write_closed_andons failed")

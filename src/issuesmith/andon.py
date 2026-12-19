@@ -1193,9 +1193,10 @@ def answer(
     for issue in _iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
         incident = _open_incident(comments, andon_id)
-        for entry in _fold_open_entries(comments):
-            if entry.andon.id == andon_id:
-                target = entry.andon
+        for comment in comments:
+            parsed = from_comment(str(comment.get("body") or ""))
+            if parsed is not None and parsed.id == andon_id:
+                target = parsed
                 break
         if target is not None:
             break
@@ -1257,9 +1258,10 @@ def answer_if_open(
         for issue in _iter_open_andon_issues(client):
             comments = list(client.get_issue_comments(issue["number"]))
             incident = _open_incident(comments, andon_id)
-            for entry in _fold_open_entries(comments):
-                if entry.andon.id == andon_id:
-                    target = entry.andon
+            for comment in comments:
+                parsed = from_comment(str(comment.get("body") or ""))
+                if parsed is not None and parsed.id == andon_id:
+                    target = parsed
                     break
             if target is not None:
                 break
@@ -1385,15 +1387,6 @@ def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
     return plan
 
 
-def _entry_raised_at(entry: _OpenEntry) -> str:
-    incident = entry.andon.incident
-    if "@" in incident:
-        return incident.rsplit("@", 1)[-1]
-    if entry.raised_at:
-        return entry.raised_at
-    return ""
-
-
 def write_closed_andons(
     client: Any,
     issue: int,
@@ -1413,8 +1406,10 @@ def write_closed_andons(
     path = metrics_path if metrics_path is not None else _default_metrics_path()
     newest = after
     for entry in by_id.values():
-        raised_at = _entry_raised_at(entry)
-        if after and raised_at and raised_at <= after:
+        raised_at = entry.raised_at
+        if not raised_at:
+            continue
+        if after and raised_at <= after:
             continue
         closed: dict[str, Any] = {
             "reason": "issue_closed" if state == "closed" else "label_removed",

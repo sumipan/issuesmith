@@ -372,6 +372,49 @@ def test_execute_writes_andon_closed_for_closed_issue(tmp_path, monkeypatch):
     assert len(_closed_rows(metrics)) == count
 
 
+def test_execute_retries_andon_closed_after_write_failure(tmp_path, monkeypatch):
+    """Refs #10377 — dropped issues stay tracked until write_closed_andons succeeds."""
+    from unittest.mock import patch
+
+    from issuesmith.andon import Andon, raise_andon
+
+    client, cfg, store = _policy_forge_env(tmp_path, monkeypatch)
+    metrics = cfg.paths.metrics
+    issue = client.issue_create("write fails once", "body")
+    raise_andon(
+        client,
+        Andon(
+            id=f"wf:{issue}:p1:0",
+            kind="blocked",
+            issue=issue,
+            step="p1",
+            summary="needs close metric",
+        ),
+        metrics_path=metrics,
+    )
+    execute([], store, sinks=[], client=client)
+    client.issue_close(issue, reason="not_planned")
+
+    calls = {"n": 0}
+    real_write = __import__("issuesmith.andon", fromlist=["write_closed_andons"]).write_closed_andons
+
+    def flaky_write(client_arg, issue_num, *, after="", metrics_path=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("forge down")
+        return real_write(client_arg, issue_num, after=after, metrics_path=metrics_path)
+
+    with patch("issuesmith.andon.write_closed_andons", side_effect=flaky_write):
+        execute([], store, sinks=[], client=client)
+    assert _closed_rows(metrics) == []
+
+    execute([], store, sinks=[], client=client)
+    closed = _closed_rows(metrics)
+    assert len(closed) == 1
+    assert closed[0]["issue"] == issue
+    assert closed[0]["reason"] == "issue_closed"
+
+
 def test_execute_first_run_writes_no_andon_closed(tmp_path, monkeypatch):
     """Refs #10377 AC8."""
     from issuesmith.andon import Andon, to_comment
@@ -396,6 +439,7 @@ def test_execute_first_run_writes_no_andon_closed(tmp_path, monkeypatch):
 
 def test_execute_label_removed_not_repeated(tmp_path, monkeypatch):
     """Refs #10377 AC9."""
+    import time
     from dataclasses import replace
 
     from issuesmith.andon import Andon, raise_andon
@@ -426,6 +470,8 @@ def test_execute_label_removed_not_repeated(tmp_path, monkeypatch):
     assert len(closed_first) == 1
     assert closed_first[0]["reason"] == "label_removed"
     assert closed_first[0]["andon_id"] == first.id
+
+    time.sleep(1.1)  # LocalForge comment created_at is second-granularity
 
     second = Andon(
         id=f"wf:{issue}:p2:0",
