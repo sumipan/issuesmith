@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from issuesmith.config import RepairConfig, StepConfig
+from issuesmith.config import RepairConfig, ReviewConfig, StepConfig
 from tests import _requires_helpers as _helpers
 from tests._requires_helpers import (
     RepairStepBoundary,
@@ -655,4 +655,50 @@ class TestPreexistingStdout:
         assert report.failures[0].file == failure.file
         assert report.failures[0].base_commit == failure.base_commit
         assert report.failures[0].command == failure.command
+
+
+def test_record_review_reverts_writes_one_line(tmp_path, monkeypatch):
+    """Refs #10369 AC11 — review revert metrics line is written once per gate."""
+    import json
+    from unittest.mock import MagicMock
+
+    from issuesmith.gates.review import ReviewGate, ReviewRevert
+    from issuesmith.ops.dispatch import _record_review_reverts
+
+    metrics = tmp_path / "metrics.jsonl"
+    cfg = MagicMock()
+    cfg.paths.metrics = metrics
+    monkeypatch.setattr("issuesmith.ops.dispatch.get_config", lambda: cfg)
+
+    review_cfg = ReviewConfig(
+        role="review",
+        template="t.md",
+        success_status="CP2_PASS",
+        failure_status="CP2_FAIL",
+    )
+    reverted_gate = ReviewGate(review_cfg, "cp2", tmp_path, {})
+    reverted_gate.reverted = ReviewRevert(
+        pre="a", post="b", verdict="pass", remote_reverted=True
+    )
+    plain_gate = ReviewGate(review_cfg, "cp2", tmp_path, {})
+
+    _record_review_reverts(
+        {"review": reverted_gate, "other": plain_gate}, "cp2", 7
+    )
+
+    lines = metrics.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1
+    row = json.loads(lines[0])
+    assert row["event"] == "review_change_reverted"
+    assert row["step"] == "cp2"
+    assert row["issue"] == 7
+    assert row["pre"] == "a"
+    assert row["post"] == "b"
+    assert row["verdict"] == "pass"
+    assert row["remote_reverted"] is True
+
+    empty_metrics = tmp_path / "empty.jsonl"
+    cfg.paths.metrics = empty_metrics
+    _record_review_reverts({"review": plain_gate}, "cp2", 7)
+    assert not empty_metrics.exists()
 

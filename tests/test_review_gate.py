@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -14,9 +17,10 @@ from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine import (
     _ENGINE_TRANSIENT_PAUSE_SEC,
     _GUARDED_TRANSIENT_MAX,
+    RoleSelection,
     _EngineProcess,
 )
-from issuesmith.gates import GateBuildContext, GateBuildError
+from issuesmith.gates import GateBuildContext, GateBuildError, is_non_repairable_rule_id
 from issuesmith.gates.review import (
     ReviewGate,
     _worktree_diff_lines,
@@ -690,6 +694,339 @@ def test_bundled_review_prompt_uses_rereview_variables() -> None:
     )
     assert "- X finding" in rendered
     assert "D-marker" in rendered
+
+
+def _git_run(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+def _git_head(cwd: Path) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def _git_remote_branch(cwd: Path, branch: str) -> str:
+    proc = subprocess.run(
+        ["git", "ls-remote", "origin", f"refs/heads/{branch}"],
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    for line in proc.stdout.splitlines():
+        parts = line.split()
+        if parts:
+            return parts[0]
+    return ""
+
+
+def _make_pushed_worktree(
+    tmp_path: Path, branch: str = "feat/x"
+) -> tuple[Path, Path, str]:
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+    worktree = tmp_path / "wt"
+    subprocess.run(
+        ["git", "clone", str(bare), str(worktree)], check=True, capture_output=True
+    )
+    _git_run(worktree, "config", "user.email", "t@example.com")
+    _git_run(worktree, "config", "user.name", "T")
+    tracked = worktree / "tracked.txt"
+    tracked.write_text("baseline\n", encoding="utf-8")
+    _git_run(worktree, "add", "tracked.txt")
+    _git_run(worktree, "commit", "-m", "init")
+    _git_run(worktree, "checkout", "-b", branch)
+    _git_run(worktree, "push", "-u", "origin", branch)
+    return worktree, bare, _git_head(worktree)
+
+
+def _patch_real_review_engine(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _patch_review_template_dir(monkeypatch, tmp_path)
+    monkeypatch.setattr("issuesmith.engine._record_task_metrics", lambda **kwargs: None)
+    monkeypatch.setattr("issuesmith.engine.task_quota", lambda _path: MagicMock())
+    monkeypatch.setattr("issuesmith.engine._resolve_timeout_sec", lambda _role: 600.0)
+    monkeypatch.setattr("issuesmith.engine.time.sleep", lambda *_a, **_k: None)
+    codex_model = "gpt-5.6-terra"
+    monkeypatch.setattr(
+        "issuesmith.engine.HEAVY_ROUTES",
+        {"review": (("codex", codex_model),)},
+    )
+    monkeypatch.setattr("issuesmith.engine.LIGHT_ROUTES", {"review": None})
+    monkeypatch.setattr("issuesmith.engine.ROLE_ENGINES", {"review": ("codex",)})
+    monkeypatch.setattr(
+        "issuesmith.engine.DEFAULT_TIMEOUTS",
+        {"review": 600.0},
+    )
+    monkeypatch.setattr(
+        "issuesmith.engine.load_state",
+        lambda: {"review": {"engine": "codex", "light_model": codex_model}},
+    )
+    monkeypatch.setattr(
+        "issuesmith.engine.resolve",
+        lambda _role, tier=None: RoleSelection(engine="codex", model=codex_model),
+    )
+
+
+def _codex_jsonl(body: str) -> str:
+    lines = [
+        '{"type":"thread.started","thread_id":"fake-review"}',
+        (
+            '{"type":"item.completed","item":{"type":"agent_message","text":'
+            + json.dumps(body)
+            + "}}"
+        ),
+        '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _install_fake_codex(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = bin_dir / "codex"
+    fake.write_text(script, encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
+def _codex_pass_body() -> str:
+    return "```ghdag\nstatus: ok\ncode: CP2_PASS\n```\n"
+
+
+def _codex_pass_tail() -> str:
+    return f"cat <<'EOF'\n{_codex_jsonl(_codex_pass_body())}EOF\nexit 0\n"
+
+
+def _codex_fail_tail() -> str:
+    block = (
+        "```ghdag\n"
+        "status: failed\n"
+        "code: CP2_FAIL\n"
+        "problems:\n"
+        "  - x\n"
+        "```\n"
+    )
+    return f"cat <<'EOF'\n{_codex_jsonl(block)}EOF\nexit 1\n"
+
+
+def test_check_fail_with_review_commit_reverts_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10369 AC1 — failed review commit is reverted; findings stay."""
+    worktree, _bare, pre = _make_pushed_worktree(tmp_path)
+    script = (
+        "#!/bin/sh\n"
+        'echo "review" >> tracked.txt\n'
+        "git add tracked.txt\n"
+        "git commit -m review\n" + _codex_fail_tail()
+    )
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, script)
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    vs = gate.check("", [])
+    assert _git_head(worktree) == pre
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2"
+    assert vs[0].message == "x"
+
+
+def test_check_pass_with_review_commit_returns_violation_with_diff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10369 AC2 — pass after review commit yields reverted diff violation."""
+    worktree, _bare, pre = _make_pushed_worktree(tmp_path)
+    script = (
+        "#!/bin/sh\n"
+        'echo " " >> tracked.txt\n'
+        "git add tracked.txt\n"
+        "git commit -m review\n" + _codex_pass_tail()
+    )
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, script)
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    vs = gate.check("", [])
+    assert _git_head(worktree) == pre
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2"
+    assert vs[0].auto_fixable is False
+    assert vs[0].message.startswith(
+        "review passed but changed the branch; the change was reverted."
+    )
+    assert "tracked.txt" in vs[0].message
+    assert gate.reverted is not None
+    assert gate.reverted.verdict == "pass"
+
+
+def test_check_review_push_reverts_remote_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10369 AC3 — review push is force-reverted on the bare remote."""
+    worktree, _bare, pre = _make_pushed_worktree(tmp_path)
+    script = (
+        "#!/bin/sh\n"
+        'echo "remote" >> tracked.txt\n'
+        "git add tracked.txt\n"
+        "git commit -m review\n"
+        "git push origin HEAD:refs/heads/feat/x\n" + _codex_pass_tail()
+    )
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, script)
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    gate.check("", [])
+    assert _git_head(worktree) == pre
+    assert _git_remote_branch(worktree, "feat/x") == pre
+    assert gate.reverted is not None
+    assert gate.reverted.remote_reverted is True
+
+
+def test_check_remote_moved_elsewhere_returns_revert_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10369 AC4 — foreign remote tip yields revert_failed."""
+    worktree, bare, pre = _make_pushed_worktree(tmp_path)
+    intruder = tmp_path / "intruder"
+    subprocess.run(["git", "clone", str(bare), str(intruder)], check=True, capture_output=True)
+    _git_run(intruder, "config", "user.email", "t@example.com")
+    _git_run(intruder, "config", "user.name", "T")
+    (intruder / "other.txt").write_text("x\n", encoding="utf-8")
+    _git_run(intruder, "checkout", "feat/x")
+    _git_run(intruder, "add", "other.txt")
+    _git_run(intruder, "commit", "-m", "other")
+    other = _git_head(intruder)
+    _git_run(intruder, "push", "origin", "feat/x")
+    assert other not in (pre, "")
+    script = (
+        "#!/bin/sh\n"
+        'echo "rv" >> tracked.txt\n'
+        "git add tracked.txt\n"
+        "git commit -m review\n" + _codex_pass_tail()
+    )
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, script)
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    vs = gate.check("", [])
+    assert _git_remote_branch(worktree, "feat/x") == other
+    assert any(v.rule_id == "review.cp2.revert_failed" for v in vs)
+
+
+def test_check_pass_with_worktree_change_reverts_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10369 AC5 — dirty tracked files from review are restored on pass."""
+    worktree, _bare, pre = _make_pushed_worktree(tmp_path)
+    script = (
+        "#!/bin/sh\n"
+        'printf "baseline trailing" > tracked.txt\n' + _codex_pass_tail()
+    )
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, script)
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    vs = gate.check("", [])
+    assert (worktree / "tracked.txt").read_text(encoding="utf-8") == "baseline\n"
+    assert _git_head(worktree) == pre
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2"
+
+
+def test_check_skips_when_worktree_dirty_before_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10369 AC6 — pre-existing dirty worktree skips revert."""
+    worktree, _bare, pre = _make_pushed_worktree(tmp_path)
+    (worktree / "tracked.txt").write_text("dirty\n", encoding="utf-8")
+    script = (
+        "#!/bin/sh\n"
+        'echo "commit" >> tracked.txt\n'
+        "git add tracked.txt\n"
+        "git commit -m review\n" + _codex_pass_tail()
+    )
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, script)
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    vs = gate.check("", [])
+    assert vs == []
+    assert _git_head(worktree) != pre
+    assert gate.reverted is None
+
+
+def test_check_keeps_untracked_files_created_by_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10369 AC7 — untracked files created during review are kept."""
+    worktree, _bare, pre = _make_pushed_worktree(tmp_path)
+    script = (
+        "#!/bin/sh\n"
+        'echo "scratch" > scratch.txt\n'
+        'printf "baseline changed" > tracked.txt\n' + _codex_pass_tail()
+    )
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, script)
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    gate.check("", [])
+    assert (worktree / "scratch.txt").read_text(encoding="utf-8") == "scratch\n"
+    assert (worktree / "tracked.txt").read_text(encoding="utf-8") == "baseline\n"
+
+
+@pytest.mark.parametrize(
+    ("tail", "expected_len", "expected_rule"),
+    [
+        (_codex_pass_tail, 0, None),
+        (_codex_fail_tail, 1, "review.cp2"),
+    ],
+)
+def test_check_without_branch_change_returns_reply_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tail: Callable[[], str],
+    expected_len: int,
+    expected_rule: str | None,
+) -> None:
+    """Refs #10369 AC8 — clean tree preserves pass/fail mapping without revert."""
+    worktree, _bare, _pre = _make_pushed_worktree(tmp_path)
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, "#!/bin/sh\n" + tail())
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    vs = gate.check("", [])
+    assert len(vs) == expected_len
+    if expected_rule:
+        assert vs[0].rule_id == expected_rule
+    assert gate.reverted is None
+
+
+def test_check_retry_signal_after_commit_reverts_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refs #10369 AC9 — RetrySignal after review commit restores HEAD."""
+    worktree, _bare, pre = _make_pushed_worktree(tmp_path)
+    script = (
+        "#!/bin/sh\n"
+        'echo "r" >> tracked.txt\n'
+        "git add tracked.txt\n"
+        "git commit -m review\n"
+        'printf "%s\\n" "Error: 429 Too Many Requests" >&2\n'
+        "exit 1\n"
+    )
+    _patch_real_review_engine(monkeypatch, tmp_path)
+    _install_fake_codex(tmp_path, monkeypatch, script)
+    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    with pytest.raises(RetrySignal):
+        gate.check("", [])
+    assert _git_head(worktree) == pre
+    assert gate.reverted is None
+
+
+def test_revert_failed_is_non_repairable() -> None:
+    """Refs #10369 AC10 — revert_failed cannot enter repair."""
+    assert is_non_repairable_rule_id("review.cp2.revert_failed") is True
 
 
 def test_bundled_review_prompt_fail_example_has_problems() -> None:

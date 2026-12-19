@@ -9,8 +9,9 @@ from __future__ import annotations
 import subprocess
 import sys
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Literal, Mapping
 
 from issuesmith.config import ReviewConfig, TierConfig, get_config
 from issuesmith.gate_registry import Violation
@@ -20,6 +21,17 @@ from issuesmith.pr_scope import DIFF_LINES_FALLBACK
 from issuesmith.step_tier import pr_diff_tier
 
 _DIFF_TIMEOUT_SEC = 30
+_REVERT_DIFF_MAX_LINES = 200
+
+
+@dataclass(frozen=True)
+class ReviewRevert:
+    """Snapshot of a branch revert performed after review mutated the worktree."""
+
+    pre: str
+    post: str
+    verdict: Literal["pass", "fail"]
+    remote_reverted: bool
 
 
 def previous_findings(violations: Iterable[Violation], step_id: str) -> str:
@@ -27,6 +39,140 @@ def previous_findings(violations: Iterable[Violation], step_id: str) -> str:
     target = f"review.{step_id}"
     lines = [f"- {v.message}" for v in violations if v.rule_id == target]
     return "\n".join(lines)
+
+
+def _git_run(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=worktree,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_DIFF_TIMEOUT_SEC,
+    )
+
+
+def _tracked_dirty(worktree: Path) -> bool:
+    proc = _git_run(worktree, "status", "--porcelain", "--untracked-files=no")
+    return proc.returncode == 0 and bool(proc.stdout.strip())
+
+
+def _head_sha(worktree: Path) -> str | None:
+    proc = _git_run(worktree, "rev-parse", "HEAD")
+    if proc.returncode != 0:
+        return None
+    return proc.stdout.strip() or None
+
+
+def _snapshot(worktree: Path) -> tuple[str | None, str | None]:
+    """Return (pre-HEAD, skip_reason). skip_reason is set when the check is skipped."""
+    if _tracked_dirty(worktree):
+        return None, "worktree has uncommitted tracked changes"
+    pre = _head_sha(worktree)
+    if pre is None:
+        return None, "HEAD is not available"
+    return pre, None
+
+
+def _changed(worktree: Path, pre: str) -> bool:
+    head = _head_sha(worktree)
+    if head is None:
+        return True
+    if head != pre:
+        return True
+    return _tracked_dirty(worktree)
+
+
+def _truncate_diff(text: str) -> str:
+    lines = text.splitlines()
+    if len(lines) <= _REVERT_DIFF_MAX_LINES:
+        return text.rstrip("\n")
+    truncated = "\n".join(lines[:_REVERT_DIFF_MAX_LINES])
+    return f"{truncated}\n... (truncated)"
+
+
+def _revert(
+    worktree: Path, pre: str, branch: str
+) -> tuple[str, str, bool, str | None, str]:
+    """Revert worktree to *pre*; return diff, post HEAD, remote flag, error, shortstat."""
+    post = _head_sha(worktree) or pre
+    diff_proc = _git_run(worktree, "diff", pre)
+    shortstat_proc = _git_run(worktree, "diff", "--shortstat", pre)
+    shortstat = (
+        shortstat_proc.stdout.strip()
+        if shortstat_proc.returncode == 0
+        else ""
+    )
+    diff_text = _truncate_diff(diff_proc.stdout if diff_proc.returncode == 0 else "")
+
+    reset_proc = _git_run(worktree, "reset", "--hard", pre)
+    if reset_proc.returncode != 0:
+        reason = (reset_proc.stderr or reset_proc.stdout or "git reset --hard failed").strip()
+        return diff_text, post, False, reason, shortstat
+
+    remote_reverted = False
+    remote_err: str | None = None
+    branch = (branch or "").strip()
+    if branch and post != pre:
+        remote_proc = _git_run(worktree, "ls-remote", "origin", f"refs/heads/{branch}")
+        if remote_proc.returncode != 0:
+            remote_err = (remote_proc.stderr or "git ls-remote failed").strip()
+        else:
+            remote_sha = ""
+            for line in remote_proc.stdout.splitlines():
+                parts = line.split()
+                if parts:
+                    remote_sha = parts[0]
+                    break
+            if remote_sha and remote_sha not in (pre, ""):
+                if remote_sha == post:
+                    push_proc = _git_run(
+                        worktree,
+                        "push",
+                        f"--force-with-lease=refs/heads/{branch}:{post}",
+                        "origin",
+                        f"{pre}:refs/heads/{branch}",
+                    )
+                    if push_proc.returncode == 0:
+                        remote_reverted = True
+                    else:
+                        remote_err = (
+                            push_proc.stderr or push_proc.stdout or "git push failed"
+                        ).strip()
+                else:
+                    remote_err = (
+                        f"remote refs/heads/{branch} at {remote_sha[:7]}, "
+                        f"expected review post {post[:7]}"
+                    )
+
+    return diff_text, post, remote_reverted, remote_err, shortstat
+
+
+def _branch_change_violation(step_id: str, diff_text: str) -> Violation:
+    message = (
+        "review passed but changed the branch; the change was reverted. "
+        "Apply it in repair if it is correct:\n"
+        f"{diff_text}"
+    )
+    return Violation(
+        rule_id=f"review.{step_id}",
+        severity="fail",
+        message=message,
+        location=None,
+        auto_fixable=False,
+        fix_hint=message,
+    )
+
+
+def _revert_failed_violation(step_id: str, reason: str) -> Violation:
+    return Violation(
+        rule_id=f"review.{step_id}.revert_failed",
+        severity="fail",
+        message=reason,
+        location=None,
+        auto_fixable=False,
+        fix_hint=reason,
+    )
 
 
 class ReviewGate:
@@ -48,10 +194,12 @@ class ReviewGate:
         self._variables = variables
         self._tier_cfg = tier_cfg
         self._base_branch = base_branch
+        self.reverted: ReviewRevert | None = None
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
         from issuesmith.engine import run_guarded_output
 
+        self.reverted = None
         template_dir = get_config().paths.template_dir
         # Orders frozen before a template gained a variable lack its k=v (#5143).
         merged = dict(self._variables)
@@ -71,15 +219,67 @@ class ReviewGate:
                 merged[key] = ""
         variables = [f"{k}={v}" for k, v in merged.items()]
         engine_tier = self._resolve_tier(body)
-        rc, stdout = run_guarded_output(
-            self._review_cfg.role,
-            str(template_dir / self._review_cfg.template),
-            variables,
-            [self._review_cfg.success_status],
-            self._review_cfg.failure_status,
-            cwd=str(self._worktree_path),
-            tier=engine_tier,
-        )
+        pre, skip_reason = _snapshot(self._worktree_path)
+        if pre is None and skip_reason:
+            print(
+                f"[issuesmith-review] step={self._step_id} "
+                f"branch-change check skipped: {skip_reason}",
+                file=sys.stderr,
+            )
+        branch = str(merged.get("branch", "") or "")
+        rc = 0
+        stdout = ""
+        try:
+            rc, stdout = run_guarded_output(
+                self._review_cfg.role,
+                str(template_dir / self._review_cfg.template),
+                variables,
+                [self._review_cfg.success_status],
+                self._review_cfg.failure_status,
+                cwd=str(self._worktree_path),
+                tier=engine_tier,
+            )
+        except BaseException:
+            if pre is not None and _changed(self._worktree_path, pre):
+                _revert(self._worktree_path, pre, branch)
+                print(
+                    f"[issuesmith-review] step={self._step_id} "
+                    "review changed the branch before retry; reverted",
+                    file=sys.stderr,
+                )
+            raise
+
+        if pre is not None and _changed(self._worktree_path, pre):
+            diff_text, post, remote_reverted, remote_err, shortstat = _revert(
+                self._worktree_path, pre, branch
+            )
+            print(
+                f"[issuesmith-review] step={self._step_id} review changed the "
+                f"branch; reverted to {pre}: {shortstat}",
+                file=sys.stderr,
+            )
+            verdict: Literal["pass", "fail"] = "pass" if rc == 0 else "fail"
+            self.reverted = ReviewRevert(
+                pre=pre,
+                post=post,
+                verdict=verdict,
+                remote_reverted=remote_reverted,
+            )
+            extra: list[Violation] = []
+            if remote_err:
+                extra.append(_revert_failed_violation(self._step_id, remote_err))
+            if rc == 0:
+                violations = [_branch_change_violation(self._step_id, diff_text)]
+                violations.extend(extra)
+                return violations
+            block_violations = _violations_from_reply_block(stdout, self._step_id)
+            if block_violations is not None:
+                violations = block_violations
+            else:
+                violations = [_engine_error_violation(rc, stdout, self._step_id)]
+            violations.extend(extra)
+            return violations
+
         if rc == 0:
             return []
         block_violations = _violations_from_reply_block(stdout, self._step_id)
