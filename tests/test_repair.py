@@ -125,5 +125,3 @@ def command_repo(tmp_path: Path) -> tuple[Path, Path]:
     from tests.test_command_gates import _setup_repo
 
     return _setup_repo(tmp_path)
-
-

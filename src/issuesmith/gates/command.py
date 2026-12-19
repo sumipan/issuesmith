@@ -626,10 +626,9 @@ class CommandLintGate:
                     fix_hint=None,
                 )
             ]
-        elif fix_rc != 0:
-            remaining = [
-                replace(v, auto_fixable=False, fix_hint=None) for v in remaining
-            ]
+        remaining = [
+            replace(v, auto_fixable=False, fix_hint=None) for v in remaining
+        ]
         raise AutoFixIncomplete(remaining)
 
 

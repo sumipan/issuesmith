@@ -267,7 +267,7 @@ def test_lint_fix_without_effect_raises_incomplete(
     remaining = raised.value.remaining
     assert len(remaining) == 1
     assert remaining[0].rule_id == "lint.command_failure"
-    assert remaining[0].auto_fixable is True
+    assert remaining[0].auto_fixable is False
     assert "after-fix" in remaining[0].message
     assert "before-fix" not in remaining[0].message
 
