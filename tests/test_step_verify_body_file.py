@@ -265,6 +265,13 @@ def test_body_file_rejects_meaningless_flags(tmp_path, monkeypatch):
         ["--body-file", str(body_path), "--no-apply-deterministic"],
     ]
     for argv in cases:
-        with pytest.raises(SystemExit) as exc_info:
-            main("b1", argv)
-        assert exc_info.value.code == 2
+        err_buf = StringIO()
+        old_err = sys.stderr
+        sys.stderr = err_buf
+        try:
+            with pytest.raises(SystemExit) as exc_info:
+                main("b1", argv)
+            assert exc_info.value.code == 2
+        finally:
+            sys.stderr = old_err
+        assert err_buf.getvalue().splitlines()[0].startswith("error[INVALID_VALUE]:")
