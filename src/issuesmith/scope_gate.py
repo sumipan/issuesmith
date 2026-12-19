@@ -9,7 +9,6 @@ paths beyond optional metrics append.
 from __future__ import annotations
 
 import fnmatch
-import json
 import subprocess
 import sys
 import time
@@ -18,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from issuesmith.config import IssuesmithConfig, ScopeGateConfig, get_config
+from issuesmith.metrics_events import append_event
 
 __all__ = [
     "ScopeMeasure",
@@ -161,8 +161,7 @@ def record_p0_trip_metric(cfg: IssuesmithConfig, issue_number: int) -> None:
         "timestamp": time.time(),
     }
     try:
-        with open(cfg.paths.metrics, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        append_event(cfg.paths.metrics, record)
     except Exception:  # noqa: BLE001 — metrics are best-effort, never fail the step
         pass
 

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from issuesmith.config import get_config
 from issuesmith.gate_registry import Violation
 from issuesmith.metrics_events import append_event, record_step_started, serialize_violations
 from issuesmith.repair import record_metrics
+from issuesmith.scope_gate import record_p0_trip_metric
 
 
 class TestSerializeViolations:
@@ -203,6 +206,107 @@ class TestEngineParentUuid:
             usage=None,
         )
         assert "parent_uuid" not in recorded[0].additional_tags
+
+
+class TestMetricsSink:
+
+    def test_append_event_writes_to_task_records(self, tmp_path, monkeypatch):
+        """#10355 AC1"""
+        monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+        records = tmp_path / "records.jsonl"
+        metrics = tmp_path / "metrics.jsonl"
+        monkeypatch.setenv("GHDAG_TASK_RECORDS", str(records))
+        append_event(metrics, {"event": "requires_check", "step": "p1", "issue": 42})
+        assert records.exists()
+        line = json.loads(records.read_text().strip())
+        assert line["event"] == "requires_check"
+        assert line["step"] == "p1"
+        assert line["issue"] == 42
+        assert not metrics.exists()
+
+    def test_llm_call_row_goes_to_task_records_unless_override(self, tmp_path, monkeypatch):
+        """#10355 AC2"""
+        monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+        monkeypatch.delenv("METRICS_JSONL_PATH", raising=False)
+        records = tmp_path / "records.jsonl"
+        metrics = tmp_path / "metrics.jsonl"
+        override = tmp_path / "override.jsonl"
+        monkeypatch.setenv("GHDAG_TASK_RECORDS", str(records))
+        import issuesmith.engine as engine_mod
+
+        monkeypatch.setattr(engine_mod, "METRICS_FILE", metrics)
+        from issuesmith.engine import _record_task_metrics
+
+        _record_task_metrics(
+            role="design",
+            engine="claude",
+            model="claude-sonnet-4-6",
+            template="p1.md",
+            status="success",
+            started_at=0.0,
+            finished_at=1.0,
+            usage=None,
+        )
+        assert records.exists()
+        line = json.loads(records.read_text().strip())
+        assert line["role"] == "design"
+        assert line["engine"] == "claude"
+        assert not metrics.exists()
+
+        records.unlink()
+        monkeypatch.setenv("METRICS_JSONL_PATH", str(override))
+        _record_task_metrics(
+            role="design",
+            engine="claude",
+            model="claude-sonnet-4-6",
+            template="p1.md",
+            status="success",
+            started_at=0.0,
+            finished_at=1.0,
+            usage=None,
+        )
+        assert override.exists()
+        line = json.loads(override.read_text().strip())
+        assert line["role"] == "design"
+        assert not records.exists()
+
+    def test_append_event_keeps_path_without_task_records(self, tmp_path, monkeypatch):
+        """#10355 AC3"""
+        monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+        monkeypatch.delenv("GHDAG_TASK_RECORDS", raising=False)
+        metrics = tmp_path / "metrics.jsonl"
+        append_event(metrics, {"event": "requires_check"})
+        line = json.loads(metrics.read_text().strip())
+        assert line["event"] == "requires_check"
+        assert "ts" in line
+
+    def test_p0_trip_row_follows_task_records(self, tmp_path, monkeypatch):
+        """#10355 AC4"""
+        monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+        records = tmp_path / "records.jsonl"
+        metrics = tmp_path / "metrics.jsonl"
+        monkeypatch.setenv("GHDAG_TASK_RECORDS", str(records))
+        cfg = dataclasses.replace(get_config(), paths=dataclasses.replace(get_config().paths, metrics=metrics))
+        record_p0_trip_metric(cfg, 7)
+        assert records.exists()
+        line = json.loads(records.read_text().strip())
+        assert line["event"] == "scope_gate.p0_trip"
+        assert line["issue_number"] == 7
+        assert "timestamp" in line
+        assert not metrics.exists()
+
+    def test_src_does_not_spell_task_records_env(self):
+        """#10355 AC5"""
+        repo_root = Path(__file__).resolve().parents[1]
+        src = repo_root / "src" / "issuesmith"
+        result = subprocess.run(
+            ["rg", "-l", "GHDAG_TASK_RECORDS", str(src)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 1
+        assert not result.stdout.strip()
 
 
 class TestConftestGuards:

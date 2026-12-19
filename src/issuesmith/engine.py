@@ -990,8 +990,12 @@ def _working_directory(cwd: str | None) -> Path | None:
 
 
 def _metrics_recorder() -> MetricsRecorder:
+    from issuesmith.metrics_events import metrics_sink
+
     override = os.environ.get(METRICS_ENV_VAR)
-    return MetricsRecorder(Path(override) if override else METRICS_FILE)
+    if override:
+        return MetricsRecorder(Path(override))
+    return MetricsRecorder(metrics_sink(METRICS_FILE))
 
 
 def _resolve_timeout_sec(role: str) -> float:
