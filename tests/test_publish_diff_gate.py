@@ -67,7 +67,6 @@ def repo(tmp_path: Path) -> Path:
     _git(clone, "config", "user.email", "t@t.com")
     _git(clone, "config", "user.name", "T")
     _git(clone, "checkout", "-q", "-b", "feat")
-    _git(clone, "fetch", "-q", "origin", "main:refs/remotes/origin/main")
     return clone
 
 

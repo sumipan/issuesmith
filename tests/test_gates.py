@@ -331,7 +331,6 @@ def _pr_scope_pyproject_repo(tmp_path: Path) -> Path:
     _git(wt, "config", "user.email", "t@t.com")
     _git(wt, "config", "user.name", "T")
     _git(wt, "checkout", "-q", "-b", "feat")
-    _git(wt, "fetch", "-q", "origin", "main:refs/remotes/origin/main")
     return wt
 
 
