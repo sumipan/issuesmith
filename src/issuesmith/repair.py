@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import Violation
 
 
@@ -27,8 +28,10 @@ def _violation_fingerprint(v) -> tuple[str, str, str]:
     return (v.rule_id, v.location or "", v.message)
 
 
-class AutoFixIncomplete(Exception):
+class AutoFixIncomplete(IssuesmithError, Exception):
     """Gate fix() ran but violations remain."""
+
+    code = "FAILED"
 
     def __init__(self, remaining: list) -> None:
         self.remaining = remaining
