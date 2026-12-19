@@ -415,6 +415,35 @@ def _collect_flaky_test_cases(gates: dict[str, object]) -> list:
     return cases
 
 
+def _record_review_reverts(
+    gates: dict[str, object], step_id: str, issue_num: int
+) -> None:
+    """Append review_change_reverted metrics after requires evaluation (#10369)."""
+    from issuesmith.gates.review import ReviewGate
+    from issuesmith.metrics_events import append_event
+
+    try:
+        path = get_config().paths.metrics
+        for gate in gates.values():
+            if not isinstance(gate, ReviewGate) or gate.reverted is None:
+                continue
+            rev = gate.reverted
+            append_event(
+                path,
+                {
+                    "event": "review_change_reverted",
+                    "step": step_id,
+                    "issue": issue_num,
+                    "pre": rev.pre,
+                    "post": rev.post,
+                    "verdict": rev.verdict,
+                    "remote_reverted": rev.remote_reverted,
+                },
+            )
+    except Exception:
+        pass
+
+
 def _emit_preexisting_failure_blocks(
     gates: dict[str, object],
     context: dict[str, str],
@@ -1120,6 +1149,7 @@ def run_requires_loop(
     _merge_derived_allow_paths(context, gates)
 
     issue_num = int(eval_context.get("issue_number") or "0")
+    _record_review_reverts(gates, step_id, issue_num)
     workflow = _workflow_name(eval_context)
 
     # Gate exception → andon(broken), no repair attempted.
