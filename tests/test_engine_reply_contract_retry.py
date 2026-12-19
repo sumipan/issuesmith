@@ -12,6 +12,7 @@ from ghdag.dag import REPLY_BLOCK_INFO, ReplyBlockError, parse_reply_block
 from issuesmith.engine import (
     _REPLY_PROBLEMS_EXAMPLE,
     PIPELINE_REPLY_BLOCK_FAILED,
+    _render_reply_retry_order,
     _run_guarded_order,
     extract_status_values,
 )
@@ -287,6 +288,10 @@ def test_retry_order_carries_non_string_problems_error() -> None:
 
 def test_retry_order_problems_example_parses_as_strings() -> None:
     """Refs #10350 AC3 — embedded problems example is valid reply-block YAML."""
+    retry = _render_reply_retry_order(
+        "body", "reply block could not be parsed", ["CP2_DONE"], "CP2_FAILED"
+    )
+    assert _REPLY_PROBLEMS_EXAMPLE in retry
     text = (
         f"```ghdag\nstatus: failed\ncode: CP2\n{_REPLY_PROBLEMS_EXAMPLE}```\n"
     )
