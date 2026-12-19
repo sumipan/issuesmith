@@ -55,7 +55,7 @@ usage: issuesmith <command> ...
 commands:
   context
   gate-preflight
-  verify
+  verify <step> <issue> | verify <step> [<issue>] --body-file <file> [--labels-file <file>] [--json]
   queue  deps  tier  comments  gh
   engine  dispatch  publish  labels  doctor  version-bump
   resume --from <step> | --phase <phase>
@@ -1071,6 +1071,8 @@ def _read_only_allowed(args: list[str]) -> bool:
     if len(args) >= 2 and args[1] in {"-h", "--help"}:
         return cmd in _READ_ONLY_HELP_COMMANDS
     if cmd in _READ_ONLY_COMMANDS:
+        return True
+    if cmd == "verify" and "--body-file" in args:
         return True
     if cmd == "gh":
         return len(args) >= 3 and (args[1], args[2]) in _READ_ONLY_GH

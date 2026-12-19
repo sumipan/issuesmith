@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import contextvars
+import json
 import sys
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from ghdag.forge import ForgePort
 
@@ -232,6 +234,116 @@ def _record_verify_check_metrics(
         return
 
 
+def effective_limits(body: str) -> dict[str, dict[str, int | bool]]:
+    """Return scope_size and scope_gate limits effective for *body*."""
+    from issuesmith.context_hook import parse_issue_metadata
+    from issuesmith.scope_gate import override_from_metadata
+
+    cfg = get_config()
+    scope_size_cfg = cfg.scope_size
+    limits: dict[str, dict[str, int | bool]] = {
+        "scope_size": {
+            "max_files": scope_size_cfg.max_files,
+            "max_concerns": scope_size_cfg.max_concerns,
+        },
+    }
+    try:
+        metadata = parse_issue_metadata(body)
+    except Exception:
+        metadata = {}
+    base_gate = cfg.scope_gate
+    gate_cfg = override_from_metadata(metadata, base_gate)
+    if gate_cfg is None:
+        gate_cfg = base_gate
+    limits["scope_gate"] = {
+        "enabled": gate_cfg.enabled,
+        "max_files": gate_cfg.max_files,
+        "max_lines": gate_cfg.max_lines,
+        "hard_max_files": gate_cfg.hard_max_files,
+    }
+    return limits
+
+
+def _read_body_file_labels(body_file: str, labels_file: str | None) -> tuple[str, list[str]] | int:
+    from issuesmith.cli_errors import fail
+
+    body_path = Path(body_file)
+    if not body_path.exists():
+        return fail("NOT_FOUND", f"body file {body_file!r} does not exist")
+
+    body = body_path.read_text(encoding="utf-8")
+    labels: list[str] = []
+    if labels_file is not None:
+        labels_path = Path(labels_file)
+        if not labels_path.exists():
+            return fail("NOT_FOUND", f"labels file {labels_file!r} does not exist")
+        labels = [
+            line.strip()
+            for line in labels_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+    return body, labels
+
+
+def _validate_verify_cli_args(args: argparse.Namespace) -> int | None:
+    from issuesmith.cli_errors import fail
+
+    if args.body_file is None:
+        if args.labels_file is not None:
+            return fail("INVALID_VALUE", "--labels-file requires --body-file")
+        if args.json:
+            return fail("INVALID_VALUE", "--json requires --body-file")
+        if args.issue_number is None:
+            return fail(
+                "MISSING_ARGUMENT",
+                "the following arguments are required: issue_number",
+            )
+        return None
+    if args.dry_run:
+        return fail("INVALID_VALUE", "--dry-run cannot be used with --body-file")
+    if not args.apply_deterministic:
+        return fail(
+            "INVALID_VALUE",
+            "--no-apply-deterministic cannot be used with --body-file",
+        )
+    return None
+
+
+def _verify_from_body_file(step_id: str, args: argparse.Namespace) -> int:
+    read = _read_body_file_labels(args.body_file, args.labels_file)
+    if isinstance(read, int):
+        return read
+    body, labels = read
+
+    violations = collect_violations(
+        body,
+        labels,
+        issue_number=args.issue_number,
+    )
+    if args.prev_report is not None:
+        if args.prev_report == "-":
+            prev_report = sys.stdin.read()
+        else:
+            with open(args.prev_report, encoding="utf-8") as fh:
+                prev_report = fh.read()
+        oscillation = detect_oscillation(violations, prev_report)
+        if oscillation is not None:
+            violations.append(oscillation)
+
+    limits = effective_limits(body)
+    if args.json:
+        payload = {
+            "step": step_id,
+            "issue": args.issue_number,
+            "violations": [asdict(v) for v in violations],
+            "limits": limits,
+        }
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    else:
+        sys.stdout.write(format_report(violations))
+    return 1 if violations else 0
+
+
 def format_report(violations) -> str:
     if not violations:
         return "VERIFY_FAILED_CHECKS: (none)\n"
@@ -338,10 +450,11 @@ def main(step_id: str, argv: list[str] | None = None) -> int:
         print(f"verify: steps.{step_id}.verify is not declared", file=sys.stderr)
         return 2
 
-    from ghdag.forge import get_forge
-
     parser = ContractParser(command=f"verify {step_id}")
-    parser.add_argument("issue_number", type=int)
+    parser.add_argument("issue_number", type=int, nargs="?")
+    parser.add_argument("--body-file", default=None, metavar="PATH")
+    parser.add_argument("--labels-file", default=None, metavar="PATH")
+    parser.add_argument("--json", action="store_true")
     parser.add_argument("--prev-report", default=None, metavar="FILE")
     parser.add_argument(
         "--apply-deterministic",
@@ -354,6 +467,14 @@ def main(step_id: str, argv: list[str] | None = None) -> int:
         help="Do not persist deterministic body/label/milestone changes",
     )
     args = parser.parse_args(list(argv or []))
+
+    arg_error = _validate_verify_cli_args(args)
+    if arg_error is not None:
+        raise SystemExit(arg_error)
+    if args.body_file is not None:
+        return _verify_from_body_file(step_id, args)
+
+    from ghdag.forge import get_forge
 
     forge = get_forge()
     data = forge.issue_get(args.issue_number, fields=["body", "labels", "milestone"])
