@@ -291,3 +291,160 @@ def test_dag_terminated_execute_passes_rule_id_to_andon(tmp_path, monkeypatch):
     assert len(open_andons) == 1
     assert open_andons[0].rule_id == "PIN_FAILED"
     reset_config_cache()
+
+
+def _policy_forge_env(tmp_path, monkeypatch):
+    import yaml
+
+    from issuesmith.config import get_config, reset_config_cache
+
+    forge_root = tmp_path / "forge"
+    forge_root.mkdir()
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump({"repo": "example/repo"}), encoding="utf-8")
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(forge_root))
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
+        monkeypatch.delenv(key, raising=False)
+    reset_config_cache()
+    return get_forge(), get_config(), _store(tmp_path)
+
+
+def _closed_rows(metrics_path: Path) -> list[dict]:
+    import json
+
+    if not metrics_path.is_file():
+        return []
+    rows = []
+    for line in metrics_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get("event") == "andon_closed":
+            rows.append(row)
+    return rows
+
+
+def test_execute_writes_andon_closed_for_closed_issue(tmp_path, monkeypatch):
+    """Refs #10377 AC7."""
+    from unittest.mock import patch
+
+    from issuesmith.andon import Andon, answer, raise_andon
+
+    client, cfg, store = _policy_forge_env(tmp_path, monkeypatch)
+    metrics = cfg.paths.metrics
+    issue_open = client.issue_create("left open", "body")
+    raise_andon(
+        client,
+        Andon(
+            id=f"wf:{issue_open}:p1:0",
+            kind="blocked",
+            issue=issue_open,
+            step="p1",
+            summary="unanswered",
+        ),
+        metrics_path=metrics,
+    )
+    issue_answered = client.issue_create("answered first", "body")
+    answered = Andon(
+        id=f"wf:{issue_answered}:p1:0",
+        kind="blocked",
+        issue=issue_answered,
+        step="p1",
+        summary="answered",
+    )
+    raise_andon(client, answered, metrics_path=metrics)
+    with patch("issuesmith.andon._call_resume_hook"):
+        answer(client, answered.id, "resume", metrics_path=metrics)
+    client.issue_close(issue_answered, reason="not_planned")
+
+    execute([], store, sinks=[], client=client)
+    client.issue_close(issue_open, reason="not_planned")
+    execute([], store, sinks=[], client=client)
+    closed = _closed_rows(metrics)
+    assert len(closed) == 1
+    assert closed[0]["issue"] == issue_open
+    assert closed[0]["reason"] == "issue_closed"
+    assert closed[0]["state_reason"] == "not_planned"
+    count = len(closed)
+    execute([], store, sinks=[], client=client)
+    assert len(_closed_rows(metrics)) == count
+
+
+def test_execute_first_run_writes_no_andon_closed(tmp_path, monkeypatch):
+    """Refs #10377 AC8."""
+    from issuesmith.andon import Andon, to_comment
+    from issuesmith.config import reset_config_cache
+
+    client, cfg, store = _policy_forge_env(tmp_path, monkeypatch)
+    metrics = cfg.paths.metrics
+    issue = client.issue_create("already closed", "body")
+    stale = Andon(
+        id=f"wf:{issue}:p1:0",
+        kind="blocked",
+        issue=issue,
+        step="p1",
+        summary="stale",
+    )
+    client.issue_comment(issue, to_comment(stale))
+    client.issue_close(issue, reason="not_planned")
+    execute([], store, sinks=[], client=client)
+    assert _closed_rows(metrics) == []
+    reset_config_cache()
+
+
+def test_execute_label_removed_not_repeated(tmp_path, monkeypatch):
+    """Refs #10377 AC9."""
+    from dataclasses import replace
+
+    from issuesmith.andon import Andon, raise_andon
+    from issuesmith.config import reset_config_cache
+    from issuesmith.ops.labels import project_issue
+    from issuesmith.projection import IssueState
+
+    client, cfg, store = _policy_forge_env(tmp_path, monkeypatch)
+    metrics = cfg.paths.metrics
+    issue = client.issue_create("label removed", "body")
+    first = Andon(
+        id=f"wf:{issue}:p1:0",
+        kind="blocked",
+        issue=issue,
+        step="p1",
+        summary="first id",
+        incident=f"andon:{issue}:p1@2026-01-01T00:00:01Z",
+    )
+    raise_andon(client, first, metrics_path=metrics)
+    execute([], store, sinks=[], client=client)
+
+    def clear_andon_labels(st: IssueState) -> IssueState:
+        return replace(st, andon_kinds=frozenset())
+
+    project_issue(client, issue, clear_andon_labels)
+    execute([], store, sinks=[], client=client)
+    closed_first = _closed_rows(metrics)
+    assert len(closed_first) == 1
+    assert closed_first[0]["reason"] == "label_removed"
+    assert closed_first[0]["andon_id"] == first.id
+
+    second = Andon(
+        id=f"wf:{issue}:p2:0",
+        kind="blocked",
+        issue=issue,
+        step="p2",
+        summary="second id",
+        incident=f"andon:{issue}:p2@2026-01-01T00:00:02Z",
+    )
+    raise_andon(client, second, metrics_path=metrics)
+    from issuesmith.andon import _iter_open_andon_issues
+
+    assert list(_iter_open_andon_issues(client))
+    execute([], store, sinks=[], client=client)
+    project_issue(client, issue, clear_andon_labels)
+    assert not list(_iter_open_andon_issues(client))
+    execute([], store, sinks=[], client=client)
+    closed_all = _closed_rows(metrics)
+    assert len(closed_all) == 2
+    assert closed_all[-1]["andon_id"] == second.id
+    assert closed_all[-1]["reason"] == "label_removed"
+    reset_config_cache()

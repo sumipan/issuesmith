@@ -407,7 +407,8 @@ def test_raise_andon_continues_when_queue_store_fails(tmp_path, caplog, fail_on)
     assert len(client.issue_comments) == 1
     assert len(client.issue_updates) == 1
     assert f"{_ns()}:andon-blocked" in client.issue_updates[0][1].get("labels_add", [])
-    assert sink.emitted == [a]
+    assert len(sink.emitted) == 1
+    assert sink.emitted[0].id == a.id
     assert json.loads(mfile.read_text().strip())["event"] == "andon_raised"
 
 
@@ -1074,3 +1075,205 @@ def test_answer_non_reject_does_not_close_pr_or_issue(tmp_path, action):
     mock_close.assert_not_called()
     assert client.api_requests == []
     assert client.issue_closes == []
+
+
+# ---------------------------------------------------------------------------
+# andon answer metrics: incident, repeats, via (#10377)
+# ---------------------------------------------------------------------------
+
+
+def _metrics_rows(path) -> list[dict]:
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        return []
+    return [json.loads(line) for line in text.splitlines()]
+
+
+def test_step_andon_incident_from_task_uuid(local_client, tmp_path, monkeypatch):
+    """Refs #10377 AC1."""
+    from issuesmith.andon import from_comment, raise_step_andon
+
+    task_uuid = "11111111-2222-4333-8444-555555555555"
+    monkeypatch.setenv("GHDAG_TASK_UUID", task_uuid)
+    number = local_client.issue_create("step incident", "body")
+    andon = Andon(
+        id=f"issuesmith:{number}:p1:0",
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="step failed",
+        rule_id="tests.interrupted",
+        facts={"failed_step": "p1", "trigger": "step", "rule_ids": ["tests.interrupted"]},
+    )
+    metrics = tmp_path / "m.jsonl"
+    raise_step_andon(local_client, andon, metrics_path=metrics)
+    body = _latest_andon_comment_body(local_client, number)
+    parsed = from_comment(body)
+    assert parsed is not None
+    assert parsed.incident == f"task:{task_uuid}"
+    raised = next(r for r in _metrics_rows(metrics) if r["event"] == "andon_raised")
+    assert raised["incident"] == f"task:{task_uuid}"
+
+
+def test_step_andon_incident_without_task_uuid(local_client, tmp_path, monkeypatch):
+    """Refs #10377 AC1 — fallback incident prefix when no task uuid."""
+    from issuesmith.andon import raise_step_andon
+
+    monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+    number = local_client.issue_create("no uuid", "body")
+    andon = Andon(
+        id=f"issuesmith:{number}:p1:0",
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="step failed",
+    )
+    metrics = tmp_path / "m.jsonl"
+    raise_step_andon(local_client, andon, metrics_path=metrics)
+    raised = next(r for r in _metrics_rows(metrics) if r["event"] == "andon_raised")
+    assert raised["incident"].startswith(f"andon:{andon.id}@")
+
+
+def test_andon_raised_records_repeats(local_client, tmp_path):
+    """Refs #10377 AC3."""
+    from issuesmith.andon import Andon, answer, raise_andon
+
+    number = local_client.issue_create("repeats", "body")
+    base = {
+        "kind": "blocked",
+        "issue": number,
+        "step": "p1",
+        "rule_id": "tests.interrupted",
+        "facts": {"failed_step": "p1", "trigger": "step", "rule_ids": ["tests.interrupted"]},
+    }
+    metrics = tmp_path / "m.jsonl"
+    first = Andon(id=f"wf:{number}:p1:0", summary="first", **base)
+    raise_andon(local_client, first, metrics_path=metrics)
+    with patch("issuesmith.andon._call_resume_hook"):
+        answer(local_client, first.id, "resume_from_p1", metrics_path=metrics)
+    second = Andon(id=first.id, summary="second", **base)
+    raise_andon(local_client, second, metrics_path=metrics)
+    raised = [r for r in _metrics_rows(metrics) if r["event"] == "andon_raised"]
+    assert raised[0]["repeats"] == 0
+    assert raised[1]["repeats"] == 1
+
+
+def test_reraise_same_id_writes_superseded_once_each(local_client, tmp_path):
+    """Refs #10377 AC6."""
+    from issuesmith.andon import raise_andon
+
+    number = local_client.issue_create("superseded", "body")
+    andon_id = f"wf:{number}:p1:0"
+    metrics = tmp_path / "m.jsonl"
+    first = Andon(
+        id=andon_id,
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="first",
+        incident="a",
+    )
+    raise_andon(local_client, first, metrics_path=metrics)
+    second = Andon(
+        id=andon_id,
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="second",
+    )
+    raise_andon(local_client, second, metrics_path=metrics)
+    third = Andon(
+        id=andon_id,
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="third",
+    )
+    raise_andon(local_client, third, metrics_path=metrics)
+    closed = [r for r in _metrics_rows(metrics) if r["event"] == "andon_closed"]
+    assert len(closed) == 2
+    assert closed[0]["reason"] == "superseded"
+    assert closed[0]["incident"] == "a"
+    raised_rows = [r for r in _metrics_rows(metrics) if r["event"] == "andon_raised"]
+    assert closed[1]["incident"] == raised_rows[1]["incident"]
+
+
+def test_legacy_andon_without_incident_answers(local_client, tmp_path):
+    """Refs #10377 AC10."""
+    from issuesmith.andon import answer, from_comment, list_open_records, to_comment
+    from issuesmith.config import get_config
+
+    number = local_client.issue_create("legacy", "body")
+    legacy = Andon(
+        id=f"wf:{number}:p1:0",
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="legacy",
+    )
+    ns = get_config().label_namespace
+    local_client.issue_comment(number, to_comment(legacy))
+    local_client.issue_update(number, labels_add=[f"{ns}:andon-blocked"])
+    parsed = from_comment(to_comment(legacy))
+    assert parsed is not None
+    assert parsed.incident == ""
+    record = next(r for r in list_open_records(local_client) if r["id"] == legacy.id)
+    assert record.get("incident", "") == ""
+    metrics = tmp_path / "m.jsonl"
+    with patch("issuesmith.andon._call_resume_hook"):
+        answer(local_client, legacy.id, "resume", metrics_path=metrics)
+    answered = next(r for r in _metrics_rows(metrics) if r["event"] == "andon_answered")
+    assert "incident" not in answered
+
+
+def test_answer_via_auto_answer_and_unknown(local_client, tmp_path):
+    """Refs #10377 AC11."""
+    from issuesmith.andon import (
+        Andon,
+        AutoAnswerPlan,
+        answer,
+        apply_auto_answers,
+        raise_andon,
+    )
+    from issuesmith.config import get_config
+
+    number = local_client.issue_create("via", "body")
+    andon_id = f"wf:{number}:p1:0"
+    metrics = get_config().paths.metrics
+    blocked = Andon(
+        id=andon_id,
+        kind="blocked",
+        issue=number,
+        step="p1",
+        summary="auto",
+        rule_id="tests.interrupted",
+        facts={"failed_step": "p1", "rule_ids": ["tests.interrupted"]},
+    )
+    raise_andon(local_client, blocked, metrics_path=metrics)
+    plan = AutoAnswerPlan(
+        answers=[
+            {
+                "andon_id": andon_id,
+                "issue": number,
+                "rule": "tests.interrupted",
+                "action": "resume_from_p1",
+            }
+        ]
+    )
+    with patch("issuesmith.andon._call_resume_hook"):
+        apply_auto_answers(local_client, plan)
+    auto_row = next(r for r in _metrics_rows(metrics) if r.get("via") == "auto_answer")
+    assert auto_row["event"] == "andon_answered"
+
+    manual = Andon(
+        id=f"wf:{number}:p2:0",
+        kind="blocked",
+        issue=number,
+        step="p2",
+        summary="manual",
+    )
+    raise_andon(local_client, manual, metrics_path=metrics)
+    with patch("issuesmith.andon._call_resume_hook"):
+        answer(local_client, manual.id, "resume", metrics_path=metrics)
+    unknown_row = [r for r in _metrics_rows(metrics) if r["event"] == "andon_answered"][-1]
+    assert unknown_row["via"] == "unknown"
