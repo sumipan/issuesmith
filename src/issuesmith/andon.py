@@ -7,16 +7,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import re
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runtime_checkable
 
 import yaml
 
 from issuesmith.contract import ANDON_KINDS
+from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
 from issuesmith.resume import resume
@@ -1009,7 +1008,7 @@ def _resolve_incident(andon: Andon, *, task_uuid: str = "") -> str:
         return andon.incident
     if task_uuid:
         return f"task:{task_uuid}"
-    return f"andon:{andon.id}@{datetime.now(timezone.utc).isoformat()}"
+    return f"andon:{andon.id}@{utc_ts()}"
 
 
 def _post_andon_comment(
@@ -1058,7 +1057,7 @@ def raise_step_andon(
     metrics_path: Path | None = None,
 ) -> None:
     """Raise andon from a step process: comment, attention label, metrics only (no phase record)."""
-    task_uuid = os.environ.get("GHDAG_TASK_UUID", "").strip()
+    task_uuid = parent_uuid()
     posted = _post_andon_comment(client, andon, task_uuid=task_uuid)
     ns = andon_namespace(posted.andon)
     if ns != _ns():
@@ -1425,6 +1424,5 @@ def write_closed_andons(
 
 __all__ = [
     "Andon",
-    "iter_open_andon_issues",
     "raise_andon",
 ]
