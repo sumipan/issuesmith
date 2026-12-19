@@ -522,7 +522,9 @@ def test_timed_out_key_command_reuses_existing_setup(
     assert _setup_run_count(worktree) == 1
     err = capsys.readouterr().err
     assert any(
-        "setup key_command failed" in line and "timed out" in line
+        "setup key_command failed" in line
+        and "timed out" in line
+        and "0.5" in line
         for line in err.splitlines()
     )
 

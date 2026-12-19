@@ -300,6 +300,7 @@ class TargetSetupError(CommandStartError):
 
 class _KeyCommandError(Exception):
     def __init__(self, reason: str) -> None:
+        super().__init__(reason)
         self.reason = reason
 
 
@@ -407,7 +408,7 @@ def _key_command_digest(worktree: Path, command: tuple[str, ...]) -> str:
             timeout=limit,
         )
     except subprocess.TimeoutExpired as exc:
-        raise _KeyCommandError(f"timed out after {limit:.0f} s") from exc
+        raise _KeyCommandError(f"timed out after {limit:g} s") from exc
     except OSError as exc:
         raise _KeyCommandError(f"could not be started: {exc}") from exc
     if proc.returncode != 0:
