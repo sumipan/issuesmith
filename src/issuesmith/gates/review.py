@@ -6,12 +6,15 @@ the review engine tier; otherwise the engine tier is ``None``.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping
+
+from ghdag.forge import get_forge
 
 from issuesmith.config import ReviewConfig, TierConfig, get_config
 from issuesmith.gate_registry import Violation
@@ -175,6 +178,53 @@ def _revert_failed_violation(step_id: str, reason: str) -> Violation:
     )
 
 
+def _check_acceptance_criteria(body: str) -> str:
+    """Check AC-section boxes in *body*; leave text outside that section unchanged."""
+    heading = get_config().sections["acceptance_criteria"]
+    match = re.search(
+        rf"^##\s+{re.escape(heading)}\s*\n(.*?)(?=^##|\Z)",
+        body,
+        re.MULTILINE | re.DOTALL,
+    )
+    if not match:
+        return body
+    section = match.group(1)
+    new_section = re.sub(
+        r"^(\s*-\s+)\[ \]",
+        r"\1[x]",
+        section,
+        flags=re.MULTILINE,
+    )
+    start, end = match.span(1)
+    return body[:start] + new_section + body[end:]
+
+
+def _write_failed_violation(step_id: str, reason: str) -> Violation:
+    message = (
+        "review passed but could not write the result to the Issue: "
+        f"{reason}"
+    )
+    return Violation(
+        rule_id=f"review.{step_id}.write_failed",
+        severity="fail",
+        message=message,
+        location=None,
+        auto_fixable=False,
+        fix_hint=message,
+    )
+
+
+def _parse_issue_number(variables: Mapping[str, str]) -> int | None:
+    raw = variables.get("issue_number")
+    if raw is None or raw == "":
+        return None
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
 class ReviewGate:
     """Runs a configured review template and maps failure output to violations."""
 
@@ -291,11 +341,43 @@ class ReviewGate:
             return violations
 
         if rc == 0:
-            return []
+            return self._record_pass()
         block_violations = _violations_from_reply_block(stdout, self._step_id)
         if block_violations is not None:
             return block_violations
         return [_engine_error_violation(rc, stdout, self._step_id)]
+
+    def _record_pass(self) -> list[Violation]:
+        issue_num = _parse_issue_number(self._variables)
+        if issue_num is None:
+            return [
+                _write_failed_violation(
+                    self._step_id, "issue_number is missing"
+                )
+            ]
+        try:
+            forge = get_forge()
+            data = forge.issue_get(issue_num, fields=["body"])
+            fresh_body = str(data.get("body") or "")
+            if get_unchecked_count(fresh_body) >= 1:
+                forge.issue_update(
+                    issue_num, body=_check_acceptance_criteria(fresh_body)
+                )
+            previous = str(self._variables.get("previous_findings") or "")
+            if previous:
+                comment = get_config().language.message(
+                    "review.passed_rereview",
+                    step=self._step_id,
+                    findings=previous,
+                )
+            else:
+                comment = get_config().language.message(
+                    "review.passed", step=self._step_id
+                )
+            forge.issue_comment(issue_num, comment)
+        except Exception as exc:
+            return [_write_failed_violation(self._step_id, str(exc))]
+        return []
 
     def _resolve_tier(self, body: str) -> str | None:
         if self._tier_cfg is None or self._tier_cfg.kind != "pr_diff":

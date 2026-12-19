@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from issuesmith.config import ReviewConfig, TierConfig
+from issuesmith.config import ReviewConfig, TierConfig, get_config
 from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine import (
     _ENGINE_TRANSIENT_PAUSE_SEC,
@@ -20,9 +20,11 @@ from issuesmith.engine import (
     RoleSelection,
     _EngineProcess,
 )
+from issuesmith.gate_rules.ac_complete_rules import get_unchecked_count
 from issuesmith.gates import GateBuildContext, GateBuildError, is_non_repairable_rule_id
 from issuesmith.gates.review import (
     ReviewGate,
+    _check_acceptance_criteria,
     _worktree_diff_lines,
     build_review_gate,
 )
@@ -39,13 +41,204 @@ def _review_cfg() -> ReviewConfig:
     )
 
 
-def test_check_pass_returns_empty(tmp_path: Path) -> None:
-    gate = ReviewGate(_review_cfg(), "x", tmp_path, {})
+@pytest.fixture
+def mock_review_forge() -> MagicMock:
+    """Stub forge for review PASS paths that persist results on the Issue."""
+    forge = MagicMock()
+    ac = get_config().sections["acceptance_criteria"]
+    forge.issue_get.return_value = {"body": f"## {ac}\n\n- [x] done\n"}
+    with patch("issuesmith.gates.review.get_forge", return_value=forge):
+        yield forge
+
+
+def test_check_pass_returns_empty(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
+    gate = ReviewGate(_review_cfg(), "x", tmp_path, {"issue_number": "1"})
     with patch(
         "issuesmith.engine.run_guarded_output",
         return_value=(0, "ok\nPIPELINE_STATUS: CP2_PASS\n"),
     ):
         assert gate.check("", []) == []
+
+
+def test_check_acceptance_criteria_leaves_get_unchecked_count_zero() -> None:
+    """Refs #10450 — AC checkboxes are toggled only inside the AC section."""
+    ac = get_config().sections["acceptance_criteria"]
+    body = (
+        f"## {ac}\n\n"
+        "  - [ ] x\n"
+        "- [ ] y\n\n"
+        "## Other\n\n"
+        "- [ ] z\n"
+    )
+    updated = _check_acceptance_criteria(body)
+    assert get_unchecked_count(updated) == 0
+    assert "- [ ] z" in updated
+
+
+def test_pass_checks_only_acceptance_criteria_section(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
+    """Refs #10450 — PASS checks AC boxes only inside the AC section."""
+    ac = get_config().sections["acceptance_criteria"]
+    forge_body = (
+        f"## {ac}\n\n"
+        "- [ ] a\n"
+        "- [ ] b\n\n"
+        "## Other\n\n"
+        "- [ ] c\n"
+    )
+    mock_review_forge.issue_get.return_value = {"body": forge_body}
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {"issue_number": "7"})
+    with patch(
+        "issuesmith.engine.run_guarded_output",
+        return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
+    ):
+        assert gate.check("", []) == []
+    mock_review_forge.issue_update.assert_called_once()
+    update_call = mock_review_forge.issue_update.call_args
+    assert update_call.args[0] == 7
+    updated = update_call.kwargs["body"]
+    assert "- [x] a" in updated
+    assert "- [x] b" in updated
+    assert "- [ ] c" in updated
+
+
+def test_pass_skips_body_update_when_all_checked(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
+    """Refs #10450 — PASS skips issue_update when AC is already checked."""
+    ac = get_config().sections["acceptance_criteria"]
+    mock_review_forge.issue_get.return_value = {
+        "body": f"## {ac}\n\n- [x] a\n",
+    }
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {"issue_number": "7"})
+    with patch(
+        "issuesmith.engine.run_guarded_output",
+        return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
+    ):
+        assert gate.check("", []) == []
+    mock_review_forge.issue_update.assert_not_called()
+
+
+def test_pass_posts_one_result_comment(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
+    """Refs #10450 — first PASS posts the review.passed comment."""
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {"issue_number": "7"})
+    with patch(
+        "issuesmith.engine.run_guarded_output",
+        return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
+    ):
+        assert gate.check("", []) == []
+    mock_review_forge.issue_comment.assert_called_once_with(
+        7,
+        get_config().language.message("review.passed", step="cp2"),
+    )
+
+
+def test_rereview_pass_comment_carries_previous_findings(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
+    """Refs #10450 — re-review PASS comment includes previous_findings."""
+    gate = ReviewGate(
+        _review_cfg(),
+        "cp2",
+        tmp_path,
+        {"issue_number": "7", "previous_findings": "- old finding"},
+    )
+    with patch(
+        "issuesmith.engine.run_guarded_output",
+        return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
+    ):
+        assert gate.check("", []) == []
+    expected = get_config().language.message(
+        "review.passed_rereview",
+        step="cp2",
+        findings="- old finding",
+    )
+    mock_review_forge.issue_comment.assert_called_once_with(7, expected)
+    assert "- old finding" in mock_review_forge.issue_comment.call_args.args[1]
+
+
+def test_pass_body_update_error_returns_write_failed(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
+    """Refs #10450 — issue_update failure yields write_failed without comment."""
+    ac = get_config().sections["acceptance_criteria"]
+    mock_review_forge.issue_get.return_value = {
+        "body": f"## {ac}\n\n- [ ] a\n",
+    }
+    mock_review_forge.issue_update.side_effect = RuntimeError(
+        "GITHUB_TOKEN is not set"
+    )
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {"issue_number": "7"})
+    with patch(
+        "issuesmith.engine.run_guarded_output",
+        return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
+    ):
+        vs = gate.check("", [])
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2.write_failed"
+    assert "GITHUB_TOKEN is not set" in vs[0].message
+    mock_review_forge.issue_comment.assert_not_called()
+
+
+def test_pass_comment_error_returns_write_failed(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
+    """Refs #10450 — issue_comment failure yields write_failed."""
+    mock_review_forge.issue_comment.side_effect = RuntimeError("403 Forbidden")
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {"issue_number": "7"})
+    with patch(
+        "issuesmith.engine.run_guarded_output",
+        return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
+    ):
+        vs = gate.check("", [])
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2.write_failed"
+    assert "403 Forbidden" in vs[0].message
+
+
+def test_pass_without_issue_number_returns_write_failed(tmp_path: Path) -> None:
+    """Refs #10450 — PASS without issue_number does not call forge."""
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {})
+    with patch(
+        "issuesmith.engine.run_guarded_output",
+        return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
+    ):
+        with patch("issuesmith.gates.review.get_forge") as mock_get_forge:
+            vs = gate.check("", [])
+    mock_get_forge.assert_not_called()
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2.write_failed"
+
+
+def test_fail_does_not_write_to_issue(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
+    """Refs #10450 — FAIL does not update the Issue body or comment."""
+    stdout = (
+        "```ghdag\n"
+        "status: failed\n"
+        "code: CP2\n"
+        "problems:\n"
+        "  - bad\n"
+        "```\n"
+    )
+    gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {"issue_number": "7"})
+    with patch("issuesmith.engine.run_guarded_output", return_value=(1, stdout)):
+        vs = gate.check("", [])
+    assert len(vs) == 1
+    assert vs[0].rule_id == "review.cp2"
+    mock_review_forge.issue_update.assert_not_called()
+    mock_review_forge.issue_comment.assert_not_called()
+
+
+def test_write_failed_is_non_repairable() -> None:
+    """Refs #10450 — write_failed cannot enter repair."""
+    assert is_non_repairable_rule_id("review.cp2.write_failed") is True
 
 
 def test_check_propagates_retry_signal(tmp_path: Path) -> None:
@@ -425,7 +618,7 @@ def _run_check(gate: ReviewGate) -> list[str]:
 
 
 def test_check_does_not_override_passed_optional_variable(
-    tmp_path: Path, capsys
+    tmp_path: Path, capsys, mock_review_forge: MagicMock
 ) -> None:
     gate = ReviewGate(
         _optional_cfg("execution_constraints"),
@@ -439,7 +632,9 @@ def test_check_does_not_override_passed_optional_variable(
     assert "optional variables missing" not in capsys.readouterr().err
 
 
-def test_check_does_not_fill_unlisted_variable(tmp_path: Path) -> None:
+def test_check_does_not_fill_unlisted_variable(
+    tmp_path: Path, mock_review_forge: MagicMock
+) -> None:
     gate = ReviewGate(
         _optional_cfg("execution_constraints"), "cp2", tmp_path, {"issue_number": "1"}
     )
@@ -448,7 +643,7 @@ def test_check_does_not_fill_unlisted_variable(tmp_path: Path) -> None:
 
 
 def test_check_first_round_passes_empty_previous_findings(
-    tmp_path: Path, capsys
+    tmp_path: Path, capsys, mock_review_forge: MagicMock
 ) -> None:
     """Refs #9041 AC1 — first review passes empty previous_findings and repair_diff."""
     gate = ReviewGate(_review_cfg(), "cp2", tmp_path, {"issue_number": "1"})
@@ -495,6 +690,7 @@ def test_check_engine_error_empty_stdout(tmp_path: Path) -> None:
 )
 def test_check_pr_diff_tier_uses_diff_boundary_and_ac_state(
     tmp_path: Path,
+    mock_review_forge: MagicMock,
     diff_lines: int,
     unchecked: int,
     expected_tier: str,
@@ -505,7 +701,7 @@ def test_check_pr_diff_tier_uses_diff_boundary_and_ac_state(
         _review_cfg(),
         "review",
         tmp_path,
-        {},
+        {"issue_number": "1"},
         tier_cfg=tier_cfg,
         base_branch="main",
     )
@@ -552,10 +748,13 @@ def test_worktree_diff_lines_rejects_malformed_numstat(
 )
 def test_check_without_pr_diff_tier_preserves_review_tier(
     tmp_path: Path,
+    mock_review_forge: MagicMock,
     tier_cfg: TierConfig | None,
 ) -> None:
     """Refs sumipan/nexus#8461 — non-pr_diff step tier passes None to the review engine."""
-    gate = ReviewGate(_review_cfg(), "x", tmp_path, {}, tier_cfg=tier_cfg)
+    gate = ReviewGate(
+        _review_cfg(), "x", tmp_path, {"issue_number": "1"}, tier_cfg=tier_cfg
+    )
     with patch(
         "issuesmith.engine.run_guarded_output",
         return_value=(0, "PIPELINE_STATUS: CP2_PASS\n"),
@@ -938,7 +1137,7 @@ def test_check_pass_with_worktree_change_reverts_change(
 
 
 def test_check_skips_when_worktree_dirty_before_review(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mock_review_forge: MagicMock
 ) -> None:
     """Refs #10369 AC6 — pre-existing dirty worktree skips revert."""
     worktree, _bare, pre = _make_pushed_worktree(tmp_path)
@@ -951,7 +1150,12 @@ def test_check_skips_when_worktree_dirty_before_review(
     )
     _patch_real_review_engine(monkeypatch, tmp_path)
     _install_fake_codex(tmp_path, monkeypatch, script)
-    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    gate = ReviewGate(
+        _review_cfg(),
+        "cp2",
+        worktree,
+        {"branch": "feat/x", "issue_number": "1"},
+    )
     vs = gate.check("", [])
     assert vs == []
     assert _git_head(worktree) != pre
@@ -989,6 +1193,7 @@ def test_check_keeps_untracked_files_created_by_review(
 def test_check_without_branch_change_returns_reply_result(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    mock_review_forge: MagicMock,
     tail: Callable[[], str],
     expected_len: int,
     expected_rule: str | None,
@@ -997,7 +1202,12 @@ def test_check_without_branch_change_returns_reply_result(
     worktree, _bare, _pre = _make_pushed_worktree(tmp_path)
     _patch_real_review_engine(monkeypatch, tmp_path)
     _install_fake_codex(tmp_path, monkeypatch, "#!/bin/sh\n" + tail())
-    gate = ReviewGate(_review_cfg(), "cp2", worktree, {"branch": "feat/x"})
+    gate = ReviewGate(
+        _review_cfg(),
+        "cp2",
+        worktree,
+        {"branch": "feat/x", "issue_number": "1"},
+    )
     vs = gate.check("", [])
     assert len(vs) == expected_len
     if expected_rule:
