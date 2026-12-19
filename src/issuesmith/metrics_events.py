@@ -9,7 +9,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
+from ghdag import config as ghdag_config
+
 from issuesmith.gate_registry import Violation
+
+
+def metrics_sink(default: Path) -> Path:
+    """Return the ghdag task-records path when set, else ``default``."""
+    task_records = ghdag_config.env.ghdag_task_records()
+    if task_records:
+        return Path(task_records)
+    return default
 
 
 def _utc_ts() -> str:
@@ -41,6 +51,7 @@ def serialize_violations(
 
 def append_event(path: Path, event: dict) -> None:
     """Append one metrics line with ``ts`` and optional ``parent_uuid``."""
+    path = metrics_sink(path)
     record = dict(event)
     record["ts"] = _utc_ts()
     parent = _parent_uuid()

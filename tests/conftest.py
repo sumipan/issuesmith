@@ -20,6 +20,7 @@ import yaml
 # language_pack must not leak into tests). Popped before any module calls get_config().
 os.environ.pop("ISSUESMITH_CONFIG", None)
 os.environ.pop("GHDAG_QUOTA_VIEW", None)
+os.environ.pop("GHDAG_TASK_RECORDS", None)
 
 # Keep the suite off the real GitHub: a host token must never reach a forge client.
 for _key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_REPOSITORIES", "GITHUB_REPOSITORY"):
