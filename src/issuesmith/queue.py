@@ -9,7 +9,7 @@ import logging
 import re
 import subprocess
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from pathlib import Path
@@ -473,6 +473,29 @@ def _explicit_engine_for_role(state_data: dict[str, Any] | None, role: str) -> s
     return engine.strip()
 
 
+def _explicit_model_for_role(
+    state_data: dict[str, Any] | None, role: str, default: str
+) -> str:
+    if state_data is None:
+        return default
+    value = state_data.get(role)
+    if not isinstance(value, dict):
+        return default
+    model = value.get("model")
+    if isinstance(model, str) and model.strip():
+        return model.strip()
+    return default
+
+
+def _paused_required_route_engines(
+    heavy: Sequence[tuple[str, str]], explicit: str | None
+) -> tuple[str, ...]:
+    route_engines = tuple(engine for engine, _ in heavy)
+    if explicit is not None and explicit not in route_engines:
+        return route_engines + (explicit,)
+    return route_engines
+
+
 def _role_engine_selection(
     role: str,
     *,
@@ -484,31 +507,33 @@ def _role_engine_selection(
     engines_cfg = get_config().engines
     role_cfg = engines_cfg[role]
     heavy = role_cfg.heavy
-    route_engines = tuple(engine for engine, _ in heavy)
 
     snap = snapshot or _quota_snapshot(quota_path)
     paused = _paused_engine_names(snap)
     state_data = _read_engine_state_raw(engine_state_path)
     explicit = _explicit_engine_for_role(state_data, role)
-
-    if explicit is not None:
-        if explicit in paused:
-            return RoleEngineSelection(explicit, (explicit,))
-        return RoleEngineSelection(explicit, ())
-
     first_eng, first_mod = heavy[0]
+    if explicit is not None:
+        selected_engine = explicit
+        selected_model = _explicit_model_for_role(state_data, role, first_mod)
+    else:
+        selected_engine = first_eng
+        selected_model = first_mod
+
     route = build_route(
         heavy=heavy,
         light=role_cfg.light,
-        selected_engine=first_eng,
-        selected_model=first_mod,
+        selected_engine=selected_engine,
+        selected_model=selected_model,
         selected_light_model=None,
         tier=None,
         paused=paused,
     )
     if route:
         return RoleEngineSelection(route[0][0], ())
-    return RoleEngineSelection(None, route_engines)
+    return RoleEngineSelection(
+        None, _paused_required_route_engines(heavy, explicit)
+    )
 
 
 def _required_engines(
@@ -2741,6 +2766,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
             f"  - {rid[:8]}… issue=#{req.issue} phase={req.phase} "
             f"engine={engine} role={role} priority={req.priority} source={req.source}"
         )
+        if role and engine not in ("", "?"):
+            pinned = _explicit_engine_for_role(_read_engine_state_raw(), role)
+            if pinned is not None and pinned != engine:
+                print(
+                    f"    fallback: pinned engine {pinned} paused (role={role})"
+                )
         if role:
             paused_for_role = _required_engines_paused(role=role)
             if paused_for_role:
