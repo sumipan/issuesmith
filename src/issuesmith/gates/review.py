@@ -241,10 +241,20 @@ class ReviewGate:
             )
         except BaseException:
             if pre is not None and _changed(self._worktree_path, pre):
-                _revert(self._worktree_path, pre, branch)
+                detail = "revert failed: unknown error"
+                try:
+                    _, _, _, err, shortstat = _revert(
+                        self._worktree_path, pre, branch
+                    )
+                    if err:
+                        detail = f"revert failed: {err}"
+                    else:
+                        detail = f"reverted to {pre}: {shortstat}"
+                except BaseException as revert_exc:
+                    detail = f"revert failed: {revert_exc}"
                 print(
                     f"[issuesmith-review] step={self._step_id} "
-                    "review changed the branch before retry; reverted",
+                    f"review changed the branch before retry; {detail}",
                     file=sys.stderr,
                 )
             raise

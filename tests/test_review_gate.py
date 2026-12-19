@@ -846,7 +846,7 @@ def test_check_pass_with_review_commit_returns_violation_with_diff(
     worktree, _bare, pre = _make_pushed_worktree(tmp_path)
     script = (
         "#!/bin/sh\n"
-        'echo " " >> tracked.txt\n'
+        "printf 'baseline \\n' > tracked.txt\n"
         "git add tracked.txt\n"
         "git commit -m review\n" + _codex_pass_tail()
     )
@@ -956,6 +956,9 @@ def test_check_skips_when_worktree_dirty_before_review(
     assert vs == []
     assert _git_head(worktree) != pre
     assert gate.reverted is None
+    assert (
+        (worktree / "tracked.txt").read_text(encoding="utf-8") == "dirty\ncommit\n"
+    )
 
 
 def test_check_keeps_untracked_files_created_by_review(
