@@ -111,7 +111,7 @@ class TestEngineMainRetrySignalActions:
         stub_execute(sig)
         monkeypatch.setattr(
             "issuesmith.metrics_events.record_step_started",
-            lambda paths: None,
+            lambda *args, **kwargs: None,
         )
 
         rc = main(argv_factory(prompt_path, template_path))

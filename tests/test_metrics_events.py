@@ -6,6 +6,7 @@ import dataclasses
 import json
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -155,6 +156,101 @@ class TestRecordStepStarted:
         )
         record_step_started(paths)
         assert not metrics_path.exists()
+
+    def test_writes_from_args_when_exec_jsonl_missing(self, tmp_path, monkeypatch):
+        """#10519 AC1"""
+        monkeypatch.setenv("GHDAG_TASK_UUID", "u1")
+        records = tmp_path / "records.jsonl"
+        monkeypatch.setenv("GHDAG_TASK_RECORDS", str(records))
+        missing_exec = tmp_path / "missing-exec.jsonl"
+        metrics_path = tmp_path / "metrics.jsonl"
+        paths = dataclasses.replace(
+            get_config().paths,
+            exec_jsonl=missing_exec,
+            metrics=metrics_path,
+        )
+        record_step_started(paths, step="p1", issue=4401)
+        line = json.loads(records.read_text().strip())
+        assert line == {
+            "event": "step_started",
+            "parent_uuid": "u1",
+            "issue": 4401,
+            "step": "p1",
+            "workflow": "",
+            "ts": line["ts"],
+        }
+        datetime.fromisoformat(line["ts"])
+        assert not metrics_path.exists()
+
+    def test_exec_row_wins_over_args(self, tmp_path, monkeypatch):
+        """#10519 AC2"""
+        monkeypatch.setenv("GHDAG_TASK_UUID", "u1")
+        exec_path = tmp_path / "exec.jsonl"
+        metrics_path = tmp_path / "metrics.jsonl"
+        self._write_exec(
+            exec_path,
+            [
+                {
+                    "uuid": "u1",
+                    "annotations": {"step_name": "p1"},
+                    "idempotency_key": "issuesmith:impl:4401",
+                }
+            ],
+        )
+        paths = dataclasses.replace(
+            get_config().paths,
+            exec_jsonl=exec_path,
+            metrics=metrics_path,
+        )
+        record_step_started(paths, step="other", issue=9)
+        line = json.loads(metrics_path.read_text().strip())
+        assert line["issue"] == 4401
+        assert line["step"] == "p1"
+        assert line["workflow"] == "impl"
+
+    def test_writes_nothing_without_task_uuid_even_with_args(self, tmp_path, monkeypatch):
+        """#10519 AC3"""
+        monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+        records = tmp_path / "records.jsonl"
+        monkeypatch.setenv("GHDAG_TASK_RECORDS", str(records))
+        metrics_path = tmp_path / "metrics.jsonl"
+        paths = dataclasses.replace(
+            get_config().paths,
+            exec_jsonl=tmp_path / "missing-exec.jsonl",
+            metrics=metrics_path,
+        )
+        record_step_started(paths, step="p1", issue=4401)
+        assert not records.exists()
+        assert not metrics_path.exists()
+
+    def test_writes_nothing_when_step_or_issue_missing(self, tmp_path, monkeypatch):
+        """#10519 AC4"""
+        monkeypatch.setenv("GHDAG_TASK_UUID", "u1")
+        metrics_path = tmp_path / "metrics.jsonl"
+        missing_exec = tmp_path / "missing-exec.jsonl"
+        paths = dataclasses.replace(
+            get_config().paths,
+            exec_jsonl=missing_exec,
+            metrics=metrics_path,
+        )
+        record_step_started(paths, step="p1", issue=None)
+        record_step_started(paths, step=None, issue=4401)
+        assert not metrics_path.exists()
+
+    def test_dispatch_main_records_step_started_without_exec_jsonl(self, tmp_path, monkeypatch):
+        """#10519 AC5"""
+        monkeypatch.setenv("GHDAG_TASK_UUID", "u1")
+        records = tmp_path / "records.jsonl"
+        monkeypatch.setenv("GHDAG_TASK_RECORDS", str(records))
+        from issuesmith.ops import dispatch
+
+        with patch("issuesmith.ops.dispatch.get_forge", return_value=MagicMock()):
+            dispatch.main(["no-such-step", "issue_number=4401"])
+        lines = [json.loads(raw) for raw in records.read_text().strip().splitlines()]
+        started = [row for row in lines if row.get("event") == "step_started"]
+        assert len(started) == 1
+        assert started[0]["step"] == "no-such-step"
+        assert started[0]["issue"] == 4401
 
 
 class TestEngineParentUuid:

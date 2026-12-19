@@ -2712,11 +2712,14 @@ def main(argv: list[str] | None = None) -> int:
             return exec_file(
                 args.role, args.input_path, args.cwd, args.tier, args.engine
             )
-        if args.action in ("run-guarded", "run-verified"):
+        if args.action == "run-guarded":
             from issuesmith.metrics_events import record_step_started
 
-            record_step_started(get_config().paths)
-        if args.action == "run-guarded":
+            record_step_started(
+                get_config().paths,
+                step=getattr(args, "requires_step", None),
+                issue=_issue_number_from_variables(args.variables),
+            )
             return run_guarded(
                 args.role,
                 args.template_path,
@@ -2729,6 +2732,13 @@ def main(argv: list[str] | None = None) -> int:
                 requires_step=getattr(args, "requires_step", None),
             )
         if args.action == "run-verified":
+            from issuesmith.metrics_events import record_step_started
+
+            record_step_started(
+                get_config().paths,
+                step=None,
+                issue=_issue_number_from_variables(args.variables),
+            )
             return run_verified(
                 args.role,
                 args.template_path,
