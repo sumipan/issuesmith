@@ -256,7 +256,8 @@ def test_retry_order_carries_yaml_error_for_unquoted_colons() -> None:
         )
 
     retry = str(calls[1]["content"])
-    assert "reply block could not be parsed: invalid YAML in reply block" in retry
+    assert "reply block could not be parsed: REPLY_BLOCK_INVALID:" in retry
+    assert "invalid YAML in reply block" in retry
     assert "line 4" in retry
 
 
@@ -332,3 +333,89 @@ def test_missing_reply_block_retry_keeps_violation_and_single_retry() -> None:
     retry = str(execute.call_args_list[1].args[1])
     assert "no reply block with a status code was found" in retry
     assert "invalid YAML" not in retry
+
+
+_MALFORMED_CP2 = (
+    "```ghdag\n"
+    "status: failed\n"
+    "code: CP2_FAIL\n"
+    "problems:\n"
+    "  - run: [scripts/start] と commands: を消す\n"
+    "```\n"
+)
+_QUOTED_CP2 = (
+    "```ghdag\n"
+    "status: failed\n"
+    "code: CP2_FAIL\n"
+    "problems:\n"
+    '  - "run: [scripts/start] と commands: を消す"\n'
+    "```\n"
+)
+
+
+def test_retry_order_includes_parse_error_and_quote_rule() -> None:
+    """Refs #10353 AC2 — retry cites YAML error and colon-quoting rules."""
+    calls: list[dict[str, object]] = []
+
+    def fake_execute(role, content, **kwargs):
+        calls.append({"role": role, "content": content, **kwargs})
+        if len(calls) == 1:
+            return _make_proc(0, _MALFORMED_CP2)
+        return _make_proc(0, _QUOTED_CP2)
+
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch("issuesmith.engine._execute", side_effect=fake_execute),
+    ):
+        _run_guarded_order(
+            "review",
+            "fake.md",
+            [],
+            ["CP2_PASS"],
+            "CP2_FAIL",
+        )
+
+    retry = str(calls[1]["content"])
+    assert "REPLY_BLOCK_INVALID" in retry
+    assert "expected <block end>" in retry
+    assert 'Quote any value that contains ": " with double quotes' in retry
+    assert "Keep the same status, code and every problems item" in retry
+
+
+@pytest.mark.parametrize(
+    ("second_stdout", "expected_stderr"),
+    [
+        (
+            _QUOTED_CP2,
+            "[issuesmith-engine] reply contract retry result: parsed",
+        ),
+        (
+            _MALFORMED_CP2,
+            "[issuesmith-engine] reply contract retry result: still invalid: "
+            "reply block could not be parsed",
+        ),
+    ],
+)
+def test_retry_result_line(
+    second_stdout: str, expected_stderr: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Refs #10353 AC3 — stderr records whether the retried reply block parsed."""
+    with (
+        patch("issuesmith.engine._render_template", return_value="order"),
+        patch(
+            "issuesmith.engine._execute",
+            side_effect=[
+                _make_proc(0, _MALFORMED_CP2),
+                _make_proc(0, second_stdout),
+            ],
+        ),
+    ):
+        _run_guarded_order(
+            "review",
+            "fake.md",
+            [],
+            ["CP2_PASS"],
+            "CP2_FAIL",
+        )
+
+    assert expected_stderr in capsys.readouterr().err
