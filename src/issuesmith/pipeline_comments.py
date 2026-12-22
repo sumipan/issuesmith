@@ -32,7 +32,7 @@ _UNMERGED_LINE = "Unmerged:"
 _ISSUE_REF_RE = re.compile(r"#\d+")
 
 
-def main() -> None:
+def main() -> int:
     """Drop pipeline-generated comments from the ``{body, comments: [...]}`` JSON on stdin.
 
     CLI that filters deterministically before prompts such as B1 let the LLM read comments.
@@ -40,11 +40,24 @@ def main() -> None:
     import json
     import sys
 
-    data = json.load(sys.stdin)
+    from issuesmith.cli_errors import fail
+
+    hint = 'pipe a JSON object of the form {"body": "...", "comments": [{"body": "..."}]}'
+    try:
+        data = json.load(sys.stdin)
+    except json.JSONDecodeError as exc:
+        return fail("INVALID_VALUE", f"comments: stdin is not valid JSON: {exc}", hint)
+    if not isinstance(data, dict):
+        return fail(
+            "INVALID_VALUE",
+            f"comments: stdin must be a JSON object, got {type(data).__name__}",
+            hint,
+        )
     comments = data.get("comments") or []
     data["comments"] = extract_user_comments(comments)
     json.dump(data, sys.stdout, ensure_ascii=False, indent=2)
     sys.stdout.write("\n")
+    return 0
 
 
 def validate_b1_dep_comment(comment_body: str) -> list[str]:
@@ -72,4 +85,4 @@ def validate_b1_dep_comment(comment_body: str) -> list[str]:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

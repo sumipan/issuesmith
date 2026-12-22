@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from issuesmith.cli_errors import ContractParser
+from issuesmith.cli_errors import ContractParser, fail
 from issuesmith.config import ConfigError, get_config
 
 
@@ -88,7 +88,22 @@ def main(step_id: str, argv: list[str] | None = None) -> int:
             data = get_forge().issue_get(args.issue, fields=["body"])
             body = data["body"]
         else:
-            body = open(args.body_file, encoding="utf-8").read()
+            path = args.body_file
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    body = fh.read()
+            except FileNotFoundError:
+                return fail(
+                    "NOT_FOUND",
+                    f"tier: body file {path!r} does not exist",
+                    "pass an existing file to --body-file",
+                )
+            except (OSError, UnicodeDecodeError) as exc:
+                return fail(
+                    "FAILED",
+                    f"tier: cannot read body file {path!r}: {exc}",
+                    "check that --body-file is a readable UTF-8 text file",
+                )
         print(design_doc_tier(body))
         return 0
 

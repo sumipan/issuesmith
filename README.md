@@ -265,7 +265,7 @@ Commands routed through `issuesmith.cli` print usage errors to **stderr** in a m
 
 `IssuesmithError` (`issuesmith.errors`) carries a `code` from the same vocabulary; handlers map it through `fail()` so stderr matches the [CLI error codes](#cli-error-codes) table.
 
-Module-level parsers under `issuesmith.cli` and dedicated modules (`queue`, `engine`, `metrics rework`, `metrics leadtime`, `publish`, `version-bump`, `labels`, `andon`, `config`, `lanes`, `observe`, `doctor`, …) use this contract on usage mistakes. `gh`, `dispatch`, `tier`, `verify`, and `convert-to-milestone` still use their legacy argparse stderr shapes. When `ISSUESMITH_READ_ONLY` is set, disallowed commands fail with `error[READ_ONLY]` (exit **1**).
+Module-level parsers under `issuesmith.cli` and dedicated modules (`queue`, `engine`, `metrics rework`, `metrics leadtime`, `publish`, `version-bump`, `labels`, `andon`, `config`, `lanes`, `observe`, `doctor`, …) use this contract on usage mistakes. `gh` runs its own ready-label and `--repo` checks through the contract, then forwards everything else to `ghdag.github_cli`, whose usage errors keep ghdag's stderr shapes. When `ISSUESMITH_READ_ONLY` is set, disallowed commands fail with `error[READ_ONLY]` (exit **1**).
 
 ### Pipeline status (ghdag reply blocks)
 

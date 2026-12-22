@@ -308,8 +308,7 @@ def _cmd_comments(argv: list[str]) -> int:
     sys.argv = ["issuesmith.pipeline_comments", *argv]
     from issuesmith.pipeline_comments import main as comments_main
 
-    comments_main()
-    return 0
+    return int(comments_main())
 
 
 def _cmd_gh(argv: list[str]) -> int:

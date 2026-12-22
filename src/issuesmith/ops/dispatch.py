@@ -1974,8 +1974,11 @@ def main(argv: list[str]) -> int:
     except ConfigError as exc:
         return fail(exc.code, exc.message, exc.hint)
     if not argv:
-        print(__doc__, file=sys.stderr)
-        return 2
+        return fail(
+            "MISSING_ARGUMENT",
+            "dispatch: step id required",
+            "usage: issuesmith dispatch <step_id> [key=value ...]",
+        )
 
     step_id, raw_context = argv[0], argv[1:]
     issue_for_metrics: int | None = None
