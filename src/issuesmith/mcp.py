@@ -68,7 +68,9 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "issuesmith_lanes_check": "Lane check without --apply or --out (lanes check --json).",
         "issuesmith_metrics_rework": "Rework metrics for a period (metrics rework --since … --json).",
         "issuesmith_metrics_leadtime": "Lead-time metrics for a period (metrics leadtime --since … --json).",
-        "issuesmith_preexisting_failures": "Tests failing on the base branch (same JSON as preexisting-failures list --json).",
+        "issuesmith_preexisting_failures": (
+            "Tests failing on the base branch (same JSON as preexisting-failures list --json)."
+        ),
     }
     tools: list[dict[str, Any]] = []
     for name in sorted(_USER_TOOL_NAMES):
