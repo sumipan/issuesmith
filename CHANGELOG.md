@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- New `issuesmith preexisting-failures list [--json]` command prints the base-branch failure records; `--json` matches the `issuesmith_preexisting_failures` MCP tool, which is now listed in `README.md` and `llms.txt`.
 - A non-numeric `engines.<role>.timeout_sec` (including a boolean, which used to load as `1.0`) now raises `ConfigError` naming the key path instead of a plain `ValueError` or `TypeError`.
 - `dispatch` without arguments, `comments` with invalid, empty or non-object JSON on stdin, and `tier --body-file` with a missing or unreadable file now report `error[<CODE>]` plus a `hint:` line instead of printing the docstring or a traceback.
 

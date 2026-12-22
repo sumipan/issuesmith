@@ -68,7 +68,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "issuesmith_lanes_check": "Lane check without --apply or --out (lanes check --json).",
         "issuesmith_metrics_rework": "Rework metrics for a period (metrics rework --since … --json).",
         "issuesmith_metrics_leadtime": "Lead-time metrics for a period (metrics leadtime --since … --json).",
-        "issuesmith_preexisting_failures": "Tests failing on the base branch (read-only JSONL records).",
+        "issuesmith_preexisting_failures": "Tests failing on the base branch (same JSON as preexisting-failures list --json).",
     }
     tools: list[dict[str, Any]] = []
     for name in sorted(_USER_TOOL_NAMES):
@@ -110,10 +110,9 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
         return leadtime_payload(arguments["since"]), False
 
     if name == "issuesmith_preexisting_failures":
-        from issuesmith.config import get_config
-        from issuesmith.preexisting_failures import read_records, record_path
+        from issuesmith.preexisting_failures import records_payload
 
-        return read_records(record_path(get_config())), False
+        return records_payload(), False
 
     raise IssuesmithError(f"unknown tool: {name}", code="INVALID_VALUE")
 

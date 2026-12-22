@@ -13,7 +13,7 @@ from typing import Any
 
 import yaml
 
-from issuesmith.config import IssuesmithConfig
+from issuesmith.config import IssuesmithConfig, get_config
 
 _FENCE_OPEN = "```issuesmith-preexisting"
 _FENCE_CLOSE_LINE = re.compile(r"^```[ \t]*$", re.MULTILINE)
@@ -239,3 +239,7 @@ def read_records(path: Path) -> list[dict[str, Any]]:
         records.append(loaded)
     records.reverse()
     return records
+
+
+def records_payload() -> list[dict[str, Any]]:
+    return read_records(record_path(get_config()))

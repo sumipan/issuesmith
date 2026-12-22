@@ -24,6 +24,7 @@ _READ_ONLY_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "queue": frozenset({"status"}),
     "config": frozenset({"show", "schema"}),
     "milestone": frozenset({"status"}),
+    "preexisting-failures": frozenset({"list"}),
 }
 _READ_ONLY_GH = frozenset(
     {
@@ -36,7 +37,7 @@ _READ_ONLY_GH = frozenset(
     }
 )
 _READ_ONLY_HELP_COMMANDS = frozenset(
-    {"deps", "andon", "labels", "doctor", "milestone", "config", "lanes"}
+    {"deps", "andon", "labels", "doctor", "milestone", "config", "lanes", "preexisting-failures"}
 )
 
 _ANDON_USAGE = """\
@@ -66,6 +67,7 @@ commands:
   lanes check [--apply] [--json] [--out PATH]
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]
+  preexisting-failures list [--json]
   main-health  (run observe.main_health.command on the base branch, write state)
   mcp  (stdio MCP server, read-only tools)
   andon list | answer | auto-answer | diagnose
@@ -1076,6 +1078,44 @@ def _cmd_lanes(argv: list[str]) -> int:
     return 0
 
 
+def _preexisting_failures_parser() -> ContractParser:
+    parser = ContractParser(command="preexisting-failures")
+    sub = parser.add_subparsers(dest="subcmd", required=True)
+    p_list = sub.add_parser("list")
+    p_list.add_argument("--json", action="store_true", dest="as_json")
+    return parser
+
+
+def _cmd_preexisting_failures(argv: list[str]) -> int:
+    from issuesmith.preexisting_failures import records_payload
+
+    if not argv:
+        return fail(
+            "MISSING_ARGUMENT",
+            "subcommand required",
+            "subcommands: list",
+        )
+    parser = _preexisting_failures_parser()
+    if argv[0] in {"-h", "--help"}:
+        parser.print_help()
+        return 0
+    parsed = _parse_args(parser, argv)
+    if isinstance(parsed, int):
+        return parsed
+    args = parsed
+
+    records = records_payload()
+    if args.as_json:
+        print(json.dumps(records, ensure_ascii=False))
+        return 0
+    if not records:
+        print("no preexisting failures recorded")
+        return 0
+    for record in records:
+        print(f"{record.get('recorded_at')} {record.get('target_repo')} {record.get('test_id')}")
+    return 0
+
+
 def _rehearse_parser() -> ContractParser:
     parser = ContractParser(command="rehearse")
     sub = parser.add_subparsers(dest="subcmd", required=True)
@@ -1219,6 +1259,7 @@ _HANDLERS = {
     "metrics": _cmd_metrics,
     "main-health": _cmd_main_health,
     "lanes": _cmd_lanes,
+    "preexisting-failures": _cmd_preexisting_failures,
     "rehearse": _cmd_rehearse,
     "mcp": _cmd_mcp,
 }

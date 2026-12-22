@@ -169,6 +169,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | `lanes check [--apply] [--json] [--out PATH]` | Lane ledger planning (see [lanes](#lanes-subcommands)) |
 | `metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]` | Rework report from `paths.metrics` and an optional ghdag audit JSONL; `--since` uses `timezone` |
 | `metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]` | Lead-time and wait metrics from queue and execution logs for a period |
+| `preexisting-failures list [--json]` | Tests recorded as failing on the base branch (`issuesmith-preexisting-failures.jsonl` next to `paths.exec_jsonl`), newest first |
 | `main-health` | Run `observe.main_health.command` on the base branch; writes `issuesmith-main-health.json` and command log `issuesmith-main-health.log` next to queue state |
 | `mcp` | Stdio MCP server with read-only tools (see [MCP tools](#mcp-read-only-tools)) |
 
@@ -187,6 +188,7 @@ Some commands (`mcp`, `metrics`, `tier`, `verify`, `comments`, `context`, `dispa
 | `issuesmith_lanes_check` | `lanes check --json` (no `--apply` / `--out`) |
 | `issuesmith_metrics_rework` | `metrics rework --since … --json` |
 | `issuesmith_metrics_leadtime` | `metrics leadtime --since … --json` |
+| `issuesmith_preexisting_failures` | `preexisting-failures list --json` |
 
 ### `andon` subcommands
 
@@ -284,6 +286,7 @@ LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` 
 | `lanes check --json` | keys listed under [lanes subcommands](#lanes-subcommands) |
 | `metrics rework --json` | rework report object |
 | `metrics leadtime --json` | lead-time report object |
+| `preexisting-failures list --json` | `list` of failure records (`recorded_at`, `target_repo`, `base_branch`, `issue`, `step`, `test_id`, `file`, `base_commit`, `command`) |
 | `milestone status <parent> --json` | `parent`, `state`, `stage`, `children`, `next`, … |
 | `observe --json` | `list` of observe events |
 | `queue status --json` | queue snapshot plus `plan` entries |
