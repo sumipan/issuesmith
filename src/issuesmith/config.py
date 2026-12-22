@@ -68,6 +68,25 @@ def _as_int(value: Any, key_path: str) -> int:
     )
 
 
+def _as_float(value: Any, key_path: str) -> float:
+    if isinstance(value, bool):
+        raise ConfigError(
+            f"{key_path} must be a number",
+            hint=f"expected number, got bool: {value!r}",
+        )
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            pass
+    raise ConfigError(
+        f"{key_path} must be a number",
+        hint=f"expected number, got {type(value).__name__}: {value!r}",
+    )
+
+
 def _as_bool(value: Any, key_path: str) -> bool:
     if isinstance(value, bool):
         return value
@@ -881,7 +900,8 @@ def _build_role(raw: Mapping[str, Any], role: str) -> RoleConfig:
                 )
     else:
         light = None
-    timeout = float(raw.get("timeout_sec") or 0)
+    raw_timeout = raw.get("timeout_sec")
+    timeout = 0.0 if raw_timeout is None else _as_float(raw_timeout, f"engines.{role}.timeout_sec")
     return RoleConfig(heavy=heavy, light=light, timeout_sec=timeout)
 
 
