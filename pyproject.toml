@@ -1,0 +1,107 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "issuesmith"
+version = "0.245.4"
+description = "Suite for agent-first software factories: Issue-to-merge production lines on ghdag"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.14"
+dependencies = [
+    "pyyaml",
+    "ruamel.yaml",
+    "packaging",
+    "python-dotenv",
+]
+classifiers = [
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+]
+
+[project.optional-dependencies]
+ghdag = ["ghdag>=0.165.2"]
+dev = [
+  "pytest>=7.0.0",
+  "pytest-timeout>=2.3.1",
+  "pytest-cov>=4.0.0",
+  "mypy>=1.10.0",
+  "ruff>=0.4.0",
+  "setuptools>=64",
+  "wheel",
+  "ghdag>=0.165.2",
+  "import-linter>=2.17",
+]
+
+[project.scripts]
+issuesmith = "issuesmith.cli:main"
+
+[project.urls]
+Repository = "https://github.com/sumipan/issuesmith"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+issuesmith = ["py.typed", "lines/*/files/**/*", "schemas/*.json", "lang/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+timeout = 300
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E501"]
+"src/issuesmith/gate_rules/**" = ["E501"]
+"src/issuesmith/queue.py" = ["E501"]
+
+[tool.mypy]
+python_version = "3.14"
+warn_unused_ignores = true
+files = ["src/issuesmith"]
+
+[[tool.mypy.overrides]]
+module = ["ghdag", "ghdag.*", "yaml", "yaml.*"]
+ignore_missing_imports = true
+
+# TODO(#3612): cli.py imports the removed ops.label_hygiene; the error code differs between a
+# clean checkout (import-not-found) and a machine with an older install (import-untyped), so a
+# per-line ignore cannot be kept unused-free. Drop this block with the import.
+[[tool.mypy.overrides]]
+module = ["issuesmith.ops.label_hygiene"]
+ignore_missing_imports = true
+
+[tool.importlinter]
+root_packages = ["issuesmith"]
+
+[[tool.importlinter.contracts]]
+name = "Only the entry point reads the reference lines"
+type = "protected"
+protected_modules = ["issuesmith.lines"]
+allowed_importers = ["issuesmith.cli"]
+
+[[tool.importlinter.contracts]]
+name = "Gates do not directly import execution or entry points"
+type = "forbidden"
+source_modules = ["issuesmith.gates", "issuesmith.gate_rules"]
+forbidden_modules = ["issuesmith.ops", "issuesmith.cli", "issuesmith.mcp"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Entry points are imported only by entry points"
+type = "protected"
+protected_modules = ["issuesmith.cli", "issuesmith.mcp"]
+allowed_importers = ["issuesmith.__main__", "issuesmith.cli", "issuesmith.mcp"]
+
+[tool.coverage.run]
+source = ["issuesmith"]
+omit = ["*/__main__.py"]

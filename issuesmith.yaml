@@ -1,0 +1,25 @@
+repo: sumipan/issuesmith
+label_namespace: issuesmith
+timezone: Asia/Tokyo
+# The config default for supported_repos is empty, so the list is explicit (#3081).
+supported_repos:
+  - example/host
+  - example/repo-a
+  - example/repo-b
+  - sumipan/ghdag
+  - example/repo-c
+  - example/repo-d
+  - example/repo-e
+  - example/repo-f
+  - sumipan/issuesmith
+concurrency:
+  default: 1
+# PR diff scope gate — always-forbidden paths in CP2 (#3178).
+# tests/fixtures/** is excluded from these patterns inside check_pr_diff_scope.
+forbidden_pr_paths:
+  - "jobs/**"
+  - "logs/**"
+  - ".sessions/**"
+  - "*.jsonl"
+  - "*.pid"
+  - "*.lock"

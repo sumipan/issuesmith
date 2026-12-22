@@ -1,0 +1,32 @@
+# issuesmith
+
+> Suite for agent-first software factories: Issue-to-merge production lines on ghdag.
+
+## Docs
+
+- [README.md](README.md)
+- [Configuration](README.md#configuration)
+- [CLI Reference](README.md#cli-reference)
+- [Error Reference](README.md#error-reference)
+
+## Schemas
+
+- `issuesmith-config` — JSON Schema for `issuesmith.yaml` (`issuesmith config schema` prints it)
+
+## Skills
+
+- [File an Issue](skills/file-issue/SKILL.md) — draft Issues the line accepts and enqueue them once.
+- [Operate the line](skills/operate-line/SKILL.md) — read queue state and pick the next action when work stalls.
+- [Report the line](skills/report-line/SKILL.md) — read line-wide state and report what needs human attention.
+
+## CLI
+
+Agent-oriented entry points (full command list: `issuesmith` with no args prints hints):
+
+- `issuesmith mcp` — stdio MCP server, read-only tools: `issuesmith_andon_list`, `issuesmith_queue_status`, `issuesmith_lanes_check`, `issuesmith_metrics_rework`, `issuesmith_metrics_leadtime`
+- `issuesmith queue status --json`
+- `issuesmith andon list --json`
+- `issuesmith milestone status`
+- `issuesmith config show`
+- `issuesmith config schema`
+- `issuesmith doctor --json`

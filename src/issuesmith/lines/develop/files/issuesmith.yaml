@@ -1,0 +1,96 @@
+repo: example/reference-host
+supported_repos:
+  - example/reference-host
+milestone_label: "scope:milestone"
+# milestone_chain:
+#   enabled: true
+# When enabled, enqueues split and each child's develop, then closes the parent after all
+# children finish. When disabled, enqueue split and child develop runs yourself.
+label_namespace: issuesmith
+# merge_method: merge   # merge | squash | rebase (how pull requests are merged)
+paths:
+  workflow: workflows/develop/workflow.yml
+  template_dir: workflows/develop/prompts
+  worktrees_dir: .worktrees
+engines:
+  design:
+    heavy: [[cursor, auto]]
+    timeout_sec: 1800
+  implementation:
+    heavy: [[cursor, auto]]
+    timeout_sec: 3600
+  review:
+    heavy: [[cursor, auto]]
+    timeout_sec: 1800
+phases:
+  # phases[].repos: omit to run design for every target; list repos to run design only
+  # for those targets (others pass through to develop). Remove this phase if unused.
+  - name: design
+    role: design
+    entry_step: design
+    handler: design
+    steps: [design]
+    writes_files: false
+    advance_when: [deps_terminal]
+    # start develop when design finishes (skipped for scope:milestone); remove to wait for develop-ready
+    then: develop
+  - name: split
+    role: implementation
+    entry_step: split
+    handler: split
+    steps: [split]
+    writes_files: false
+    preconditions: [design-done, "scope:milestone"]
+    advance_when: [deps_terminal]
+  - name: develop
+    role: implementation
+    entry_step: prepare
+    handler: develop
+    steps: [prepare, implement, verify, review, merge]
+    excludes: ["scope:milestone"]
+    advance_when: [deps_terminal]
+terminal_labels: [issuesmith:develop-done]
+steps:
+  design:
+    module: issuesmith.lines.develop.design
+    template: design.md
+    recover_template: design-recover.md
+    tier: {kind: design_doc}
+    verify: design_doc
+    requires: [deps]
+  split:
+    module: issuesmith.lines.develop.split
+    template: split-child.md
+    requires: [deps]
+  prepare:
+    module: issuesmith.lines.develop.prepare
+    requires: [deps, design_lint, ac_format, scope_coupling, allow_paths_forbidden, scope_breadth]
+  implement:
+    module: issuesmith.lines.develop.implement
+    template: implement.md
+    requires: []
+  verify:
+    module: issuesmith.lines.develop.verify
+    requires: [base_freshness, lint, tests, pr_scope, ac_contract]
+    input_kind: worktree
+    repair:
+      max: 2
+  review:
+    module: issuesmith.lines.develop.review
+    requires: [review]
+    recheck: [lint, tests]
+    input_kind: worktree
+    repair:
+      max: 2
+    review:
+      role: review
+      template: review.md
+      success_status: REVIEW_PASS
+      failure_status: REVIEW_FAILED
+      optional_variables: [issue_body, diff]
+  merge:
+    module: issuesmith.lines.develop.merge
+    requires: []
+  repair:
+    module: issuesmith.lines.develop.repair
+    template: repair.md

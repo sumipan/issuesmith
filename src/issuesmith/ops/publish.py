@@ -1,0 +1,624 @@
+#!/usr/bin/env python3
+"""Deterministic publish helper for issuesmith P3 (#2742)."""
+
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import NamedTuple
+
+from ghdag.forge import get_forge
+
+from issuesmith import scope_gate as _scope_gate
+from issuesmith.config import get_config
+from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
+from issuesmith.scope_gate import parse_allow_paths_from_ctx
+
+RUNTIME_LOG_EXCLUDES: tuple[str, ...] = (
+    "jobs/audit.jsonl",
+    "jobs/exec.jsonl",
+    "jobs/quota-gate.json",
+    "jobs/loops/*/audit.jsonl",
+)
+
+RUNTIME_DIR_EXCLUDES: tuple[str, ...] = (
+    "jobs/**",
+    "chat/**",
+    "sessions/**",
+    "logs/**",
+)
+
+# Placeholder context_hook writes when the Issue has no allow_paths. It is owned by
+# scope_gate, which also accepts the legacy fullwidth-parenthesised form as "no filter".
+_UNRESTRICTED_ALLOW_PATHS = _scope_gate._UNRESTRICTED_PLACEHOLDER
+
+
+class PublishResult(NamedTuple):
+    status: str
+    pr_url: str = ""
+    stderr: str = ""
+    exit_code: int = 0
+
+
+def _run_git(worktree: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", str(worktree), *args],
+        check=check,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _parse_porcelain_path(line: str) -> str:
+    path = line[3:].strip()
+    if " -> " in path:
+        path = path.split(" -> ", 1)[1]
+    return path.strip('"')
+
+
+def _parse_allow_paths(raw: str | None) -> list[str] | None:
+    """Parse context_hook format (`- path\\n- path`) into a list.
+
+    Empty / the unrestricted placeholder / None → None (no allow_paths filtering).
+    """
+    if raw is None:
+        return None
+    text = raw.strip()
+    # scope_gate owns placeholder detection; it parses a placeholder to no paths.
+    if not parse_allow_paths_from_ctx(text):
+        return None
+    paths: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("- "):
+            paths.append(line[2:].strip())
+        elif line.startswith("-"):
+            paths.append(line[1:].strip())
+        else:
+            paths.append(line)
+    return paths or None
+
+
+def _is_runtime_log(path: str) -> bool:
+    return any(fnmatch.fnmatch(path, pattern) for pattern in RUNTIME_LOG_EXCLUDES)
+
+
+def _is_runtime_dir_excluded(path: str, allow_paths: list[str]) -> bool:
+    """True if path matches RUNTIME_DIR_EXCLUDES and that pattern is not explicitly allowed."""
+    for pattern in RUNTIME_DIR_EXCLUDES:
+        if fnmatch.fnmatch(path, pattern):
+            return pattern not in allow_paths
+    return False
+
+
+def _matches_allow_paths(path: str, allow_paths: list[str]) -> bool:
+    return any(fnmatch.fnmatch(path, pattern) for pattern in allow_paths)
+
+
+def _dirty_entries(worktree: Path) -> list[tuple[str, str]]:
+    """Return (xy, path) for each `git status --porcelain` line (blank lines skipped)."""
+    out = _run_git(worktree, "status", "--porcelain").stdout
+    return [(line[:2], _parse_porcelain_path(line)) for line in out.splitlines() if line.strip()]
+
+
+def _dirty_paths(worktree: Path) -> list[str]:
+    return [path for _, path in _dirty_entries(worktree)]
+
+
+def _report_excluded(excluded: list[str]) -> None:
+    if not excluded:
+        return
+    print("excluded from commit:", file=sys.stderr)
+    for path in excluded:
+        print(f"  {path}", file=sys.stderr)
+
+
+def _select_commit_candidates(
+    dirty: list[str],
+    allow_paths: list[str],
+) -> tuple[list[str], list[str]]:
+    """Return (candidates to add, excluded paths)."""
+    candidates: list[str] = []
+    excluded: list[str] = []
+    for path in dirty:
+        if not _matches_allow_paths(path, allow_paths):
+            excluded.append(path)
+            continue
+        if _is_runtime_dir_excluded(path, allow_paths):
+            excluded.append(path)
+            continue
+        if _is_runtime_log(path):
+            excluded.append(path)
+            continue
+        candidates.append(path)
+    return candidates, excluded
+
+
+def _commit_if_needed(
+    worktree: Path,
+    issue_number: int,
+    allow_paths: list[str] | None = None,
+) -> None:
+    entries = _dirty_entries(worktree)
+    dirty = [path for _, path in entries]
+    if not dirty:
+        return
+
+    # Backward compat: without allow_paths, keep the old git add -A minus RUNTIME_LOG_EXCLUDES
+    if allow_paths is None:
+        if not any(not _is_runtime_log(p) for p in dirty):
+            return
+        _run_git(worktree, "add", "-A")
+        staged = _run_git(worktree, "diff", "--cached", "--name-only").stdout.splitlines()
+        exclude_staged = [path for path in staged if _is_runtime_log(path)]
+        if exclude_staged:
+            _report_excluded(exclude_staged)
+            _run_git(worktree, "reset", "HEAD", "--", *exclude_staged)
+        _run_git(worktree, "commit", "-m", f"Implement Issue #{issue_number}")
+        return
+
+    candidates, excluded = _select_commit_candidates(dirty, allow_paths)
+    _report_excluded(excluded)
+    if not candidates:
+        return
+    # A blank Y column means the change is fully staged (e.g. `git rm` -> "D "). The path may
+    # exist in neither the worktree nor the index, so `git add` would fail with rc=128 (#5207);
+    # commit picks it up from the index anyway.
+    xy_of = {path: xy for xy, path in entries}
+    to_add = [path for path in candidates if xy_of[path][1] != " "]
+    if to_add:
+        _run_git(worktree, "add", "--", *to_add)
+    _run_git(worktree, "commit", "-m", f"Implement Issue #{issue_number}")
+
+
+def _ahead_commit_count(worktree: Path, base_branch: str) -> int:
+    out = _run_git(worktree, "rev-list", "--count", f"origin/{base_branch}..HEAD").stdout.strip()
+    return int(out or "0")
+
+
+def _build_pr_metadata(
+    issue_number: int,
+    repo: str,
+    issue_repo: str,
+    target_count: int = 1,
+) -> tuple[str, str]:
+    # Never use GitHub's "Closes #N" auto-close (regardless of target_count or
+    # same-repo / cross-repo). Closing the issue is always M2 finalize's job (the
+    # merge-done transition on the issue_repo side + issue_close()); GitHub's
+    # auto-close can fire earlier and was a mechanism with strong side effects.
+    # Observed: #2852 (host companion side) and #2873 (a regression in da499bf that
+    # made cross-repo qualified Closes actually fire) were two premature-close
+    # incidents of the same class. "Refs #N" stays as the PR body search marker used
+    # by preconditions.py (see _closes_issue_marker).
+    pack = get_config().language
+    body = pack.message("publish.pr_body")
+    if repo != issue_repo:
+        return (
+            pack.message("publish.pr_title_cross_repo", issue_repo=issue_repo, issue=issue_number),
+            f"{body}\n\nRefs {issue_repo}#{issue_number}",
+        )
+    return (
+        pack.message("publish.pr_title", issue=issue_number),
+        f"{body}\n\nRefs #{issue_number}",
+    )
+
+
+def _check_commit_diff_gates(worktree: Path, base_branch: str) -> PublishResult | None:
+    """Check pyproject version-line changes after commit (#3065).
+
+    Uses a three-dot diff (from the merge-base). A two-dot diff would show a reverse
+    version diff just because base moved ahead, a false positive (#3221).
+    """
+    diff = _run_git(worktree, "diff", f"origin/{base_branch}...HEAD").stdout
+    violations = check_version_line_in_diff(diff)
+    if not violations:
+        return None
+    msgs = "\n".join(f"[{v.rule_id}] {v.fix_hint or v.message}" for v in violations)
+    return PublishResult(status="DIFF_GATE_FAILED", stderr=msgs, exit_code=1)
+
+
+def _discard_runtime_dir_dirt(worktree: Path, allow_paths: list[str]) -> None:
+    """Drop unstaged RUNTIME_DIR_EXCLUDES dirt so rebase can proceed (#3227).
+
+    File-level only (not directory-wide clean/restore) to avoid sweeping
+    unintended paths. Untracked (``??``) → ``git clean -f``; tracked →
+    ``git restore``. ``--autostash`` is intentionally not used.
+    """
+    status_out = _run_git(worktree, "status", "--porcelain").stdout
+    for line in status_out.splitlines():
+        if not line.strip():
+            continue
+        path = _parse_porcelain_path(line)
+        if not _is_runtime_dir_excluded(path, allow_paths):
+            continue
+        if line.startswith("??"):
+            _run_git(worktree, "clean", "-f", "--", path)
+        else:
+            _run_git(worktree, "restore", "--", path)
+
+
+_CHANGELOG = "CHANGELOG.md"
+_CONFLICT_MARKER_PREFIXES = ("<<<<<<< ", ">>>>>>> ")
+
+
+def continue_rebase_past_changelog(
+    worktree: Path,
+    rebase: subprocess.CompletedProcess[str],
+) -> list[str]:
+    """Resolve CHANGELOG-only conflicts and continue rebase until done or stuck.
+
+    Returns remaining conflict file paths (empty when rebase completed).
+    Does not abort an in-progress rebase on failure.
+    """
+    while rebase.returncode != 0:
+        unmerged = _run_git(
+            worktree, "diff", "--name-only", "--diff-filter=U", check=False
+        ).stdout
+        conflict_files = [p for p in unmerged.splitlines() if p.strip()]
+        if conflict_files != [_CHANGELOG] or not _resolve_changelog_conflicts(
+            worktree / _CHANGELOG
+        ):
+            return conflict_files
+        _run_git(worktree, "add", "--", _CHANGELOG)
+        rebase = subprocess.run(
+            ["git", "-C", str(worktree), "rebase", "--continue"],
+            env={**os.environ, "GIT_EDITOR": "true"},
+            capture_output=True,
+            text=True,
+        )
+    return []
+
+
+def _resolve_changelog_conflicts(changelog_path: Path) -> bool:
+    """Drop conflict marker lines, keeping every entry from both sides (#3587).
+
+    Returns False when the file is missing or has no conflict markers.
+    """
+    if not changelog_path.is_file():
+        return False
+    lines = changelog_path.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept: list[str] = []
+    in_base = False  # diff3/zdiff3 base section: drop, both sides already carry it
+    for line in lines:
+        if line.startswith("||||||| "):
+            in_base = True
+        elif line.rstrip("\r\n") == "=======":
+            in_base = False
+        elif not in_base and not line.startswith(_CONFLICT_MARKER_PREFIXES):
+            kept.append(line)
+    if len(kept) == len(lines):
+        return False
+    changelog_path.write_text("".join(kept), encoding="utf-8")
+    return True
+
+
+# Transient fetch failures (shared .git ref lock, network) are retried before
+# giving up after retries are exhausted. Delays in seconds between attempts.
+_FETCH_RETRY_DELAYS: tuple[float, ...] = (2.0, 5.0)
+
+
+def _fetch_failure_detail(
+    returncode: int, stderr: str | None, stdout: str | None, base_branch: str
+) -> str:
+    return (stderr or "").strip() or (stdout or "").strip() or (
+        f"git fetch origin {base_branch} failed with exit {returncode}"
+    )
+
+
+def _fetch_with_retry(worktree: Path, base_branch: str) -> PublishResult | None:
+    """``git fetch origin <base>`` with backoff; ``FETCH_FAILED`` once retries run out."""
+    attempts = len(_FETCH_RETRY_DELAYS) + 1
+    detail = ""
+    for attempt in range(1, attempts + 1):
+        try:
+            fetched = _run_git(worktree, "fetch", "origin", base_branch)
+            returncode, stderr, stdout = fetched.returncode, fetched.stderr, fetched.stdout
+        except subprocess.CalledProcessError as exc:
+            returncode, stderr, stdout = exc.returncode, exc.stderr, exc.output
+        if returncode == 0:
+            return None
+        detail = _fetch_failure_detail(returncode, stderr, stdout, base_branch)
+        if attempt == attempts:
+            break
+        print(
+            f"git fetch failed (attempt {attempt}/{attempts}): {detail[-300:]}",
+            file=sys.stderr,
+        )
+        time.sleep(_FETCH_RETRY_DELAYS[attempt - 1])
+    return PublishResult(status="FETCH_FAILED", stderr=detail, exit_code=1)
+
+
+def _ensure_rebased(
+    worktree: Path,
+    base_branch: str,
+    allow_paths: list[str] | None = None,
+) -> PublishResult | None:
+    """fetch + rebase onto origin/<base> when HEAD is behind (#3221 / #3227).
+
+    Returns None on success, PublishResult on failure (``FETCH_FAILED``,
+    ``DIRTY_WORKTREE`` or ``REBASE_CONFLICT``). Before rebasing, discards RUNTIME_DIR_EXCLUDES dirt
+    that is outside allow_paths so host worktrees can rebase past jobs/chat
+    noise.
+    """
+    paths = allow_paths or []
+    fetch_fail = _fetch_with_retry(worktree, base_branch)
+    if fetch_fail is not None:
+        return fetch_fail
+    ancestor = _run_git(
+        worktree,
+        "merge-base",
+        "--is-ancestor",
+        f"origin/{base_branch}",
+        "HEAD",
+        check=False,
+    )
+    if ancestor.returncode == 0:
+        return None
+
+    _discard_runtime_dir_dirt(worktree, paths)
+
+    dirty_in_allow = [p for p in _dirty_paths(worktree) if _matches_allow_paths(p, paths)]
+    if dirty_in_allow:
+        return PublishResult(
+            status="DIRTY_WORKTREE",
+            stderr="\n".join(dirty_in_allow),
+            exit_code=1,
+        )
+
+    rebase = _run_git(worktree, "rebase", f"origin/{base_branch}", check=False)
+    conflict_files = continue_rebase_past_changelog(worktree, rebase)
+    if not conflict_files:
+        return None
+
+    _run_git(worktree, "rebase", "--abort", check=False)
+    conflict_msg = "\n".join(conflict_files) if conflict_files else (rebase.stderr or "").strip()
+    if conflict_files:
+        try:
+            log_result = _run_git(
+                worktree,
+                "log", "--oneline",
+                f"HEAD..origin/{base_branch}",
+                "--", *conflict_files,
+                check=False,
+            )
+            if log_result.returncode == 0 and log_result.stdout.strip():
+                conflict_msg += (
+                    f"\n\nConflicting commits on origin/{base_branch}:\n{log_result.stdout.strip()}"
+                )
+        except Exception:
+            pass
+    return PublishResult(
+        status="REBASE_CONFLICT",
+        stderr=conflict_msg,
+        exit_code=1,
+    )
+
+
+# Transient push failures (network, auth refresh) are retried before giving up.
+# Delays in seconds between attempts; patched to () in tests.
+_PUSH_RETRY_DELAYS: tuple[float, ...] = (2.0, 5.0)
+_PUSH_REJECTED_MARKERS = ("[rejected]", "stale info", "non-fast-forward", "fetch first")
+
+
+def _push_with_retry(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run ``git push`` with ``check=False``; retry on failures that are not rejections."""
+    attempts = len(_PUSH_RETRY_DELAYS) + 1
+    result = _run_git(worktree, "push", *args, check=False)
+    for attempt in range(1, attempts):
+        if result.returncode == 0:
+            break
+        err = (result.stderr or result.stdout or "")
+        if any(marker in err for marker in _PUSH_REJECTED_MARKERS):
+            break
+        print(
+            f"git push failed (attempt {attempt}/{attempts}): {err.strip()[-300:]}",
+            file=sys.stderr,
+        )
+        time.sleep(_PUSH_RETRY_DELAYS[attempt - 1])
+        result = _run_git(worktree, "push", *args, check=False)
+    return result
+
+
+def _push_failed(pushed: subprocess.CompletedProcess[str], what: str) -> PublishResult:
+    err = (pushed.stderr or pushed.stdout or "").strip() or (
+        f"{what} failed with exit {pushed.returncode}"
+    )
+    return PublishResult(status="PUSH_FAILED", stderr=err, exit_code=1)
+
+
+def push_branch(worktree: Path, branch: str) -> PublishResult | None:
+    """Push ``branch`` with rebase-aware ``--force-with-lease`` (#3237).
+
+    Plain pushes never raise: a failure after retries is returned as
+    ``PUSH_FAILED`` with git's stderr so the step reports it instead of
+    crashing with a bare ``CalledProcessError``.
+
+    After ``_ensure_rebased``, a previously pushed tip may no longer be an
+    ancestor of HEAD (same content, new SHAs). Plain ``git push`` then fails
+    non-fast-forward. When the remote tip is not an ancestor, push with
+    ``--force-with-lease=<branch>:<remote_sha>`` so a concurrent unknown
+    remote update is rejected (``PUSH_DIVERGED``) instead of overwritten.
+    """
+    # Explicit refspec: clones made with a single-branch fetch config
+    # (``+refs/heads/main:refs/remotes/origin/main``, the default for the /var/tmp/<repo>
+    # clones) never create ``origin/<branch>`` from a bare ``git fetch origin <branch>``, so
+    # every second publish believed the branch was new and pushed without the lease
+    # (rejected non-fast-forward when the remote ref was missing and no lease was used).
+    _run_git(
+        worktree,
+        "fetch",
+        "origin",
+        f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+        check=False,
+    )
+    remote_ref = _run_git(worktree, "rev-parse", "--verify", "--quiet", f"refs/remotes/origin/{branch}", check=False)
+    if remote_ref.returncode != 0:
+        pushed = _push_with_retry(worktree, "-u", "origin", branch)
+        if pushed.returncode != 0:
+            return _push_failed(pushed, "git push -u origin")
+        return None
+
+    remote_sha = remote_ref.stdout.strip()
+    ahead = _run_git(
+        worktree, "rev-list", "--count", f"HEAD..origin/{branch}"
+    ).stdout.strip()
+    behind = _run_git(
+        worktree, "rev-list", "--count", f"origin/{branch}..HEAD"
+    ).stdout.strip()
+    print(f"rev-list ahead={ahead} behind={behind}")
+
+    ancestor = _run_git(
+        worktree,
+        "merge-base",
+        "--is-ancestor",
+        f"origin/{branch}",
+        "HEAD",
+        check=False,
+    )
+    if ancestor.returncode == 0:
+        pushed = _push_with_retry(worktree, "-u", "origin", branch)
+        if pushed.returncode != 0:
+            return _push_failed(pushed, "git push -u origin")
+        return None
+
+    pushed = _push_with_retry(
+        worktree,
+        f"--force-with-lease={branch}:{remote_sha}",
+        "-u",
+        "origin",
+        branch,
+    )
+    if pushed.returncode == 0:
+        return None
+    err = (pushed.stderr or pushed.stdout or "").strip() or (
+        f"git push --force-with-lease failed with exit {pushed.returncode}"
+    )
+    if any(marker in err for marker in _PUSH_REJECTED_MARKERS):
+        return PublishResult(status="PUSH_DIVERGED", stderr=err, exit_code=1)
+    return PublishResult(status="PUSH_FAILED", stderr=err, exit_code=1)
+
+
+def publish(
+    *,
+    issue_number: int,
+    branch: str,
+    base_branch: str,
+    worktree: Path,
+    repo: str,
+    issue_repo: str,
+    allow_paths: list[str] | None = None,
+    target_count: int = 1,
+) -> PublishResult:
+    _commit_if_needed(worktree, issue_number, allow_paths)
+
+    rebase_result = _ensure_rebased(worktree, base_branch, allow_paths)
+    if rebase_result is not None:
+        return rebase_result
+
+    gate_fail = _check_commit_diff_gates(worktree, base_branch)
+    if gate_fail is not None:
+        return gate_fail
+
+    if _ahead_commit_count(worktree, base_branch) == 0:
+        return PublishResult(status="NO_DIFF", exit_code=1)
+
+    push_result = push_branch(worktree, branch)
+    if push_result is not None:
+        return push_result
+
+    client = get_forge(repo=repo)
+    try:
+        existing = client.pr_list(head=branch, state="open", limit=1)
+    except Exception as exc:  # noqa: BLE001 - rate limit / network: report, do not crash (#3767)
+        return PublishResult(status="PR_LIST_FAILED", stderr=str(exc), exit_code=1)
+    if existing:
+        return PublishResult(status="OK", pr_url=existing[0].get("url", ""), exit_code=0)
+
+    title, body = _build_pr_metadata(issue_number, repo, issue_repo, target_count=target_count)
+    try:
+        pr_url = client.pr_create(base=base_branch, head=branch, title=title, body=body)
+    except Exception as exc:  # noqa: BLE001
+        return PublishResult(status="PR_CREATE_FAILED", stderr=str(exc), exit_code=1)
+
+    return PublishResult(status="OK", pr_url=pr_url, exit_code=0)
+
+
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    from issuesmith.cli_errors import ContractParser
+
+    parser = ContractParser(command="publish", description=__doc__)
+    parser.add_argument("--issue", type=int, required=True)
+    parser.add_argument("--branch", required=True)
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--worktree", required=True)
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--issue-repo", required=True)
+    parser.add_argument(
+        "--allow-paths",
+        default=None,
+        help='context_hook format: "- path1\\n- path2". Omit or pass the unrestricted placeholder for no filter.',
+    )
+    parser.add_argument(
+        "--target-count",
+        type=int,
+        default=1,
+        help="Number of Issue targets. The PR body uses Refs when it is 2 or more",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str]) -> int:
+    args = _parse_args(argv)
+    try:
+        result = publish(
+            issue_number=args.issue,
+            branch=args.branch,
+            base_branch=args.base,
+            worktree=Path(args.worktree),
+            repo=args.repo,
+            issue_repo=args.issue_repo,
+            allow_paths=_parse_allow_paths(args.allow_paths),
+            target_count=args.target_count,
+        )
+    except subprocess.CalledProcessError as exc:
+        # Keep git's own diagnosis instead of a bare traceback.
+        cmd = " ".join(exc.cmd) if isinstance(exc.cmd, (list, tuple)) else str(exc.cmd)
+        print(f"command failed with exit {exc.returncode}: {cmd}", file=sys.stderr)
+        for stream in (exc.stderr, exc.output):
+            if stream and stream.strip():
+                print(stream.strip(), file=sys.stderr)
+        return 1
+
+    if result.stderr:
+        print(result.stderr, file=sys.stderr)
+    if result.pr_url:
+        print(f"PR_URL: {result.pr_url}")
+    print(f"PUBLISH_STATUS: {result.status}")
+    return result.exit_code
+
+
+ensure_rebased = _ensure_rebased
+build_pr_metadata = _build_pr_metadata
+parse_publish_allow_paths = _parse_allow_paths
+
+__all__ = [
+    "PublishResult",
+    "build_pr_metadata",
+    "continue_rebase_past_changelog",
+    "ensure_rebased",
+    "main",
+    "parse_publish_allow_paths",
+    "publish",
+    "push_branch",
+]
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

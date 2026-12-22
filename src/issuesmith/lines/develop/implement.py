@@ -1,0 +1,155 @@
+"""Run the implementation LLM for the reference develop line."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+from string import Template
+
+from issuesmith.andon import redesign_options
+from issuesmith.config import StepConfig, get_config
+from issuesmith.contract import Andon, StepContext, StepResult
+from issuesmith.engine import pre_llm_violations, run_order
+from issuesmith.forge import get_forge
+from issuesmith.gates.worktree import count_commits_excluding_wip
+from issuesmith.verbs.worktree import base_moved_from
+
+
+def _commits_since_base(worktree: Path, base_branch: str) -> int:
+    return count_commits_excluding_wip(worktree, f"origin/{base_branch}..HEAD")
+
+
+def _context_from_step(ctx: StepContext) -> dict[str, str]:
+    return {key: str(value) for key, value in asdict(ctx).items()}
+
+
+def _stale_design_note(ctx: StepContext) -> str:
+    old_base = base_moved_from(Path(ctx.worktree_path), ctx.branch)
+    if not old_base:
+        return ""
+    return (
+        "## Design written against an older base\n"
+        "\n"
+        f"Before implementation started, this branch was moved from base {old_base[:7]} to the\n"
+        f"current origin/{ctx.base_branch}. Line numbers and quoted snippets in the issue body\n"
+        "may not match the current files. Re-read each file before you edit it and\n"
+        "follow the current code where they differ.\n"
+    )
+
+
+def _render_order(
+    ctx: StepContext,
+    step: StepConfig,
+    body: str,
+) -> tuple[str | None, str | None, str | None]:
+    """Render the implement template. Returns (order, issue_body_path, error_summary)."""
+    if not step.template:
+        return None, None, "implement step has no template configured"
+    template_path = get_config().paths.template_dir / step.template
+    template = Template(template_path.read_text(encoding="utf-8"))
+    variables = {key: str(value) for key, value in asdict(ctx).items()}
+    variables["issue_body"] = body
+    variables["stale_design_note"] = _stale_design_note(ctx)
+    needed = set(template.get_identifiers())
+    missing = sorted(needed - set(variables) - {"issue_body_file"})
+    if missing:
+        return None, None, (
+            "implementation template uses undefined variables: "
+            + ", ".join(missing)
+        )
+    issue_body_path: str | None = None
+    try:
+        if "issue_body_file" in needed:
+            fd, issue_body_path = tempfile.mkstemp(
+                prefix="issuesmith-issue-", suffix=".md"
+            )
+            os.close(fd)
+            Path(issue_body_path).write_text(body, encoding="utf-8")
+            variables["issue_body_file"] = issue_body_path
+        order = template.substitute(variables)
+    except Exception as exc:
+        return None, issue_body_path, str(exc)
+    return order, issue_body_path, None
+
+
+def run(ctx: StepContext, step: StepConfig) -> StepResult:
+    """Invoke the implementation engine with the same guards as run-guarded --requires-step."""
+    context = _context_from_step(ctx)
+    violations = pre_llm_violations(step, context)
+    if violations:
+        summary = get_config().language.message(
+            "engine.pre_llm_gate_violation",
+            step="implement",
+            messages="; ".join(v.message for v in violations),
+        )
+        return StepResult(
+            status="andon",
+            andon=Andon(
+                kind="decision",
+                rule_id="implement.pre_llm_gate",
+                summary=summary,
+                options=[*redesign_options("implement"), "split", "reject"],
+            ),
+        )
+
+    issue = int(ctx.issue_number)
+    body = str(get_forge().issue_get(issue, fields=["body"]).get("body") or "")
+    worktree = Path(ctx.worktree_path)
+    order, issue_body_path, render_err = _render_order(ctx, step, body)
+    if render_err is not None:
+        if issue_body_path is not None:
+            Path(issue_body_path).unlink(missing_ok=True)
+        return StepResult(
+            status="andon",
+            andon=Andon(kind="broken", rule_id="implement.render_failed", summary=render_err),
+        )
+    assert order is not None
+    template_name = step.template or "implement.md"
+    try:
+        run_result = run_order(
+            "implementation",
+            order,
+            cwd=str(worktree),
+            template=template_name,
+        )
+    finally:
+        if issue_body_path is not None:
+            path = Path(issue_body_path)
+            if path.is_file():
+                path.unlink()
+
+    if run_result.reported:
+        reported = ", ".join(run_result.reported)
+        return StepResult(
+            status="andon",
+            andon=Andon(
+                kind="broken",
+                rule_id="implement.order_reported",
+                summary=f"implementation order reported {reported}",
+            ),
+        )
+
+    if run_result.returncode != 0 and not run_result.exit_overridden(
+        worktree, ctx.base_branch
+    ):
+        return StepResult(
+            status="andon",
+            andon=Andon(
+                kind="broken",
+                rule_id="implement.engine_exit_nonzero",
+                summary=f"implementation engine exited {run_result.returncode}",
+            ),
+        )
+    commits = _commits_since_base(worktree, ctx.base_branch)
+    if run_result.returncode == 0 and commits < 1:
+        return StepResult(
+            status="andon",
+            andon=Andon(
+                kind="blocked",
+                rule_id="implement.no_commit",
+                summary="implementation produced no commit",
+            ),
+        )
+    return StepResult(status="done", markers=["IMPL_DONE"])

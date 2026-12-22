@@ -1,0 +1,5 @@
+# CHANGELOG.md keeps both sides of a conflict (git's built-in union driver).
+# Limit: when branches add different sets of ### headings, the result can
+# contain a duplicate heading or a heading without a blank line before it.
+# No entry is lost; tidy such headings by hand.
+CHANGELOG.md merge=union

@@ -1,0 +1,244 @@
+"""Deterministic dependency extraction and verification for issuesmith B1."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass, field
+from functools import lru_cache
+
+from ghdag.forge import ForgePort, get_forge
+
+from issuesmith.body_editor import count_heading, get_section
+from issuesmith.config import get_config
+from issuesmith.issue_outcome import Outcome, issue_outcome
+
+_ISSUE_NUM_RE = re.compile(r"#(\d+)")
+_CHILD_ISSUE_LABEL = "Child issue"
+_TABLE_ROW_RE = re.compile(r"^\|")
+_TABLE_SEPARATOR_RE = re.compile(r"^\|[\s\-:|]+\|$")
+_LIST_ITEM_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
+UNPARSED_DEPENDENCY_SECTION = "unparsed_dependency_section"
+
+
+@lru_cache(maxsize=8)
+def _label_line_re(label: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(label)}:\s")
+
+
+@lru_cache(maxsize=8)
+def _label_number_re(label: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(label)}:\s*#(\d+)", re.MULTILINE)
+
+
+def _parent_issue_re() -> re.Pattern[str]:
+    """``<parent_issue_label>: `` line (the language pack's parent label)."""
+    return _label_line_re(get_config().language.parent_issue_label)
+
+
+def _parent_number_re() -> re.Pattern[str]:
+    """``<parent_issue_label>: #N`` anywhere in a body (group 1 = N)."""
+    return _label_number_re(get_config().language.parent_issue_label)
+
+
+def _child_issue_re() -> re.Pattern[str]:
+    return _label_line_re(_CHILD_ISSUE_LABEL)
+
+
+@dataclass
+class DepStatus:
+    issue: int
+    state: str
+    outcome: Outcome
+    title: str
+
+
+@dataclass
+class DepCheckResult:
+    decision: str
+    deps_found: list[int]
+    blocking_deps: list[DepStatus]
+    dep_statuses: list[DepStatus]
+    unparsed_refs: list[int] = field(default_factory=list)
+    reason: str = ""
+
+
+def _iter_scannable_lines(body: str):
+    """Yield lines outside fenced code blocks."""
+    in_code_block = False
+    for line in body.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_code_block = not in_code_block
+            continue
+        if in_code_block:
+            continue
+        yield line
+
+
+def _extract_issue_numbers(text: str) -> list[int]:
+    return [int(m) for m in _ISSUE_NUM_RE.findall(text)]
+
+
+def _is_excluded_line(line: str) -> bool:
+    return bool(_parent_issue_re().match(line) or _child_issue_re().match(line))
+
+
+def _is_table_data_row(line: str) -> bool:
+    """Return True for Markdown table data rows (not separator rows)."""
+    stripped = line.strip()
+    if not _TABLE_ROW_RE.match(stripped):
+        return False
+    if _TABLE_SEPARATOR_RE.match(stripped):
+        return False
+    return True
+
+
+def _is_list_item(line: str) -> bool:
+    """Return True for Markdown list items (``- ``, ``* ``, ``+ ``, ``1. ``, ``1) ``)."""
+    return bool(_LIST_ITEM_RE.match(line))
+
+
+def _section_dependencies(section: str) -> set[int]:
+    """Issue numbers declared in the dependencies section.
+
+    A declaration is a table data row or a list item. Prose lines are ignored
+    here and reported by :func:`unparsed_dependency_refs`.
+    """
+    deps: set[int] = set()
+    for line in _iter_scannable_lines(section):
+        if _is_excluded_line(line):
+            continue
+        if not (_is_table_data_row(line) or _is_list_item(line)):
+            continue
+        deps.update(_extract_issue_numbers(line))
+    return deps
+
+
+def extract_dependencies(body: str) -> list[int]:
+    """Extract dependency issue numbers from an Issue body deterministically."""
+    deps: set[int] = set()
+
+    deps_heading = get_config().sections["dependencies"]
+    if count_heading(body, deps_heading) > 0:
+        section = get_section(body, deps_heading) or ""
+        deps.update(_section_dependencies(section))
+
+    return sorted(deps)
+
+
+def unparsed_dependency_refs(body: str, *, self_issue: int | None = None) -> list[int]:
+    """Issue refs in the dependencies section that no declaration line carries.
+
+    A dependencies section that mentions ``#N`` only in prose would otherwise
+    make the dependency gate pass as if nothing were declared (fail-open).
+    Callers treat a non-empty result as BLOCK (``UNPARSED_DEPENDENCY_SECTION``).
+    """
+    deps_heading = get_config().sections["dependencies"]
+    if count_heading(body, deps_heading) == 0:
+        return []
+    section = get_section(body, deps_heading) or ""
+    declared = _section_dependencies(section)
+    mentioned: set[int] = set()
+    for line in _iter_scannable_lines(section):
+        if _is_excluded_line(line):
+            continue
+        mentioned.update(_extract_issue_numbers(line))
+    # A sub-issue may mention its milestone parent in prose ("parallel with sub 2 of #N"):
+    # the parent is never a dependency of its own child, so it is not an unparsed ref.
+    parent = _parent_number_re().search(body)
+    if parent:
+        mentioned.discard(int(parent.group(1)))
+    if self_issue is not None:
+        mentioned.discard(self_issue)
+    return sorted(mentioned - declared)
+
+
+def get_dep_status(client: ForgePort, issue_number: int) -> DepStatus:
+    """Return close-outcome status for a single dependency issue."""
+    data = client.issue_get(issue_number, fields=["state", "state_reason", "title"])
+    state = data.get("state", "UNKNOWN")
+    title = data.get("title") or ""
+    outcome = issue_outcome(data)
+    return DepStatus(
+        issue=issue_number,
+        state=state,
+        outcome=outcome,
+        title=title,
+    )
+
+
+def is_satisfied(status: DepStatus) -> bool:
+    return status.outcome == "completed"
+
+
+def _check_single_dependency(client: ForgePort, issue_number: int) -> DepStatus | None:
+    """Return DepStatus when blocked, None when dependency is satisfied."""
+    status = get_dep_status(client, issue_number)
+    return None if is_satisfied(status) else status
+
+
+def check_dependencies(
+    issue_numbers: list[int],
+    *,
+    client: ForgePort | None = None,
+    unparsed_refs: list[int] | None = None,
+) -> DepCheckResult:
+    """Verify that all dependency issues are merged.
+
+    ``unparsed_refs`` (see :func:`unparsed_dependency_refs`) forces BLOCK with
+    ``reason == UNPARSED_DEPENDENCY_SECTION`` before any forge call: a section
+    that mentions issues without declaring them must not pass as "no deps".
+    """
+    deps_found = sorted(set(issue_numbers))
+    unparsed = sorted(set(unparsed_refs or []))
+    if unparsed:
+        return DepCheckResult(
+            decision="BLOCK",
+            deps_found=deps_found,
+            blocking_deps=[],
+            dep_statuses=[],
+            unparsed_refs=unparsed,
+            reason=UNPARSED_DEPENDENCY_SECTION,
+        )
+    if not deps_found:
+        # Empty list is vacuously PASS; avoid requiring auth / a client.
+        return DepCheckResult(
+            decision="PASS",
+            deps_found=[],
+            blocking_deps=[],
+            dep_statuses=[],
+        )
+    gh = client or get_forge()
+    dep_statuses = [get_dep_status(gh, number) for number in deps_found]
+    blocking = [status for status in dep_statuses if not is_satisfied(status)]
+
+    decision = "BLOCK" if blocking else "PASS"
+    return DepCheckResult(
+        decision=decision,
+        deps_found=deps_found,
+        blocking_deps=blocking,
+        dep_statuses=dep_statuses,
+    )
+
+
+def check_result_to_dict(result: DepCheckResult) -> dict:
+    return {
+        "decision": result.decision,
+        "deps_found": result.deps_found,
+        "blocking_deps": [asdict(dep) for dep in result.blocking_deps],
+        "dep_statuses": [asdict(dep) for dep in result.dep_statuses],
+        "unparsed_refs": result.unparsed_refs,
+        "reason": result.reason,
+    }
+
+
+def check_issue(issue_number: int, *, client: ForgePort | None = None) -> DepCheckResult:
+    """Fetch issue body, extract dependencies, and verify merge state."""
+    gh = client or get_forge()
+    body = gh.issue_get(issue_number, fields=["body"])["body"]
+    deps = extract_dependencies(body)
+    return check_dependencies(
+        deps,
+        client=gh,
+        unparsed_refs=unparsed_dependency_refs(body, self_issue=issue_number),
+    )

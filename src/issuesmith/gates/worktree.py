@@ -1,0 +1,1009 @@
+"""Worktree gates: external_leak, base_freshness (#3626), publish_diff (#7031).
+
+Lint and tests gates are built from the target repo declaration (``.issuesmith/checks.yaml``)
+or skipped when absent (#8350, #8372).
+"""
+from __future__ import annotations
+
+import ast
+import fnmatch
+import posixpath
+import re
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, Sequence
+
+from issuesmith.gate_registry import Violation
+from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
+from issuesmith.gates.base import ContractInput
+from issuesmith.worktree import fetch_base_gate_result
+
+if TYPE_CHECKING:
+    from issuesmith.gates.command import CommandLintGate, CommandTestsGate
+    from issuesmith.target_checks import SkippedGate
+
+_CHANGED_FILES_EXCLUDE_PREFIXES: tuple[str, ...] = ("jobs/", "logs/", ".pipeline-state/")
+
+
+def changed_files(worktree_path: Path, base_branch: str) -> list[str]:
+    """Return sorted changed files vs origin/<base_branch> plus uncommitted/untracked.
+
+    Excludes files under jobs/, logs/, .pipeline-state/, and deleted files.
+    """
+    committed: set[str] = set()
+    proc = subprocess.run(
+        ["git", "diff", "--name-only", f"origin/{base_branch}...HEAD"],
+        capture_output=True, text=True, check=False,
+        cwd=str(worktree_path),
+    )
+    if proc.returncode == 0:
+        for f in proc.stdout.splitlines():
+            f = f.strip()
+            if f:
+                committed.add(f)
+
+    status_files: set[str] = set()
+    proc2 = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        capture_output=True, text=True, check=False,
+        cwd=str(worktree_path),
+    )
+    if proc2.returncode == 0:
+        for line in proc2.stdout.splitlines():
+            if len(line) < 4:
+                continue
+            fname = line[3:].strip()
+            if not fname:
+                continue
+            if " -> " in fname:
+                fname = fname.split(" -> ", 1)[1].strip()
+            status_files.add(fname)
+
+    all_files = committed | status_files
+    return sorted(
+        f for f in all_files
+        if not any(f.startswith(p) for p in _CHANGED_FILES_EXCLUDE_PREFIXES)
+        and (worktree_path / f).exists()
+    )
+
+
+def untracked_files(worktree_path: Path) -> set[str]:
+    """Return relative paths of untracked files in the worktree (POSIX slashes).
+
+    Uses ``git status --porcelain -z`` so paths are not shell-quoted. Returns an
+    empty set when git exits non-zero. Paths ignored by ``.gitignore`` are omitted.
+    """
+    proc = subprocess.run(
+        ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(worktree_path),
+    )
+    if proc.returncode != 0:
+        return set()
+    found: set[str] = set()
+    for entry in proc.stdout.split("\0"):
+        if len(entry) < 4 or not entry.startswith("??"):
+            continue
+        fname = entry[3:].strip()
+        if fname:
+            found.add(fname)
+    return found
+def count_commits_excluding_wip(worktree: Path, rev_range: str) -> int:
+    """Count commits in ``rev_range``, excluding wip preservation commits."""
+    proc = subprocess.run(
+        [
+            "git",
+            "rev-list",
+            "--count",
+            "--invert-grep",
+            "--grep=^Issuesmith-Wip: true$",
+            rev_range,
+        ],
+        cwd=worktree,
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return 0
+    try:
+        return int(proc.stdout.strip() or "0")
+    except ValueError:
+        return 0
+
+
+def _baseline_ref(root: Path, base_branch: str) -> str:
+    """Return merge-base of HEAD and origin/<base>, or origin/<base> when unavailable."""
+    remote = f"origin/{base_branch}"
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "merge-base", "HEAD", remote],
+            capture_output=True, text=True, check=False,
+        )
+        if proc.returncode == 0:
+            sha = proc.stdout.strip()
+            if sha:
+                return sha
+    except Exception:
+        pass
+    return remote
+
+_DERIVED_TESTS_PREFIX = "tests/"
+_DIFF_DEF_RE = re.compile(r"^[+-]\s*(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
+
+
+def _exists_on_base(root: Path, base_branch: str, path: str) -> bool:
+    proc = subprocess.run(
+        ["git", "cat-file", "-e", f"origin/{base_branch}:{path}"],
+        capture_output=True, check=False, cwd=str(root),
+    )
+    return proc.returncode == 0
+
+
+def _src_module_name(path: str) -> str | None:
+    """`src/a/b.py` → `a.b`; `src/a/__init__.py` → `a`; None outside src/*.py."""
+    if not (path.startswith("src/") and path.endswith(".py")):
+        return None
+    parts = path[len("src/"):-len(".py")].split("/")
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts) or None
+
+
+def _diff_public_names(root: Path, base_branch: str, path: str) -> set[str]:
+    """Public def/class names on +/- lines of `git diff -U0 origin/<base> -- <path>`."""
+    proc = subprocess.run(
+        ["git", "diff", "-U0", f"origin/{base_branch}", "--", path],
+        capture_output=True, text=True, check=False, cwd=str(root),
+    )
+    if proc.returncode != 0:
+        return set()
+    names: set[str] = set()
+    for line in proc.stdout.splitlines():
+        if line.startswith(("+++", "---")):
+            continue
+        m = _DIFF_DEF_RE.match(line)
+        if m and not m.group(1).startswith("_"):
+            names.add(m.group(1))
+    return names
+
+
+def _structural_change_paths(root: Path, base_branch: str, changed: list[str]) -> set[str]:
+    """A / D paths and both sides of R* vs origin/<base> (worktree incl.), plus untracked adds.
+
+    M and copies are excluded. Unparsable entries are skipped; git failure yields an empty set.
+    """
+    proc = subprocess.run(
+        ["git", "diff", "--name-status", "--find-renames", "-z", f"origin/{base_branch}", "--"],
+        capture_output=True, text=True, check=False, cwd=str(root),
+    )
+    if proc.returncode != 0:
+        return set()
+    paths: set[str] = set()
+    tokens = proc.stdout.split("\0")
+    i = 0
+    while i < len(tokens):
+        status = tokens[i]
+        if not status:
+            i += 1
+            continue
+        if status[0] in "RC":
+            if status[0] == "R" and i + 2 < len(tokens):
+                paths.update(p for p in tokens[i + 1:i + 3] if p)
+            i += 3
+            continue
+        if status in ("A", "D") and i + 1 < len(tokens) and tokens[i + 1]:
+            paths.add(tokens[i + 1])
+        i += 2
+    # Untracked adds are absent from `git diff`.
+    for path in changed:
+        if path not in paths and (root / path).exists() and not _exists_on_base(
+            root, base_branch, path
+        ):
+            paths.add(path)
+    return paths
+
+
+def _parent_dir_keys(paths: set[str]) -> set[str]:
+    """Immediate POSIX parent dir of each path; root-level paths yield nothing."""
+    keys: set[str] = set()
+    for path in paths:
+        parent = posixpath.dirname(posixpath.normpath(path))
+        if parent and parent != ".":
+            keys.add(parent)
+    return keys
+
+
+_HUNK_NEW_RE = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
+
+
+def _hunk_enclosing_names(root: Path, base_branch: str, path: str) -> set[str]:
+    """Public def/class names (outer ones too) enclosing new-side changed lines of `path`.
+
+    Returns an empty set for non-.py / missing files, diff failure, bad hunks or SyntaxError.
+    """
+    from issuesmith.gate_rules import scope_coupling
+
+    fp = root / path
+    if not path.endswith(".py") or not fp.is_file():
+        return set()
+    proc = subprocess.run(
+        ["git", "diff", "-U0", f"origin/{base_branch}", "--", path],
+        capture_output=True, text=True, check=False, cwd=str(root),
+    )
+    if proc.returncode != 0:
+        return set()
+    ranges: list[tuple[int, int]] = []
+    for line in proc.stdout.splitlines():
+        if not line.startswith("@@"):
+            continue
+        m = _HUNK_NEW_RE.match(line)
+        if not m:
+            continue
+        start = int(m.group(1))
+        count = int(m.group(2)) if m.group(2) is not None else 1
+        if count > 0:
+            ranges.append((start, start + count - 1))
+    if not ranges:
+        return set()
+    try:
+        tree = ast.parse(fp.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
+        return set()
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        end = node.end_lineno or node.lineno
+        if node.name.startswith("_") or not scope_coupling._is_valid_key(node.name):
+            continue
+        if any(lo <= end and node.lineno <= hi for lo, hi in ranges):
+            names.add(node.name)
+    return names
+
+
+_DIRECT_IMPORTER_LIMIT = 50
+
+
+def _direct_src_importers(
+    root: Path, base_branch: str, module: str, *, limit: int = _DIRECT_IMPORTER_LIMIT
+) -> set[str]:
+    """Return ``src/**/*.py`` paths on ``origin/<base_branch>`` that directly import ``module``."""
+    mod = re.escape(module)
+    pattern = rf"^[[:space:]]*(from {mod} import|import {mod}([[:space:]]|$|\.|,))"
+    proc = subprocess.run(
+        ["git", "grep", "-l", "-E", pattern, f"origin/{base_branch}", "--", "src/**/*.py"],
+        capture_output=True, text=True, check=False, cwd=str(root),
+    )
+    if proc.returncode != 0:
+        return set()
+    rev_prefix = f"origin/{base_branch}:"
+    paths: set[str] = set()
+    for line in proc.stdout.splitlines():
+        p = line.strip()
+        if not p:
+            continue
+        if p.startswith(rev_prefix):
+            p = p[len(rev_prefix):]
+        paths.add(p)
+    if len(paths) > limit:
+        return set()
+    return paths
+
+
+def _reference_keys(
+    root: Path, base_branch: str, changed: list[str]
+) -> tuple[set[str], set[str]]:
+    """Return (substring keys, word keys) derived from the changed files (condition C)."""
+    # Same key filter as scope_coupling (#3647). Module access: scope_coupling.py is outside
+    # this change's scope, so the helper cannot be made public here.
+    from issuesmith.gate_rules import scope_coupling
+
+    _is_valid_key = scope_coupling._is_valid_key
+    substr_keys: set[str] = set()
+    word_keys: set[str] = set()
+    for path in changed:
+        substr_keys.add(path)
+        module = _src_module_name(path)
+        if module:
+            substr_keys.add(module)
+        stem = Path(path).stem
+        if _is_valid_key(stem):
+            word_keys.add(stem)
+        if path.endswith(".py"):
+            word_keys.update(
+                n for n in _diff_public_names(root, base_branch, path) if _is_valid_key(n)
+            )
+            word_keys.update(_hunk_enclosing_names(root, base_branch, path))
+    # Directory enumeration tests (glob over a dir) reference the parent dir only (#5134).
+    substr_keys.update(_parent_dir_keys(_structural_change_paths(root, base_branch, changed)))
+    seen_src_modules: set[str] = set()
+    for path in changed:
+        module = _src_module_name(path)
+        if not module or module in seen_src_modules:
+            continue
+        seen_src_modules.add(module)
+        for imp_path in _direct_src_importers(root, base_branch, module):
+            substr_keys.add(imp_path)
+            imp_module = _src_module_name(imp_path)
+            if imp_module:
+                substr_keys.add(imp_module)
+            stem = Path(imp_path).stem
+            if _is_valid_key(stem):
+                word_keys.add(stem)
+    return substr_keys, word_keys
+
+
+def derive_static_test_allow_paths(
+    root: Path,
+    base_branch: str,
+    candidates: list[str],
+    changed: list[str],
+    allow_paths: list[str],
+) -> list[str]:
+    """Return ``tests/**`` paths that may be derived without a pytest failure (#5884).
+
+    Each candidate must be under ``tests/``, outside ``allow_paths``, exist on
+    ``origin/<base_branch>``, and reference keys from ``changed`` (condition C).
+    """
+    if not candidates:
+        return []
+
+    substr_keys, word_keys = _reference_keys(root, base_branch, changed)
+    word_res = [re.compile(rf"\b{re.escape(k)}\b") for k in sorted(word_keys)]
+
+    derived: list[str] = []
+    for path in sorted(set(candidates)):
+        if not path.startswith(_DERIVED_TESTS_PREFIX):
+            continue
+        if any(fnmatch.fnmatch(path, pat) for pat in allow_paths):
+            continue
+        if not _exists_on_base(root, base_branch, path):
+            continue
+        try:
+            text = (root / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if any(k in text for k in substr_keys) or any(r.search(text) for r in word_res):
+            derived.append(path)
+    return derived
+
+
+def derive_static_ledger_allow_paths(
+    root: Path,
+    base_branch: str,
+    candidates: list[str],
+    allow_paths: list[str],
+    ledger_globs: Sequence[str],
+) -> list[str]:
+    """Return ratchet ledgers that may be derived without a pytest failure (#5884).
+
+    Each candidate must match ``ledger_globs``, sit outside ``allow_paths``, and exist
+    on ``origin/<base_branch>``.
+    """
+    if not ledger_globs or not candidates:
+        return []
+    derived: set[str] = set()
+    for path in candidates:
+        if not any(fnmatch.fnmatch(path, pat) for pat in ledger_globs):
+            continue
+        if any(fnmatch.fnmatch(path, pat) for pat in allow_paths):
+            continue
+        if not _exists_on_base(root, base_branch, path):
+            continue
+        derived.add(path)
+    return sorted(derived)
+_SKIP_NAMES: frozenset[str] = frozenset({"skip", "skipif", "xfail", "skipTest"})
+
+
+def _test_shape(tree: ast.AST) -> tuple[list[str], int, int]:
+    """Return (test function names, assert count, skip/xfail reference count)."""
+    funcs: list[str] = []
+    asserts = 0
+    skips = 0
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test"):
+                funcs.append(node.name)
+        elif isinstance(node, ast.Assert):
+            asserts += 1
+        elif isinstance(node, ast.Attribute) and node.attr in _SKIP_NAMES:
+            skips += 1
+        elif isinstance(node, ast.Name) and node.id in _SKIP_NAMES:
+            skips += 1
+    return funcs, asserts, skips
+
+
+def _weakened(path: str, message: str) -> Violation:
+    return Violation(
+        rule_id="derived_allow.test_weakened",
+        severity="fail",
+        message=f"{path}: {message}",
+        location=path,
+        auto_fixable=False,
+        fix_hint="Fix the expectation without removing tests or asserts",
+    )
+
+
+def _ledger_lines(text: str) -> set[str]:
+    return {line.strip() for line in text.splitlines() if line.strip()}
+
+
+def _ledger_grew(path: str, message: str) -> Violation:
+    return Violation(
+        rule_id="derived_allow.ledger_grew",
+        severity="fail",
+        message=f"{path}: {message}",
+        location=path,
+        auto_fixable=False,
+        fix_hint="Ledgers may only shrink: delete stale lines, never add",
+    )
+
+
+def _check_ledger_shrinks(root: Path, base_branch: str, path: str) -> Violation | None:
+    """Fail when a derived ledger gains lines over ``origin/<base_branch>`` (#4791)."""
+    proc = subprocess.run(
+        ["git", "show", f"origin/{base_branch}:{path}"],
+        capture_output=True, text=True, check=False, cwd=str(root),
+    )
+    if proc.returncode != 0:
+        return None
+    try:
+        head_text = (root / path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None  # Whole ledger removed; the tests gate catches any fallout.
+    except (OSError, ValueError) as exc:
+        return _ledger_grew(path, f"cannot read working tree file ({exc})")
+    grown = sorted(_ledger_lines(head_text) - _ledger_lines(proc.stdout))
+    if not grown:
+        return None
+    return _ledger_grew(path, f"ledger lines added: {', '.join(grown)}")
+
+
+def check_derived_test_guard(
+    root: Path,
+    base_branch: str,
+    paths: list[str],
+    *,
+    ledger_globs: Sequence[str] = (),
+) -> list[Violation]:
+    """Fail when a derived-allowed test file loses tests/asserts or gains skip/xfail.
+
+    Paths matching ``ledger_globs`` are ratchet ledgers and may only lose lines (#4791).
+    """
+    violations: list[Violation] = []
+    for path in paths:
+        if path.endswith(".md"):
+            continue
+        if any(fnmatch.fnmatch(path, pat) for pat in ledger_globs):
+            ledger_violation = _check_ledger_shrinks(root, base_branch, path)
+            if ledger_violation is not None:
+                violations.append(ledger_violation)
+            continue
+        proc = subprocess.run(
+            ["git", "show", f"origin/{base_branch}:{path}"],
+            capture_output=True, text=True, check=False, cwd=str(root),
+        )
+        try:
+            head_text = (root / path).read_text(encoding="utf-8")
+            head = _test_shape(ast.parse(head_text))
+        except (OSError, SyntaxError, ValueError) as exc:
+            violations.append(_weakened(path, f"cannot parse working tree file ({exc})"))
+            continue
+        if proc.returncode != 0:
+            continue
+        try:
+            base = _test_shape(ast.parse(proc.stdout))
+        except (SyntaxError, ValueError):
+            continue
+        base_funcs, base_asserts, base_skips = base
+        head_funcs, head_asserts, head_skips = head
+        if len(head_funcs) < len(base_funcs) or head_asserts < base_asserts:
+            removed = sorted(set(base_funcs) - set(head_funcs))
+            violations.append(_weakened(
+                path,
+                f"tests {len(base_funcs)}->{len(head_funcs)},"
+                f" asserts {base_asserts}->{head_asserts};"
+                f" removed: {', '.join(removed) or '(none)'}",
+            ))
+        if head_skips > base_skips:
+            violations.append(Violation(
+                rule_id="derived_allow.test_skipped",
+                severity="fail",
+                message=f"{path}: skip/xfail references {base_skips}->{head_skips}",
+                location=path,
+                auto_fixable=False,
+                fix_hint="Do not skip or xfail tests to make them pass",
+            ))
+    return violations
+# CJK detection used by repository tests. Inclusive code point ranges, compared
+# as integers so this module never assembles a CJK character.
+_CJK_RANGES: tuple[tuple[int, int], ...] = (
+    (0x3000, 0x30FF),
+    (0x3400, 0x9FFF),
+    (0xF900, 0xFAFF),
+    (0xFF00, 0xFFEF),
+    (0xAC00, 0xD7AF),
+)
+_UNICODE_ESC_RE = re.compile(r"\\[uU]([0-9a-fA-F]{4,8})")
+
+
+def _is_cjk_code_point(cp: int) -> bool:
+    return any(lo <= cp <= hi for lo, hi in _CJK_RANGES)
+
+
+def line_has_cjk(line: str) -> bool:
+    """True when ``line`` contains CJK, literally or as a ``\\uXXXX`` escape."""
+    if any(_is_cjk_code_point(ord(ch)) for ch in line):
+        return True
+    return any(_is_cjk_code_point(int(m.group(1), 16)) for m in _UNICODE_ESC_RE.finditer(line))
+
+
+def external_target_state(body: str) -> Literal["external", "host", "unknown"]:
+    """Classify the Issue's ``target_repo`` against the host repository.
+
+    ``"unknown"`` when the body is blank, its leading metadata block cannot be parsed,
+    or it has no ``target_repo``; ``"host"`` when ``target_repo`` equals the configured
+    host repo; ``"external"`` otherwise.
+    """
+    from issuesmith.config import get_config
+    from issuesmith.context_hook import parse_issue_metadata
+
+    if not body.strip():
+        return "unknown"
+    try:
+        target_repo = str(parse_issue_metadata(body).get("target_repo") or "").strip()
+    except Exception:
+        return "unknown"
+    if not target_repo:
+        return "unknown"
+    if target_repo == str(get_config().repo or "").strip():
+        return "host"
+    return "external"
+
+
+def is_external_target(body: str) -> bool:
+    """True when the Issue's ``target_repo`` names a repository other than the host."""
+    return external_target_state(body) == "external"
+
+
+class ExternalLeakGate:
+    """Check changed files for accidental secret patterns (e.g. GitHub tokens)."""
+
+    _LEAK_PATTERNS: tuple[str, ...] = (
+        r"ghp_[A-Za-z0-9]{36}",
+        r"AKIA[0-9A-Z]{16}",
+        r"sk-[A-Za-z0-9]{48}",
+    )
+
+    def __init__(
+        self, worktree_path: Path, allow_paths: list[str], base_branch: str = "main"
+    ) -> None:
+        self._root = worktree_path
+        self._paths = allow_paths
+        self._base_branch = base_branch
+
+    def check(self, body: str, labels: list[str]) -> list[Violation]:
+        try:
+            files_to_check = changed_files(self._root, self._base_branch)
+        except Exception:
+            files_to_check = [p for p in self._paths if (self._root / p).exists()]
+        violations = []
+        for p in files_to_check:
+            full = self._root / p
+            if not full.exists() or not full.is_file():
+                continue
+            try:
+                text = full.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for pat in self._LEAK_PATTERNS:
+                if re.search(pat, text):
+                    violations.append(Violation(
+                        rule_id="external_leak.secret_pattern",
+                        severity="fail",
+                        message=f"{p}: possible secret matched pattern {pat!r}",
+                        location=str(p),
+                        auto_fixable=False,
+                        fix_hint="Remove or redact the secret before proceeding",
+                    ))
+                    break
+        return violations
+
+    def fix(self, inp: ContractInput) -> ContractInput:
+        return inp  # cannot auto-fix secrets
+
+
+_CATCH_UP_TEMP_SUBJECT = "issuesmith base_freshness: uncommitted changes"
+
+
+class BaseFreshnessGate:
+    """Check origin/<base> is merged in without merge commits; rebase fixes lag."""
+
+    def __init__(self, worktree_path: Path, base_branch: str) -> None:
+        self._root = worktree_path
+        self._base = base_branch
+
+    def check(self, body: str, labels: list[str]) -> list[Violation]:
+        success, transient_exhausted = fetch_base_gate_result(
+            self._root, self._base
+        )
+        if not success:
+            if transient_exhausted:
+                return [Violation(
+                    rule_id="base_freshness.fetch_transient_exhausted",
+                    severity="fail",
+                    message=(
+                        f"git fetch origin {self._base} failed after retries "
+                        "(transient ref lock)"
+                    ),
+                    location=None,
+                    auto_fixable=False,
+                    fix_hint="Re-run the step",
+                )]
+            return [Violation(
+                rule_id="base_freshness.fetch_failed",
+                severity="fail",
+                message=f"git fetch origin {self._base} failed",
+                location=None,
+                auto_fixable=False,
+                fix_hint=f"Manually fetch origin/{self._base}",
+            )]
+        rebase_hint = f"git rebase origin/{self._base}"
+        proc_merges = subprocess.run(
+            [
+                "git",
+                "rev-list",
+                "--merges",
+                "--abbrev-commit",
+                f"origin/{self._base}..HEAD",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=str(self._root),
+        )
+        if proc_merges.returncode == 0:
+            merge_shas = [
+                line.strip() for line in proc_merges.stdout.splitlines() if line.strip()
+            ]
+            if merge_shas:
+                shas = ", ".join(merge_shas)
+                base_ref = f"origin/{self._base}"
+                return [Violation(
+                    rule_id="base_freshness.merge_commit",
+                    severity="fail",
+                    message=(
+                        f"Work branch contains merge commit(s): {shas}. "
+                        f"Do not merge {base_ref} into the work branch. "
+                        f"The gate rebases onto {base_ref} (`{rebase_hint}`), "
+                        "which drops the merge commits."
+                    ),
+                    location=None,
+                    auto_fixable=True,
+                    fix_hint=rebase_hint,
+                )]
+        proc2 = subprocess.run(
+            ["git", "rev-list", "--count", f"HEAD..origin/{self._base}"],
+            capture_output=True, text=True, check=False,
+            cwd=str(self._root),
+        )
+        try:
+            behind = int(proc2.stdout.strip() or "0")
+        except ValueError:
+            behind = 0
+        if behind == 0:
+            return []
+        return [Violation(
+            rule_id="base_freshness.behind_base",
+            severity="fail",
+            message=f"Branch is {behind} commit(s) behind origin/{self._base}",
+            location=None,
+            auto_fixable=True,
+            fix_hint=f"git rebase origin/{self._base}",
+        )]
+
+    def _git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args],
+            capture_output=True, text=True, check=False,
+            cwd=str(self._root),
+        )
+
+    def _rebase_in_progress(self) -> bool:
+        for name in ("rebase-merge", "rebase-apply"):
+            proc = self._git("rev-parse", "--git-path", name)
+            if proc.returncode != 0:
+                continue
+            path = Path(proc.stdout.strip())
+            if not path.is_absolute():
+                path = self._root / path
+            if path.exists():
+                return True
+        return False
+
+    def _catch_up_violation(self, rule_id: str, message: str) -> Violation:
+        return Violation(
+            rule_id=rule_id,
+            severity="fail",
+            message=message,
+            location=None,
+            auto_fixable=False,
+            fix_hint=None,
+        )
+
+    def fix(self, inp: ContractInput) -> ContractInput:
+        """Rebase onto origin/<base>; uncommitted tracked changes are kept.
+
+        Uncommitted changes go into a temporary commit for the rebase and come back
+        uncommitted afterwards (no ``--autostash``: ``refs/stash`` is shared by all
+        worktrees of a clone). A failed rebase is aborted, HEAD and uncommitted changes
+        are restored, and ``AutoFixIncomplete`` reports ``rebase_conflict`` or
+        ``rebase_failed``.
+        """
+        from issuesmith.repair import AutoFixIncomplete
+
+        base_ref = f"origin/{self._base}"
+        old_head = self._git("rev-parse", "HEAD").stdout.strip()
+        status = self._git("status", "--porcelain", "--untracked-files=no")
+        temp_commit = False
+        if status.returncode == 0 and status.stdout.strip():
+            self._git("add", "-u")
+            commit = self._git(
+                "commit", "--no-verify", "-q", "-m", _CATCH_UP_TEMP_SUBJECT
+            )
+            if commit.returncode != 0:
+                self._git("reset", "-q")
+                detail = (commit.stderr or commit.stdout or "").strip()[-400:]
+                raise AutoFixIncomplete([self._catch_up_violation(
+                    "base_freshness.rebase_failed",
+                    f"Could not commit uncommitted changes before rebasing onto "
+                    f"{base_ref}: {detail}",
+                )])
+            temp_commit = True
+
+        rebase = self._git("rebase", base_ref)
+        if rebase.returncode == 0:
+            if temp_commit:
+                subject = self._git("log", "-1", "--format=%s").stdout.strip()
+                if subject == _CATCH_UP_TEMP_SUBJECT:
+                    self._git("reset", "-q", "HEAD~1")
+            return inp
+
+        unmerged_proc = self._git("diff", "--name-only", "--diff-filter=U")
+        unmerged = sorted({
+            line.strip() for line in unmerged_proc.stdout.splitlines() if line.strip()
+        })
+        abort_error = ""
+        if self._rebase_in_progress():
+            abort = self._git("rebase", "--abort")
+            if abort.returncode != 0:
+                abort_error = (abort.stderr or abort.stdout or "").strip()[-400:]
+        if temp_commit and old_head:
+            self._git("reset", "-q", old_head)
+
+        if unmerged:
+            message = (
+                f"Rebase onto {base_ref} conflicts in: {', '.join(unmerged)}. "
+                "The rebase was aborted; HEAD and uncommitted changes are unchanged. "
+                f"Resolve in the worktree {self._root} with `git rebase {base_ref}`, "
+                "then resume the step."
+            )
+            if abort_error:
+                message += f" git rebase --abort failed: {abort_error}"
+            raise AutoFixIncomplete([self._catch_up_violation(
+                "base_freshness.rebase_conflict", message
+            )])
+        detail = (rebase.stderr or rebase.stdout or "").strip()[-400:]
+        message = f"Rebase onto {base_ref} failed: {detail}"
+        if abort_error:
+            message += f" git rebase --abort failed: {abort_error}"
+        raise AutoFixIncomplete([self._catch_up_violation(
+            "base_freshness.rebase_failed", message
+        )])
+
+
+def _branch_diff_for_publish_checks(worktree_path: Path, base_branch: str) -> str:
+    """Unified diff from merge-base to the working tree, including untracked files."""
+    baseline = _baseline_ref(worktree_path, base_branch)
+    proc = subprocess.run(
+        ["git", "diff", baseline],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(worktree_path),
+    )
+    diff = proc.stdout or ""
+    proc_ut = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard"],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=str(worktree_path),
+    )
+    if proc_ut.returncode == 0:
+        for rel in proc_ut.stdout.splitlines():
+            rel = rel.strip()
+            if not rel:
+                continue
+            full = worktree_path / rel
+            if not full.is_file():
+                continue
+            ni = subprocess.run(
+                ["git", "diff", "--no-index", "--", "/dev/null", rel],
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(worktree_path),
+            )
+            if ni.stdout:
+                diff += ni.stdout
+    return diff
+
+
+class PublishDiffGate:
+    """Match publish P3 diff gates on the worktree branch diff (#7031)."""
+
+    def __init__(self, worktree_path: Path, base_branch: str = "main") -> None:
+        self._root = worktree_path
+        self._base = base_branch
+
+    def check(self, body: str, labels: list[str]) -> list[Violation]:
+        diff = _branch_diff_for_publish_checks(self._root, self._base)
+        return check_version_line_in_diff(diff)
+
+    def fix(self, inp: ContractInput) -> ContractInput:
+        return inp
+
+
+def _build_publish_diff(
+    worktree_path: Path, allow_paths: list[str], base_branch: str
+) -> PublishDiffGate:
+    return PublishDiffGate(worktree_path, base_branch)
+
+
+
+_CHECKS_RELPATH = ".issuesmith/checks.yaml"
+
+
+def _load_declared_checks(worktree_path: Path, base_branch: str):
+    from issuesmith.target_checks import TargetChecksError, load_target_checks, parse_target_checks
+
+    remote_ref = f"origin/{base_branch}"
+    verified = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(worktree_path),
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            f"{remote_ref}^{{commit}}",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if verified.returncode != 0:
+        from issuesmith.gates import GateBuildError
+
+        raise GateBuildError(
+            f"cannot read {remote_ref} to load {_CHECKS_RELPATH}",
+            hint=f"fetch {remote_ref} in the worktree",
+        )
+
+    try:
+        if _exists_on_base(worktree_path, base_branch, _CHECKS_RELPATH):
+            shown = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(worktree_path),
+                    "show",
+                    f"{remote_ref}:{_CHECKS_RELPATH}",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if shown.returncode != 0:
+                from issuesmith.gates import GateBuildError
+
+                raise GateBuildError(
+                    f"cannot read {remote_ref} to load {_CHECKS_RELPATH}",
+                    hint=f"fetch {remote_ref} in the worktree",
+                )
+            return parse_target_checks(shown.stdout)
+        return load_target_checks(worktree_path)
+    except TargetChecksError as exc:
+        from issuesmith.gates import GateBuildError
+
+        raise GateBuildError(str(exc), hint=exc.hint) from exc
+
+
+def _build_lint(
+    worktree_path: Path, allow_paths: list[str], base_branch: str
+) -> CommandLintGate | SkippedGate:
+    declared = _load_declared_checks(worktree_path, base_branch)
+    if declared is not None:
+        if declared.lint.command:
+            from issuesmith.gates.command import CommandLintGate
+
+            return CommandLintGate(
+                worktree_path,
+                declared.lint.command,
+                declared.lint.fix_command,
+                base_branch=base_branch,
+                report=declared.lint.report,
+                report_path=declared.lint.report_path,
+            )
+        from issuesmith.target_checks import SkippedGate
+
+        return SkippedGate("lint")
+    from issuesmith.target_checks import SkippedGate
+
+    return SkippedGate("lint", reason="no_declaration")
+
+
+def _build_tests(
+    worktree_path: Path, allow_paths: list[str], base_branch: str
+) -> CommandTestsGate | SkippedGate:
+    declared = _load_declared_checks(worktree_path, base_branch)
+    if declared is not None:
+        if declared.test.command:
+            from issuesmith.gates.command import CommandTestsGate
+
+            return CommandTestsGate(
+                worktree_path,
+                base_branch,
+                declared.test.command,
+                report=declared.test.report,
+                report_path=declared.test.report_path,
+                allow_paths=allow_paths,
+            )
+        from issuesmith.target_checks import SkippedGate
+
+        return SkippedGate("tests")
+    from issuesmith.target_checks import SkippedGate
+
+    return SkippedGate("tests", reason="no_declaration")
+
+
+def _build_external_leak(
+    worktree_path: Path, allow_paths: list[str], base_branch: str
+) -> ExternalLeakGate:
+    return ExternalLeakGate(worktree_path, allow_paths, base_branch)
+
+
+def _build_base_freshness(
+    worktree_path: Path, allow_paths: list[str], base_branch: str
+) -> BaseFreshnessGate:
+    return BaseFreshnessGate(worktree_path, base_branch)
+
+
+WORKTREE_GATES: dict[str, object] = {
+    "lint": _build_lint,
+    "tests": _build_tests,
+    "external_leak": _build_external_leak,
+    "base_freshness": _build_base_freshness,
+    "publish_diff": _build_publish_diff,
+}
+
+__all__ = [
+    "changed_files",
+    "untracked_files",
+    "count_commits_excluding_wip",
+    "derive_static_test_allow_paths",
+    "derive_static_ledger_allow_paths",
+    "check_derived_test_guard",
+    "ExternalLeakGate",
+    "line_has_cjk",
+    "external_target_state",
+    "is_external_target",
+    "BaseFreshnessGate",
+    "PublishDiffGate",
+    "WORKTREE_GATES",
+]
