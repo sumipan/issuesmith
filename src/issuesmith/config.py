@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Mapping, get_args
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
@@ -94,6 +95,15 @@ def _as_bool(value: Any, key_path: str) -> bool:
         f"{key_path} must be a boolean",
         hint=f"expected boolean, got {type(value).__name__}: {value!r}",
     )
+
+
+def _optional_mapping(data: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    if isinstance(value, Mapping):
+        return value
+    raise ConfigError(f"{key} must be a mapping, got {type(value).__name__}")
 
 
 def _reject_unknown_keys(
@@ -718,12 +728,24 @@ def load_config(path: Path | None = None) -> IssuesmithConfig:
 def _resolve_config_path(path: Path | None) -> Path | None:
     if path is not None:
         p = Path(path)
-        return p if p.is_file() else None
+        if not p.is_file():
+            raise ConfigError(
+                f"config file not found: {p}",
+                code="NOT_FOUND",
+                hint=f"create {p} or pass an existing issuesmith.yaml",
+            )
+        return p
 
     env = os.environ.get(_CONFIG_ENV, "").strip()
     if env:
         p = Path(env)
-        return p if p.is_file() else None
+        if not p.is_file():
+            raise ConfigError(
+                f"config file not found: {p}",
+                code="NOT_FOUND",
+                hint=f"{_CONFIG_ENV} points to {p}; set it to an existing issuesmith.yaml or unset it",
+            )
+        return p
 
     found = _find_upward(Path.cwd(), _CONFIG_FILENAME)
     if found is not None:
@@ -909,8 +931,10 @@ def _build_engines(raw: Mapping[str, Any] | None) -> dict[str, RoleConfig]:
     base = {k: dict(v) for k, v in _DEFAULT_ENGINES.items()}
     if raw:
         for role, conf in raw.items():
-            if not isinstance(conf, dict):
-                continue
+            if not isinstance(conf, Mapping):
+                raise ConfigError(
+                    f"engines.{role} must be a mapping, got {type(conf).__name__}"
+                )
             for old_key in _LEGACY_ENGINE_KEYS:
                 if old_key in conf:
                     raise ConfigError(
@@ -2047,36 +2071,31 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     repo = str(repo_raw).strip()
     label_namespace = str(data.get("label_namespace") or "issuesmith")
     timezone = str(data.get("timezone") or "UTC")
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ConfigError(
+            f"timezone {timezone!r} is not a valid IANA time zone",
+            hint="use an IANA name such as UTC or Asia/Tokyo",
+        ) from exc
     supported_raw = data.get("supported_repos")
     if supported_raw is None:
         supported = _DEFAULT_SUPPORTED_REPOS
     else:
         supported = frozenset(str(x) for x in supported_raw)
-    paths_raw = data.get("paths") if isinstance(data.get("paths"), dict) else None
-    engines_raw = data.get("engines") if isinstance(data.get("engines"), dict) else None
-    concurrency_yaml = (
-        dict(data["concurrency"])
-        if isinstance(data.get("concurrency"), dict)
-        else {}
-    )
-    milestone_raw = data.get("milestone_chain") if isinstance(data.get("milestone_chain"), dict) else None
-    steps_raw = data.get("steps") if isinstance(data.get("steps"), dict) else None
-    scope_gate_raw = (
-        data.get("scope_gate") if isinstance(data.get("scope_gate"), dict) else None
-    )
-    scope_size_raw = (
-        data.get("scope_size") if isinstance(data.get("scope_size"), dict) else None
-    )
-    version_raw = data.get("version") if isinstance(data.get("version"), dict) else None
-    metrics_raw = data.get("metrics") if isinstance(data.get("metrics"), dict) else None
-    derived_allow_raw = (
-        data.get("derived_allow") if isinstance(data.get("derived_allow"), dict) else None
-    )
-    observe_raw = data.get("observe") if isinstance(data.get("observe"), dict) else None
-    api_brake_raw = (
-        data.get("api_brake") if isinstance(data.get("api_brake"), dict) else None
-    )
-    andon_raw = data.get("andon") if isinstance(data.get("andon"), dict) else None
+    paths_raw = _optional_mapping(data, "paths")
+    engines_raw = _optional_mapping(data, "engines")
+    concurrency_yaml = dict(_optional_mapping(data, "concurrency") or {})
+    milestone_raw = _optional_mapping(data, "milestone_chain")
+    steps_raw = _optional_mapping(data, "steps")
+    scope_gate_raw = _optional_mapping(data, "scope_gate")
+    scope_size_raw = _optional_mapping(data, "scope_size")
+    version_raw = _optional_mapping(data, "version")
+    metrics_raw = _optional_mapping(data, "metrics")
+    derived_allow_raw = _optional_mapping(data, "derived_allow")
+    observe_raw = _optional_mapping(data, "observe")
+    api_brake_raw = _optional_mapping(data, "api_brake")
+    andon_raw = _optional_mapping(data, "andon")
     language = _build_language(data, root=root.resolve())
     pin_packages = _build_pin_packages(data.get("pin_packages"))
     resolved_root = root.resolve()

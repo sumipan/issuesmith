@@ -503,7 +503,7 @@ Gate ids in `GATE_REGISTRY` (usable in `steps.*.requires`). `input_kind` is the 
 3. `issuesmith.yaml` in the current directory or a parent
 4. `issuesmith.yaml` at the root of the issuesmith source checkout
 
-A file that is not found is treated as empty, which fails validation because `repo` and `phases` are required. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`).
+An explicit `path` or `ISSUESMITH_CONFIG` that names a missing file raises `ConfigError` with code `NOT_FOUND`. When discovery finds no file, the configuration is empty, which fails validation because `repo` and `phases` are required. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`).
 
 ### Target repo checks (`.issuesmith/checks.yaml`)
 
@@ -658,7 +658,7 @@ Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes 
 | `UNKNOWN_ARGUMENT` | 2 | Undeclared option or extra positional argument |
 | `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted subcommand) |
 | `INVALID_VALUE` | 2 | Value shape is wrong (for example a non-integer Issue number) |
-| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, queue entry, …) |
+| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, config file, queue entry, …) |
 | `CONFIG_ERROR` | 1 | Resolved configuration fails validation |
 | `CONFIG_UNKNOWN_KEY` | 1 | Unknown key in a strict config section |
 | `FAILED` | 1 | External failure (for example forge API error) |
