@@ -48,6 +48,7 @@ from issuesmith.queue_decision import (
     seed_window,
 )
 from issuesmith.queue_store import (
+    LEGACY_HALT_KEYS,
     PRIORITY_RANK,
     EnqueueResult,
     QueueBlock,
@@ -3196,6 +3197,35 @@ def _cmd_unblock(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_migrate(args: argparse.Namespace) -> int:
+    store = QueueStore(
+        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
+        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
+        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
+    )
+    dry_run = bool(getattr(args, "dry_run", False))
+    found: list[str] = []
+    try:
+        raw = json.loads(store.state_path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            found = [k for k in LEGACY_HALT_KEYS if k in raw]
+    except (OSError, json.JSONDecodeError):
+        pass
+    changed, block = store.migrate_legacy_halt(dry_run=dry_run)
+    if not changed:
+        print(f"issuesmith-queue migrate: nothing to migrate ({store.state_path})")
+        return 0
+    if dry_run:
+        removed_verb, added_verb = "would remove", "would add block: "
+    else:
+        removed_verb, added_verb = "removed", "added block: "
+    print(f"issuesmith-queue migrate: {removed_verb} legacy keys: {', '.join(found)}")
+    if block is not None:
+        dumped = json.dumps(block, ensure_ascii=False, sort_keys=True)
+        print(f"issuesmith-queue migrate: {added_verb}{dumped}")
+    return 0
+
+
 def _cmd_dequeue(args: argparse.Namespace) -> int:
     store = QueueStore(
         queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
@@ -3398,6 +3428,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_unblock.add_argument("--kind")
     p_unblock.add_argument("--scope")
     p_unblock.set_defaults(func=_cmd_unblock)
+    p_migrate = sub.add_parser(
+        "migrate", help="Convert legacy halt keys in the queue state file to blocks"
+    )
+    p_migrate.add_argument("--dry-run", action="store_true")
+    p_migrate.set_defaults(func=_cmd_migrate)
 
     p_deq = sub.add_parser("dequeue")
     p_deq.add_argument("--request-id", required=True)

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal
 
-from issuesmith.config import get_config
+from issuesmith.config import ConfigError, get_config
 from issuesmith.contract import PHASE_STATUSES
 from issuesmith.errors import IssuesmithError
 
@@ -145,6 +145,15 @@ class QueueValidationError(IssuesmithError, ValueError):
         super().__init__(message, hint=hint or f"fix the invalid queue value: {message}")
 
 
+LEGACY_HALT_KEYS = ("halt", "halt_reason", "halt_scope", "halt_event")
+
+
+class QueueStateLegacyError(ConfigError):
+    """The queue state file still holds the old halt keys (exit 1)."""
+
+    code = "CONFIG_ERROR"
+
+
 _REPO_BLOCK_SCOPE_RE = re.compile(r"^repo:[^/]+/[^/]+$")
 
 
@@ -233,16 +242,6 @@ def _blocks_effective(raw_blocks: list[Any], *, now: datetime) -> tuple[QueueBlo
     return tuple(effective)
 
 
-def _legacy_halt_to_block_dict(state: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "scope": str(state.get("halt_scope") or "all"),
-        "kind": str(state.get("halt_event") or "legacy"),
-        "reason": str(state.get("halt_reason") or ""),
-        "until": None,
-        "set_by": "legacy_state",
-    }
-
-
 def _derive_halt_fields(blocks: tuple[QueueBlock, ...]) -> tuple[bool, str, str | None, str | None]:
     if not blocks:
         return False, "all", None, None
@@ -253,11 +252,41 @@ def _derive_halt_fields(blocks: tuple[QueueBlock, ...]) -> tuple[bool, str, str 
 
 def _ensure_blocks_in_state(state: dict[str, Any]) -> list[dict[str, Any]]:
     raw = state.get("blocks")
-    if isinstance(raw, list) and raw:
+    if isinstance(raw, list):
         return [dict(x) for x in raw if isinstance(x, dict)]
-    if state.get("halt"):
-        return [_legacy_halt_to_block_dict(state)]
-    return [] if isinstance(raw, list) else []
+    return []
+
+
+def migrate_legacy_halt_state(
+    state_path: Path,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return ``(new_state, created_block)`` for a legacy-shaped state file.
+
+    Returns ``(None, None)`` when there is nothing to migrate. Does not lock or write.
+    """
+    try:
+        payload = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(payload, dict):
+        return None, None
+    if not any(k in payload for k in LEGACY_HALT_KEYS):
+        return None, None
+    new_state = dict(payload)
+    for key in LEGACY_HALT_KEYS:
+        new_state.pop(key, None)
+    created: dict[str, Any] | None = None
+    existing = payload.get("blocks")
+    if payload.get("halt") and (existing is None or existing == []):
+        created = {
+            "scope": str(payload.get("halt_scope") or "all"),
+            "kind": str(payload.get("halt_event") or "legacy"),
+            "reason": str(payload.get("halt_reason") or ""),
+            "until": None,
+            "set_by": "migrate",
+        }
+        new_state["blocks"] = [created]
+    return new_state, created
 
 
 @dataclass(frozen=True)
@@ -570,10 +599,6 @@ def default_state() -> dict[str, Any]:
         "active_order": [],
         "completed_request_ids": [],
         "last_triaged_revision": 0,
-        "halt": False,
-        "halt_reason": None,
-        "halt_scope": "all",
-        "halt_event": None,
         "blocks": [],
         "request_meta": {},
         "seeded_keys": [],
@@ -659,18 +684,22 @@ class QueueStore:
         except (OSError, json.JSONDecodeError):
             return state
         if isinstance(payload, dict):
+            found = [k for k in LEGACY_HALT_KEYS if k in payload]
+            if found:
+                raise QueueStateLegacyError(
+                    f"queue state file {self.state_path} has legacy keys: "
+                    f"{', '.join(found)} (no longer read)",
+                    hint="issuesmith queue migrate",
+                )
             state.update(payload)
         state.setdefault("schema_version", SCHEMA_VERSION)
         state.setdefault("revision", 0)
         state.setdefault("active_order", [])
         state.setdefault("completed_request_ids", [])
         state.setdefault("last_triaged_revision", 0)
-        state.setdefault("halt", False)
-        state.setdefault("halt_reason", None)
-        state.setdefault("halt_scope", "all")
-        state.setdefault("halt_event", None)
-        if state.get("blocks") is None or (state.get("halt") and not state.get("blocks")):
-            state["blocks"] = _ensure_blocks_in_state(state)
+        state.setdefault("blocks", [])
+        if state["blocks"] is None:
+            state["blocks"] = []
         state.setdefault("request_meta", {})
         state.setdefault("seeded_keys", [])
         state.setdefault("in_flight", [])
@@ -683,14 +712,21 @@ class QueueStore:
         tmp = self.state_path.with_name(f"{self.state_path.name}.tmp.{os.getpid()}")
         to_save = dict(state)
         to_save["blocks"] = _ensure_blocks_in_state(state)
-        for legacy_key in ("halt", "halt_reason", "halt_scope", "halt_event"):
-            to_save.pop(legacy_key, None)
         payload = json.dumps(to_save, ensure_ascii=False, indent=2) + "\n"
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(payload)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, self.state_path)
+
+    def migrate_legacy_halt(self, *, dry_run: bool) -> tuple[bool, dict[str, Any] | None]:
+        with self.lock():
+            new_state, created = migrate_legacy_halt_state(self.state_path)
+            if new_state is None:
+                return False, None
+            if not dry_run:
+                self._save_state_unlocked(new_state)
+            return True, created
 
     def _append_request_unlocked(self, request: QueueRequest) -> None:
         self.queue_path.parent.mkdir(parents=True, exist_ok=True)

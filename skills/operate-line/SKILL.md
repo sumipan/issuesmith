@@ -69,9 +69,10 @@ Never edit engine state files by hand. When `queue status` `plan[].detail` menti
 issuesmith queue unblock [--kind …] [--scope …]
 issuesmith queue dequeue --request-id <id> [--reason …]
 issuesmith queue release --issue N
+issuesmith queue migrate [--dry-run]
 ```
 
-Read `queue status` reasons before any of these.
+Read `queue status` reasons before any of these. Run `queue migrate` when a queue command fails with `CONFIG_ERROR` naming legacy keys.
 
 ## Other commands
 

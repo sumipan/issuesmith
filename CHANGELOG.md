@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `queue reset` is removed. It changed nothing, so nothing replaces it: use `queue unblock` to remove blocks or `labels reset <issue>` to reset an Issue's phase labels.
 - `issuesmith.queue_triage` is renamed to `issuesmith.queue_decision`, and the language-pack message keys `queue_triage.*` are renamed to `queue_decision.*` (message text unchanged). Migration: change the import path to `issuesmith.queue_decision`; in custom language packs rename every `queue_triage.<id>` key under `messages` to `queue_decision.<id>`. A pack that still uses the old keys raises `ConfigError` naming the new prefix.
 - `<config root>/.issuesmith-engine` and the one-word `sonnet` / `applied` state file are no longer read. If `.issuesmith-engine` exists, `engine show`, `engine switch` and dispatch raise `ConfigError`. Migration: note the roles set in the old file, delete `.issuesmith-engine`, then run `issuesmith engine switch <role> <engine> [<model>]` for each role (this writes `paths.engine_state`).
+- The queue state file's `halt`, `halt_reason`, `halt_scope`, `halt_event` keys are no longer converted on read; a file that has any of them makes queue commands fail with `CONFIG_ERROR` (`queue state file <path> has legacy keys: ...`). Migration: run `issuesmith queue migrate` (add `--dry-run` first to see the change).
 
 ### Added
 

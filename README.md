@@ -229,7 +229,7 @@ Global options: `--queue-path`, `--state-path`, `--lock-path`.
 | `queue unblock [--kind K] [--scope S]` | Remove matching entries from `blocks[]` |
 | `queue dequeue --request-id ID [--reason R]` | Remove a request |
 | `queue audit` | Check queue store integrity |
-| `queue migrate [--from-night-queue-state P] [--seed P] [--dry-run]` | Migrate from the legacy night-queue state |
+| `queue migrate [--dry-run]` | Convert the legacy `halt`, `halt_reason`, `halt_scope`, `halt_event` keys of the queue state file into one `blocks[]` entry and remove them; `--dry-run` prints the change and writes nothing |
 | `queue release --issue N [--json]` | Remove an in-flight entry of any role when its DAG is not running (recovery only). Running labels may remain; the next tick will not re-register the issue until its DAG is running again. |
 
 During `queue tick`, dispatch respects configured `concurrency`, lane `in_flight` caps, and `pipeline_not_idle`; it does not block the next dispatch until a prior Issue reaches a terminal label.
