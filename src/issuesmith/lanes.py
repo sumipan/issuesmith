@@ -41,6 +41,22 @@ class Ledger:
     default_workflow: str = "issuesmith"
 
 
+LEDGER_KEYS: frozenset[str] = frozenset(
+    {
+        "lanes",
+        "hold",
+        "backlog",
+        "queued_stale_minutes",
+        "api_min_remaining",
+        "report_since",
+        "high",
+        "high_labels",
+        "workflows",
+        "default_workflow",
+    }
+)
+
+
 @dataclass
 class LanePlan:
     slots: dict[str, dict[str, int]]
@@ -147,6 +163,15 @@ def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
     raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise ConfigError(f"lanes ledger must be a mapping: {path}")
+    unknown = sorted(str(k) for k in raw if str(k) not in LEDGER_KEYS)
+    if unknown:
+        raise ConfigError(
+            f"unknown key(s) in lanes ledger {path}: {', '.join(unknown)}",
+            hint=(
+                "remove these keys from the ledger or move them to a file owned "
+                f"by the consumer; allowed keys: {', '.join(sorted(LEDGER_KEYS))}"
+            ),
+        )
     lanes_raw = raw.get("lanes") or {}
     lanes = {
         str(name): [int(x) for x in (nums or [])]

@@ -1012,7 +1012,7 @@ def _run_lanes_check() -> tuple[Any, bool]:
     try:
         ledger = load_ledger(ledger_path, default_api_min=cfg.api_brake.min_remaining)
     except ConfigError as exc:
-        raise IssuesmithError(str(exc), code="CONFIG_ERROR") from exc
+        raise IssuesmithError(str(exc), code="CONFIG_ERROR", hint=exc.hint) from exc
 
     ledger = select_workflow(ledger, cfg.label_namespace)
 
