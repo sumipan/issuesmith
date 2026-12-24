@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking
 
+- `queue status --json` and the MCP tool `issuesmith_queue_status` no longer emit `halt` and `halt_reason`. Migration: `halt` is `len(blocks) > 0`; `halt_reason` is the `reason` of the block with `scope == "all"` if there is one, otherwise of the first block.
 - Task failure comments without a ```` ```issuesmith-task-failure ```` block (the bullet-line form) are no longer read. No action is needed for old comments: they are only read for the task that wrote them.
 - A leading `--- ... ---` metadata block is no longer read. Migration: rewrite it as a fenced ```` ```yaml ```` block at the top of the body.
 - Change tables without the repository, path and type columns of the language pack (the headerless `| path | type | description |` form) contribute no paths. Migration: give the table the `change_table_columns` header.

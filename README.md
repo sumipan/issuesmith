@@ -224,7 +224,7 @@ Global options: `--queue-path`, `--state-path`, `--lock-path`.
 |---|---|
 | `queue enqueue --issue N --phase P --source S --actor-kind {human,automation} --priority {high,normal,low} --requested-by X [--force]` | Queue an Issue for a configured phase |
 | `queue tick [--seed PATH]` | Triage and dispatch queued requests |
-| `queue status [--json]` | Show queue state including `blocks[]` (scope, kind, reason, until, set_by); `--json` also emits legacy `halt` fields (read-only migration) plus a dispatch `plan` snapshot; each active request line shows its recorded wait reason (`wait=<label>`), with the minutes left for the settle wait |
+| `queue status [--json]` | Show queue state including `blocks[]` (scope, kind, reason, until, set_by); `--json` also emits a dispatch `plan` snapshot; each active request line shows its recorded wait reason (`wait=<label>`), with the minutes left for the settle wait |
 | `queue doctor [--json]` | Report untracked in-flight Issues and stale in_flight entries of finished Issues |
 | `queue unblock [--kind K] [--scope S]` | Remove matching entries from `blocks[]` |
 | `queue dequeue --request-id ID [--reason R]` | Remove a request |
@@ -289,7 +289,7 @@ LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` 
 | `preexisting-failures list --json` | `list` of failure records (`recorded_at`, `target_repo`, `base_branch`, `issue`, `step`, `test_id`, `file`, `base_commit`, `command`) |
 | `milestone status <parent> --json` | `parent`, `state`, `stage`, `children`, `next`, … |
 | `observe --json` | `list` of observe events |
-| `queue status --json` | queue snapshot plus `plan` entries `waiting_split` (manual mode parents ready to split), `halted_chains`, and `wait_reasons` (recorded wait reason per active request, with `idle_remaining_minutes` for the settle wait) |
+| `queue status --json` | queue snapshot with `blocks` plus `plan` entries `waiting_split` (manual mode parents ready to split), `halted_chains`, and `wait_reasons` (recorded wait reason per active request, with `idle_remaining_minutes` for the settle wait). `blocks` is the only stop signal: an empty list means the queue is not blocked. |
 | `queue doctor --json` | `ok`, `orphan_active_order_ids`, `untracked_running_issues`, `stale_in_flight_issues`, `waiting_split_issues`, `halted_chain_parents` |
 | `queue release --issue N --json` | release result object |
 | `engine show --json` | `state_source`, `roles` (`role` / `engine` / `model` per row) |

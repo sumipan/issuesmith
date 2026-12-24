@@ -109,7 +109,7 @@ def test_status_payload_wait_reasons(cfg, store):
     store.record_wait_reasons({rid: (42, "pipeline_not_idle")}, NOW)
     payload = queue_mod.status_payload(**_paths(store), now=NOW)
     for key in (
-        "revision", "active", "halt", "halt_reason", "blocks", "in_flight",
+        "revision", "active", "blocks", "in_flight",
         "stopped", "plan", "waiting_deps", "waiting_split", "halted_chains",
     ):
         assert key in payload

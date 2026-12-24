@@ -12,7 +12,7 @@ Read the line end to end; report only what needs a human. Change nothing—no an
 Use `--json` on every command below. Keys are those observed in live output on your issuesmith version; do not invent fields.
 
 - `issuesmith andon list --json` — unanswered andons only (do not pass `--all`). Each item: `issue`, `kind`, `summary`, `cause`, `actions[].action`
-- `issuesmith queue status --json` — `halt`, `halt_reason`, `blocks`, `stopped`, `in_flight`, `plan[]` (`decision`, `reason`, `detail`)
+- `issuesmith queue status --json` — `blocks[]` (`scope`, `kind`, `reason`), `stopped`, `in_flight`, `plan[]` (`decision`, `reason`, `detail`)
 - `issuesmith lanes check --json` — only when a lane ledger is configured (`paths.lanes`). If lanes are unset and the command errors, skip this item. Read `escalations[]` (`kind`, `summary`), `lane_status`, `halt`, `api_low`. Do not pass `--apply` or `--out`
 - When the caller asks for period numbers: `issuesmith metrics rework --since <YYYY-MM-DD> --json`, `issuesmith metrics leadtime --since <YYYY-MM-DD> --json`
 - Engine pauses: do not run `issuesmith engine …` here. If `queue status` `plan[].detail` mentions a paused engine, quote that text; use operate-line for engine commands
@@ -22,7 +22,7 @@ Do not run state-changing commands: `issuesmith andon answer`, `issuesmith queue
 ## Report order
 
 1. **Human decisions pending** — unanswered andons. Per `issue`: one line from the leading `summary`, then selectable `actions[].action` values
-2. **Line halted or blocked** — `halt` / `halt_reason`, `blocks`, paused-engine text from `plan[].detail`, and `api_low` when lanes check ran
+2. **Line halted or blocked** — `blocks[]` (`scope`, `kind`, `reason`), paused-engine text from `plan[].detail`, and `api_low` when lanes check ran
 3. **Long waits** — `escalations` from lanes check. Without a lane ledger, only when the caller supplied a prior report: `plan[]` rows still present with the same `reason` as before. Do not set elapsed-time thresholds in this skill
 4. **Period metrics** — rework and leadtime JSON only when the caller requested them
 
@@ -36,7 +36,7 @@ If nothing needs a human, return a single line that the line is healthy.
 
 ## Wording
 
-Pass through `reason`, `halt_reason`, andon `kind`, and `escalations[].kind` verbatim from command output so people can search and act with the same terms.
+Pass through `reason`, `blocks[].reason`, andon `kind`, and `escalations[].kind` verbatim from command output so people can search and act with the same terms.
 
 ## Delta reports
 

@@ -2897,8 +2897,6 @@ def status_payload(
     return {
         "revision": snap.revision,
         "active": len(snap.active_order),
-        "halt": snap.halt,
-        "halt_reason": snap.halt_reason,
         "blocks": [b.to_dict() for b in snap.blocks],
         "in_flight": list(snap.in_flight),
         "stopped": stopped_issues,
