@@ -35,7 +35,7 @@ from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.ghdag_trigger import ghdag_trigger_command
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.milestone import _list_scope_milestone_parents, advance_milestone_chains
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from ghdag.io import read_jsonl
 from issuesmith.projection import issue_progress
 from issuesmith.queue_decision import (
     apply_deterministic_order_constraints,
@@ -302,10 +302,7 @@ def _iter_issuesmith_exec_records() -> list[tuple[str, int | None]]:
         return []
     prefix = f"{get_config().label_namespace}:"
     records: list[tuple[str, int | None]] = []
-    text = _setting("EXEC_PATH").read_text(encoding="utf-8")
-    for row in parse_jsonl_lines(text, _setting("EXEC_PATH")):
-        if not isinstance(row, dict):
-            continue
+    for row in read_jsonl(_setting("EXEC_PATH"))[0]:
         idempotency_key = str(row.get("idempotency_key", ""))
         uuid = row.get("uuid")
         if idempotency_key.startswith(prefix) and isinstance(uuid, str) and uuid:

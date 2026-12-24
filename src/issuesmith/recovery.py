@@ -15,7 +15,7 @@ from ghdag.forge import ForgePort, get_forge
 from ghdag.io import check_idempotency
 
 from issuesmith.config import get_config
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from ghdag.io import read_jsonl
 from issuesmith.queue import (
     apply_redispatch_labels,
     handler_for_failed_step,
@@ -102,10 +102,7 @@ def _handler_records(handler: str, issue: int) -> list[dict[str, Any]]:
         return []
     prefix = f"{_cfg().workflow_name()}:{handler}:{issue}"
     records: list[dict[str, Any]] = []
-    text = path.read_text(encoding="utf-8")
-    for rec in parse_jsonl_lines(text, path):
-        if not isinstance(rec, dict):
-            continue
+    for rec in read_jsonl(path)[0]:
         key = str(rec.get("idempotency_key", ""))
         if key == prefix or key.startswith(f"{prefix}:"):
             records.append(rec)

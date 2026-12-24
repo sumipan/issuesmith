@@ -10,7 +10,7 @@ from ghdag.forge import ForgePort, get_forge
 
 from issuesmith.cli_errors import ContractParser, fail
 from issuesmith.config import ConfigError, get_config
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from ghdag.io import read_jsonl
 from issuesmith.queue_store import QueueStore
 from issuesmith.recovery import requeue_phase
 
@@ -89,10 +89,7 @@ def _uuid_issue_map() -> dict[str, int]:
     if not path.exists():
         return {}
     mapping: dict[str, int] = {}
-    text = path.read_text(encoding="utf-8")
-    for row in parse_jsonl_lines(text, path):
-        if not isinstance(row, dict):
-            continue
+    for row in read_jsonl(path)[0]:
         uuid = row.get("uuid")
         if not isinstance(uuid, str) or not uuid:
             continue

@@ -20,7 +20,7 @@ from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.design_snapshot import compare_snapshot
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from ghdag.io import read_jsonl
 from issuesmith.projection import phase_steps
 from issuesmith.queue import apply_redispatch_labels, handler_for_failed_step, issue_target_meta
 from issuesmith.queue_store import EnqueueResult, QueueStore, ResumePayload, in_flight_by_engine
@@ -56,10 +56,7 @@ def _dispatch_records_for_handler(handler: str, issue: int) -> list[dict]:
         return []
     prefix = f"{_RESUME_WORKFLOW}:{handler}:{issue}"
     records: list[dict] = []
-    text = path.read_text(encoding="utf-8")
-    for rec in parse_jsonl_lines(text, path):
-        if not isinstance(rec, dict):
-            continue
+    for rec in read_jsonl(path)[0]:
         key = str(rec.get("idempotency_key", ""))
         if key == prefix or key.startswith(f"{prefix}:"):
             records.append(rec)
@@ -605,10 +602,7 @@ def _exec_step_handlers(issue: int) -> list[tuple[str, str]]:
     if not path.exists():
         return []
     pairs: list[tuple[str, str]] = []
-    text = path.read_text(encoding="utf-8")
-    for rec in parse_jsonl_lines(text, path):
-        if not isinstance(rec, dict):
-            continue
+    for rec in read_jsonl(path)[0]:
         parts = str(rec.get("idempotency_key", "")).split(":")
         if len(parts) < 3 or parts[0] != "issuesmith" or parts[2] != str(issue):
             continue

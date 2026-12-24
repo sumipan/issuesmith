@@ -12,7 +12,8 @@ from ghdag.config import ghdag_task_records
 
 from issuesmith import env as env_vars
 from issuesmith.gate_registry import Violation
-from issuesmith.observe.jsonl import parse_exec_key, parse_jsonl_lines
+from ghdag.io import read_jsonl
+from issuesmith.observe.jsonl import parse_exec_key
 
 
 def metrics_sink(default: Path) -> Path:
@@ -79,10 +80,10 @@ def _parse_idempotency_key(key: str) -> tuple[str, int] | None:
 
 def _find_exec_row(exec_path: Path, task_uuid: str) -> dict | None:
     try:
-        text = exec_path.read_text(encoding="utf-8")
+        rows = read_jsonl(exec_path)[0]
     except OSError:
         return None
-    for row in parse_jsonl_lines(text, exec_path):
+    for row in rows:
         if str(row.get("uuid", "")) == task_uuid:
             return row
     return None

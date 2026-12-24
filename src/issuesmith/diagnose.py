@@ -19,7 +19,7 @@ from issuesmith.andon import diagnosis_signature, note
 from issuesmith.config import AndonDiagnoseConfig, IssuesmithConfig
 from issuesmith.dep_extractor import check_issue
 from issuesmith.errors import IssuesmithError
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from ghdag.io import read_jsonl
 from issuesmith.pr_scope import allow_paths_from_issue_body
 
 DEFAULT_DIAGNOSES_LEDGER_REL = "jobs/issuesmith-diagnoses.jsonl"
@@ -111,16 +111,10 @@ def _parse_iso_datetime(value: Any) -> datetime | None:
 def _read_ledger_rows(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
-    rows: list[dict[str, Any]] = []
     try:
-        text = path.read_text(encoding="utf-8")
+        return read_jsonl(path)[0]
     except OSError:
         return []
-    for data in parse_jsonl_lines(text, path):
-        if not isinstance(data, dict):
-            continue
-        rows.append(data)
-    return rows
 
 
 def _ledger_candidate(

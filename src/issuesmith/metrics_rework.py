@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from ghdag.metrics import FailureClass
 
 from issuesmith.config import ConfigError, IssuesmithConfig
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from ghdag.io import read_jsonl
 from issuesmith.rule_ids import normalize_rule_id
 
 _TRANSIENT_FAILURES = frozenset(
@@ -39,15 +39,10 @@ _EVENT_NAMES = frozenset(
 
 
 def load_jsonl(path: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
     try:
-        text = path.read_text(encoding="utf-8")
+        return read_jsonl(path)[0]
     except OSError:
-        return rows
-    for row in parse_jsonl_lines(text, path):
-        if isinstance(row, dict):
-            rows.append(row)
-    return rows
+        return []
 
 
 def parse_since(value: str, tz: ZoneInfo) -> datetime:
