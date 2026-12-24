@@ -42,8 +42,8 @@ from issuesmith.gate_rules.milestone_subdesign_rules import subsection_text
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.language import LanguagePack
 from issuesmith.projection import IssueProgress, issue_progress
-from issuesmith.queue_store import QueueSnapshot, QueueStore
 from issuesmith.queue_decision import label_names
+from issuesmith.queue_store import QueueSnapshot, QueueStore
 
 logger = logging.getLogger(__name__)
 

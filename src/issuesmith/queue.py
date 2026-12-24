@@ -36,6 +36,17 @@ from issuesmith.issue_outcome import issue_outcome
 from issuesmith.milestone import _list_scope_milestone_parents, advance_milestone_chains
 from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.projection import issue_progress
+from issuesmith.queue_decision import (
+    apply_deterministic_order_constraints,
+    comment_marker,
+    deterministic_decision,
+    deterministic_order,
+    has_marker_comment,
+    label_names,
+    load_seed_entries,
+    seed_extra_sources,
+    seed_window,
+)
 from issuesmith.queue_store import (
     PRIORITY_RANK,
     EnqueueResult,
@@ -49,17 +60,6 @@ from issuesmith.queue_store import (
     parse_resume_payload,
     request_has_resume_payload,
     waiting_deps_transition,
-)
-from issuesmith.queue_decision import (
-    apply_deterministic_order_constraints,
-    comment_marker,
-    deterministic_decision,
-    deterministic_order,
-    has_marker_comment,
-    label_names,
-    load_seed_entries,
-    seed_extra_sources,
-    seed_window,
 )
 from issuesmith.targets import normalize_allow_paths
 
