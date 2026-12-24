@@ -17,6 +17,7 @@ import yaml
 
 from issuesmith.andon import diagnosis_signature, note
 from issuesmith.config import AndonDiagnoseConfig, IssuesmithConfig
+from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.dep_extractor import check_issue
 from issuesmith.errors import IssuesmithError
 from issuesmith.pr_scope import allow_paths_from_issue_body
@@ -112,17 +113,10 @@ def _read_ledger_rows(path: Path) -> list[dict[str, Any]]:
         return []
     rows: list[dict[str, Any]] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        text = path.read_text(encoding="utf-8")
     except OSError:
         return []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            data = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for data in parse_jsonl_lines(text, path):
         if not isinstance(data, dict):
             continue
         rows.append(data)

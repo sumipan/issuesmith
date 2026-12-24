@@ -8,10 +8,13 @@ latest record and decides whether the remaining budget is too low to start new w
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 _RATE_LIMIT_EVENT = "github_rate_limit"
 _RATE_LIMIT_MARKER = b'"github_rate_limit"'
@@ -77,19 +80,26 @@ def read_github_api_state(audit_path: Path) -> GitHubApiState | None:
     when the file is missing, has no such record, or the latest record is malformed.
     Undecodable lines (e.g. a partially appended tail) are skipped.
     """
+    skipped = 0
+    audit = Path(audit_path)
     try:
-        for raw in _iter_lines_reversed(Path(audit_path)):
+        for raw in _iter_lines_reversed(audit):
             if _RATE_LIMIT_MARKER not in raw:
                 continue
             try:
                 record = json.loads(raw)
             except (json.JSONDecodeError, UnicodeDecodeError):
+                skipped += 1
                 continue
             if not isinstance(record, dict) or record.get("event") != _RATE_LIMIT_EVENT:
                 continue
+            if skipped:
+                logger.warning("skipped %d unparseable line(s) in %s", skipped, audit)
             return _parse_state(record)
     except OSError:
         return None
+    if skipped:
+        logger.warning("skipped %d unparseable line(s) in %s", skipped, audit)
     return None
 
 

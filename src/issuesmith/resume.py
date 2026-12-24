@@ -17,6 +17,7 @@ from ghdag.forge import get_forge
 
 from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
+from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.design_snapshot import compare_snapshot
 from issuesmith.projection import phase_steps
@@ -54,14 +55,8 @@ def _dispatch_records_for_handler(handler: str, issue: int) -> list[dict]:
         return []
     prefix = f"{_RESUME_WORKFLOW}:{handler}:{issue}"
     records: list[dict] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    text = path.read_text(encoding="utf-8")
+    for rec in parse_jsonl_lines(text, path):
         if not isinstance(rec, dict):
             continue
         key = str(rec.get("idempotency_key", ""))
@@ -581,11 +576,8 @@ def _exec_step_handlers(issue: int) -> list[tuple[str, str]]:
     if not path.exists():
         return []
     pairs: list[tuple[str, str]] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        try:
-            rec = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
+    text = path.read_text(encoding="utf-8")
+    for rec in parse_jsonl_lines(text, path):
         if not isinstance(rec, dict):
             continue
         parts = str(rec.get("idempotency_key", "")).split(":")

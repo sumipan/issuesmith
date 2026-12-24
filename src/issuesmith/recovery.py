@@ -15,6 +15,7 @@ from ghdag.forge import ForgePort, get_forge
 from ghdag.io import exec_jsonl
 
 from issuesmith.config import get_config
+from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.queue import (
     apply_redispatch_labels,
     handler_for_failed_step,
@@ -101,14 +102,8 @@ def _handler_records(handler: str, issue: int) -> list[dict[str, Any]]:
         return []
     prefix = f"{_cfg().workflow_name()}:{handler}:{issue}"
     records: list[dict[str, Any]] = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            rec = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    text = path.read_text(encoding="utf-8")
+    for rec in parse_jsonl_lines(text, path):
         if not isinstance(rec, dict):
             continue
         key = str(rec.get("idempotency_key", ""))

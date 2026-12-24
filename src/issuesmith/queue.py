@@ -22,6 +22,7 @@ from ghdag.quota import QuotaGate, QuotaSnapshot
 
 from issuesmith.cli_errors import ContractParser, fail
 from issuesmith.config import get_config
+from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.engine_route import build_route
 from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
@@ -291,14 +292,8 @@ def _iter_issuesmith_exec_records() -> list[tuple[str, int | None]]:
         return []
     prefix = f"{get_config().label_namespace}:"
     records: list[tuple[str, int | None]] = []
-    for raw in EXEC_PATH.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    text = EXEC_PATH.read_text(encoding="utf-8")
+    for row in parse_jsonl_lines(text, EXEC_PATH):
         if not isinstance(row, dict):
             continue
         idempotency_key = str(row.get("idempotency_key", ""))

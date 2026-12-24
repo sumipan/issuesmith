@@ -13,6 +13,7 @@ from typing import Any, Mapping
 
 from issuesmith.andon import diagnosis_signature, from_comment, list_open_records
 from issuesmith.config import StepConfig, get_config
+from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.contract import StepContext, StepResult
 from issuesmith.diagnose import (
     ProposalError,
@@ -86,17 +87,10 @@ def _latest_generation_rows(
     issue_last_key: str | None = None
     rows: list[dict[str, Any]] = []
     try:
-        lines = exec_path.read_text(encoding="utf-8").splitlines()
+        text = exec_path.read_text(encoding="utf-8")
     except OSError:
         return []
-    for raw in lines:
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for row in parse_jsonl_lines(text, exec_path):
         if not isinstance(row, dict):
             continue
         key = str(row.get("idempotency_key") or "")
@@ -144,17 +138,10 @@ def _stderr_from_audit(
         return None
     last: str | None = None
     try:
-        lines = audit_path.read_text(encoding="utf-8").splitlines()
+        text = audit_path.read_text(encoding="utf-8")
     except OSError:
         return None
-    for raw in lines:
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for row in parse_jsonl_lines(text, audit_path):
         if not isinstance(row, dict):
             continue
         if str(row.get("uuid") or "") != uuid_val:

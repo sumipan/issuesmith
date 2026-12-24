@@ -12,6 +12,7 @@ from typing import Protocol
 from ghdag import config as ghdag_config
 
 from issuesmith.gate_registry import Violation
+from issuesmith.observe.jsonl import parse_jsonl_lines
 
 
 def metrics_sink(default: Path) -> Path:
@@ -81,14 +82,7 @@ def _find_exec_row(exec_path: Path, task_uuid: str) -> dict | None:
         text = exec_path.read_text(encoding="utf-8")
     except OSError:
         return None
-    for line in text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for row in parse_jsonl_lines(text, exec_path):
         if str(row.get("uuid", "")) == task_uuid:
             return row
     return None
