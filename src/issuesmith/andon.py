@@ -442,6 +442,25 @@ def issue_body_edited_at(client: Any, issue_number: int) -> str | None:
     return last
 
 
+def _repair_limit_resume_step(step_id: str) -> str | None:
+    """Nearest upstream step that runs a code-writing order (has a template)."""
+    from issuesmith.config import get_config
+    from issuesmith.queue import step_before
+
+    steps = get_config().steps
+    seen: set[str] = set()
+    current = step_before(step_id)
+    while current and current not in seen:
+        seen.add(current)
+        cfg = steps.get(current)
+        if cfg is None:
+            return None
+        if getattr(cfg, "template", None):
+            return current
+        current = step_before(current)
+    return None
+
+
 def answer_actions(
     andon: Andon,
     *,
@@ -470,7 +489,18 @@ def answer_actions(
 
     if repeats == 0 and step_s:
         resume_default = f"resume_from_{step_s}"
-        if resume_default not in andon.options:
+        target = (
+            _repair_limit_resume_step(step_s)
+            if andon.facts.get("trigger") == "repair_limit"
+            else None
+        )
+        if target:
+            target_default = f"resume_from_{target}"
+            if target_default not in andon.options:
+                actions.append({**_parse_action_string(target_default, andon), "source": "default"})
+            if resume_default not in andon.options:
+                actions.append({**_parse_action_string(resume_default, andon), "source": "repeated"})
+        elif resume_default not in andon.options:
             actions.append({**_parse_action_string(resume_default, andon), "source": "default"})
     elif repeats == 1 and step_s:
         from issuesmith.queue import step_before
@@ -519,14 +549,10 @@ def answer_actions(
             and step_s
         )
         if may_issue_edit:
-            resume_default_action = f"resume_from_{step_s}"
             for entry in actions:
-                if (
-                    entry.get("source") == "default"
-                    and entry.get("op") == "resume"
-                    and entry.get("action") == resume_default_action
-                ):
+                if entry.get("source") == "default" and entry.get("op") == "resume":
                     entry["agent_may_answer"] = True
+                    break
     return actions
 
 

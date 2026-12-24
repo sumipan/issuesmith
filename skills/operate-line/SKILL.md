@@ -44,6 +44,8 @@ issuesmith andon answer <andon_id> <action> [--by human|agent]
 
 If the chosen action would resume from a step while an upstream step has not succeeded, the CLI refuses the answer (non-zero exit, prints valid alternatives) and leaves the andon open. In that case `actions[]` from `andon list --json` names `resume_from_<root failed step>` instead of the blocked target.
 
+For a `repair_limit` andon, `actions[]` recommends `resume_from_<nearest upstream step with a template>` (`implement` on the develop line), because resuming the failed step re-checks unchanged code.
+
 ## Resume generations
 
 - Same generation from a step: `issuesmith resume N --from <step>` (add `--force` to redo succeeded steps)

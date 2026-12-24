@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A `repair_limit` andon now recommends resuming from the nearest upstream step that writes code (`implement` for `review` and `verify`) instead of the failed step, which re-checked unchanged code. `resume_from_<failed step>` is still listed.
 - Milestone chains now close the parent once every child is terminal: as `completed` if any child merged, and as `not_planned` if none merged. A child closed as not planned no longer halts the chain.
 
 ### Added
