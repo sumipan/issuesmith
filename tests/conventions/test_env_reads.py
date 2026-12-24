@@ -116,7 +116,7 @@ def test_constants_agree():
     assert engine.TIMEOUT_ENV_VAR == env.TIMEOUT_SEC == "ISSUESMITH_TIMEOUT_SEC"
     assert worktree.CALLER_STEP_ENV_VAR == env.CALLER_STEP == "ISSUESMITH_CALLER_STEP"
     assert config._CONFIG_ENV == env.CONFIG
-    from ghdag import dag
+    import ghdag.dag as dag
 
     assert env.REDO_ATTEMPT == dag.ENV_ATTEMPT
     assert env.REDO_REASON_PATH == dag.ENV_REASON_PATH
