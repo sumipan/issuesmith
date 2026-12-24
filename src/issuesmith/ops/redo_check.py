@@ -128,7 +128,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
     """Evaluate a check_of step once; reject for ghdag redo or raise andon."""
     from dataclasses import replace
 
-    from issuesmith.andon import Andon as FullAndon
+    from issuesmith.andon import AndonRecord
     from issuesmith.andon import raise_step_andon as raise_andon
     from issuesmith.engine import write_reply_block
     from issuesmith.forge import get_forge
@@ -175,7 +175,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
     labels = get_issue_labels(context)
 
     def _raise_broken(summary: str, *, trigger: str = "gate_error") -> int:
-        full = FullAndon(
+        full = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="broken",
             issue=issue_num,
@@ -220,7 +220,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
             if tb is not None
             else ""
         )
-        full = FullAndon(
+        full = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="broken",
             issue=issue_num,
@@ -320,7 +320,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
     )
     if env_violation is not None:
         rule_id = env_violation.rule_id
-        full = FullAndon(
+        full = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="blocked",
             issue=issue_num,
@@ -359,7 +359,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
             f"non-repairable gate violation in step {step_id}: "
             + "; ".join(v.message for v in non_repairable)
         )
-        full = FullAndon(
+        full = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="decision",
             issue=issue_num,
@@ -410,7 +410,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
             f"repair oscillation detected in step {step_id}: "
             + "; ".join(sorted({v.rule_id for v in blocking}))
         )
-        full = FullAndon(
+        full = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="decision",
             issue=issue_num,
@@ -434,7 +434,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
             f" in step {step_id}: "
             + "; ".join(v.message for v in blocking)
         )
-        full = FullAndon(
+        full = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="decision",
             issue=issue_num,

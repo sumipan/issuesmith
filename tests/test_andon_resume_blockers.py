@@ -44,7 +44,7 @@ def _step(step_name: str, status: str = "failed", *, uuid: str | None = None, de
 
 
 def _review_andon(**kwargs):
-    from issuesmith.andon import Andon
+    from issuesmith.andon import AndonRecord
 
     defaults = dict(
         id=ANDON_ID,
@@ -55,7 +55,7 @@ def _review_andon(**kwargs):
         facts={"failed_step": "review"},
     )
     defaults.update(kwargs)
-    return Andon(**defaults)
+    return AndonRecord(**defaults)
 
 
 def _implement_blocker():
@@ -100,7 +100,7 @@ def test_answer_actions_swaps_blocked_resume_for_root_step(monkeypatch):
 
 
 def test_answer_actions_drops_dep_failed_only_without_duplicating(monkeypatch):
-    from issuesmith.andon import Andon, answer_actions
+    from issuesmith.andon import AndonRecord, answer_actions
 
     monkeypatch.setattr(
         "issuesmith.andon.resume_blockers",
@@ -110,7 +110,7 @@ def test_answer_actions_drops_dep_failed_only_without_duplicating(monkeypatch):
     actions = answer_actions(andon)
     assert not any(a.get("op") == "resume" and a.get("from_step") == "review" for a in actions)
 
-    andon_with_implement = Andon(
+    andon_with_implement = AndonRecord(
         id=ANDON_ID,
         kind="blocked",
         issue=ISSUE,
@@ -240,7 +240,7 @@ def test_cli_andon_answer_reports_resume_blocked(monkeypatch, capsys):
 
 def test_apply_auto_answers_escalates_blocked_entry(monkeypatch, capsys):
     from issuesmith.andon import (
-        Andon,
+        AndonRecord,
         AutoAnswerPlan,
         ResumeBlockedError,
         apply_auto_answers,
@@ -250,7 +250,7 @@ def test_apply_auto_answers_escalates_blocked_entry(monkeypatch, capsys):
     blocked_id = f"issuesmith:{ISSUE}:review:0"
     ok_id = f"issuesmith:{ISSUE + 1}:prepare:0"
     blocked = _review_andon(id=blocked_id)
-    ok = Andon(
+    ok = AndonRecord(
         id=ok_id,
         kind="decision",
         issue=ISSUE + 1,

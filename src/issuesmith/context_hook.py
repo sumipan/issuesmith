@@ -359,7 +359,7 @@ def _raise_metadata_andon(
     try:
         from ghdag.forge import get_forge
 
-        from issuesmith.andon import Andon, list_open, raise_andon
+        from issuesmith.andon import AndonRecord, list_open, raise_andon
 
         client = get_forge(repo=get_config().repo)
         andon_id = _metadata_andon_id(issue_number, violations)
@@ -372,7 +372,7 @@ def _raise_metadata_andon(
         )
         raise_andon(
             client,
-            Andon(
+            AndonRecord(
                 id=andon_id,
                 kind="blocked",
                 issue=issue_number,

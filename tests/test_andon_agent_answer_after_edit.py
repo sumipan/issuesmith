@@ -49,7 +49,7 @@ def config_env(tmp_path, pytestconfig, monkeypatch, request):
 
 
 def _issue_design_andon(**kwargs):
-    from issuesmith.andon import Andon
+    from issuesmith.andon import AndonRecord
 
     defaults = dict(
         id=ANDON_ID,
@@ -65,13 +65,13 @@ def _issue_design_andon(**kwargs):
         },
     )
     defaults.update(kwargs)
-    return Andon(**defaults)
+    return AndonRecord(**defaults)
 
 
 def _unknown_andon():
-    from issuesmith.andon import Andon
+    from issuesmith.andon import AndonRecord
 
-    return Andon(
+    return AndonRecord(
         id=f"issuesmith:{ISSUE}:implement:0",
         kind="broken",
         issue=ISSUE,

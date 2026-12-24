@@ -51,7 +51,7 @@ from ghdag.metrics import FailureClass, MetricsRecorder, TaskMetrics
 from ghdag.quota import QuotaGate, task_quota
 from ruamel.yaml import YAML
 
-from issuesmith.andon import Andon as _AndonModel
+from issuesmith.andon import AndonRecord
 from issuesmith.andon import raise_step_andon as _raise_andon
 from issuesmith.andon import redesign_options
 from issuesmith.config import ConfigError, get_config
@@ -2343,7 +2343,7 @@ def _run_pre_gate_phase(
         step=step_id,
         messages="; ".join(v.message for v in non_repairable),
     )
-    full_andon = _AndonModel(
+    full_andon = AndonRecord(
         id=f"{workflow}:{issue_num}:{step_id}:0",
         kind="decision",
         issue=issue_num,

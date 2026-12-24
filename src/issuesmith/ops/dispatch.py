@@ -41,7 +41,7 @@ from typing import Any, Literal
 
 from ghdag.forge import get_forge
 
-from issuesmith.andon import Andon as _FullAndon
+from issuesmith.andon import AndonRecord
 from issuesmith.andon import raise_step_andon as _raise_andon
 from issuesmith.andon import redesign_options
 from issuesmith.cli_errors import fail
@@ -466,7 +466,7 @@ def map_step_result(
             workflow = _workflow_name(context)
             summary = andon.summary or f"step {step_id} raised andon {andon.kind}"
             contract_rule = andon.rule_id or ""
-            full_andon = _FullAndon(
+            full_andon = AndonRecord(
                 id=f"{workflow}:{issue_num}:{step_id}:0",
                 kind=andon.kind,
                 issue=issue_num,
@@ -1253,7 +1253,7 @@ def _raise_oscillation_andon(
 ) -> None:
     options = _build_andon_options(blocking, step_id)
     current_rule_ids = frozenset(v.rule_id for v in blocking)
-    full_andon = _FullAndon(
+    full_andon = AndonRecord(
         id=f"{workflow}:{issue_num}:{step_id}:0",
         kind="decision",
         issue=issue_num,
@@ -1483,7 +1483,7 @@ def run_requires_loop(
         gates = _build_requires_gates(gate_ids, eval_context, step_id)
     except GateBuildError as exc:
         summary = f"gate could not be built in step {step_id}: {exc}"
-        full_andon = _FullAndon(
+        full_andon = AndonRecord(
             id=f"{_workflow_name(eval_context)}:{eval_context.get('issue_number', 0)}:{step_id}:0",
             kind="broken",
             issue=int(eval_context.get("issue_number") or "0"),
@@ -1530,7 +1530,7 @@ def run_requires_loop(
             evidence = "".join(
                 traceback.format_list(traceback.extract_tb(tb)[-3:])
             )
-        full_andon = _FullAndon(
+        full_andon = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="broken",
             issue=issue_num,
@@ -1694,7 +1694,7 @@ def run_requires_loop(
     )
     if env_violation is not None:
         rule_id = env_violation.rule_id
-        full_andon = _FullAndon(
+        full_andon = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="blocked",
             issue=issue_num,
@@ -1722,7 +1722,7 @@ def run_requires_loop(
         None,
     )
     if catch_up_violation is not None:
-        full_andon = _FullAndon(
+        full_andon = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="decision",
             issue=issue_num,
@@ -1821,7 +1821,7 @@ def run_requires_loop(
             + "; ".join(v.message for v in non_repairable)
         )
         blocking_ids = [v.rule_id for v in result.blocking]
-        full_andon = _FullAndon(
+        full_andon = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="decision",
             issue=issue_num,
@@ -1851,7 +1851,7 @@ def run_requires_loop(
             no_progress=no_progress_count,
             blocking_messages=blocking_messages,
         )
-        full_andon = _FullAndon(
+        full_andon = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="decision",
             issue=issue_num,
@@ -1878,7 +1878,7 @@ def run_requires_loop(
             no_progress=no_progress_count,
             blocking_messages=blocking_messages,
         )
-        full_andon = _FullAndon(
+        full_andon = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="decision",
             issue=issue_num,

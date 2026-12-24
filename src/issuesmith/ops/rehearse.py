@@ -17,7 +17,7 @@ from typing import Iterator, Literal
 from ghdag.dag import parse_reply_block
 from ghdag.forge import get_forge
 
-from issuesmith.andon import Andon, list_open
+from issuesmith.andon import AndonRecord, list_open
 from issuesmith.config import StepConfig, get_config, load_config, reset_config_cache
 from issuesmith.engine import scripted_replies
 from issuesmith.gate_registry import Violation
@@ -144,12 +144,12 @@ def _scripted_stdout(step_cfg: StepConfig, scenario: ScenarioKind) -> str:
     )
 
 
-def _format_andon_piece(andon: Andon) -> str:
+def _format_andon_piece(andon: AndonRecord) -> str:
     summary = andon.summary[:200]
     return f"kind={andon.kind} rule_id={andon.rule_id or '-'} summary={summary}"
 
 
-def _unexpected_andons_detail(new_andons: list[Andon]) -> str:
+def _unexpected_andons_detail(new_andons: list[AndonRecord]) -> str:
     pieces = "; ".join(_format_andon_piece(a) for a in new_andons)
     return f"unexpected andons: {len(new_andons)}: {pieces}"
 
@@ -167,7 +167,7 @@ def _observed_actual(
     *,
     exit_code: int,
     stdout: str,
-    new_andons: list[Andon],
+    new_andons: list[AndonRecord],
     issue_number: int,
     scenario: ScenarioKind,
     check_only: bool,

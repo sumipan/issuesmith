@@ -17,8 +17,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `issuesmith.queue_triage` is renamed to `issuesmith.queue_decision`, and the language-pack message keys `queue_triage.*` are renamed to `queue_decision.*` (message text unchanged). Migration: change the import path to `issuesmith.queue_decision`; in custom language packs rename every `queue_triage.<id>` key under `messages` to `queue_decision.<id>`. A pack that still uses the old keys raises `ConfigError` naming the new prefix.
 - `<config root>/.issuesmith-engine` and the one-word `sonnet` / `applied` state file are no longer read. If `.issuesmith-engine` exists, `engine show`, `engine switch` and dispatch raise `ConfigError`. Migration: note the roles set in the old file, delete `.issuesmith-engine`, then run `issuesmith engine switch <role> <engine> [<model>]` for each role (this writes `paths.engine_state`).
 
+### Added
+
+- `issuesmith.andon.AndonRecord`, the full posted andon record.
+
 ### Changed
 
+- `issuesmith.andon.Andon` is now a deprecated alias of `AndonRecord` that a later release removes. Constructing `issuesmith.contract.Andon` or `AndonRecord` with a `kind` outside `ANDON_KINDS` now raises `InvalidValueError`. An andon comment with an unknown `kind` is skipped with a WARNING.
 - A `repair_limit` andon now recommends resuming from the nearest upstream step that writes code (`implement` for `review` and `verify`) instead of the failed step, which re-checked unchanged code. `resume_from_<failed step>` is still listed.
 - Milestone chains now close the parent once every child is terminal: as `completed` if any child merged, and as `not_planned` if none merged. A child closed as not planned no longer halts the chain.
 - Exec.jsonl idempotency keys with five parts, or with a non-decimal generation or issue, are no longer read as keys by observe, DAG state, diagnosis, or the develop hooks. An empty handler still yields its issue number in observe.

@@ -591,7 +591,7 @@ def execute(
     ``raise_andon``, sinks included) for actions bound to an Issue; without ``client`` or for
     ``issue == 0`` it is only emitted to ``sinks``.
     """
-    from issuesmith.andon import Andon, answer_if_open, raise_andon
+    from issuesmith.andon import AndonRecord, answer_if_open, raise_andon
 
     andon_actions = [a for a in actions if isinstance(a, AndonAction)]
     sync_andon_actions = _andon_actions_for_sync(andon_actions, client)
@@ -696,7 +696,7 @@ def execute(
             if action.andon_id not in new_ids:
                 logger.debug("andon already raised: %s", action.andon_id)
                 continue
-            andon = Andon(
+            andon = AndonRecord(
                 id=action.andon_id,
                 kind=action.kind,
                 issue=action.issue,

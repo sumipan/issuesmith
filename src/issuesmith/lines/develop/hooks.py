@@ -460,7 +460,7 @@ class DevelopLineHooks(AuditHooks):
         path = Path(str(result_path))
         if not path.is_absolute():
             path = self._runner_config().root / path
-        from issuesmith.andon import Andon as FullAndon
+        from issuesmith.andon import AndonRecord
         from issuesmith.andon import raise_step_andon as raise_andon
         from issuesmith.andon import redesign_options
         from issuesmith.forge import get_forge
@@ -505,7 +505,7 @@ class DevelopLineHooks(AuditHooks):
             else [*redesign_options(step_id), "reject"]
         )
         summary = f"requires evaluation failed after redo limit in step {step_id}"
-        full_andon = FullAndon(
+        full_andon = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
             kind="decision",
             issue=issue_num,

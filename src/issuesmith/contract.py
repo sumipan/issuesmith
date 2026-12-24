@@ -31,7 +31,7 @@ from typing import Any, Literal
 import yaml
 
 from issuesmith.config import get_config
-from issuesmith.errors import IssuesmithError
+from issuesmith.errors import InvalidValueError, IssuesmithError
 
 _SECTION_END = r"(?=^##(?!#)|\Z)"
 
@@ -422,17 +422,27 @@ class StepContext:
     repair_history: str = ""
 
 
+def _check_andon_kind(kind: str) -> None:
+    if kind not in ANDON_KINDS:
+        raise InvalidValueError(
+            f"unknown andon kind {kind!r}; expected one of: {', '.join(ANDON_KINDS)}"
+        )
+
+
 @dataclass
 class Andon:
     """Lightweight Andon spec returned from step implementations.
 
-    Dispatch constructs the full issuesmith.andon.Andon from context fields.
+    Dispatch constructs the full issuesmith.andon.AndonRecord from context fields.
     """
     kind: str  # "decision" | "blocked" | "broken"
     summary: str = ""
     rule_id: str = ""
     options: list[str] = field(default_factory=list)
     facts: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        _check_andon_kind(self.kind)
 
 
 @dataclass

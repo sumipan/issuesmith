@@ -41,12 +41,12 @@ def from_comment(*a, **k):
 
 
 def _andon(step: str, trigger: str | None = "repair_limit"):
-    from issuesmith.andon import Andon
+    from issuesmith.andon import AndonRecord
 
     facts = {"failed_step": step}
     if trigger:
         facts["trigger"] = trigger
-    return Andon(
+    return AndonRecord(
         id=f"issuesmith:7:{step}:0",
         kind="decision",
         issue=7,

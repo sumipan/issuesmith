@@ -15,7 +15,7 @@ from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runti
 
 import yaml
 
-from issuesmith.contract import ANDON_KINDS
+from issuesmith.contract import ANDON_KINDS, _check_andon_kind
 from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
@@ -134,7 +134,7 @@ def _normalize_facts(raw: Any) -> dict[str, Any]:
     return dict(raw)
 
 
-def _rule_ids_from_andon(andon: Andon) -> list[str]:
+def _rule_ids_from_andon(andon: AndonRecord) -> list[str]:
     facts = andon.facts or {}
     rule_ids = facts.get("rule_ids")
     if isinstance(rule_ids, list):
@@ -177,7 +177,7 @@ def _stronger_cause(a: str, b: str) -> str:
     return a if _CAUSE_STRENGTH.get(a, 0) >= _CAUSE_STRENGTH.get(b, 0) else b
 
 
-def classify_cause(andon: Andon) -> str:
+def classify_cause(andon: AndonRecord) -> str:
     facts = andon.facts or {}
     if facts.get("trigger") == "gate_error":
         return "line_defect"
@@ -206,10 +206,10 @@ def classify_cause(andon: Andon) -> str:
     return "unknown"
 
 
-def _signature_rule_ids(data: Andon | Mapping[str, Any]) -> str:
+def _signature_rule_ids(data: AndonRecord | Mapping[str, Any]) -> str:
     facts = (
         data.facts or {}
-        if isinstance(data, Andon)
+        if isinstance(data, AndonRecord)
         else _normalize_facts(data.get("facts"))
     )
     rule_ids = facts.get("rule_ids")
@@ -217,21 +217,21 @@ def _signature_rule_ids(data: Andon | Mapping[str, Any]) -> str:
         normalized = sorted({r for r in rule_ids if isinstance(r, str)})
         if normalized:
             return ",".join(normalized)
-    rule_id = data.rule_id if isinstance(data, Andon) else data.get("rule_id")
+    rule_id = data.rule_id if isinstance(data, AndonRecord) else data.get("rule_id")
     if isinstance(rule_id, str):
         return rule_id
     return ""
 
 
-def diagnosis_signature(andon: Andon | Mapping[str, Any]) -> str:
+def diagnosis_signature(andon: AndonRecord | Mapping[str, Any]) -> str:
     """Deterministic 12-char hex signature for bundling diagnose candidates."""
-    if isinstance(andon, Andon):
+    if isinstance(andon, AndonRecord):
         cause = classify_cause(andon)
         facts = andon.facts or {}
     else:
         facts = _normalize_facts(andon.get("facts"))
         rule_id = andon.get("rule_id")
-        proxy = Andon(
+        proxy = AndonRecord(
             id="",
             kind="blocked",
             issue=0,
@@ -250,7 +250,7 @@ def diagnosis_signature(andon: Andon | Mapping[str, Any]) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
 
 
-def failed_step(andon: Andon) -> str | None:
+def failed_step(andon: AndonRecord) -> str | None:
     facts = andon.facts or {}
     failed = facts.get("failed_step")
     if isinstance(failed, str) and failed:
@@ -278,7 +278,7 @@ def redesign_options(step_id: str) -> list[str]:
     return []
 
 
-def _parse_action_string(action: str, andon: Andon) -> dict[str, Any]:
+def _parse_action_string(action: str, andon: AndonRecord) -> dict[str, Any]:
     entry: dict[str, Any] = {"action": action, "source": "options"}
     if action.startswith("resume_from_"):
         from_step = action[len("resume_from_") :]
@@ -318,7 +318,7 @@ def _resume_target(andon_id: str, action: str) -> tuple[int, str] | None:
 
 
 def _actions_after_resume_blockers(
-    andon: Andon, actions: list[dict[str, Any]]
+    andon: AndonRecord, actions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     blocker_cache: dict[str, list[Any] | None] = {}
     known_actions = {str(a.get("action")) for a in actions if a.get("action")}
@@ -462,7 +462,7 @@ def _repair_limit_resume_step(step_id: str) -> str | None:
 
 
 def answer_actions(
-    andon: Andon,
+    andon: AndonRecord,
     *,
     prior_reruns: int = 0,
     repeats: int = 0,
@@ -562,7 +562,7 @@ def answer_actions(
     return actions
 
 
-def fix_kinds_for(andon: Andon, actions: list[dict[str, Any]], cause: str | None = None) -> list[str]:
+def fix_kinds_for(andon: AndonRecord, actions: list[dict[str, Any]], cause: str | None = None) -> list[str]:
     if any(a.get("agent_may_answer") for a in actions):
         return []
     cause = cause if cause is not None else classify_cause(andon)
@@ -579,7 +579,7 @@ def fix_kinds_for(andon: Andon, actions: list[dict[str, Any]], cause: str | None
 
 
 @dataclass
-class Andon:
+class AndonRecord:
     id: str
     kind: str  # "decision" | "blocked" | "broken"
     issue: int
@@ -594,6 +594,13 @@ class Andon:
     facts: dict[str, Any] = field(default_factory=dict)
     incident: str = ""
 
+    def __post_init__(self) -> None:
+        _check_andon_kind(self.kind)
+
+
+# Deprecated alias of AndonRecord; a later release removes it.
+Andon = AndonRecord
+
 
 @dataclass
 class AutoAnswerPlan:
@@ -603,7 +610,7 @@ class AutoAnswerPlan:
 
 @runtime_checkable
 class AndonSink(Protocol):
-    def emit(self, andon: Andon) -> None: ...
+    def emit(self, andon: AndonRecord) -> None: ...
 
 
 # ---------------------------------------------------------------------------
@@ -622,13 +629,13 @@ def _find_fence_close(text: str, inner_start: int) -> int:
     return match.start()
 
 
-def andon_namespace(andon: Andon) -> str:
+def andon_namespace(andon: AndonRecord) -> str:
     """Effective label namespace for an andon (empty means configured issuesmith namespace)."""
     return andon.namespace or _ns()
 
 
 def to_comment(
-    andon: Andon,
+    andon: AndonRecord,
     *,
     prior_reruns: int = 0,
     repeats: int = 0,
@@ -684,7 +691,7 @@ def to_comment(
     return f"{prefix}{_FENCE_OPEN}\n{body}{_FENCE_CLOSE}\n"
 
 
-def from_comment(text: str) -> Andon | None:
+def from_comment(text: str) -> AndonRecord | None:
     """Parse first andon block from a comment body; return None if absent."""
     start = text.find(_FENCE_OPEN)
     if start == -1:
@@ -703,8 +710,16 @@ def from_comment(text: str) -> Andon | None:
         return None
     if not isinstance(data, dict):
         return None
+    if "kind" in data and str(data["kind"]) not in ANDON_KINDS:
+        logger.warning(
+            "skipping andon comment with unknown kind %r (andon id %s, issue %s)",
+            str(data["kind"]),
+            data.get("id"),
+            data.get("issue"),
+        )
+        return None
     try:
-        return Andon(
+        return AndonRecord(
             id=str(data["id"]),
             kind=str(data["kind"]),
             issue=int(data["issue"]),
@@ -773,7 +788,7 @@ def _action_is_resume(action: str | None) -> bool:
 def _rerun_history(
     comments: list[dict],
     *,
-    andon: Andon,
+    andon: AndonRecord,
     stop_before_index: int | None = None,
 ) -> tuple[int, int, str]:
     """Return (prior_reruns, repeats, last_action) from Issue comments before this andon."""
@@ -795,8 +810,8 @@ def _rerun_history(
     if not step_s or not rule_id:
         return prior, 0, ""
 
-    open_entries: list[Andon] = []
-    completed: list[tuple[Andon, str | None]] = []
+    open_entries: list[AndonRecord] = []
+    completed: list[tuple[AndonRecord, str | None]] = []
     limit = len(comments) if stop_before_index is None else stop_before_index
     for index in range(limit):
         comment = comments[index]
@@ -901,7 +916,7 @@ def iter_open_andon_issues(client: Any) -> Iterator[dict]:
 
 @dataclass
 class _OpenEntry:
-    andon: Andon
+    andon: AndonRecord
     raised_at: str
     comment_index: int = -1
     notes: dict[str, str] = field(default_factory=dict)
@@ -943,7 +958,7 @@ def _iter_open_entries(client: Any) -> Iterator[_OpenEntry]:
 
 
 def _enrich_andon_record(
-    andon: Andon,
+    andon: AndonRecord,
     comments: list[dict],
     *,
     comment_index: int,
@@ -1004,12 +1019,12 @@ def _open_incident(comments: list[dict], andon_id: str) -> str:
 
 @dataclass
 class _Posted:
-    andon: Andon
+    andon: AndonRecord
     repeats: int
-    superseded: Andon | None
+    superseded: AndonRecord | None
 
 
-def _andon_raised_fields(andon: Andon) -> dict[str, Any]:
+def _andon_raised_fields(andon: AndonRecord) -> dict[str, Any]:
     out: dict[str, Any] = {
         "rule_ids": _rule_ids_from_andon(andon),
         "cause": classify_cause(andon),
@@ -1027,7 +1042,7 @@ def _andon_raised_fields(andon: Andon) -> dict[str, Any]:
 def _write_metrics(
     path: Path,
     event: str,
-    andon: Andon,
+    andon: AndonRecord,
     extra: dict[str, Any] | None = None,
 ) -> None:
     from issuesmith.metrics_events import append_event
@@ -1052,7 +1067,7 @@ def _resume_hook_rc_failure_message(step: str, issue_num: int, rc: int) -> str:
     return f"resume from {step} for #{issue_num} returned {rc}"
 
 
-def _close_rejected(client: Any, andon: Andon) -> None:
+def _close_rejected(client: Any, andon: AndonRecord) -> None:
     """Best-effort cleanup after answering ``reject``: close PR, labels, queue, Issue."""
     issue_num = andon.issue
     andon_id = andon.id
@@ -1202,7 +1217,7 @@ def _redesign(
 
 
 def _call_resume_hook(
-    client: Any, andon_id: str, action: str, andon: Andon | None = None
+    client: Any, andon_id: str, action: str, andon: AndonRecord | None = None
 ) -> str | None:
     """Handle post-answer hooks for 'resume', 'widen:<files>' and 'redesign' actions.
 
@@ -1354,7 +1369,7 @@ def _default_metrics_path() -> Path:
 # Public API
 # ---------------------------------------------------------------------------
 
-def _find_andon_in_namespace(client: Any, andon_id: str, namespace: str) -> Andon | None:
+def _find_andon_in_namespace(client: Any, andon_id: str, namespace: str) -> AndonRecord | None:
     for kind in _andon_label_kinds():
         label = f"{namespace}:andon-{kind}"
         for issue in client.list_issues(label=label, state="open"):
@@ -1365,7 +1380,7 @@ def _find_andon_in_namespace(client: Any, andon_id: str, namespace: str) -> Ando
     return None
 
 
-def _resolve_incident(andon: Andon, *, task_uuid: str = "") -> str:
+def _resolve_incident(andon: AndonRecord, *, task_uuid: str = "") -> str:
     if andon.incident:
         return andon.incident
     if task_uuid:
@@ -1375,7 +1390,7 @@ def _resolve_incident(andon: Andon, *, task_uuid: str = "") -> str:
 
 def _post_andon_comment(
     client: Any,
-    andon: Andon,
+    andon: AndonRecord,
     *,
     task_uuid: str = "",
 ) -> _Posted:
@@ -1413,7 +1428,7 @@ def _write_raise_metrics(path: Path, posted: _Posted) -> None:
 
 def raise_step_andon(
     client: Any,
-    andon: Andon,
+    andon: AndonRecord,
     *,
     sinks: list[AndonSink] | None = None,
     metrics_path: Path | None = None,
@@ -1439,7 +1454,7 @@ def raise_step_andon(
 
 def raise_andon(
     client: Any,
-    andon: Andon,
+    andon: AndonRecord,
     *,
     sinks: list[AndonSink] | None = None,
     metrics_path: Path | None = None,
@@ -1483,7 +1498,7 @@ def raise_andon(
     _write_raise_metrics(path, posted)
 
 
-def _release_stopped_issue(andon: Andon) -> None:
+def _release_stopped_issue(andon: AndonRecord) -> None:
     """Best-effort: remove queue tracking for the stopped issue."""
     try:
         QueueStore().drop_stopped_issue(andon.issue, f"stopped: andon {andon.id}")
@@ -1497,7 +1512,7 @@ def _release_stopped_issue(andon: Andon) -> None:
         )
 
 
-def list_open(client: Any) -> list[Andon]:
+def list_open(client: Any) -> list[AndonRecord]:
     """Return all unanswered Andons from open Issues' comments."""
     return [e.andon for e in _iter_open_entries(client)]
 
@@ -1567,7 +1582,7 @@ def answer(
     _validate_via(via)
     _validate_via_job(via_job)
 
-    target: Andon | None = None
+    target: AndonRecord | None = None
     incident = ""
     for issue in iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
@@ -1635,7 +1650,7 @@ def answer_if_open(
         namespace if namespace is not None and namespace != "" and namespace != cfg_ns else None
     )
 
-    target: Andon | None = None
+    target: AndonRecord | None = None
     incident = ""
     if external_namespace is not None:
         target = _find_andon_in_namespace(client, andon_id, external_namespace)
@@ -1690,7 +1705,7 @@ def _count_auto_answer_notes(client: Any, issue: int, rule_name: str) -> int:
     return count
 
 
-def _andon_matches_rule(andon: Andon, rule: Any) -> bool:
+def _andon_matches_rule(andon: AndonRecord, rule: Any) -> bool:
     match = rule.match
     if not match:
         return False
@@ -1831,5 +1846,6 @@ def write_closed_andons(
 
 __all__ = [
     "Andon",
+    "AndonRecord",
     "raise_andon",
 ]

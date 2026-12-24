@@ -16,9 +16,9 @@ def _bundled_config(monkeypatch, pytestconfig):
 
 
 def _andon():
-    from issuesmith.andon import Andon
+    from issuesmith.andon import AndonRecord
 
-    return Andon(
+    return AndonRecord(
         id=f"issuesmith:{ISSUE}:implement:0",
         kind="broken",
         issue=ISSUE,

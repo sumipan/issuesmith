@@ -314,7 +314,7 @@ Supported Python imports are limited to seven modules (`issuesmith.__all__` is e
 
 | Module | Symbols |
 |---|---|
-| `issuesmith.andon` | `Andon`, `raise_andon` |
+| `issuesmith.andon` | `AndonRecord`, `Andon` (deprecated alias of `AndonRecord`), `raise_andon` |
 | `issuesmith.config` | `IssuesmithConfig`, `get_config`, `load_config` |
 | `issuesmith.contract` | `Andon`, `MetadataViolation`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `get_section`, `parse_allow_paths_from_ctx`, `parse_issue_metadata`, `validate_issue_metadata` |
 | `issuesmith.forge` | `ForgePort`, `GitHubClient`, `get_forge` |
@@ -351,7 +351,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.__main__` | Entry point for ``python3 -m issuesmith``. |
 | `issuesmith.ac_complete_entry` | ac_complete_entry.py — acceptance-criteria completion gate entry point |
 | `issuesmith.ac_contract` | ac_contract.py — extract and run the AC YAML contract (paths_must_exist etc.). |
-| `issuesmith.andon` | Andon (paper lantern) — typed stop-the-line signals posted as Issue comment yaml blocks. |
+| `issuesmith.andon` | Andon (paper lantern) — typed stop-the-line signals posted as Issue comment yaml blocks; the posted record class is `AndonRecord`. |
 | `issuesmith.body_editor` | Utilities for deterministically editing H2 sections of an Issue body. |
 | `issuesmith.branch_reuse` | branch_reuse.py — locate and record reusable previous-generation branches. |
 | `issuesmith.cli` | Unified issuesmith CLI (``python3 -m issuesmith <subcommand>``). |
