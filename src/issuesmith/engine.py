@@ -41,8 +41,6 @@ from ghdag.dag import (
     PIPELINE_WAIT_QUOTA,
     REPLY_BLOCK_INFO,
     ReplyBlockError,
-    find_reply_block,
-    parse_reply_block,
     split_reply_block,
 )
 from ghdag.forge import get_forge
@@ -1742,10 +1740,8 @@ def emit_pipeline_reply(
 
 def extract_status_values(stdout: str) -> list[str]:
     """Return pipeline status values from the top-level ghdag reply block, if any."""
-    if find_reply_block(stdout) is None:
-        return []
     try:
-        block = parse_reply_block(stdout)
+        _, block = split_reply_block(stdout)
     except ReplyBlockError:
         return [PIPELINE_REPLY_BLOCK_FAILED]
     if block is None:
@@ -1758,9 +1754,9 @@ def text_without_reply_block(text: str) -> str:
     """Return *text* with the top-level reply block removed."""
     try:
         body, _ = split_reply_block(text)
-    except ReplyBlockError:
-        fence_body = find_reply_block(text)
-        body = "".join(text.rsplit(fence_body, 1)) if fence_body else text
+    except ReplyBlockError as exc:
+        remainder = getattr(exc, "remainder", None)
+        body = remainder if remainder is not None else text
     return body
 
 
@@ -1797,7 +1793,7 @@ def _last_nonempty_failure_reason_line(text: str) -> str:
 def failure_reason(text: str) -> str:
     """Extract human-readable failure text from order output (refs #9643)."""
     try:
-        block = parse_reply_block(text)
+        _, block = split_reply_block(text)
     except ReplyBlockError:
         block = None
     if block is not None and block.status == "failed" and block.reason:
@@ -1849,7 +1845,7 @@ _REPLY_PROBLEMS_EXAMPLE = (
 def _reply_block_error_detail(stdout: str) -> str | None:
     """Return ghdag reply-block parse error as code and message when parsing fails."""
     try:
-        parse_reply_block(stdout)
+        split_reply_block(stdout)
     except ReplyBlockError as exc:
         detail = f"{exc.code}: {exc.message}"
         if exc.hint:

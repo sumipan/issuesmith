@@ -441,12 +441,10 @@ def _violations_from_reply_block(
     stdout: str, step_id: str
 ) -> list[Violation] | None:
     """Map a failed reply block's problems to violations; None when no failed reply block."""
-    from ghdag.dag import ReplyBlockError, find_reply_block, parse_reply_block
+    from ghdag.dag import ReplyBlockError, split_reply_block
 
-    if find_reply_block(stdout) is None:
-        return None
     try:
-        block = parse_reply_block(stdout)
+        _, block = split_reply_block(stdout)
     except ReplyBlockError as exc:
         detail = f"review reply block invalid ({exc.code}): {exc.message}"
         if exc.hint:

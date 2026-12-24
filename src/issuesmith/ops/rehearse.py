@@ -13,7 +13,7 @@ from string import Template
 from tempfile import TemporaryDirectory
 from typing import Iterator, Literal
 
-from ghdag.dag import parse_reply_block
+from ghdag.dag import split_reply_block
 from ghdag.forge import get_forge
 
 from issuesmith import env as env_vars
@@ -177,7 +177,7 @@ def _observed_actual(
     if exit_code != 0:
         return "error", f"run_check exited {exit_code}"
     try:
-        block = parse_reply_block(stdout)
+        _, block = split_reply_block(stdout)
     except Exception as exc:
         return "error", f"reply block parse failed: {exc}"
     if block is None:
