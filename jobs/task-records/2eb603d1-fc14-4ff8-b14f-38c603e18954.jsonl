@@ -1,8 +1,0 @@
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T20:07:44.527682+00:00", "parent_uuid": "2eb603d1-fc14-4ff8-b14f-38c603e18954"}
-{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-24T20:07:44.539337+00:00", "parent_uuid": "2eb603d1-fc14-4ff8-b14f-38c603e18954"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T20:07:44.547012+00:00", "parent_uuid": "2eb603d1-fc14-4ff8-b14f-38c603e18954"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T20:07:44.554526+00:00", "parent_uuid": "2eb603d1-fc14-4ff8-b14f-38c603e18954"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T20:07:50.422655+00:00", "parent_uuid": "2eb603d1-fc14-4ff8-b14f-38c603e18954"}
-{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-24T20:07:50.432294+00:00", "parent_uuid": "2eb603d1-fc14-4ff8-b14f-38c603e18954"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T20:07:50.439886+00:00", "parent_uuid": "2eb603d1-fc14-4ff8-b14f-38c603e18954"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T20:07:50.447228+00:00", "parent_uuid": "2eb603d1-fc14-4ff8-b14f-38c603e18954"}
