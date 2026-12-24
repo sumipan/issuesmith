@@ -14,9 +14,9 @@ Past incident: pip resolve read a stale egg-info and kept downgrading ghdag to
 v0.15.0; ShellAdapter disappeared and every SHR dispatch failed. Template render
 tests could never have caught it.
 
-CLAUDE.md rule: a PR that changes workflows/issuesmith/* / pyproject.toml /
-the host's DAG hook script / scripts/dag-runner.py must run this script **in the
-real Python environment** and confirm exit 0 before merging.
+After changing workflows/issuesmith/*, pyproject.toml, or the DAG hook of your
+deployment, run this script in the real Python environment and confirm exit 0
+before merging.
 """
 from __future__ import annotations
 

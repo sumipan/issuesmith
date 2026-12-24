@@ -73,7 +73,7 @@ def main() -> None:
         raise SystemExit(
             fail(
                 "INVALID_VALUE",
-                f"Issue creation is allowed only in {cfg.repo} (CLAUDE.md §6)."
+                f"Issue creation is allowed only in the configured repository ({cfg.repo})."
                 f" Got --repo {target}",
                 f"Pass --repo {cfg.repo} or omit --repo.",
             )
