@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 from ghdag.forge import ForgePort
 
-from issuesmith.config import ConfigError, IssuesmithConfig
+from issuesmith.config import ConfigError, IssuesmithConfig, _as_int
 from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue import phase_preconditions
 from issuesmith.queue_store import QueueSnapshot, in_flight_by_engine
@@ -159,8 +159,34 @@ def select_workflow(ledger: Ledger, namespace: str) -> Ledger:
     )
 
 
+def _int_list(raw: Mapping[str, Any], key: str) -> list[int]:
+    value = raw.get(key)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ConfigError(
+            f"{key} must be a list of integers",
+            hint=f"expected list, got {type(value).__name__}: {value!r}",
+        )
+    return [_as_int(x, f"{key}[{i}]") for i, x in enumerate(value)]
+
+
+def _int_value(raw: Mapping[str, Any], key: str, default: int) -> int:
+    value = raw.get(key)
+    if value is None:
+        return default
+    return _as_int(value, key)
+
+
 def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
-    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        line_hint = f"{path}:{mark.line + 1}" if mark is not None else str(path)
+        raise ConfigError(
+            f"invalid lanes ledger YAML: {path}", hint=line_hint
+        ) from exc
     if not isinstance(raw, dict):
         raise ConfigError(f"lanes ledger must be a mapping: {path}")
     unknown = sorted(str(k) for k in raw if str(k) not in LEDGER_KEYS)
@@ -172,23 +198,35 @@ def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
                 f"by the consumer; allowed keys: {', '.join(sorted(LEDGER_KEYS))}"
             ),
         )
-    lanes_raw = raw.get("lanes") or {}
-    lanes = {
-        str(name): [int(x) for x in (nums or [])]
-        for name, nums in lanes_raw.items()
-        if isinstance(nums, list)
-    }
+    lanes_raw = raw.get("lanes")
+    if lanes_raw is None:
+        lanes_raw = {}
+    if not isinstance(lanes_raw, dict):
+        raise ConfigError(
+            "lanes must be a mapping of lane name to issue numbers",
+            hint=f"expected mapping, got {type(lanes_raw).__name__}: {lanes_raw!r}",
+        )
+    lanes: dict[str, list[int]] = {}
+    for name, nums in lanes_raw.items():
+        if nums is None:
+            continue
+        if not isinstance(nums, list):
+            raise ConfigError(
+                f"lanes.{name} must be a list of integers",
+                hint=f"expected list, got {type(nums).__name__}: {nums!r}",
+            )
+        lanes[str(name)] = [_as_int(x, f"lanes.{name}[{i}]") for i, x in enumerate(nums)]
     default_workflow = str(raw.get("default_workflow") or "").strip() or "issuesmith"
     workflows = _load_workflows(raw)
     _validate_workflow_ownership(default_workflow, workflows)
     return Ledger(
         lanes=lanes,
-        hold={int(x) for x in (raw.get("hold") or [])},
-        backlog=[int(x) for x in (raw.get("backlog") or [])],
-        queued_stale_minutes=int(raw.get("queued_stale_minutes", 30)),
-        api_min_remaining=int(raw.get("api_min_remaining", default_api_min)),
+        hold=set(_int_list(raw, "hold")),
+        backlog=_int_list(raw, "backlog"),
+        queued_stale_minutes=_int_value(raw, "queued_stale_minutes", 30),
+        api_min_remaining=_int_value(raw, "api_min_remaining", default_api_min),
         report_since=str(raw.get("report_since") or ""),
-        high={int(x) for x in (raw.get("high") or [])},
+        high=set(_int_list(raw, "high")),
         high_labels=tuple(str(x) for x in (raw.get("high_labels") or [])),
         workflows=workflows,
         default_workflow=default_workflow,

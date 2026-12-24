@@ -246,6 +246,8 @@ The night-queue seed file (`paths.seed`, default `configs/night-queue.yaml`) may
 
 Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow`. Any other top-level key makes `load_ledger` raise `ConfigError`.
 
+Integer values (list items, `queued_stale_minutes`, `api_min_remaining`) must be integers or decimal strings. `hold`, `backlog`, `high` and each lane value must be lists. A bad value, or broken YAML, makes `load_ledger` raise `ConfigError` naming the key path.
+
 `lanes check --json` top-level keys: `slots`, `candidates`, `enqueue`, `escalations`, `waits`, `halt`, `lane_status`, `in_flight`, `held`, `queued`, `queued_reasons`, `api_remaining`, `api_low`, `has_work`, `generated_at`. Each `candidates` row includes `lane`, `issue`, `phase`, `depth`, `priority`. Each `enqueue` row includes `lane`, `issue`, `phase`, `engine`, `priority`.
 
 ### `milestone` subcommands
