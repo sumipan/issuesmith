@@ -56,5 +56,6 @@ behaviour test already protect it; is the contract worth keeping. Delete when
 in doubt because history remains in git. Rewrite only when the contract matters,
 no behaviour test exists, and the rewrite is no longer than the original.
 
-From a `sumipan/nexus` checkout, inventory candidates with:
-`python3 scripts/test-policy-audit.py --repo <path-to-this-repo>`.
+To find candidates, search `tests/` for the patterns the rules above forbid, for
+example test files or functions named after issue numbers (T4), reads of source
+text (T1), or patches of private helpers (T5).

@@ -58,9 +58,8 @@ jobs:
           print(m.group(0).strip() if m else 'Release $VERSION')
           " > /tmp/release_notes.md
 
-      # gh CLI here is GitHub Actions' bundled client with GITHUB_TOKEN.
-      # CLAUDE.md §9 forbids embedding gh in nexus code/LLM prompts; it does not
-      # apply to this repository's own workflow using Actions-provided credentials.
+      # This step uses the gh client bundled with GitHub Actions and the
+      # GITHUB_TOKEN that Actions provides.
       - name: Create GitHub Release
         if: steps.check_tag.outputs.exists == 'false'
         env:
