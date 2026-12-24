@@ -3185,12 +3185,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return code
 
 
-def _cmd_reset(args: argparse.Namespace) -> int:
-    del args
-    print("issuesmith-queue reset: ok (queue blocks unchanged; use queue unblock to clear blocks)")
-    return 0
-
-
 def _cmd_unblock(args: argparse.Namespace) -> int:
     store = QueueStore(
         queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
@@ -3401,8 +3395,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_doctor.add_argument("--json", action="store_true")
     p_doctor.set_defaults(func=_cmd_doctor)
 
-    p_reset = sub.add_parser("reset")
-    p_reset.set_defaults(func=_cmd_reset)
 
     p_unblock = sub.add_parser("unblock")
     p_unblock.add_argument("--kind")

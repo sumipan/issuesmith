@@ -226,7 +226,6 @@ Global options: `--queue-path`, `--state-path`, `--lock-path`.
 | `queue tick [--seed PATH]` | Triage and dispatch queued requests |
 | `queue status [--json]` | Show queue state including `blocks[]` (scope, kind, reason, until, set_by); `--json` also emits legacy `halt` fields (read-only migration) plus a dispatch `plan` snapshot; each active request line shows its recorded wait reason (`wait=<label>`), with the minutes left for the settle wait |
 | `queue doctor [--json]` | Report untracked in-flight Issues and stale in_flight entries of finished Issues |
-| `queue reset` | Acknowledge reset without changing queue blocks (use `queue unblock` to remove blocks) |
 | `queue unblock [--kind K] [--scope S]` | Remove matching entries from `blocks[]` |
 | `queue dequeue --request-id ID [--reason R]` | Remove a request |
 | `queue audit` | Check queue store integrity |

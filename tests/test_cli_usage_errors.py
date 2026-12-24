@@ -32,3 +32,48 @@ def test_tier_with_unreadable_body_file_reports_failed(capsys, tmp_path):
 def test_issue_create_foreign_repo_reports_invalid_value(capsys):
     err = run_error(capsys, ["gh", "issue", "create", "--repo", "other/repo", "--title", "t", "--body", "b"], "INVALID_VALUE")
     assert "example/reference-host" in err and "CLAUDE.md" not in err
+
+
+def test_queue_reset_is_unknown_command_with_hint(capsys):
+    err = run_error(capsys, ["queue", "reset"], "UNKNOWN_COMMAND")
+    hint = next(l for l in err.splitlines() if l.startswith("hint: "))
+    assert "queue unblock" in hint and "labels reset" in hint
+
+
+@pytest.fixture
+def pr_diff_step(monkeypatch):
+    from types import SimpleNamespace
+
+    tier = SimpleNamespace(kind="pr_diff", light_max_diff_lines=200)
+    cfg = SimpleNamespace(steps={"review": SimpleNamespace(tier=tier)})
+    monkeypatch.setattr("issuesmith.step_tier.get_config", lambda: cfg)
+
+
+BASE_ARGS = ["--diff-lines", "10", "--unchecked-ac", "0"]
+
+
+def test_tier_pr_diff_with_gates_pass(capsys, pr_diff_step):
+    from issuesmith.step_tier import main as tier_main
+
+    assert tier_main("review", BASE_ARGS + ["--gates-pass", "true"]) == 0
+    assert capsys.readouterr().out.strip() == "light"
+
+
+@pytest.mark.parametrize("flag", [["--p2-all-pass", "true"], ["--p2-all-pass=true"]])
+def test_tier_pr_diff_removed_flag_reports_unknown_argument(capsys, pr_diff_step, flag):
+    from issuesmith.step_tier import main as tier_main
+
+    assert tier_main("review", BASE_ARGS + flag) == ERROR_EXIT["UNKNOWN_ARGUMENT"]
+    err = capsys.readouterr().err
+    assert err.startswith("error[UNKNOWN_ARGUMENT]: ") and "Traceback" not in err
+    hint = next(l for l in err.splitlines() if l.startswith("hint: "))
+    assert "--gates-pass" in hint
+
+
+def test_tier_pr_diff_missing_gates_pass(capsys, pr_diff_step):
+    from issuesmith.step_tier import main as tier_main
+
+    with pytest.raises(SystemExit) as exc:
+        tier_main("review", BASE_ARGS)
+    assert exc.value.code == ERROR_EXIT["MISSING_ARGUMENT"]
+    assert capsys.readouterr().err.startswith("error[MISSING_ARGUMENT]: ")

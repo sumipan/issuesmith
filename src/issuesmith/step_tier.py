@@ -110,13 +110,15 @@ def main(step_id: str, argv: list[str] | None = None) -> int:
     parser = ContractParser(command=f"tier {step_id}")
     parser.add_argument("--diff-lines", type=int, required=True)
     parser.add_argument("--unchecked-ac", type=int, required=True)
-    parser.add_argument("--gates-pass", default=None)
-    parser.add_argument("--p2-all-pass", default=None)
+    parser.add_argument("--gates-pass", required=True)
+    if any(a == "--p2-all-pass" or a.startswith("--p2-all-pass=") for a in args_list):
+        return fail(
+            "UNKNOWN_ARGUMENT",
+            "tier: --p2-all-pass was removed",
+            "use --gates-pass <true|false> instead",
+        )
     args = parser.parse_args(args_list)
-    pass_raw = args.gates_pass if args.gates_pass is not None else args.p2_all_pass
-    if pass_raw is None:
-        parser.error("--gates-pass or --p2-all-pass is required")
-    gates_pass = _parse_gates_pass(str(pass_raw))
+    gates_pass = _parse_gates_pass(args.gates_pass)
     print(
         pr_diff_tier(
             args.diff_lines,

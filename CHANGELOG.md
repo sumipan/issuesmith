@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Breaking
+
+- `tier <step_id>` for `pr_diff` steps no longer accepts `--p2-all-pass`; `--gates-pass` is required. Migration: replace `--p2-all-pass X` with `--gates-pass X`.
+- `queue reset` is removed. It changed nothing, so nothing replaces it: use `queue unblock` to remove blocks or `labels reset <issue>` to reset an Issue's phase labels.
+
 ### Changed
 
 - A `repair_limit` andon now recommends resuming from the nearest upstream step that writes code (`implement` for `review` and `verify`) instead of the failed step, which re-checked unchanged code. `resume_from_<failed step>` is still listed.

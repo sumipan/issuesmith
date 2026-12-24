@@ -71,7 +71,7 @@ issuesmith queue dequeue --request-id <id> [--reason …]
 issuesmith queue release --issue N
 ```
 
-Read `queue status` reasons before any of these. `queue reset` does not clear blocks or in-flight slots.
+Read `queue status` reasons before any of these.
 
 ## Other commands
 

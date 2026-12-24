@@ -25,6 +25,10 @@ def _common_mistakes() -> dict[str, tuple[str, ...]]:
         _mistake_key(f"issuesmith {andon}", "show"): ("issuesmith andon list",),
         _mistake_key(f"issuesmith {andon}", "status"): ("issuesmith andon list",),
         _mistake_key("issuesmith engine", "status"): ("issuesmith engine show",),
+        _mistake_key("issuesmith queue", "reset"): (
+            "issuesmith queue unblock",
+            "issuesmith labels reset <issue>",
+        ),
     }
 
 
