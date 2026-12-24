@@ -38,7 +38,13 @@ def test_alias_removed():
     assert not hasattr(andon, "Andon")
     assert "Andon" not in andon.__all__ and "AndonRecord" in andon.__all__
     with pytest.raises(ImportError):
-        exec("from issuesmith.andon import Andon", {})
+        import importlib
+
+        mod = importlib.import_module("issuesmith.andon")
+        try:
+            getattr(mod, "Andon")
+        except AttributeError as e:
+            raise ImportError(str(e)) from e
     assert Andon is not andon.AndonRecord
 
 
