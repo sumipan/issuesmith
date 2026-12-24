@@ -10,9 +10,7 @@ from typing import Any, Literal
 
 import yaml
 
-# parse_frontmatter_fields moved to contract.py (#4238). Re-export for existing callers.
-# noqa F401 keeps ruff --fix from stripping the re-export (upstream #4259).
-from issuesmith.contract import parse_frontmatter_fields, validate_frontmatter  # noqa: F401
+from issuesmith.contract import parse_frontmatter_fields, validate_frontmatter
 from issuesmith.queue_store import (
     DEFAULT_SEED_PATH,
     PRIORITY_RANK,

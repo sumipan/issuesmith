@@ -9,7 +9,7 @@ import yaml
 
 from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata, parse_issue_metadata_blocks
-from issuesmith.contract import (  # noqa: F401 — re-exported for legacy importers
+from issuesmith.contract import (
     SUB_HEADER_RE,
     change_paths_for_repo,
     extract_change_table_rows,

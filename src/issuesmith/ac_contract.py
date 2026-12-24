@@ -134,8 +134,6 @@ def dual_gate_roots(
         if secondary_root is not None:
             cleanup_gate_root(secondary_repo_cwd, secondary_root)
 
-# Repository (worktree) root — exposed as a module constant for compatibility
-REPO_ROOT = get_config().root
 _PATH_SUFFIXES = (".py", ".yaml", ".yml", ".json", ".toml", ".md", ".sh")
 
 # post_merge kinds and the required keys per kind. Checked early by B1's
@@ -729,7 +727,7 @@ def contract_failures(body: str, repo_root: Path | None = None) -> list[str]:
         return [f"ac_contract.yaml_invalid: {exc}"]
     if contract is None:
         return []
-    records = run_checks(contract, repo_root or REPO_ROOT)
+    records = run_checks(contract, repo_root or get_config().root)
     return [
         f"{r['check']}: {r['path']} — {r['detail'] or 'FAIL'}"
         for r in records

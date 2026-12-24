@@ -7,9 +7,8 @@ from ghdag.forge import ForgePort
 
 from issuesmith.body_editor import normalize_sub_headers, relocate_sub_plan
 from issuesmith.config import get_config
-from issuesmith.contract import sub_header_re
+from issuesmith.contract import first_section, sub_header_re
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
-from issuesmith.gate_rules.milestone_subdesign_rules import first_section
 
 _SUB_HEADER_EN_RE = re.compile(
     r"^####\s+[Ss]ub[ \t]+(\d+)[ \t]*:?", re.MULTILINE | re.IGNORECASE

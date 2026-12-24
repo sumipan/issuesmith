@@ -496,11 +496,6 @@ def _rate_limit_evidence(text: str) -> str | None:
     return None
 
 
-def _is_rate_limited(text: str) -> bool:
-    """Backward-compatible boolean helper; tests may monkeypatch this."""
-    return any(_rate_limit_line_matches(line) for line in text.splitlines())
-
-
 def _truncate_failure_stderr(stderr: str) -> str:
     """Keep the tail of stderr for failure diagnostics (#4239)."""
     if not stderr:
@@ -1481,7 +1476,9 @@ def _execute(
         if result.returncode != 0 and result.failure_class is None:
             stderr_text = result.stderr or ""
             rate_evidence = _rate_limit_evidence(stderr_text)
-            if rate_evidence is None and _is_rate_limited(stderr_text):
+            if rate_evidence is None and any(
+                _rate_limit_line_matches(line) for line in stderr_text.splitlines()
+            ):
                 normalized = _normalize_rate_limit_evidence(stderr_text)
                 rate_evidence = normalized or "rate limit detected"
         if rate_evidence is not None:

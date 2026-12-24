@@ -26,6 +26,7 @@ from issuesmith.contract import (
     PLAN_DEP_REF_RE,
     change_paths_for_repo,
     extract_change_table_rows,
+    parse_frontmatter_fields,
     parse_table_rows,
     sub_block,
 )
@@ -37,7 +38,7 @@ from issuesmith.issue_outcome import issue_outcome
 from issuesmith.language import LanguagePack
 from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue_store import QueueSnapshot, QueueStore
-from issuesmith.queue_triage import label_names, parse_frontmatter_fields
+from issuesmith.queue_triage import label_names
 
 
 def _split_phase_name() -> str | None:

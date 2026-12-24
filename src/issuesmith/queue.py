@@ -22,6 +22,7 @@ from ghdag.quota import QuotaGate, QuotaSnapshot
 
 from issuesmith.cli_errors import ContractParser, fail
 from issuesmith.config import get_config
+from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.engine_route import build_route
 from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
@@ -57,7 +58,6 @@ from issuesmith.queue_triage import (
     has_marker_comment,
     label_names,
     load_seed_entries,
-    parse_frontmatter_fields,
     seed_extra_sources,
     seed_window,
 )

@@ -458,10 +458,6 @@ def _fetch_issue_body_from_api(issue_number: int) -> str | None:
         return None
 
 
-# Compatibility name patched by tests/tools/issuesmith/conftest.py
-_fetch_issue_body_from_gh = _fetch_issue_body_from_api
-
-
 def _comment_author_login(comment: dict) -> str:
     author = comment.get("author") if isinstance(comment, dict) else None
     if isinstance(author, str):
@@ -581,7 +577,7 @@ def build_context(
             body = ""
 
     if body is None:
-        body = _fetch_issue_body_from_gh(issue_number)
+        body = _fetch_issue_body_from_api(issue_number)
         if body is None:
             raise IssuesmithError(
                 f"failed to fetch the body of Issue #{issue_number} via the GitHub API.",

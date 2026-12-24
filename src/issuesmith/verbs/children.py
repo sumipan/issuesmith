@@ -18,7 +18,7 @@ from issuesmith.body_editor import (
     split_h2_sections,
 )
 from issuesmith.config import get_config
-from issuesmith.contract import parse_issue_metadata, plan_dep_refs
+from issuesmith.contract import parse_frontmatter_fields, parse_issue_metadata, plan_dep_refs
 from issuesmith.convert_to_milestone import ensure_milestone
 from issuesmith.dep_extractor import extract_dependencies
 from issuesmith.engine import run_order
@@ -43,7 +43,6 @@ from issuesmith.ops.labels import project_issue
 from issuesmith.pr_scope import normalize_allow_path
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
-from issuesmith.queue_triage import parse_frontmatter_fields
 
 _ISSUE_REF_RE = re.compile(r"#(\d+)")
 

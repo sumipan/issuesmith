@@ -22,7 +22,6 @@ DIFF_LINES_FALLBACK = 9999
 
 # Fixture data may live under any tests/**/fixtures/ directory (e.g. tests/scripts/fixtures/x/a.jsonl)
 _FIXTURE_EXCLUDES = ("tests/fixtures/**", "tests/*/fixtures/**", "tests/*/*/fixtures/**", "tests/*/*/*/fixtures/**")
-_FIXTURE_EXCLUDE = _FIXTURE_EXCLUDES[0]  # backward compat
 
 _DERIVED_ENTRY_RE = re.compile(r"^[^\s/][^\s]*$|^[a-zA-Z0-9_./\-*]+\*\*$")
 
