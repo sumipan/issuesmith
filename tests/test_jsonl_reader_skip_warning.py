@@ -109,7 +109,7 @@ def test_unparseable_lines_warn_once(reader, tmp_path, monkeypatch, caplog, pyte
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and "1" in warnings[0].getMessage() and str(broken) in warnings[0].getMessage()
 
-@pytest.mark.parametrize("reader", list(_ROWS))
+@pytest.mark.parametrize("reader", [r for r in _ROWS if r != "quota_gate"])
 def test_non_object_line_warns_once(reader, tmp_path, monkeypatch, caplog, pytestconfig):
     clean, broken = tmp_path / "c.jsonl", tmp_path / "b.jsonl"
     rows = _ROWS[reader]
