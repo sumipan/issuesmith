@@ -93,7 +93,7 @@ def test_widen_handlers_log_warning(monkeypatch, caplog):
     monkeypatch.setattr("issuesmith.andon.resume", _raise)
     caplog.clear()
     c = NS(issue_get=lambda *a, **k: {"body": body}, issue_update=lambda *a, **k: None, issue_comment=lambda *a, **k: None)
-    _log_at(caplog, "issuesmith.andon", logging.WARNING, _handle_widen_action, c, 9, "prepare", ["f"], needle="resume")
+    _log_at(caplog, "issuesmith.andon", logging.WARNING, _handle_widen_action, c, 9, "prepare", ["f"], expect=None, needle="resume")
     assert "prepare" in caplog.records[-1].message
 
 
