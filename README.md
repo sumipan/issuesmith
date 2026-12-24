@@ -16,6 +16,8 @@ The package bundles design and merge gates, a request queue with triage, lane pl
 
 issuesmith is pre-1.0. Public interfaces can change in any `0.Y.0` release. Breaking changes are listed in [CHANGELOG.md](./CHANGELOG.md).
 
+To report a security vulnerability, see [SECURITY.md](./SECURITY.md).
+
 ## Installation
 
 Replace `<tag>` with a tag from [GitHub releases](https://github.com/sumipan/issuesmith/releases) (for example the latest one).
