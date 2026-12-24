@@ -214,7 +214,8 @@ _OBSERVE_KEYS = frozenset({
     "workflows",
 })
 _SCOPE_SIZE_KEYS = frozenset({"max_concerns", "max_files"})
-_ANDON_KEYS = frozenset({"auto_answer", "diagnose"})
+_ANDON_KEYS = frozenset({"agent_answer", "auto_answer", "diagnose"})
+_ANDON_AGENT_ANSWER_KEYS = frozenset({"after_issue_edit"})
 _API_BRAKE_KEYS = frozenset({"enabled", "min_remaining"})
 _REPAIR_KEYS = frozenset({"max", "push"})
 _REVIEW_KEYS = frozenset({
@@ -352,9 +353,15 @@ class AndonDiagnoseConfig:
 
 
 @dataclass(frozen=True)
+class AndonAgentAnswerConfig:
+    after_issue_edit: bool = False
+
+
+@dataclass(frozen=True)
 class AndonConfig:
     auto_answer: tuple[AutoAnswerRule, ...] = ()
     diagnose: AndonDiagnoseConfig = field(default_factory=AndonDiagnoseConfig)
+    agent_answer: AndonAgentAnswerConfig = field(default_factory=AndonAgentAnswerConfig)
 
 
 @dataclass(frozen=True)
@@ -1990,6 +1997,21 @@ def _build_pin_packages(raw: Any) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _build_andon_agent_answer(raw: Any) -> AndonAgentAnswerConfig:
+    defaults = AndonAgentAnswerConfig()
+    if raw is None:
+        return defaults
+    if not isinstance(raw, Mapping):
+        raise ConfigError("andon.agent_answer must be a mapping")
+    _reject_unknown_keys(raw, _ANDON_AGENT_ANSWER_KEYS, "andon.agent_answer")
+    if "after_issue_edit" not in raw:
+        return defaults
+    enabled_raw = raw["after_issue_edit"]
+    if type(enabled_raw) is not bool:
+        raise ConfigError("andon.agent_answer.after_issue_edit must be a bool")
+    return AndonAgentAnswerConfig(after_issue_edit=enabled_raw)
+
+
 def _build_andon_diagnose(raw: Any) -> AndonDiagnoseConfig:
     defaults = AndonDiagnoseConfig()
     if raw is None:
@@ -2057,10 +2079,11 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
         _reject_unknown_keys(raw, _ANDON_KEYS, "andon")
     if not raw:
         return AndonConfig()
+    agent_answer = _build_andon_agent_answer(raw.get("agent_answer"))
     diagnose = _build_andon_diagnose(raw.get("diagnose"))
     auto_raw = raw.get("auto_answer")
     if auto_raw is None:
-        return AndonConfig(diagnose=diagnose)
+        return AndonConfig(diagnose=diagnose, agent_answer=agent_answer)
     if not isinstance(auto_raw, list):
         raise ConfigError("andon.auto_answer must be a list")
     rules: list[AutoAnswerRule] = []
@@ -2108,7 +2131,9 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
                 max_per_issue=max_per_issue,
             )
         )
-    return AndonConfig(auto_answer=tuple(rules), diagnose=diagnose)
+    return AndonConfig(
+        auto_answer=tuple(rules), diagnose=diagnose, agent_answer=agent_answer
+    )
 
 
 def _build_api_brake(raw: Mapping[str, Any] | None) -> ApiBrakeConfig:

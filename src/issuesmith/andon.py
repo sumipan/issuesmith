@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from datetime import datetime, timezone
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runtime_checkable
@@ -356,12 +357,100 @@ def _actions_after_resume_blockers(
     return adjusted
 
 
+def _parse_iso_utc(value: str | None) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _edited_after(raised_at: str | None, edited_at: str | None) -> bool:
+    raised = _parse_iso_utc(raised_at)
+    edited = _parse_iso_utc(edited_at)
+    if raised is None or edited is None:
+        return False
+    return edited > raised
+
+
+def _prior_agent_answers(comments: list[dict], andon_id: str, stop_before_index: int) -> int:
+    count = 0
+    for i, comment in enumerate(comments):
+        if i >= stop_before_index:
+            break
+        body = str(comment.get("body") or "")
+        parsed = _parse_answer_comment(body)
+        if parsed is None:
+            continue
+        answered_id, _action = parsed
+        if answered_id != andon_id:
+            continue
+        tag = _ANSWERED_BY_TAG_RE.search(body)
+        if tag is not None and tag.group(1).strip() == "agent":
+            count += 1
+    return count
+
+
+_ISSUE_LAST_EDITED_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){"
+    "repository(owner:$owner,name:$name){issue(number:$number){lastEditedAt}}}"
+)
+
+
+def issue_body_edited_at(client: Any, issue_number: int) -> str | None:
+    graphql = getattr(client, "graphql", None)
+    if graphql is None:
+        return None
+    from issuesmith.config import get_config
+
+    repo = get_config().repo
+    parts = repo.split("/", 1)
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        logger.warning("issue_body_edited_at: invalid repo %r", repo)
+        return None
+    owner, name = parts
+    try:
+        data = graphql(
+            _ISSUE_LAST_EDITED_QUERY,
+            {"owner": owner, "name": name, "number": issue_number},
+        )
+    except Exception:
+        logger.warning(
+            "issue_body_edited_at: GraphQL failed for issue #%s",
+            issue_number,
+            exc_info=True,
+        )
+        return None
+    if not isinstance(data, Mapping):
+        return None
+    repository = data.get("repository")
+    if not isinstance(repository, Mapping):
+        return None
+    issue = repository.get("issue")
+    if not isinstance(issue, Mapping):
+        return None
+    last = issue.get("lastEditedAt")
+    if not isinstance(last, str) or not last:
+        return None
+    return last
+
+
 def answer_actions(
     andon: Andon,
     *,
     prior_reruns: int = 0,
     repeats: int = 0,
     design_state: str | None = None,
+    raised_at: str | None = None,
+    issue_edited_at: str | None = None,
+    prior_agent_answers: int = 0,
 ) -> list[dict[str, Any]]:
     if design_state in ("mismatch", "invalid"):
         # Every resume is refused while the design differs; the rebuild deletes a
@@ -418,6 +507,26 @@ def answer_actions(
         # redesign discards an accepted design, so agents never answer it.
         if op == "redesign":
             entry["agent_may_answer"] = False
+
+    from issuesmith.config import get_config
+
+    if get_config().andon.agent_answer.after_issue_edit:
+        may_issue_edit = (
+            cause == "issue_design"
+            and "edit_issue" in fix_kinds_for(andon, actions, cause=cause)
+            and _edited_after(raised_at, issue_edited_at)
+            and prior_agent_answers == 0
+            and step_s
+        )
+        if may_issue_edit:
+            resume_default_action = f"resume_from_{step_s}"
+            for entry in actions:
+                if (
+                    entry.get("source") == "default"
+                    and entry.get("op") == "resume"
+                    and entry.get("action") == resume_default_action
+                ):
+                    entry["agent_may_answer"] = True
     return actions
 
 
@@ -807,15 +916,24 @@ def _enrich_andon_record(
     *,
     comment_index: int,
     design_state: str | None = None,
+    raised_at: str | None = None,
+    issue_edited_at: str | None = None,
 ) -> dict[str, Any]:
     prior, repeats, _last_action = _rerun_history(
         comments,
         andon=andon,
         stop_before_index=comment_index,
     )
+    prior_agent = _prior_agent_answers(comments, andon.id, comment_index)
     cause = classify_cause(andon)
     actions = answer_actions(
-        andon, prior_reruns=prior, repeats=repeats, design_state=design_state
+        andon,
+        prior_reruns=prior,
+        repeats=repeats,
+        design_state=design_state,
+        raised_at=raised_at,
+        issue_edited_at=issue_edited_at,
+        prior_agent_answers=prior_agent,
     )
     return {
         **asdict(andon),
@@ -1359,6 +1477,11 @@ def list_open_records(client: Any) -> list[dict[str, Any]]:
         comments = list(client.get_issue_comments(issue["number"]))
         entries = _fold_open_entries(comments)
         state: str | None = None
+        issue_edited_at: str | None = None
+        from issuesmith.config import get_config
+
+        if entries and get_config().andon.agent_answer.after_issue_edit:
+            issue_edited_at = issue_body_edited_at(client, int(issue["number"]))
         if entries:
             try:
                 state = design_state(int(issue["number"]), str(issue.get("body") or ""))
@@ -1374,6 +1497,8 @@ def list_open_records(client: Any) -> list[dict[str, Any]]:
                 comments,
                 comment_index=e.comment_index,
                 design_state=state,
+                raised_at=e.raised_at,
+                issue_edited_at=issue_edited_at,
             )
             row["raised_at"] = e.raised_at
             row["notes"] = dict(e.notes)

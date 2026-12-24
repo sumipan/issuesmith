@@ -563,6 +563,7 @@ The issuesmith repository declares lint and test commands under `.issuesmith/che
 | `observe` | see below | Observe thresholds and `main_health` |
 | `api_brake` | `enabled: false` | GitHub API brake: `min_remaining` (`800`) |
 | `andon.auto_answer` | `[]` | Auto-answer rules: `name` (unique), `match` (non-empty; key `rule_id`), `action`, `max_per_issue` (`1`) |
+| `andon.agent_answer.after_issue_edit` | `false` | For `issue_design` andons, allow one agent `resume_from_<step>` answer when the Issue body was edited after the andon was raised (requires a forge with GraphQL) |
 | `language_pack` | (unset: `EN`) | Path to a language pack YAML (see [Language packs](#language-packs)) |
 | `pin_packages` | `[]` | Package names the `pin_bump` gate watches for pin changes in feature Issues; empty watches none |
 

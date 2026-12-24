@@ -39,6 +39,16 @@
         },
         "diagnose": {
           "type": "object"
+        },
+        "agent_answer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "after_issue_edit": {
+              "type": "boolean",
+              "default": false
+            }
+          }
         }
       }
     },
