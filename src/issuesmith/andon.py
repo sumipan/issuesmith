@@ -18,7 +18,7 @@ from issuesmith.contract import ANDON_KINDS
 from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
-from issuesmith.resume import resume
+from issuesmith.resume import design_state, rebuild_from_p0, resume
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +278,8 @@ def _parse_action_string(action: str, andon: Andon) -> dict[str, Any]:
         entry.update(op="widen", paths=paths)
     elif action == "redesign":
         entry.update(op="redesign")
+    elif action == "design_changed":
+        entry.update(op="rebuild")
     elif action == "reject":
         entry.update(op="record")
     else:
@@ -290,7 +292,18 @@ def answer_actions(
     *,
     prior_reruns: int = 0,
     repeats: int = 0,
+    design_state: str | None = None,
 ) -> list[dict[str, Any]]:
+    if design_state in ("mismatch", "invalid"):
+        # Every resume is refused while the design differs; the rebuild deletes a
+        # remote branch, so agents never answer it.
+        return [
+            {
+                **_parse_action_string("design_changed", andon),
+                "source": "default",
+                "agent_may_answer": False,
+            }
+        ]
     auto_max = _AUTO_RERUN_MAX
     step_s = failed_step(andon)
     cause = classify_cause(andon)
@@ -542,7 +555,7 @@ def _parse_answer_comment(body: str) -> tuple[str, str | None] | None:
 def _action_is_resume(action: str | None) -> bool:
     if not action:
         return False
-    return action == "resume" or action.startswith("resume_from_")
+    return action in ("resume", "design_changed") or action.startswith("resume_from_")
 
 
 def _rerun_history(
@@ -722,6 +735,7 @@ def _enrich_andon_record(
     comments: list[dict],
     *,
     comment_index: int,
+    design_state: str | None = None,
 ) -> dict[str, Any]:
     prior, repeats, _last_action = _rerun_history(
         comments,
@@ -729,7 +743,9 @@ def _enrich_andon_record(
         stop_before_index=comment_index,
     )
     cause = classify_cause(andon)
-    actions = answer_actions(andon, prior_reruns=prior, repeats=repeats)
+    actions = answer_actions(
+        andon, prior_reruns=prior, repeats=repeats, design_state=design_state
+    )
     return {
         **asdict(andon),
         "cause": cause,
@@ -972,9 +988,11 @@ def _call_resume_hook(
     - resume: call resume() directly
     - widen:<files>: update allow_paths in issue body and call resume()
     - redesign: start a new generation of the design phase
+    - design_changed: rebuild_from_p0() (delete worktree and branch, resume from prepare)
     - other actions: no-op
 
-    Returns a one-line failure reason when resume / resume_from_* / redesign fails, else None.
+    Returns a one-line failure reason when resume / resume_from_* / redesign /
+    design_changed fails, else None.
     """
     try:
         parts = andon_id.split(":")
@@ -1015,6 +1033,15 @@ def _call_resume_hook(
     if action == "redesign":
         origin = failed_step(andon) if andon is not None else None
         return _redesign(client, andon_id, issue_num, [step, origin or ""])
+
+    if action == "design_changed":
+        try:
+            rc = rebuild_from_p0(issue_num)
+        except Exception as exc:
+            return f"rebuild for #{issue_num} raised {type(exc).__name__}: {exc}"
+        if rc != 0:
+            return f"rebuild for #{issue_num} returned {rc}"
+        return None
 
     return None
 
@@ -1246,11 +1273,23 @@ def list_open_records(client: Any) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for issue in iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
-        for e in _fold_open_entries(comments):
+        entries = _fold_open_entries(comments)
+        state: str | None = None
+        if entries:
+            try:
+                state = design_state(int(issue["number"]), str(issue.get("body") or ""))
+            except Exception:
+                logger.warning(
+                    "design state for issue #%s not computed; andon actions use the defaults",
+                    issue["number"],
+                    exc_info=True,
+                )
+        for e in entries:
             row = _enrich_andon_record(
                 e.andon,
                 comments,
                 comment_index=e.comment_index,
+                design_state=state,
             )
             row["raised_at"] = e.raised_at
             row["notes"] = dict(e.notes)

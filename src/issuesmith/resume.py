@@ -261,11 +261,81 @@ def _refuse_changed_design(issue: int) -> int:
         return 0
     print(
         f"resume: design changed since the worktree was created ({state}); "
-        f"delete the worktree {_resume_worktree(issue)} and its branch, "
-        f"then resume from step {_prepare_step()}",
+        f"run python3 -m issuesmith resume {issue} --rebuild to delete the worktree "
+        f"{_resume_worktree(issue)} and its branch and resume from step {_prepare_step()}",
         file=sys.stderr,
     )
     return 1
+
+
+def _rebuild_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
+    """Run git in ``cwd``; on failure print one stderr line and return None."""
+    try:
+        proc = _git_in_worktree(cwd, *args)
+    except OSError as exc:
+        print(f"rebuild: git {args[0]} failed: {' '.join(str(exc).split())}", file=sys.stderr)
+        return None
+    if proc.returncode != 0:
+        print(f"rebuild: git {args[0]} failed: {' '.join(_git_tail(proc).split())}", file=sys.stderr)
+        return None
+    return proc
+
+
+def rebuild_from_p0(issue: int) -> int:
+    """Delete the issue's worktree and branch (local and remote), then resume from prepare."""
+    from issuesmith.worktree import _branch_on_remote
+
+    prepare = _prepare_step()
+    if prepare is None:
+        print("rebuild: no single step runs issuesmith.lines.develop.prepare", file=sys.stderr)
+        return 1
+    worktree = _resume_worktree(issue)
+    if worktree is None or not worktree.is_dir():
+        print(f"rebuild: no worktree on this host for issue {issue} ({worktree})", file=sys.stderr)
+        return 1
+
+    branch_proc = _rebuild_git(worktree, "branch", "--show-current")
+    if branch_proc is None:
+        return 1
+    branch = (branch_proc.stdout or "").strip()
+    if not branch:
+        print(f"rebuild: worktree {worktree} has a detached HEAD", file=sys.stderr)
+        return 1
+
+    list_proc = _rebuild_git(worktree, "worktree", "list", "--porcelain")
+    if list_proc is None:
+        return 1
+    main_checkout = next(
+        (
+            Path(line[len("worktree ") :])
+            for line in (list_proc.stdout or "").splitlines()
+            if line.startswith("worktree ")
+        ),
+        None,
+    )
+    if main_checkout is None:
+        print("rebuild: git worktree list returned no main checkout", file=sys.stderr)
+        return 1
+
+    try:
+        on_remote = _branch_on_remote(worktree, branch)
+    except OSError as exc:
+        print(f"rebuild: cannot read remote branch {branch}: {exc}", file=sys.stderr)
+        return 1
+    if on_remote is None:
+        print(f"rebuild: cannot read remote branch {branch}; nothing changed", file=sys.stderr)
+        return 1
+    if on_remote and _rebuild_git(
+        worktree, "push", "origin", "--delete", f"refs/heads/{branch}"
+    ) is None:
+        return 1
+
+    if _rebuild_git(main_checkout, "worktree", "remove", "--force", str(worktree)) is None:
+        return 1
+    if _rebuild_git(main_checkout, "branch", "-D", branch) is None:
+        return 1
+
+    return resume(issue, from_step=prepare, force=True)
 
 
 if TYPE_CHECKING:

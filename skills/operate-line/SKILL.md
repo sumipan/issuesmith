@@ -30,7 +30,8 @@ issuesmith andon list --json    # add --all for answered items
 
 **Kinds**: `decision` (human judgment), `blocked` (preconditions), `broken` (step failed).
 
-**Options** (action strings): `resume`, `resume_from_<step>`, `widen:<files>`, `redesign`, `split`, `reject`.
+**Options** (action strings): `resume`, `resume_from_<step>`, `widen:<files>`, `redesign`, `split`, `reject`, `design_changed`.
+`design_changed` is offered alone when the Issue's Design or Acceptance Criteria changed after `prepare` created the worktree; it deletes the worktree and its branch (local and remote) and resumes from the prepare step. Agents never answer `design_changed`.
 `redesign` (offered for steps after the design phase) clears the design and later phase labels and starts a new design generation; when design finishes, `then` starts a new develop run. Agents never answer `redesign`.
 `reject` stops work on that Issue: issuesmith closes any open PR for the Issue (with a comment naming the andon id), removes `*-running` and `andon-*` labels, drops the Issue from the queue (in-flight and waiting requests), and closes the Issue as `not_planned`.
 
@@ -44,6 +45,7 @@ issuesmith andon answer <andon_id> <action> [--by human|agent]
 
 - Same generation from a step: `issuesmith resume N --from <step>` (add `--force` to redo succeeded steps)
 - New generation: `issuesmith resume N --phase <phase>`
+- Rebuild the worktree after a design change: `issuesmith resume N --rebuild`
 
 ## Engines
 

@@ -9,7 +9,6 @@ import pytest
 
 ISSUE = 7
 BRANCH = "feat/design-changed"
-STEPS = ("prepare", "implement", "verify")
 
 _CONFIG = """\
 repo: example/host
@@ -21,13 +20,13 @@ engines:
 phases:
   - name: develop
     role: implementation
-    entry_step: prepare
+    entry_step: {prepare}
     handler: develop
-    steps: [prepare, implement, verify]
+    steps: [{prepare}, implement, verify]
 steps:
-  prepare: {module: issuesmith.lines.develop.prepare}
-  implement: {module: issuesmith.lines.develop.implement}
-  verify: {module: issuesmith.lines.develop.verify}
+  {prepare}: {{module: issuesmith.lines.develop.prepare}}
+  implement: {{module: issuesmith.lines.develop.implement}}
+  verify: {{module: issuesmith.lines.develop.verify}}
 """
 
 
@@ -65,14 +64,16 @@ class _Store:
 
 
 @pytest.fixture
-def line(tmp_path, monkeypatch):
+def line(tmp_path, monkeypatch, request):
     """Host root with config, a target repo with a bare remote, and a worktree made by prepare.run."""
     import issuesmith.resume as resume_mod
     from issuesmith.config import get_config, reset_config_cache
     from issuesmith.contract import StepContext
     from issuesmith.lines.develop import prepare
 
-    (tmp_path / "issuesmith.yaml").write_text(_CONFIG)
+    prepare_step = getattr(request, "param", "prepare")
+    steps = (prepare_step, "implement", "verify")
+    (tmp_path / "issuesmith.yaml").write_text(_CONFIG.format(prepare=prepare_step))
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(tmp_path / "issuesmith.yaml"))
     reset_config_cache()
     cfg = get_config()
@@ -110,16 +111,16 @@ def line(tmp_path, monkeypatch):
         worktree_path=str(worktree),
         branch=BRANCH,
     )
-    assert prepare.run(ctx, cfg.steps["prepare"]).status == "done"
+    assert prepare.run(ctx, cfg.steps[prepare_step]).status == "done"
 
     cfg.paths.exec_jsonl.parent.mkdir(parents=True, exist_ok=True)
     with cfg.paths.exec_jsonl.open("w", encoding="utf-8") as fh:
-        for i, step in enumerate(STEPS):
+        for i, step in enumerate(steps):
             rec = {
                 "uuid": f"uuid-{step}",
                 "idempotency_key": f"issuesmith:develop:{ISSUE}",
                 "command": f"python3 -m issuesmith step {step} worktree_path={worktree}",
-                "depends": [f"uuid-{STEPS[i - 1]}"] if i else [],
+                "depends": [f"uuid-{steps[i - 1]}"] if i else [],
                 "annotations": {"step_name": step},
             }
             fh.write(json.dumps(rec) + "\n")
@@ -137,7 +138,19 @@ def line(tmp_path, monkeypatch):
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", _run)
-    yield SimpleNamespace(cfg=cfg, forge=forge, worktree=worktree, recovers=recovers, sections=s)
+    yield SimpleNamespace(
+        cfg=cfg,
+        forge=forge,
+        worktree=worktree,
+        repo=repo,
+        remote=remote,
+        recovers=recovers,
+        sections=s,
+        ctx=ctx,
+        prepare=prepare,
+        prepare_step=prepare_step,
+        tmp_path=tmp_path,
+    )
     reset_config_cache()
 
 
@@ -196,3 +209,182 @@ def test_malformed_record_refuses_resume(line):
     snapshot_path(line.worktree).write_text("{not json", encoding="utf-8")
     assert _resume() == 1
     assert line.recovers == []
+
+
+def _ref_exists(git_dir: Path, ref: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(git_dir), "rev-parse", "--verify", "--quiet", ref],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def _push_branch(line) -> None:
+    (line.worktree / "work.txt").write_text("work\n")
+    _git(line.worktree, "add", "work.txt")
+    _git(line.worktree, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "work")
+    _git(line.worktree, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+
+
+def _rebuild():
+    from issuesmith.resume import rebuild_from_p0
+
+    return rebuild_from_p0(ISSUE)
+
+
+def test_refusal_line_names_rebuild(line, capsys):
+    capsys.readouterr()
+    line.forge.body = line.forge.body.replace("- change b", "- change c")
+
+    assert _resume() == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert f"resume {ISSUE} --rebuild" in err[0]
+    assert str(line.worktree) in err[0] and "prepare" in err[0]
+
+
+@pytest.mark.parametrize("line", ["prepare", "setup"], indirect=True)
+def test_rebuild_deletes_branches_and_resumes_from_prepare(line):
+    _push_branch(line)
+    line.forge.body = line.forge.body.replace("- change b", "- change c")
+
+    assert _rebuild() == 0
+    assert not _ref_exists(line.remote, f"refs/heads/{BRANCH}")
+    assert not line.worktree.exists()
+    assert not _ref_exists(line.repo, f"refs/heads/{BRANCH}")
+    assert len(line.recovers) == 1
+    recover = line.recovers[0]
+    assert recover[recover.index("--from") + 1] == line.prepare_step
+
+    assert line.prepare.run(line.ctx, line.cfg.steps[line.prepare_step]).status == "done"
+    assert _git(line.worktree, "rev-parse", "HEAD") == _git(line.repo, "rev-parse", "origin/main")
+    from issuesmith.design_snapshot import compare_snapshot
+
+    assert compare_snapshot(line.worktree, line.forge.body) == "match"
+
+
+def test_rebuild_without_remote_branch_skips_push(line):
+    assert _rebuild() == 0
+    assert not line.worktree.exists()
+    assert not _ref_exists(line.repo, f"refs/heads/{BRANCH}")
+    assert len(line.recovers) == 1
+
+
+def test_rebuild_changes_nothing_when_remote_cannot_be_read(line, capsys):
+    _push_branch(line)
+    _git(line.repo, "remote", "set-url", "origin", str(line.tmp_path / "missing.git"))
+    capsys.readouterr()
+
+    assert _rebuild() == 1
+    assert len(capsys.readouterr().err.splitlines()) == 1
+    assert line.worktree.is_dir()
+    assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
+    assert _ref_exists(line.remote, f"refs/heads/{BRANCH}")
+    assert line.recovers == []
+
+
+def test_rebuild_stops_when_remote_delete_is_refused(line, capsys):
+    _push_branch(line)
+    hook = line.remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    _git(line.remote, "config", "core.hooksPath", str(hook.parent))
+    capsys.readouterr()
+
+    assert _rebuild() == 1
+    assert len(capsys.readouterr().err.splitlines()) == 1
+    assert line.worktree.is_dir()
+    assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
+    assert _ref_exists(line.remote, f"refs/heads/{BRANCH}")
+    assert line.recovers == []
+
+
+def test_rebuild_stops_at_the_failing_git_command(line, capsys):
+    _git(line.repo, "worktree", "lock", str(line.worktree))
+    capsys.readouterr()
+
+    assert _rebuild() == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 1
+    assert "worktree" in err[0] and "locked" in err[0]
+    assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
+    assert line.recovers == []
+
+
+def test_rebuild_without_recorded_worktree_changes_nothing(line):
+    line.cfg.paths.exec_jsonl.unlink()
+
+    assert _rebuild() == 1
+    assert line.worktree.is_dir()
+    assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
+    assert line.recovers == []
+
+
+def test_rebuild_with_detached_head_changes_nothing(line):
+    _git(line.worktree, "checkout", "-q", "--detach")
+
+    assert _rebuild() == 1
+    assert line.worktree.is_dir()
+    assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
+    assert line.recovers == []
+
+
+def test_rebuild_without_prepare_step_changes_nothing(line):
+    from issuesmith.config import reset_config_cache
+
+    path = line.tmp_path / "issuesmith.yaml"
+    text = path.read_text().replace("issuesmith.lines.develop.prepare", "issuesmith.lines.develop.implement")
+    path.write_text(text)
+    reset_config_cache()
+
+    assert _rebuild() == 1
+    assert line.worktree.is_dir()
+    assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
+    assert line.recovers == []
+
+
+@pytest.mark.parametrize("other", [["--from", "implement"], ["--phase", "develop"]])
+def test_cli_rebuild_with_from_or_phase_is_a_usage_error(tmp_path, other):
+    import os
+    import sys
+
+    (tmp_path / "issuesmith.yaml").write_text(_CONFIG.format(prepare="prepare"))
+    env = {**os.environ, "ISSUESMITH_CONFIG": str(tmp_path / "issuesmith.yaml")}
+    proc = subprocess.run(
+        [sys.executable, "-m", "issuesmith", "resume", str(ISSUE), "--rebuild", *other],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=tmp_path,
+        env=env,
+    )
+    assert proc.returncode == 2
+    assert "--rebuild" in proc.stderr
+
+
+@pytest.mark.parametrize(
+    "other",
+    [["--force"], ["--mark-done", "prepare"], ["--workflow", "w"], ["--handler", "develop"]],
+)
+def test_cli_rebuild_rejects_from_step_options(monkeypatch, other):
+    import issuesmith.resume as resume_mod
+    from issuesmith.cli import _cmd_resume
+
+    calls: list[int] = []
+    monkeypatch.setattr(resume_mod, "rebuild_from_p0", lambda issue: calls.append(issue) or 0)
+    with pytest.raises(SystemExit) as exc:
+        _cmd_resume([str(ISSUE), "--rebuild", *other])
+    assert exc.value.code == 2
+    assert calls == []
+
+
+def test_cli_rebuild_runs_rebuild(monkeypatch):
+    import issuesmith.resume as resume_mod
+    from issuesmith.cli import _cmd_resume
+
+    calls: list[int] = []
+    monkeypatch.setattr(resume_mod, "rebuild_from_p0", lambda issue: calls.append(issue) or 0)
+    assert _cmd_resume([str(ISSUE), "--rebuild"]) == 0
+    assert calls == [ISSUE]

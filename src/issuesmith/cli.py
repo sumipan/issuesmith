@@ -59,7 +59,7 @@ commands:
   verify <step> <issue> | verify <step> [<issue>] --body-file <file> [--labels-file <file>] [--json]
   queue  deps  tier  comments  gh
   engine  dispatch  publish  labels  doctor  version-bump
-  resume --from <step> | --phase <phase>
+  resume --from <step> | --phase <phase> | --rebuild
   convert-to-milestone
   milestone  status / resume / consolidate <child> --into <sibling>
   config show
@@ -586,6 +586,12 @@ def _cmd_andon(argv: list[str]) -> int:
                     f"answered {args.andon_id} but redesign failed: {resume_failure}",
                     hint,
                 )
+            if args.action == "design_changed":
+                return fail(
+                    "FAILED",
+                    f"answered {args.andon_id} but rebuild failed: {resume_failure}",
+                    f"issuesmith resume {issue_s} --rebuild to retry",
+                )
             if args.action.startswith("resume_from_"):
                 from_step = args.action[len("resume_from_") :]
             elif args.action == "resume" and len(parts) > 2:
@@ -678,6 +684,11 @@ def _cmd_resume(argv: list[str]) -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--from", dest="from_step")
     group.add_argument("--phase")
+    group.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="delete the worktree and its branch (local and remote), then resume from the prepare step",
+    )
     parser.add_argument(
         "--workflow",
         default=None,
@@ -702,6 +713,18 @@ def _cmd_resume(argv: list[str]) -> int:
         help="with --from: re-run the step and everything downstream even if they already succeeded",
     )
     args = parser.parse_args(argv)
+    if args.rebuild:
+        for flag, value in (
+            ("--workflow", args.workflow),
+            ("--handler", args.handler),
+            ("--mark-done", args.mark_done),
+            ("--force", args.force),
+        ):
+            if value:
+                parser.error(f"argument --rebuild: not allowed with argument {flag}")
+        from issuesmith.resume import rebuild_from_p0
+
+        return rebuild_from_p0(args.issue)
     if args.mark_done and args.from_step is None:
         parser.error("--mark-done requires --from")
     from issuesmith.resume import resume as _cmd_resume_fn
