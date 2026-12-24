@@ -251,6 +251,14 @@ def _allow_paths_list(metadata: dict) -> list:
     return []
 
 
+def format_allow_paths(metadata: dict) -> str:
+    """Format YAML metadata ``allow_paths`` for dispatch / template context (`- path` lines)."""
+    paths = _allow_paths_list(metadata)
+    if paths:
+        return "\n".join(f"- {p}" for p in paths)
+    return ""
+
+
 def validate_context_hook_security(
     metadata: dict,
     *,
@@ -678,12 +686,8 @@ def build_context(
     else:
         target_worktree_path = ""
 
-    allow_paths_raw = metadata.get("allow_paths", [])
-    if isinstance(allow_paths_raw, str):
-        allow_paths_raw = [allow_paths_raw]
-    if allow_paths_raw:
-        allow_paths = "\n".join(f"- {p}" for p in allow_paths_raw)
-    else:
+    allow_paths = format_allow_paths(metadata)
+    if not allow_paths:
         # The "unrestricted" placeholder comes from scope_gate (re-exported by ops.publish);
         # parse_allow_paths_from_ctx reads it back as "no allow_paths filter".
         # Imported lazily because ops.publish imports this module.

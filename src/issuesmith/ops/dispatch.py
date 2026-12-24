@@ -320,6 +320,92 @@ def _issue_number(context: dict[str, str]) -> int | None:
         return None
 
 
+def _refresh_allow_paths(context: dict[str, str]) -> None:
+    """Replace frozen ``allow_paths`` from the current Issue body when safe."""
+    from issuesmith import context_hook
+
+    issue_num = _issue_number(context)
+    if issue_num is None:
+        logger.warning(
+            "dispatch: allow_paths not refreshed; issue_number missing in context",
+        )
+        return
+
+    frozen_allow = context.get("allow_paths", "")
+
+    try:
+        data = get_forge().issue_get(issue_num, fields=["body"])
+        raw_body = data.get("body")
+        if not isinstance(raw_body, str) or not raw_body.strip():
+            logger.warning(
+                "dispatch: allow_paths not refreshed for issue #%s; empty issue body",
+                issue_num,
+            )
+            return
+        body = raw_body.strip()
+    except Exception as exc:
+        logger.warning(
+            "dispatch: allow_paths not refreshed for issue #%s; issue_get failed: %s",
+            issue_num,
+            exc,
+        )
+        return
+
+    try:
+        metadata = context_hook.parse_issue_metadata(body)
+    except Exception as exc:
+        logger.warning(
+            "dispatch: allow_paths not refreshed for issue #%s; YAML parse failed: %s",
+            issue_num,
+            exc,
+        )
+        return
+
+    violations = context_hook.validate_context_hook_security(
+        metadata,
+        enforce_empty_allow_paths=False,
+    )
+    if violations:
+        logger.warning(
+            "dispatch: allow_paths not refreshed for issue #%s; metadata validation failed: %s",
+            issue_num,
+            violations[0].message,
+        )
+        return
+
+    fresh_allow = context_hook.format_allow_paths(metadata)
+    if not fresh_allow:
+        logger.warning(
+            "dispatch: allow_paths not refreshed for issue #%s; "
+            "allow_paths missing or empty in Issue body",
+            issue_num,
+        )
+        return
+
+    if fresh_allow != frozen_allow:
+        context["allow_paths"] = fresh_allow
+        n_paths = sum(1 for ln in fresh_allow.splitlines() if ln.strip())
+        print(
+            f"dispatch: allow_paths refreshed from the Issue body ({n_paths} paths)",
+            file=sys.stderr,
+        )
+
+    for key in ("target_repo", "base_branch"):
+        frozen_val = (context.get(key) or "").strip()
+        if key == "base_branch":
+            body_val = str(metadata.get("base_branch", "main"))
+        else:
+            body_val = str(metadata.get("target_repo") or "")
+        if body_val and frozen_val and body_val != frozen_val:
+            logger.warning(
+                "dispatch: %s changed in the Issue since dispatch (%s -> %s); keeping %s",
+                key,
+                frozen_val,
+                body_val,
+                frozen_val,
+            )
+
+
 def map_step_result(
     result: StepResult,
     *,
@@ -2033,6 +2119,8 @@ def main(argv: list[str]) -> int:
             str(exc),
             "check dispatch context key=value pairs passed on the command line",
         )
+
+    _refresh_allow_paths(context)
 
     issue_number = _issue_number(context)
 
