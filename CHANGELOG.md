@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking
 
+- Task failure comments without a ```` ```issuesmith-task-failure ```` block (the bullet-line form) are no longer read. No action is needed for old comments: they are only read for the task that wrote them.
+- A leading `--- ... ---` metadata block is no longer read. Migration: rewrite it as a fenced ```` ```yaml ```` block at the top of the body.
+- Change tables without the repository, path and type columns of the language pack (the headerless `| path | type | description |` form) contribute no paths. Migration: give the table the `change_table_columns` header.
 - `tier <step_id>` for `pr_diff` steps no longer accepts `--p2-all-pass`; `--gates-pass` is required. Migration: replace `--p2-all-pass X` with `--gates-pass X`.
 - `queue reset` is removed. It changed nothing, so nothing replaces it: use `queue unblock` to remove blocks or `labels reset <issue>` to reset an Issue's phase labels.
 - `<config root>/.issuesmith-engine` and the one-word `sonnet` / `applied` state file are no longer read. If `.issuesmith-engine` exists, `engine show`, `engine switch` and dispatch raise `ConfigError`. Migration: note the roles set in the old file, delete `.issuesmith-engine`, then run `issuesmith engine switch <role> <engine> [<model>]` for each role (this writes `paths.engine_state`).
@@ -34,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking
 
+- Task failure comments without a ```` ```issuesmith-task-failure ```` block (the bullet-line form) are no longer read. No action is needed for old comments: they are only read for the task that wrote them.
+- A leading `--- ... ---` metadata block is no longer read. Migration: rewrite it as a fenced ```` ```yaml ```` block at the top of the body.
+- Change tables without the repository, path and type columns of the language pack (the headerless `| path | type | description |` form) contribute no paths. Migration: give the table the `change_table_columns` header.
 - `ISSUESMITH_QUEUE_DIR`, `METRICS_JSONL_PATH`, and `AGENT_SKILLS_DIR` are no longer read; setting any of them raises `ConfigError`. Migration: move queue paths to `paths.queue`, `paths.queue_state`, and `paths.queue_lock`, metrics to `paths.metrics`, and the skills directory to `paths.agent_skills`.
 - `load_config` now refuses inconsistent milestone split settings: `milestone_label` without a split phase; `milestone_label` and a split phase with `milestone_chain.enabled: false` and `mode: auto` (the former default); `milestone_chain.enabled: true` without `milestone_label`; or `enabled: true` with `mode: manual`. Migration: set `milestone_chain.enabled: true` to let the chain start the split and children automatically, set `milestone_chain.mode: manual` (with `enabled: false`) to keep starting them by hand, or remove `milestone_label` when splitting is unused.
 - Compat re-exports were removed from `issuesmith.queue_triage` and `issuesmith.gate_rules.milestone_subdesign_rules`, and `ac_contract.REPO_ROOT` was removed. Migration: import `parse_frontmatter_fields`, `validate_frontmatter`, and the milestone gate helpers (`SUB_HEADER_RE`, `change_paths_for_repo`, `extract_change_table_rows`, `first_section`, `iter_sub_blocks`, `normalize_path`, `parse_table_rows`, `plan_dep_refs`, `table_cell_spans`) from `issuesmith.contract`, not from those modules; use `get_config().root` or pass `repo_root` to `contract_failures` instead of `ac_contract.REPO_ROOT`.

@@ -236,7 +236,8 @@ def _change_table_bodies(text: str) -> list[str]:
 def extract_change_table_rows(text: str) -> list[tuple[str, str, str]]:
     """Return ``(repo, path, change_type)`` for every row of every change table in ``text``.
 
-    ``repo`` is ``""`` when the table has no repository column.
+    ``repo`` is ``""`` only when the repository cell is empty. A table whose header
+    lacks the repository, path or type column contributes no rows.
     """
     columns = get_config().language.change_table_columns
     result: list[tuple[str, str, str]] = []
@@ -251,16 +252,6 @@ def extract_change_table_rows(text: str) -> list[tuple[str, str, str]]:
             path_idx = next(i for i, c in enumerate(header) if path_col in c)
             type_idx = next(i for i, c in enumerate(header) if type_col in c)
         except StopIteration:
-            # 3-column legacy form without repo column: | path | type | desc |
-            if len(rows[0]) >= 2 and path_col not in rows[0][0].lower():
-                for row in rows:
-                    if len(row) >= 2 and path_col not in row[0].lower():
-                        path = normalize_path(row[0] if "`" in row[0] else row[1])
-                        change_type = (
-                            row[1] if "`" in row[0] else (row[2] if len(row) > 2 else "")
-                        )
-                        if path and "/" in path:
-                            result.append(("", path, change_type))
             continue
         for row in rows[1:]:
             if len(row) <= max(repo_idx, path_idx, type_idx):
@@ -277,7 +268,7 @@ def change_paths_for_repo(text: str, repo: str | None = None) -> list[str]:
     """Paths from the change table(s) in ``text``.
 
     With ``repo`` only rows whose repository cell equals ``repo`` are kept;
-    rows without a repository column are kept for any ``repo``.
+    rows whose repository cell is empty are kept for any ``repo``.
     Order preserved, duplicates removed. Empty list means the contract section
     is unreadable for that repo — callers MUST fail, never substitute.
     """
@@ -315,13 +306,8 @@ def iter_sub_blocks(text: str) -> list[tuple[int, str]]:
 def parse_frontmatter_fields(body: str) -> dict[str, Any]:
     """Extract leading YAML block fields used by issuesmith."""
     text = body or ""
-    # Support both ```yaml ... ``` and --- ... --- (legacy). Prefer ```yaml.
     m = re.match(r"^\s*```ya?ml\s*\n(.*?)\n```", text, re.DOTALL | re.IGNORECASE)
-    if m:
-        raw = m.group(1)
-    else:
-        m = re.match(r"^\s*---\s*\n(.*?)\n---", text, re.DOTALL)
-        raw = m.group(1) if m else ""
+    raw = m.group(1) if m else ""
     if not raw.strip():
         return {}
     try:

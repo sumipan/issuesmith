@@ -187,16 +187,19 @@ def deterministic_decision(
             missing = validate_frontmatter(str(issue.get("body") or ""))
             if missing:
                 fields = ", ".join(missing)
+                reason = _msg("missing_yaml", fields=fields)
+                if str(issue.get("body") or "").lstrip().startswith("---"):
+                    reason += " " + _msg("missing_yaml_fence")
                 if cfg.phase_passes_through(design.name, target_repo_key):
                     return Decision(
                         kind="rejected",
-                        reason=_msg("missing_yaml", fields=fields),
+                        reason=reason,
                         comment=True,
                         add_rejected_label=True,
                     )
                 return Decision(
                     kind="repair",
-                    reason=_msg("missing_yaml", fields=fields),
+                    reason=reason,
                     comment=True,
                     add_rejected_label=False,
                 )

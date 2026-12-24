@@ -287,13 +287,18 @@ class DesignLintRules:
         try:
             metadata = parse_issue_metadata(body)
         except (ValueError, yaml.YAMLError) as exc:
+            fence_hint = (
+                "the body starts with `---`; a `--- ... ---` block is not read as metadata. "
+                if body.lstrip().startswith("---")
+                else ""
+            )
             violations.append(Violation(
                 rule_id="design_lint.yaml_contract.missing_block",
                 severity="fail",
                 message=f"the leading yaml metadata block is missing or unparsable: {exc}",
                 location=None,
                 auto_fixable=True,
-                fix_hint=(
+                fix_hint=fence_hint + (
                     "add a yaml block of this form at the top of the Issue body"
                     f" (derive allow_paths from the \"{get_config().sections['changed_files']}\""
                     " table; name target_repo when the target is an external repository):\n"
