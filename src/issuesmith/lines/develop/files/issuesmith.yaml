@@ -14,13 +14,13 @@ paths:
   worktrees_dir: .worktrees
 engines:
   design:
-    heavy: [[cursor, auto]]
+    heavy: [[claude, claude-opus-5-5]]
     timeout_sec: 1800
   implementation:
-    heavy: [[cursor, auto]]
+    heavy: [[cursor, composer-2.5]]
     timeout_sec: 3600
   review:
-    heavy: [[cursor, auto]]
+    heavy: [[claude, claude-opus-5-5]]
     timeout_sec: 1800
 phases:
   # phases[].repos: omit to run design for every target; list repos to run design only

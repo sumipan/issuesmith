@@ -70,7 +70,7 @@ Your host root need not be a checkout of the repository you change. Set `host_is
 python3 -m issuesmith config extract-line develop .
 ```
 
-3. Edit extracted `issuesmith.yaml`: set `repo`, `supported_repos`, engines, and paths. Step `module` values already reference `issuesmith.lines.develop.*`.
+3. Edit extracted `issuesmith.yaml`: set `repo`, `supported_repos`, engines, and paths. Step `module` values already reference `issuesmith.lines.develop.*`. The bundled engines route design and review to `[[claude, claude-opus-5-5]]` and implementation to `[[cursor, composer-2.5]]`; `composer-2.5` needs a ghdag release whose `cursor` model list contains it (ghdag 0.165.2 does not).
 
 ```yaml
 steps:

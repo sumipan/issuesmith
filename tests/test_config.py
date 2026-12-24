@@ -2,6 +2,7 @@ import pytest
 import yaml
 
 from issuesmith.config import ApiBrakeConfig, ApiBreakConfig, ConfigError, load_config
+from issuesmith.lines import extract_line
 
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
 def load_timeout(pytestconfig, tmp_path, role, **timeout):
@@ -14,6 +15,8 @@ def test_non_numeric_timeout_raises_config_error_naming_key_and_value(pytestconf
 @pytest.mark.parametrize("role, timeout, expected", [("review", {"timeout_sec": v}, e) for v, e in [(90, 90.0), (90.5, 90.5), ("90", 90.0), (0, 0.0), (None, 0.0)]] + [("review", {}, 0.0), ("design", {}, 1800.0)])
 def test_numeric_null_or_missing_timeout_loads_as_float(pytestconfig, tmp_path, role, timeout, expected):
     assert load_timeout(pytestconfig, tmp_path, role, **timeout) == expected
+def test_extracted_develop_line_loads_bundled_engine_routes(tmp_path):
+    assert {r: (e.heavy, e.timeout_sec) for r, e in load_config((extract_line("develop", tmp_path), tmp_path / "issuesmith.yaml")[1]).engines.items()} == {"design": ((("claude", "claude-opus-5-5"),), 1800), "implementation": ((("cursor", "composer-2.5"),), 3600), "review": ((("claude", "claude-opus-5-5"),), 1800)}
 def load_with(pytestconfig, tmp_path, **overrides):
     (tmp_path / "issuesmith.yaml").write_text(yaml.safe_dump({**yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text()), **overrides}))
     return load_config(tmp_path / "issuesmith.yaml")
