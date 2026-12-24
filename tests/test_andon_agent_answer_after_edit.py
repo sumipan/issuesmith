@@ -264,22 +264,11 @@ def test_list_prior_agent_answer_in_comments(config_env):
 
 @pytest.mark.parametrize("config_env", [False], indirect=True)
 def test_list_skips_graphql_when_setting_off(config_env):
-    from issuesmith.andon import list_open_records, to_comment
+    from issuesmith.andon import list_open_records
 
-    andon = _issue_design_andon()
-
-    class _ClientWithoutGraphql:
-        graphql_calls = 0
-
-        def list_issues(self, label=None, state=None):
-            if label and ":andon-" in label:
-                return [{"number": andon.issue, "body": ""}]
-            return []
-
-        def get_issue_comments(self, number):
-            return [{"body": to_comment(andon), "created_at": RAISED_AT}]
-
-    list_open_records(_ClientWithoutGraphql())
+    client = _ListClient(_issue_design_andon())
+    list_open_records(client)
+    assert client.graphql_calls == 0
 
 
 @pytest.mark.parametrize("config_env", [True], indirect=True)
