@@ -400,7 +400,6 @@ _LAZY_SETTINGS: dict[str, Callable[[Any], Any]] = {
     "REPO_ROOT": lambda c: c.root,
     "WORKFLOW_FILE": lambda c: c.paths.workflow,
     "STATE_FILE": lambda c: c.paths.engine_state,
-    "LEGACY_STATE_FILE": lambda c: c.root / ".issuesmith-engine",
     # jobs/metrics.jsonl is JSONL with the same schema as ghdag MetricsRecorder.
     "METRICS_FILE": lambda c: c.paths.metrics,
     "QUOTA_STATE_PATH": lambda c: c.paths.quota_state,
@@ -567,20 +566,9 @@ def _default_state() -> dict[str, dict[str, str]]:
     return result
 
 
-def _engine_state_path_explicit() -> bool:
-    """True when the active config file sets paths.engine_state (not the implicit default)."""
-    data = _active_config_data()
-    paths = data.get("paths")
-    if not isinstance(paths, dict):
-        return False
-    return paths.get("engine_state") is not None
-
-
 def _state_source_label(state_path: Path | None) -> str:
     if state_path is None:
         return "default"
-    if state_path == _setting("LEGACY_STATE_FILE"):
-        return f"legacy:{_setting("LEGACY_STATE_FILE")}"
     return f"paths.engine_state:{state_path}"
 
 
@@ -641,25 +629,34 @@ def _validate_state(data: Any) -> dict[str, dict[str, Any]]:
 
 
 def _resolve_state_path() -> Path | None:
-    if _engine_state_path_explicit():
-        return _setting("STATE_FILE") if _setting("STATE_FILE").exists() else None
-    if _setting("STATE_FILE").exists():
-        return _setting("STATE_FILE")
-    if _setting("LEGACY_STATE_FILE").exists():
-        return _setting("LEGACY_STATE_FILE")
-    return None
+    state_file = _setting("STATE_FILE")
+    return state_file if state_file.exists() else None
+
+
+_OLD_STATE_FILE_NAME = ".issuesmith-engine"
+
+
+def _reject_old_state_file() -> None:
+    old_path = get_config().root / _OLD_STATE_FILE_NAME
+    if old_path.exists():
+        raise ConfigError(
+            f"{old_path.resolve()}: this engine state file is no longer read; "
+            f"engine state lives at paths.engine_state ({_setting('STATE_FILE')})",
+            hint=(
+                "note the roles set in the old file, delete it, then set each role "
+                "again with: issuesmith engine switch <role> <engine> [<model>]"
+            ),
+        )
 
 
 def load_state() -> dict[str, dict[str, Any]]:
+    _reject_old_state_file()
     state_path = _resolve_state_path()
     if state_path is None:
         return _default_state()
     yaml = _yaml_loader()
     with state_path.open(encoding="utf-8") as stream:
         data = yaml.load(stream)
-    # Compatibility with the legacy one-word state file.
-    if isinstance(data, str) and data in {"sonnet", "applied"}:
-        return _default_state()
     return _validate_state(data)
 
 

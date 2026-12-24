@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - `tier <step_id>` for `pr_diff` steps no longer accepts `--p2-all-pass`; `--gates-pass` is required. Migration: replace `--p2-all-pass X` with `--gates-pass X`.
 - `queue reset` is removed. It changed nothing, so nothing replaces it: use `queue unblock` to remove blocks or `labels reset <issue>` to reset an Issue's phase labels.
+- `<config root>/.issuesmith-engine` and the one-word `sonnet` / `applied` state file are no longer read. If `.issuesmith-engine` exists, `engine show`, `engine switch` and dispatch raise `ConfigError`. Migration: note the roles set in the old file, delete `.issuesmith-engine`, then run `issuesmith engine switch <role> <engine> [<model>]` for each role (this writes `paths.engine_state`).
 
 ### Changed
 
