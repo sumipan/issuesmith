@@ -38,9 +38,9 @@ from typing import Any, Literal, TextIO
 from ghdag.config import resolve_settings
 from ghdag.dag import (
     PIPELINE_REPLY_BLOCK_FAILED,
-    PIPELINE_WAIT_QUOTA,
     REPLY_BLOCK_INFO,
     ReplyBlockError,
+    pipeline_status_from_reply_block,
     split_reply_block,
 )
 from ghdag.forge import get_forge
@@ -1618,20 +1618,6 @@ def _failure_code_for_reply_block(failure_status: str) -> str:
     return failure_status
 
 
-def _status_value_from_reply_block(block: object) -> str | None:
-    status = block.status  # type: ignore[attr-defined]
-    if status == "ok":
-        return block.code  # type: ignore[attr-defined]
-    if status == "rejected":
-        return None
-    if status == "wait_quota":
-        return PIPELINE_WAIT_QUOTA
-    code = block.code or "REPLY"  # type: ignore[attr-defined]
-    if code.endswith("_FAILED"):
-        return code
-    return f"{code}_FAILED"
-
-
 def write_reply_block(
     sink: TextIO | None = None,
     *,
@@ -1746,7 +1732,7 @@ def extract_status_values(stdout: str) -> list[str]:
         return [PIPELINE_REPLY_BLOCK_FAILED]
     if block is None:
         return []
-    value = _status_value_from_reply_block(block)
+    value = pipeline_status_from_reply_block(block)
     return [value] if value is not None else []
 
 

@@ -46,6 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A reply block with `status: wait_slot` now reads as `WAIT_SLOT` instead of `REPLY_FAILED`; the status mapping now comes from `ghdag.dag.pipeline_status_from_reply_block`.
 - Step metrics now find the exec row for any configured workflow name, not only `issuesmith`.
 - Milestone chain children whose dependencies section lists open issues are no longer enqueued for implementation until those issues close.
 - Importing `issuesmith.queue_store`, `issuesmith.lanes`, `issuesmith.queue`, `issuesmith.engine` and `issuesmith.ops.dispatch` no longer loads config. A config load error now names the file it read.
