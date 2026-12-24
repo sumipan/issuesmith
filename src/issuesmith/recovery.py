@@ -12,10 +12,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ghdag.forge import ForgePort, get_forge
-from ghdag.io import check_idempotency
+from ghdag.io import check_idempotency, read_jsonl
 
 from issuesmith.config import get_config
-from ghdag.io import read_jsonl
 from issuesmith.queue import (
     apply_redispatch_labels,
     handler_for_failed_step,

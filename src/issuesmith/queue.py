@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 from ghdag.forge import ForgePort, GitHubApiError, get_forge
+from ghdag.io import read_jsonl
 from ghdag.quota import QuotaGate, QuotaSnapshot
 
 from issuesmith.cli_errors import ContractParser, fail
@@ -35,7 +36,6 @@ from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.ghdag_trigger import ghdag_trigger_command
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.milestone import _list_scope_milestone_parents, advance_milestone_chains
-from ghdag.io import read_jsonl
 from issuesmith.projection import issue_progress
 from issuesmith.queue_decision import (
     apply_deterministic_order_constraints,

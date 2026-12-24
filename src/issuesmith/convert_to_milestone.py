@@ -7,10 +7,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ghdag.forge import ForgePort, get_forge
+from ghdag.io import read_jsonl
 
 from issuesmith.cli_errors import ContractParser, fail
 from issuesmith.config import ConfigError, get_config
-from ghdag.io import read_jsonl
 from issuesmith.queue_store import QueueStore
 from issuesmith.recovery import requeue_phase
 

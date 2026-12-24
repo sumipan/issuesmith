@@ -14,12 +14,12 @@ from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
+from ghdag.io import read_jsonl
 
 from issuesmith.andon import diagnosis_signature, note
 from issuesmith.config import AndonDiagnoseConfig, IssuesmithConfig
 from issuesmith.dep_extractor import check_issue
 from issuesmith.errors import IssuesmithError
-from ghdag.io import read_jsonl
 from issuesmith.pr_scope import allow_paths_from_issue_body
 
 DEFAULT_DIAGNOSES_LEDGER_REL = "jobs/issuesmith-diagnoses.jsonl"

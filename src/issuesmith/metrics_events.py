@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Protocol
 
 from ghdag.config import ghdag_task_records
+from ghdag.io import read_jsonl
 
 from issuesmith import env as env_vars
 from issuesmith.gate_registry import Violation
-from ghdag.io import read_jsonl
 from issuesmith.observe.jsonl import parse_exec_key
 
 

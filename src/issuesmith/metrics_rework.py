@@ -12,10 +12,10 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ghdag.io import read_jsonl
 from ghdag.metrics import FailureClass
 
 from issuesmith.config import ConfigError, IssuesmithConfig
-from ghdag.io import read_jsonl
 from issuesmith.rule_ids import normalize_rule_id
 
 _TRANSIENT_FAILURES = frozenset(
