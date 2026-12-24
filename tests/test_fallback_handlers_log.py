@@ -19,7 +19,6 @@ def test_baseline_ref_logs_on_failure(module_name, monkeypatch, caplog):
         assert mod._baseline_ref(Path("/w"), "main") == "origin/main"
     w = [r for r in caplog.records if r.name == module_name and r.levelno == logging.WARNING]
     assert len(w) == 1 and "git merge-base" in w[0].getMessage()
-
 def test_reconcile_list_issues_logs(tmp_path, monkeypatch, pytestconfig, caplog):
     from issuesmith.config import reset_config_cache
 
@@ -39,7 +38,7 @@ def test_reconcile_list_issues_logs(tmp_path, monkeypatch, pytestconfig, caplog)
 
     with caplog.at_level(logging.WARNING):
         assert reconcile(C()) == []
-    w = [r for r in caplog.records if r.name == "issuesmith.ops.labels" and "reconcile:" in r.getMessage()]
+    w = [r for r in caplog.records if r.name == "issuesmith.ops.labels" and r.levelno == logging.WARNING and "reconcile:" in r.getMessage()]
     assert len(w) == len(ANDON_KINDS)
 
 def test_apply_auto_fixes_logs(caplog):
@@ -49,8 +48,8 @@ def test_apply_auto_fixes_logs(caplog):
     v = Violation("mygate.rule", "error", "m", None, True, None)
     with caplog.at_level(logging.WARNING):
         out, _ = apply_auto_fixes(RequiresResult(blocking=[v]), {"mygate": G()}, None)
-    assert out.blocking == [v] and not out.auto_fixed
-    assert any(r.name == "issuesmith.repair" and "mygate" in r.getMessage() for r in caplog.records)
+    w = [r for r in caplog.records if r.name == "issuesmith.repair" and r.levelno == logging.WARNING]
+    assert out.blocking == [v] and not out.auto_fixed and len(w) == 1 and "mygate" in w[0].getMessage()
 
 def test_record_p0_trip_metric_logs(monkeypatch, pytestconfig, caplog):
     from issuesmith.config import get_config, reset_config_cache
