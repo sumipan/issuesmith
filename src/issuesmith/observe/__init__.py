@@ -6,7 +6,6 @@ a list of typed events. Its only side effect is the api_brake notification flag
 """
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -32,6 +31,7 @@ from issuesmith.observe.events import (
     TaskTimeoutEvent,
     UnstartedTaskEvent,
 )
+from issuesmith.observe.jsonl import parse_jsonl_lines
 
 if TYPE_CHECKING:
     from ghdag.forge import ForgePort
@@ -464,14 +464,7 @@ def _detect_orphan_exec(
     external_dag_states: dict[str, dict[int, DagState]] = {}
 
     events: list[ObserveEvent] = []
-    for raw in exec_path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for row in parse_jsonl_lines(exec_path.read_text(encoding="utf-8"), exec_path):
         if not isinstance(row, dict):
             continue
         idempotency_key = str(row.get("idempotency_key", ""))
@@ -639,14 +632,7 @@ def _known_exec_uuids(config: "IssuesmithConfig") -> set[str]:
     for wf in config.observe.workflows:
         prefixes.add(wf.name)
     uuids: set[str] = set()
-    for raw in exec_path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for row in parse_jsonl_lines(exec_path.read_text(encoding="utf-8"), exec_path):
         if not isinstance(row, dict):
             continue
         key = str(row.get("idempotency_key", ""))
@@ -935,14 +921,7 @@ def _detect_unstarted_tasks(
 
     dag_rows: dict[tuple[str, int], list[dict]] = {}
     dag_last_key: dict[tuple[str, int], str] = {}
-    for raw in exec_path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for row in parse_jsonl_lines(exec_path.read_text(encoding="utf-8"), exec_path):
         if not isinstance(row, dict):
             continue
         key = str(row.get("idempotency_key", ""))
@@ -1165,14 +1144,7 @@ def _detect_systemic_failure(
     groups: dict[tuple[str, str], set[int]] = {}
     groups_no_template: dict[tuple[str, str], bool] = {}
 
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for record in parse_jsonl_lines(path.read_text(encoding="utf-8"), path):
         if not isinstance(record, dict):
             continue
         if str(record.get("status", "")) != "failed":

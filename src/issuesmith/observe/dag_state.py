@@ -7,11 +7,12 @@ step has all of its dependencies succeeded.
 """
 from __future__ import annotations
 
-import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+from issuesmith.observe.jsonl import parse_jsonl_lines
 
 logger = logging.getLogger(__name__)
 
@@ -67,14 +68,7 @@ def load_dag_states(
     except OSError:
         return {}
 
-    for raw in raw_text.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    for row in parse_jsonl_lines(raw_text, exec_jsonl):
         if not isinstance(row, dict):
             continue
         key = str(row.get("idempotency_key", ""))
