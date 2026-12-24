@@ -14,6 +14,7 @@ from ghdag.dag import AuditHooks
 
 from issuesmith.config import IssuesmithConfig, PhaseConfig, get_config
 from issuesmith.forge import get_forge
+from issuesmith.ghdag_trigger import ghdag_trigger_command
 from issuesmith.observe.jsonl import parse_exec_key
 from issuesmith.task_failure import COMMENT_MARKER, format_record
 
@@ -183,28 +184,17 @@ def _dispatch_phase(cfg: IssuesmithConfig, issue: int, phase: PhaseConfig) -> bo
     generation = _then_generation(cfg, issue, phase)
     if generation == "started":
         return False
-    cmd = [
-        sys.executable,
-        "-m",
-        "ghdag",
-        "trigger",
-        str(issue),
-        "--handler",
+    prev = next((p.name for p in cfg.phases if p.then == phase.name), "")
+    argv, cwd = ghdag_trigger_command(
+        cfg,
+        issue,
         phase.handler,
-        "--workflow",
-        cfg.workflow_name(),
-        "--workflows-dir",
-        str(cfg.paths.workflow.parent.parent),
-        "--exec-jsonl",
-        str(cfg.paths.exec_jsonl),
-    ]
-    if generation == "new":
-        prev = next((p.name for p in cfg.phases if p.then == phase.name), "")
-        cmd += ["--redispatch", "--reason", f"then after {prev}"]
+        redispatch_reason=f"then after {prev}" if generation == "new" else None,
+    )
     try:
         proc = subprocess.run(
-            cmd,
-            cwd=cfg.root,
+            argv,
+            cwd=cwd,
             check=False,
             capture_output=True,
             text=True,

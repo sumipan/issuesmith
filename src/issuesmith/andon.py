@@ -1149,27 +1149,11 @@ def _close_rejected(client: Any, andon: AndonRecord) -> None:
 def _ghdag_redispatch(cfg: Any, issue: int, handler: str, reason: str) -> int:
     """``ghdag trigger --redispatch`` against the line's workflows and exec.jsonl."""
     import subprocess
-    import sys
 
-    cmd = [
-        sys.executable,
-        "-m",
-        "ghdag",
-        "trigger",
-        str(issue),
-        "--handler",
-        handler,
-        "--workflow",
-        cfg.workflow_name(),
-        "--workflows-dir",
-        str(cfg.paths.workflow.parent.parent),
-        "--exec-jsonl",
-        str(cfg.paths.exec_jsonl),
-        "--redispatch",
-        "--reason",
-        reason,
-    ]
-    proc = subprocess.run(cmd, cwd=cfg.root, check=False, capture_output=True, text=True)
+    from issuesmith.ghdag_trigger import ghdag_trigger_command
+
+    argv, cwd = ghdag_trigger_command(cfg, issue, handler, redispatch_reason=reason)
+    proc = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
     if proc.returncode != 0:
         logger.warning(
             "redesign: ghdag redispatch failed for #%s handler=%s rc=%s: %s",

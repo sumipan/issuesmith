@@ -608,6 +608,10 @@ def apply_diagnose_plan(
                 failures, andon_id=andon_id, operation="comment", error=str(exc)
             )
 
+    from issuesmith.config import get_config
+    from issuesmith.ghdag_trigger import ghdag_trigger_command
+
+    cfg = get_config()
     for entry in plan.requested:
         andon_id = str(entry.get("andon_id") or "")
         issue = entry.get("issue")
@@ -623,24 +627,16 @@ def apply_diagnose_plan(
         handler = str(entry.get("handler") or "diagnose")
         namespace = str(entry.get("namespace") or "issuesmith")
         reason = f"diagnose {andon_id}"
-        cmd = [
-            sys.executable,
-            "-m",
-            "ghdag",
-            "trigger",
-            str(issue),
-            "--handler",
+        argv, cwd = ghdag_trigger_command(
+            cfg,
+            issue,
             handler,
-            "--workflow",
-            namespace,
-            "--exec-jsonl",
-            str(exec_jsonl),
-            "--redispatch",
-            "--reason",
-            reason,
-        ]
+            workflow=namespace,
+            exec_jsonl=exec_jsonl,
+            redispatch_reason=reason,
+        )
         try:
-            proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+            proc = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
         except Exception as exc:
             _append_failure(
                 failures,

@@ -32,6 +32,7 @@ from issuesmith.gate_rules.scope_coupling import (
     format_deletion_references,
 )
 from issuesmith.gates.dep import dependents_of, on_dep_merge_done
+from issuesmith.ghdag_trigger import ghdag_trigger_command
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.milestone import _list_scope_milestone_parents, advance_milestone_chains
 from issuesmith.observe.jsonl import parse_jsonl_lines
@@ -1691,24 +1692,9 @@ def _handler_key_consumed(handler: str, issue: int) -> bool:
 
 def _trigger_ghdag_redispatch(issue: int, handler: str, reason: str) -> int:
     """Bump the ghdag generation and start the handler (same as `ghdag trigger --redispatch`)."""
-    workflow = get_config().workflow_name()
-    cmd = [
-        sys.executable,
-        "-m",
-        "ghdag",
-        "trigger",
-        str(issue),
-        "--handler",
-        handler,
-        "--workflow",
-        workflow,
-        "--exec-jsonl",
-        str(_setting("EXEC_PATH")),
-        "--redispatch",
-        "--reason",
-        reason,
-    ]
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    cfg = get_config()
+    argv, cwd = ghdag_trigger_command(cfg, issue, handler, redispatch_reason=reason)
+    proc = subprocess.run(argv, cwd=cwd, check=False, capture_output=True, text=True)
     if proc.returncode != 0:
         print(
             f"[issuesmith-queue] ghdag redispatch failed for #{issue} handler={handler} "
