@@ -4,8 +4,6 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from issuesmith import andon as andon_mod
-from issuesmith.andon import Andon, answer_actions, from_comment, to_comment
 
 
 @pytest.fixture(autouse=True)
@@ -16,13 +14,35 @@ def bundled_config(pytestconfig, monkeypatch):
         "ISSUESMITH_CONFIG",
         str(pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml"),
     )
-    monkeypatch.setattr(andon_mod, "resume_blockers", lambda issue, step: [])
     reset_config_cache()
+    from issuesmith import andon as andon_mod
+
+    monkeypatch.setattr(andon_mod, "resume_blockers", lambda issue, step: [])
     yield
     reset_config_cache()
 
 
-def _andon(step: str, trigger: str | None = "repair_limit") -> Andon:
+def answer_actions(*a, **k):
+    from issuesmith.andon import answer_actions as f
+
+    return f(*a, **k)
+
+
+def to_comment(*a, **k):
+    from issuesmith.andon import to_comment as f
+
+    return f(*a, **k)
+
+
+def from_comment(*a, **k):
+    from issuesmith.andon import from_comment as f
+
+    return f(*a, **k)
+
+
+def _andon(step: str, trigger: str | None = "repair_limit"):
+    from issuesmith.andon import Andon
+
     facts = {"failed_step": step}
     if trigger:
         facts["trigger"] = trigger
@@ -73,6 +93,8 @@ def test_blocker_swap_still_applies(monkeypatch):
                 done_value=None, failure_class=None, cause=None,
             )
         ]
+
+    from issuesmith import andon as andon_mod
 
     monkeypatch.setattr(andon_mod, "resume_blockers", blockers)
     assert _defaults(answer_actions(_andon("review")))[0] == "resume_from_prepare"
