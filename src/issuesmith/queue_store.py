@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Iterator, Literal
 
 from ghdag.io import atomic_write_text, file_lock
+
 from issuesmith.config import ConfigError, get_config
 from issuesmith.contract import PHASE_STATUSES
 from issuesmith.errors import IssuesmithError
