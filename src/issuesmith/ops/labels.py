@@ -130,12 +130,8 @@ def project(
 
 
 def _queue_store_for_config(cfg: IssuesmithConfig) -> Any:
-    import os
-
     from issuesmith.queue_store import QueueStore
 
-    if os.environ.get("ISSUESMITH_QUEUE_DIR"):
-        return QueueStore()
     return QueueStore(
         queue_path=cfg.paths.queue,
         state_path=cfg.paths.queue_state,

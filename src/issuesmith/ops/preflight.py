@@ -123,9 +123,9 @@ def _check_agent_skill_manifests() -> tuple[bool, str]:
     A single malformed SKILL.md (missing frontmatter, empty name/description) makes
     the whole design role Codex session fail to start, even for unrelated Issues (#2523).
     """
-    skills_dir = Path(
-        os.environ.get("AGENT_SKILLS_DIR", str(Path.home() / ".agents" / "skills"))
-    )
+    from issuesmith.config import get_config
+
+    skills_dir = get_config().paths.agent_skills
     if not skills_dir.is_dir():
         return True, f"agent skills: no directory (skipped): {skills_dir}"
 

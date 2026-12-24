@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import json
 import logging
 import os
@@ -607,24 +606,6 @@ def higher_priority(a: str, b: str) -> str:
     return a if PRIORITY_RANK.get(a, 99) <= PRIORITY_RANK.get(b, 99) else b
 
 
-def _queue_env_base() -> Path | None:
-    """Resolve ISSUESMITH_QUEUE_DIR, isolating per pytest test when env is shared."""
-    env_dir = os.environ.get("ISSUESMITH_QUEUE_DIR")
-    if not env_dir:
-        return None
-    base = Path(env_dir)
-    # Session autouse fixtures point ISSUESMITH_QUEUE_DIR at pytest's basetemp
-    # (…/pytest-N). Per-test fixtures use …/pytest-N/test_* /queue instead.
-    pytest_test = os.environ.get("PYTEST_CURRENT_TEST")
-    if pytest_test and re.fullmatch(r"pytest-\d+", base.name):
-        # Drop the " (setup)" / " (call)" / " (teardown)" suffix so fixtures and the
-        # test body of the same test share one directory.
-        node_id = pytest_test.rsplit(" (", 1)[0]
-        digest = hashlib.sha256(node_id.encode()).hexdigest()[:16]
-        base = base / digest
-    return base
-
-
 class QueueStore:
     def __init__(
         self,
@@ -633,17 +614,9 @@ class QueueStore:
         state_path: Path | None = None,
         lock_path: Path | None = None,
     ) -> None:
-        # Tests / isolated runners may set ISSUESMITH_QUEUE_DIR so defaults never
-        # touch the production jobs/ and logs/ paths under the repo root.
-        base = _queue_env_base()
-        if base is not None:
-            self.queue_path = queue_path or base / "issuesmith-queue.jsonl"
-            self.state_path = state_path or base / "issuesmith-queue-state.json"
-            self.lock_path = lock_path or base / "issuesmith-queue.lock"
-        else:
-            self.queue_path = queue_path or DEFAULT_QUEUE_PATH
-            self.state_path = state_path or DEFAULT_STATE_PATH
-            self.lock_path = lock_path or DEFAULT_LOCK_PATH
+        self.queue_path = queue_path or DEFAULT_QUEUE_PATH
+        self.state_path = state_path or DEFAULT_STATE_PATH
+        self.lock_path = lock_path or DEFAULT_LOCK_PATH
         # Separate from lock_path so dispatch_one can hold this while calling
         # snapshot()/complete() which acquire lock() on another FD.
         self.dispatch_lock_path = self.lock_path.with_name("dispatch.lock")

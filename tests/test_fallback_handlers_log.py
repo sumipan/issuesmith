@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 
 import pytest
+import yaml
 
 from issuesmith.contract import ANDON_KINDS
 from issuesmith.gate_registry import Violation
@@ -22,11 +23,21 @@ def test_baseline_ref_logs_on_failure(module_name, monkeypatch, caplog):
 def test_reconcile_list_issues_logs(tmp_path, monkeypatch, pytestconfig, caplog):
     from issuesmith.config import reset_config_cache
 
-    monkeypatch.setenv(
-        "ISSUESMITH_CONFIG",
-        str(pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml"),
-    )
-    monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(tmp_path))
+    bundled = pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml"
+    queue_dir = tmp_path / "queue"
+    data = yaml.safe_load(bundled.read_text())
+    data["paths"] = {
+        **(data.get("paths") or {}),
+        "queue": str(queue_dir / "issuesmith-queue.jsonl"),
+        "queue_state": str(queue_dir / "issuesmith-queue-state.json"),
+        "queue_lock": str(queue_dir / "issuesmith-queue.lock"),
+    }
+    cfg_copy = tmp_path / "issuesmith.yaml"
+    cfg_copy.write_text(yaml.safe_dump(data))
+    monkeypatch.delenv("ISSUESMITH_QUEUE_DIR", raising=False)
+    monkeypatch.delenv("METRICS_JSONL_PATH", raising=False)
+    monkeypatch.delenv("AGENT_SKILLS_DIR", raising=False)
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_copy))
     reset_config_cache()
 
     from issuesmith.ops.labels import reconcile

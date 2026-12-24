@@ -19,7 +19,7 @@ handlers:
         template: design
         engine: shell
         model: bash
-        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]
 
   split:
     context_hook: "python3 -m issuesmith context"
@@ -28,7 +28,7 @@ handlers:
         template: split
         engine: shell
         model: bash
-        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]
 
   develop:
     context_hook: "python3 -m issuesmith context"
@@ -37,28 +37,28 @@ handlers:
         template: prepare
         engine: shell
         model: bash
-        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]
       - id: implement
         template: implement
         engine: shell
         model: bash
         depends: [prepare]
-        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]
       - id: verify
         template: verify
         engine: shell
         model: bash
         depends: [implement]
-        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]
       - id: review
         template: review
         engine: shell
         model: bash
         depends: [verify]
-        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]
       - id: merge
         template: merge
         engine: shell
         model: bash
         depends: [review]
-        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT, ISSUESMITH_QUEUE_DIR]
+        env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]

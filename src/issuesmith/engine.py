@@ -111,7 +111,6 @@ STATE_FILE = _cfg.paths.engine_state
 LEGACY_STATE_FILE = REPO_ROOT / ".issuesmith-engine"
 # jobs/metrics.jsonl is JSONL with the same schema as ghdag MetricsRecorder.
 METRICS_FILE = _cfg.paths.metrics
-METRICS_ENV_VAR = "METRICS_JSONL_PATH"
 QUOTA_STATE_PATH = _cfg.paths.quota_state
 
 _LLM_GITHUB_ENV_DENY = (
@@ -1015,10 +1014,7 @@ def _working_directory(cwd: str | None) -> Path | None:
 def _metrics_recorder() -> MetricsRecorder:
     from issuesmith.metrics_events import metrics_sink
 
-    override = os.environ.get(METRICS_ENV_VAR)
-    if override:
-        return MetricsRecorder(Path(override))
-    return MetricsRecorder(metrics_sink(METRICS_FILE))
+    return MetricsRecorder(metrics_sink(get_config().paths.metrics))
 
 
 def _resolve_timeout_sec(role: str) -> float:

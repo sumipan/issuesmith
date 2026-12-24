@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- `ISSUESMITH_QUEUE_DIR`, `METRICS_JSONL_PATH`, and `AGENT_SKILLS_DIR` are no longer read; setting any of them raises `ConfigError`. Move queue paths to `paths.queue`, `paths.queue_state`, and `paths.queue_lock`, metrics to `paths.metrics`, and the skills directory checked by `doctor` to the new `paths.agent_skills` (`~/.agents/skills` by default). `QueueStore` no longer uses a per-test directory under pytest when `ISSUESMITH_QUEUE_DIR` was set.
 - Andon widen, lane views, milestone chain ticks, observer issue reads, and precondition PR lookups log a WARNING with the issue or PR number and the exception when a forge read, comment post, or resume fails, instead of skipping silently.
 - Queue and dispatch log a WARNING (or DEBUG for best-effort metrics) with the issue number and the exception when `issue_get`, a comment post, gate lookup, or metrics write fails, instead of skipping silently.
 - Fallback exception handlers now log instead of failing silently: WARNING in `gates.command._baseline_ref`, `gates.worktree._baseline_ref`, `ops.labels.reconcile` (open-issue listing per andon label), `ops.publish._ensure_rebased` (conflicting commits), `ops.redo_check.run_check` (issue `allow_paths` metadata), and `repair.apply_auto_fixes` (gate `fix`); DEBUG in `scope_gate.record_p0_trip_metric`.

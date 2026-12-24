@@ -273,7 +273,21 @@ _DEFAULT_REL_PATHS: dict[str, str] = {
     "workflow": "workflows/issuesmith/workflow.yml",
     "template_dir": "workflows/issuesmith",
     "engine_state": ".pipeline-state/issuesmith-engine.yml",
+    "agent_skills": "~/.agents/skills",
 }
+
+_REMOVED_PATH_ENV_VARS: dict[str, str] = {
+    "ISSUESMITH_QUEUE_DIR": "paths.queue, paths.queue_state and paths.queue_lock",
+    "METRICS_JSONL_PATH": "paths.metrics",
+    "AGENT_SKILLS_DIR": "paths.agent_skills",
+}
+
+
+def _reject_removed_path_env() -> None:
+    for name, keys in _REMOVED_PATH_ENV_VARS.items():
+        if os.environ.get(name, "").strip():
+            raise ConfigError(f"{name} is no longer read; set {keys} in issuesmith.yaml")
+
 
 _PATHS_CONFIG_KEYS = frozenset(_DEFAULT_REL_PATHS) | frozenset({
     "concurrency",
@@ -309,6 +323,7 @@ class PathsConfig:
     workflow: Path
     template_dir: Path
     engine_state: Path
+    agent_skills: Path
     lanes: Path | None = None
     concurrency: Path | None = None
 
@@ -793,7 +808,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 
 def _abs(root: Path, value: str | Path) -> Path:
-    p = Path(value)
+    p = Path(value).expanduser()
     if not p.is_absolute():
         p = root / p
     return p.resolve()
@@ -2063,6 +2078,7 @@ def _build_api_brake(raw: Mapping[str, Any] | None) -> ApiBrakeConfig:
 
 
 def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
+    _reject_removed_path_env()
     _reject_legacy_vocab_keys(data)
     _reject_unknown_keys(data, _TOP_LEVEL_CONFIG_KEYS, "issuesmith.yaml")
     repo_raw = data.get("repo")
