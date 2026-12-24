@@ -8,6 +8,9 @@ on:
   schedule:
     - cron: "0 21 * * 0"
 
+permissions:
+  contents: read
+
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest

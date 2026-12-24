@@ -23,3 +23,18 @@ def test_no_step_name_mentions_a_coverage_floor(pytestconfig):
             if "coverage floor" in name.lower():
                 offenders.append(f"{job_name}/{name}")
     assert not offenders, f"steps mentioning coverage floor: {', '.join(offenders)}"
+
+
+def test_every_workflow_declares_read_only_top_level_permissions(pytestconfig):
+    workflows_dir = pytestconfig.rootpath / ".github" / "workflows"
+    for path in sorted(workflows_dir.glob("*.yml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert "permissions" in data, f"{path.name}: missing top-level permissions"
+        perms = data["permissions"]
+        assert isinstance(perms, dict), f"{path.name}: permissions must be a mapping"
+        assert perms.get("contents") == "read", f"{path.name}: contents must be read"
+        for key, value in perms.items():
+            assert value != "write", f"{path.name}: permissions.{key} must not be write"
+            assert value != "write-all", (
+                f"{path.name}: permissions must not use write-all"
+            )
