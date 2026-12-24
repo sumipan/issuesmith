@@ -3,7 +3,8 @@
 Judges an Issue's size from its own change table (no clone is read, unlike
 ``scope_breadth``): counted files, concerns (distinct parent directories of
 counted files) and whether deletion and creation are mixed. An oversized Issue
-fails with a fix_hint that explains how to split by hand; the gate never
+fails with a fix_hint that explains splitting only when splitting is
+configured; the gate never
 rewrites the body itself.
 """
 
@@ -155,23 +156,36 @@ def measure_size(body: str, cfg: ScopeSizeConfig | None = None) -> SizeMeasure:
 
 
 def _fix_hint(cfg: ScopeSizeConfig) -> str:
-    sections = get_config().sections
     hard_max = get_config().scope_gate.hard_max_files
+    atomic_line = (
+        "If the change must land as one PR (e.g. a file move plus reader updates "
+        "where no intermediate state is valid), add `split: atomic` to the "
+        f"leading yaml block. allow_paths entries are capped at "
+        f"scope_gate.hard_max_files ({hard_max})."
+    )
+    if not get_config().milestone_label:
+        return "\n".join(
+            [
+                atomic_line,
+                "Splitting is not enabled for this line, so this Issue cannot be split "
+                "into child Issues. If the change is still too large, make the request "
+                f"smaller (at or below scope_size.max_files ({cfg.max_files}) counted "
+                "files) and file it again.",
+            ]
+        )
+    sections = get_config().sections
     sub_prefix = get_config().language.sub_header_prefix
     milestone_name = sections["milestone"]
     plan_name = sections["sub_plan"]
     return "\n".join(
         [
-            "If the change must land as one PR (e.g. a file move plus reader updates "
-            "where no intermediate state is valid), add `split: atomic` to the "
-            f"leading yaml block. allow_paths entries are capped at "
-            f"scope_gate.hard_max_files ({hard_max}).",
+            atomic_line,
             "For splittable changes, split by stages where intermediate states "
             f"remain valid (for example: create, then rewire callers, then delete). "
             f"Add `## {milestone_name}` > `### {plan_name}`, "
             f"`#### {sub_prefix}N: <title>` sub blocks under "
             f"`## {sections['design']}`, add the milestone label"
-            f" (`{get_config().milestone_label or 'configured in issuesmith.yaml'}`), and keep each "
+            f" (`{get_config().milestone_label}`), and keep each "
             f"sub's counted files at or below scope_size.max_files ({cfg.max_files}). "
             "Plan dependencies must reference only earlier rows. Do not split "
             "mechanically by directory.",
