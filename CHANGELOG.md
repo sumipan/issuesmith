@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Environment variable reads in `config`, `engine`, `cli`, `worktree` and `metrics_events` go through the new `issuesmith.env` module; behaviour is unchanged.
 - `issuesmith.andon.Andon` is now a deprecated alias of `AndonRecord` that a later release removes. Constructing `issuesmith.contract.Andon` or `AndonRecord` with a `kind` outside `ANDON_KINDS` now raises `InvalidValueError`. An andon comment with an unknown `kind` is skipped with a WARNING.
 - A `repair_limit` andon now recommends resuming from the nearest upstream step that writes code (`implement` for `review` and `verify`) instead of the failed step, which re-checked unchanged code. `resume_from_<failed step>` is still listed.
 - Milestone chains now close the parent once every child is terminal: as `completed` if any child merged, and as `not_planned` if none merged. A child closed as not planned no longer halts the chain.

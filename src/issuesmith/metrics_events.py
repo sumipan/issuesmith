@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,6 +10,7 @@ from typing import Protocol
 
 from ghdag import config as ghdag_config
 
+from issuesmith import env as env_vars
 from issuesmith.gate_registry import Violation
 from issuesmith.observe.jsonl import parse_exec_key, parse_jsonl_lines
 
@@ -28,7 +28,7 @@ def utc_ts() -> str:
 
 
 def parent_uuid() -> str:
-    return os.environ.get("GHDAG_TASK_UUID", "").strip()
+    return env_vars.task_uuid()
 
 
 def serialize_violations(

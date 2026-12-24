@@ -6,7 +6,6 @@ config file so the package can be reused outside this repository.
 
 from __future__ import annotations
 
-import os
 import re
 import shlex
 import warnings
@@ -18,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
+from issuesmith import env as env_vars
 from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import (
     BUILTIN_GATE_RULE_PREFIXES,
@@ -230,7 +230,7 @@ _METRICS_KEYS = frozenset({"cause_targets", "done_step", "repair_templates"})
 _VERSION_KEYS = frozenset({"policy"})
 _DERIVED_ALLOW_KEYS = frozenset({"ledger_globs"})
 
-_CONFIG_ENV = "ISSUESMITH_CONFIG"
+_CONFIG_ENV = env_vars.CONFIG
 _CONFIG_FILENAME = "issuesmith.yaml"
 
 
@@ -294,7 +294,7 @@ _REMOVED_ENV_VARS: dict[str, str] = {
 
 def _reject_removed_env() -> None:
     for name, remedy in _REMOVED_ENV_VARS.items():
-        if os.environ.get(name, "").strip():
+        if env_vars.is_set(name):
             raise ConfigError(f"{name} is no longer read; {remedy}")
 
 
@@ -782,9 +782,9 @@ def _resolve_config_path(path: Path | None) -> Path | None:
             )
         return p
 
-    env = os.environ.get(_CONFIG_ENV, "").strip()
-    if env:
-        p = Path(env)
+    configured = env_vars.config_path()
+    if configured:
+        p = Path(configured)
         if not p.is_file():
             raise ConfigError(
                 f"config file not found: {p}",

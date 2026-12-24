@@ -1,0 +1,112 @@
+"""Every ``os.environ`` / ``os.getenv`` use lives in ``env.py`` or an allow-listed function."""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+from issuesmith import config, engine, env, worktree
+
+PKG = Path(env.__file__).resolve().parent
+
+# Part 2 moves these modules to ``issuesmith.env`` and empties this set.
+PART2_MODULES = {
+    "ops/dispatch.py",
+    "ops/rehearse.py",
+    "ops/redo_check.py",
+    "lines/develop/repair.py",
+    "lines/develop/merge.py",
+}
+
+ALLOWED: dict[tuple[str, str], str] = {
+    ("engine.py", "_without_env"): "scoped removal and restore",
+    ("engine.py", "_with_env"): "scoped write; saves the prior value to restore it",
+    ("engine.py", "_engine_child_env"): "builds the LLM child environment; scoped write and restore",
+    ("cli.py", "_cmd_dispatch"): "scoped write of ISSUESMITH_CALLER_STEP; restores the prior value",
+    ("merge.py", "run_post_merge_pytest"): "copy for a child process",
+    ("ops/publish.py", "continue_rebase_past_changelog"): "copy for a child process",
+    ("target_checks.py", "_key_command_digest"): "copy for a child process",
+    ("target_checks.py", "_run_setup_command"): "copy for a child process",
+    ("gates/command.py", "run_command"): "copy for a child process",
+}
+
+
+def find_reads(source: str) -> list[tuple[int, str]]:
+    """Return ``(line, enclosing function)`` for each environment access."""
+    tree = ast.parse(source)
+    found: list[tuple[int, str]] = []
+
+    def visit(node: ast.AST, func: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            func = node.name
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "os"
+            and node.attr in ("environ", "getenv")
+        ):
+            found.append((node.lineno, func))
+        if isinstance(node, ast.ImportFrom) and node.module == "os":
+            if any(a.name in ("environ", "getenv") for a in node.names):
+                found.append((node.lineno, func))
+        for child in ast.iter_child_nodes(node):
+            visit(child, func)
+
+    visit(tree, "<module>")
+    return found
+
+
+def violations(module: str, source: str) -> list[str]:
+    if module == "env.py" or module in PART2_MODULES:
+        return []
+    return [
+        f"{module}:{line} in {func}"
+        for line, func in find_reads(source)
+        if (module, func) not in ALLOWED
+    ]
+
+
+def test_no_unlisted_environment_reads():
+    bad: list[str] = []
+    for path in sorted(PKG.rglob("*.py")):
+        rel = path.relative_to(PKG).as_posix()
+        bad += violations(rel, path.read_text(encoding="utf-8"))
+    assert not bad, "environment access outside issuesmith.env: " + "; ".join(bad)
+
+
+def test_checker_reports_new_read():
+    src = "import os\n\ndef sneaky():\n    return os.environ.get('X')\n"
+    assert violations("engine.py", src) == ["engine.py:4 in sneaky"]
+    assert violations("env.py", src) == []
+    assert violations("engine.py", "from os import getenv\n") == ["engine.py:1 in <module>"]
+
+
+def test_allow_list_entries_still_match():
+    for module, func in ALLOWED:
+        found = find_reads((PKG / module).read_text(encoding="utf-8"))
+        assert any(f == func for _, f in found), (module, func)
+
+
+def test_readme_table_matches_env_vars(pytestconfig: pytest.Config):
+    lines = (pytestconfig.rootpath / "README.md").read_text(encoding="utf-8").splitlines()
+    start = lines.index("### Environment variables")
+    names: set[str] = set()
+    seen_table = False
+    for line in lines[start + 1 :]:
+        if line.startswith("|"):
+            seen_table = True
+            m = re.match(r"\|\s*`([^`]+)`", line)
+            if m:
+                names.add(m.group(1))
+        elif seen_table and not line.strip():
+            break
+    assert names == {v.name for v in env.ENV_VARS}
+
+
+def test_constants_agree():
+    assert engine.TIMEOUT_ENV_VAR == env.TIMEOUT_SEC == "ISSUESMITH_TIMEOUT_SEC"
+    assert worktree.CALLER_STEP_ENV_VAR == env.CALLER_STEP == "ISSUESMITH_CALLER_STEP"
+    assert config._CONFIG_ENV == env.CONFIG

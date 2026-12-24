@@ -16,13 +16,14 @@ from pathlib import Path
 
 from ghdag.forge import ForgePort, get_forge
 
+from issuesmith import env as env_vars
 from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
 from issuesmith.contract import Andon, StepResult
 from issuesmith.errors import IssuesmithError
 
 _TRANSIENT_FETCH_MARKERS = ("cannot lock ref", "unable to update local ref")
-CALLER_STEP_ENV_VAR = "ISSUESMITH_CALLER_STEP"
+CALLER_STEP_ENV_VAR = env_vars.CALLER_STEP
 
 
 class WorktreeError(IssuesmithError, RuntimeError):
@@ -566,7 +567,7 @@ def ensure_base_included(
     returns the andon, even when the branch is not on the remote.
     """
     if caller_step is None:
-        from_env = os.environ.get(CALLER_STEP_ENV_VAR, "").strip()
+        from_env = env_vars.caller_step()
         if from_env:
             caller_step = from_env
     rev_parse = subprocess.run(

@@ -51,6 +51,7 @@ from ghdag.metrics import FailureClass, MetricsRecorder, TaskMetrics
 from ghdag.quota import QuotaGate, task_quota
 from ruamel.yaml import YAML
 
+from issuesmith import env as env_vars
 from issuesmith.andon import AndonRecord, redesign_options
 from issuesmith.andon import raise_step_andon as _raise_andon
 from issuesmith.config import ConfigError, get_config
@@ -69,9 +70,9 @@ from issuesmith.target_checks import (
 
 def _active_config_path() -> Path | None:
     """Resolved issuesmith.yaml path (mirrors ``config.load_config`` discovery)."""
-    env = os.environ.get("ISSUESMITH_CONFIG", "").strip()
-    if env:
-        p = Path(env)
+    configured = env_vars.config_path()
+    if configured:
+        p = Path(configured)
         return p if p.is_file() else None
     cur = Path.cwd().resolve()
     for candidate in (cur, *cur.parents):
@@ -436,7 +437,7 @@ def _module_declared_step_ids() -> frozenset[str]:
 # Rate-limit pause lifetime; written as resume_at so the pause auto-releases.
 _DEFAULT_PAUSE_TTL_SEC = 3600
 DEFAULT_PAUSE_TTL_SEC = _DEFAULT_PAUSE_TTL_SEC
-TIMEOUT_ENV_VAR = "ISSUESMITH_TIMEOUT_SEC"
+TIMEOUT_ENV_VAR = env_vars.TIMEOUT_SEC
 
 # Host-side workaround until ghdag classify_common_failure has RATE_LIMIT.
 _RATE_LIMIT_EVIDENCE_MAX_LEN = 200
@@ -1024,7 +1025,7 @@ def _resolve_timeout_sec(role: str) -> float:
     timeout = state[role].get("timeout_sec")
     if timeout:
         return float(timeout)
-    override = os.environ.get(TIMEOUT_ENV_VAR)
+    override = env_vars.timeout_override()
     if override:
         try:
             return float(override)
@@ -1058,7 +1059,7 @@ def _record_task_metrics(
         "role": role,
         "template": template or "",
     }
-    parent_uuid = os.environ.get("GHDAG_TASK_UUID", "").strip()
+    parent_uuid = env_vars.task_uuid()
     if parent_uuid:
         tags["parent_uuid"] = parent_uuid
     if failure_class is not None:
@@ -1279,7 +1280,7 @@ def _maybe_raise_guarded_transient(
     kind = _transient_kind(proc)
     if kind is None:
         return
-    task_uuid = os.environ.get("GHDAG_TASK_UUID", "").strip()
+    task_uuid = env_vars.task_uuid()
     if not task_uuid:
         return
     template_name = Path(template_path).name
@@ -1396,7 +1397,7 @@ def _execute(
         raise RetrySignal(reason=RetryReason.QUOTA_PAUSED, after=None, role=role)
     timeout_sec = remaining_timeout
 
-    task_uuid = os.environ.get("GHDAG_TASK_UUID", "").strip()
+    task_uuid = env_vars.task_uuid()
     route_engines = tuple(dict.fromkeys(eng for eng, _ in llm_route))
     _declare_begin(quota_gate, task_uuid, llm_route[0][0], role, route_engines)
 

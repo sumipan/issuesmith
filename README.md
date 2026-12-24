@@ -524,6 +524,8 @@ The issuesmith repository declares lint and test commands under `.issuesmith/che
 | `ISSUESMITH_REPAIR_ACTIVE` | (unset) | Set internally during a repair run to stop nested repairs |
 | `GHDAG_TASK_UUID` | (set by ghdag) | Current DAG task UUID, recorded as `parent_uuid` in metrics and dispatch |
 
+The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sync.
+
 `ISSUESMITH_ENGINE_WAIT_POLL_SEC`, `ISSUESMITH_ENGINE_WAIT_INTERVAL_SEC`, `ISSUESMITH_ENGINE_WAIT_MAX_SEC`, `ISSUESMITH_FETCH_LOCK_WAIT`, `ISSUESMITH_FETCH_TIMEOUT_SEC` and `ISSUESMITH_PYTEST_TIMEOUT_SEC` were removed; setting any of them makes configuration loading raise `ConfigError`.
 
 ### `issuesmith.yaml` keys

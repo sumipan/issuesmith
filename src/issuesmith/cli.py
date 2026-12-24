@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Sequence
 
+from issuesmith import env as env_vars
 from issuesmith.cli_errors import ERROR_EXIT, ContractParser, fail, unknown_command_hint
 from issuesmith.errors import IssuesmithError
 
@@ -1307,7 +1308,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         near = unknown_command_hint("issuesmith", cmd, sorted(_HANDLERS))
         hint = near if near is not None else f"commands: {command_hint}"
         raise SystemExit(fail("UNKNOWN_COMMAND", f"unknown command: {cmd}", hint))
-    read_only = os.environ.get("ISSUESMITH_READ_ONLY", "").strip()
+    read_only = env_vars.read_only()
     if read_only and not _read_only_allowed(args):
         fragment = " ".join(args[:2]) if len(args) >= 2 else cmd
         raise SystemExit(
