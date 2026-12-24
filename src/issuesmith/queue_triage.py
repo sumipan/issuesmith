@@ -294,7 +294,6 @@ def load_seed_entries(path: Path | None = None) -> list[dict[str, Any]]:
         label = str(item.get("label") or "")
         if not isinstance(issue, int) or issue <= 0:
             continue
-        from issuesmith.config import get_config
         from issuesmith.projection import phase_status_of
 
         cfg = get_config()
