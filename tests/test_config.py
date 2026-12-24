@@ -1,7 +1,7 @@
 import pytest
 import yaml
 
-from issuesmith.config import ConfigError, load_config
+from issuesmith.config import ApiBrakeConfig, ApiBreakConfig, ConfigError, load_config
 
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
 def load_timeout(pytestconfig, tmp_path, role, **timeout):
@@ -28,3 +28,5 @@ def test_missing_explicit_config_file_raises_not_found(tmp_path, monkeypatch, us
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(missing))
     error = pytest.raises(ConfigError, load_config, None if use_env else missing).value
     assert error.code == "NOT_FOUND" and str(missing) in error.hint
+def test_api_brake_config_and_alias(pytestconfig, tmp_path):
+    assert isinstance(load_with(pytestconfig, tmp_path).api_brake, ApiBrakeConfig) and ApiBreakConfig is ApiBrakeConfig

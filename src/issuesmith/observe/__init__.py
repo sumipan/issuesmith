@@ -311,14 +311,14 @@ def github_api_status(
     the last notified state is kept in quota-gate.json ``resources.github_api_notified`` so
     consecutive ticks do not repeat them. Disabled brake → ``(False, [])`` without I/O.
     """
-    from issuesmith.config import ApiBreakConfig
+    from issuesmith.config import ApiBrakeConfig
     from issuesmith.quota_gate import (
         is_github_api_low,
         read_github_api_state,
         write_github_api_notified,
     )
 
-    brake = getattr(config, "api_brake", None) or ApiBreakConfig()
+    brake = getattr(config, "api_brake", None) or ApiBrakeConfig()
     if not brake.enabled:
         return False, []
 

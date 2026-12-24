@@ -521,11 +521,14 @@ class ObserveConfig:
 
 
 @dataclass(frozen=True)
-class ApiBreakConfig:
+class ApiBrakeConfig:
     """GitHub API rate-limit brake (issuesmith.yaml api_brake: section, #3769)."""
 
     enabled: bool = False
     min_remaining: int = 800  # 16% of 5000/h: stop before the shared PAT budget runs out
+
+
+ApiBreakConfig = ApiBrakeConfig  # deprecated alias kept for existing imports
 
 
 @dataclass(frozen=True)
@@ -554,7 +557,7 @@ class IssuesmithConfig:
     terminal_labels: tuple[str, ...] = ()
     terminal_without_merge: tuple[str, ...] = ()
     observe: ObserveConfig = field(default_factory=ObserveConfig)
-    api_brake: ApiBreakConfig = field(default_factory=ApiBreakConfig)
+    api_brake: ApiBrakeConfig = field(default_factory=ApiBrakeConfig)
     language: LanguagePack = EN
     label_write_guard: Literal["warn", "enforce"] = "warn"
     merge_method: MergeMethod = DEFAULT_MERGE_METHOD
@@ -2044,13 +2047,13 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
     return AndonConfig(auto_answer=tuple(rules), diagnose=diagnose)
 
 
-def _build_api_brake(raw: Mapping[str, Any] | None) -> ApiBreakConfig:
-    defaults = ApiBreakConfig()
+def _build_api_brake(raw: Mapping[str, Any] | None) -> ApiBrakeConfig:
+    defaults = ApiBrakeConfig()
     if raw:
         _reject_unknown_keys(raw, _API_BRAKE_KEYS, "api_brake")
     if not raw:
         return defaults
-    return ApiBreakConfig(
+    return ApiBrakeConfig(
         enabled=_as_bool(raw.get("enabled", defaults.enabled), "api_brake.enabled"),
         min_remaining=_as_int(
             raw.get("min_remaining", defaults.min_remaining),

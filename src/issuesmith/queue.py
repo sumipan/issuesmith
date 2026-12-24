@@ -243,7 +243,8 @@ def _plan_entry_to_dict(entry: PlanEntry) -> dict[str, Any]:
     }
 
 
-def _now_jst() -> datetime:
+def _now_local() -> datetime:
+    """Return the current time in the configured timezone."""
     return datetime.now(TZ)
 
 
@@ -1199,7 +1200,7 @@ def sync_waiting_deps(
     only: set[str] | None = None,
 ) -> WaitingDepsTransition:
     """Public wrapper of ``_sync_waiting_deps``."""
-    return _sync_waiting_deps(store, client, now=now or _now_jst(), only=only)
+    return _sync_waiting_deps(store, client, now=now or _now_local(), only=only)
 
 
 def _completed_phase_request(
@@ -1798,7 +1799,7 @@ def _apply_pass_through(
     except Exception as exc:
         print(f"warning: failed to add done label: {exc}", file=sys.stderr)
     _ensure_comment(client, req.issue, request_id, "passed_through", reason)
-    _record_wait_reason_ended(store, request_id, req.issue, now=_now_jst())
+    _record_wait_reason_ended(store, request_id, req.issue, now=_now_local())
     store.complete(request_id, "passed_through", extra_meta={"reason": reason})
     snap = store.snapshot()
     stored = snap.issue_phases.get(req.issue)
@@ -1889,12 +1890,12 @@ def _apply_terminal(
             client.issue_close(issue_number, reason=close_reason)
         except Exception as exc:
             print(f"warning: failed to close issue: {exc}", file=sys.stderr)
-    _record_wait_reason_ended(store, request_id, issue_number, now=_now_jst())
+    _record_wait_reason_ended(store, request_id, issue_number, now=_now_local())
     store.complete(request_id, decision_kind, extra_meta={"reason": reason})
 
 
 def ensure_seeds_enqueued(store: QueueStore, *, seed_path: Path | None = None, now: datetime | None = None) -> int:
-    now = now or _now_jst()
+    now = now or _now_local()
     count = 0
     for entry in load_seed_entries(seed_path):
         result = store.enqueue(
@@ -1914,11 +1915,11 @@ def ensure_seeds_enqueued(store: QueueStore, *, seed_path: Path | None = None, n
 
 def _github_api_brake_reason(now: datetime) -> str:
     """Return a skip reason when the GitHub API budget is below api_brake (#3769), else ''."""
-    from issuesmith.config import ApiBreakConfig
+    from issuesmith.config import ApiBrakeConfig
     from issuesmith.quota_gate import is_github_api_low, read_github_api_state
 
     cfg = get_config()
-    brake = getattr(cfg, "api_brake", None) or ApiBreakConfig()
+    brake = getattr(cfg, "api_brake", None) or ApiBrakeConfig()
     if not brake.enabled:
         return ""
     state = read_github_api_state(cfg.paths.exec_jsonl.parent / "audit.jsonl")
@@ -2448,7 +2449,7 @@ def dispatch_one(
     seed_path: Path | None = None,
     skip_seed: bool = False,
 ) -> DispatchResult:
-    now = now or _now_jst()
+    now = now or _now_local()
     store = store or QueueStore()
     pruned: tuple[tuple[str, str], ...] = tuple(store.prune_unknown_phase_requests())
     # One tick = one read per Issue / one open-issue list (#3759).
@@ -2681,7 +2682,7 @@ def _cmd_enqueue(args: argparse.Namespace) -> int:
         forge = None
     if forge is not None and result.request_id:
         applied = _sync_waiting_deps(
-            store, forge, now=_now_jst(), only={result.request_id}
+            store, forge, now=_now_local(), only={result.request_id}
         )
         if any(entry.request_id == result.request_id for entry in applied.park):
             parked = True
@@ -2744,7 +2745,7 @@ def status_payload(
             revision=snap.revision, entries=(), halt=_plan_has_global_halt(snap)
         )
     else:
-        queue_plan = plan(store, status_client, now=_now_jst())
+        queue_plan = plan(store, status_client, now=_now_local())
     waiting = sorted(snap.waiting_deps, key=lambda e: (e.parked_at, e.request_id))
     return {
         "revision": snap.revision,
@@ -3018,7 +3019,7 @@ def _cmd_dequeue(args: argparse.Namespace) -> int:
     req = store.effective_request(snap, request_id)
     issue_num = req.issue if req is not None else None
     if req is not None:
-        _record_wait_reason_ended(store, request_id, req.issue, now=_now_jst())
+        _record_wait_reason_ended(store, request_id, req.issue, now=_now_local())
     store.complete(request_id, "dequeued", extra_meta={"reason": reason})
 
     if req is not None:
