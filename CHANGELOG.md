@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `queue status` shows each active request's recorded wait reason (`wait=<label>`), with the minutes left while waiting for the line to settle, and `queue status --json` adds `wait_reasons`.
 - `queue status` reports `halted_chains`, and `queue doctor` reports `halted_chain_parents` and exits non-zero when a chain is halted.
 
 ### Fixed

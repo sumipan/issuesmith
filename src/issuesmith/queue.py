@@ -6,6 +6,7 @@ import argparse
 import fnmatch
 import json
 import logging
+import math
 import re
 import subprocess
 import sys
@@ -2798,12 +2799,65 @@ def _cmd_tick(args: argparse.Namespace) -> int:
     return 0
 
 
+_WAIT_REASON_LABELS: dict[str, str] = {
+    "slot_full": "slot not free",
+    "allow_paths_conflict": "overlaps another request",
+    "engine_paused": "engine paused",
+    "pipeline_not_idle": "waiting for line to settle",
+    "precondition": "precondition not met",
+}
+
+
+def _idle_remaining_minutes(
+    idle_minutes: int, latest_done: float | None, now: datetime
+) -> int | None:
+    """Minutes until the settle wait ends, or None without a done time."""
+    if latest_done is None:
+        return None
+    return max(0, math.ceil((latest_done + idle_minutes * 60 - now.timestamp()) / 60))
+
+
+def _wait_reason_fields(
+    meta: Mapping[str, Any],
+    *,
+    idle_minutes: int,
+    latest_done: float | None,
+    now: datetime,
+) -> dict[str, Any] | None:
+    reason = meta.get("wait_reason")
+    if not reason:
+        return None
+    reason = str(reason)
+    fields: dict[str, Any] = {
+        "wait_reason": reason,
+        "wait_reason_observed_at": meta.get("wait_reason_observed_at"),
+        "wait_label": _WAIT_REASON_LABELS.get(reason, reason),
+    }
+    if reason == "pipeline_not_idle":
+        fields["idle_remaining_minutes"] = _idle_remaining_minutes(
+            idle_minutes, latest_done, now
+        )
+    return fields
+
+
+def _format_wait_suffix(fields: Mapping[str, Any] | None) -> str:
+    if fields is None:
+        return ""
+    out = f" wait={fields['wait_label']}"
+    remaining = fields.get("idle_remaining_minutes")
+    if isinstance(remaining, int) and not isinstance(remaining, bool):
+        out += f" ({remaining} min left)"
+    return out
+
+
 def status_payload(
     *,
     queue_path: Path | None = None,
     state_path: Path | None = None,
     lock_path: Path | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
+    now = now or _now_local()
     store = QueueStore(
         queue_path=queue_path,
         state_path=state_path,
@@ -2821,9 +2875,25 @@ def status_payload(
             revision=snap.revision, entries=(), halt=_plan_has_global_halt(snap)
         )
     else:
-        queue_plan = plan(store, status_client, now=_now_local())
+        queue_plan = plan(store, status_client, now=now)
     waiting = sorted(snap.waiting_deps, key=lambda e: (e.parked_at, e.request_id))
     cfg = get_config()
+    _start, _end, idle_minutes = seed_window(None)
+    latest_done = _issuesmith_latest_done_mtime()
+    wait_reasons: list[dict[str, Any]] = []
+    for rid in snap.active_order:
+        fields = _wait_reason_fields(
+            snap.request_meta.get(rid) or {},
+            idle_minutes=idle_minutes,
+            latest_done=latest_done,
+            now=now,
+        )
+        if fields is None:
+            continue
+        req = store.effective_request(snap, rid)
+        wait_reasons.append(
+            {"request_id": rid, "issue": req.issue if req else None, **fields}
+        )
     return {
         "revision": snap.revision,
         "active": len(snap.active_order),
@@ -2836,10 +2906,12 @@ def status_payload(
         "waiting_deps": [entry.to_dict() for entry in waiting],
         "waiting_split": waiting_split_issues(status_client, snap, cfg),
         "halted_chains": halted_chain_parents(snap),
+        "wait_reasons": wait_reasons,
     }
 
 
-def _cmd_status(args: argparse.Namespace) -> int:
+def _cmd_status(args: argparse.Namespace, *, now: datetime | None = None) -> int:
+    now = now or _now_local()
     store = QueueStore(
         queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
         state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
@@ -2853,6 +2925,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
                     queue_path=store.queue_path,
                     state_path=store.state_path,
                     lock_path=store.lock_path,
+                    now=now,
                 ),
                 ensure_ascii=False,
             )
@@ -2910,10 +2983,20 @@ def _cmd_status(args: argparse.Namespace) -> int:
     conflict_inputs: list[dict[str, Any]] = list(snap.in_flight)
     if client is not None:
         conflict_inputs, open_pr_occupancy = _allow_paths_conflict_inputs(client, snap)
+    _start, _end, idle_minutes = seed_window(None)
+    latest_done = _issuesmith_latest_done_mtime()
     for rid in snap.active_order:
         req = store.effective_request(snap, rid)
         if not req:
             continue
+        wait_suffix = _format_wait_suffix(
+            _wait_reason_fields(
+                snap.request_meta.get(rid) or {},
+                idle_minutes=idle_minutes,
+                latest_done=latest_done,
+                now=now,
+            )
+        )
         role = _phase_role_map().get(req.phase, "")
         try:
             engine = _resolve_engine(req.phase)
@@ -2922,6 +3005,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         print(
             f"  - {rid[:8]}… issue=#{req.issue} phase={req.phase} "
             f"engine={engine} role={role} priority={req.priority} source={req.source}"
+            f"{wait_suffix}"
         )
         if role and engine not in ("", "?"):
             pinned = _explicit_engine_for_role(_read_engine_state_raw(), role)

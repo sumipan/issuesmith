@@ -9,7 +9,7 @@ Observe with commands; let their JSON/text answer what is blocked and what you m
 
 ## Read state
 
-- `issuesmith queue status --json` — `in_flight`, `plan[]` (`decision`, `reason`, `detail` = why dispatch skipped), `blocks`, `halt`, `halt_reason`
+- `issuesmith queue status --json` — `in_flight`, `plan[]` (`decision`, `reason`, `detail` = why dispatch skipped), `wait_reasons[]` (`wait_reason`, `wait_label`, `idle_remaining_minutes`), `blocks`, `halt`, `halt_reason`
 - `issuesmith milestone status <parent> [--json]` — milestone parents
 - Issue labels — `<phase>-ready` → `<phase>-running` → `<phase>-done`; andon kinds appear as `andon-<kind>`
 
