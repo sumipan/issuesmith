@@ -22,7 +22,6 @@ from ghdag.quota import QuotaGate, QuotaSnapshot
 
 from issuesmith.cli_errors import ContractParser, fail
 from issuesmith.config import get_config
-from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.engine_route import build_route
 from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
@@ -33,6 +32,7 @@ from issuesmith.gate_rules.scope_coupling import (
 from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.issue_outcome import issue_outcome
 from issuesmith.milestone import advance_milestone_chains
+from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.projection import issue_progress
 from issuesmith.queue_store import (
     DEFAULT_SEED_PATH,

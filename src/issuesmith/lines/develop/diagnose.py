@@ -13,7 +13,6 @@ from typing import Any, Mapping
 
 from issuesmith.andon import diagnosis_signature, from_comment, list_open_records
 from issuesmith.config import StepConfig, get_config
-from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.contract import StepContext, StepResult
 from issuesmith.diagnose import (
     ProposalError,
@@ -25,6 +24,7 @@ from issuesmith.diagnose import (
 )
 from issuesmith.engine import RetrySignal, run_guarded_output
 from issuesmith.forge import get_forge
+from issuesmith.observe.jsonl import parse_jsonl_lines
 
 _UUID_RE = re.compile(r"\buuid=([0-9a-f-]{36})\b", re.IGNORECASE)
 _RESULT_RE = re.compile(r"\bresult=([^\s]+)")

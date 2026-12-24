@@ -17,9 +17,9 @@ from ghdag.forge import get_forge
 
 from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
-from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.design_snapshot import compare_snapshot
+from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.projection import phase_steps
 from issuesmith.queue import apply_redispatch_labels, handler_for_failed_step, issue_target_meta
 from issuesmith.queue_store import EnqueueResult, QueueStore, ResumePayload, in_flight_by_engine
