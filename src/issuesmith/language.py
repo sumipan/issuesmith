@@ -320,6 +320,11 @@ _EN_MESSAGES: dict[str, str] = {
     ),
     "milestone.consolidated_into": "Consolidated into #{sibling}.",
     "milestone.chain_all_done_closed": "All sub-issues done ({children})",
+    "milestone.chain_all_terminal_closed": (
+        "All sub-issues are closed.\n\n"
+        "- Merged: {merged}\n"
+        "- Not planned: {not_planned}"
+    ),
     "milestone.chain_all_done_manual": "All sub-issues done. A human closes the parent.",
     "milestone.none_item": "- (none)",
     "milestone.no_milestone": "none (sub-issue links only)",

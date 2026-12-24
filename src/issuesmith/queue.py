@@ -1391,6 +1391,25 @@ def waiting_split_issues(
     return sorted(waiting)
 
 
+def halted_chain_parents(snap: QueueSnapshot) -> list[dict[str, Any]]:
+    """Milestone chain parents with stage == "halted" and no closed_parent, sorted by parent."""
+    out: list[dict[str, Any]] = []
+    chains = snap.milestone_chains
+    if not isinstance(chains, dict):
+        return out
+    for key, chain in chains.items():
+        try:
+            parent = int(key)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(chain, dict):
+            continue
+        if chain.get("stage") != "halted" or chain.get("closed_parent"):
+            continue
+        out.append({"parent": parent, "reason": str(chain.get("halted_reason") or "")})
+    return sorted(out, key=lambda item: item["parent"])
+
+
 def _find_untracked_running(client: ForgePort, snap: QueueSnapshot) -> list[int]:
     """Return impl-phase running issue numbers absent from ``snap.in_flight`` with a live DAG."""
     from issuesmith.observe.dag_state import load_dag_states
@@ -2812,6 +2831,7 @@ def status_payload(
         "plan": [_plan_entry_to_dict(e) for e in queue_plan.entries],
         "waiting_deps": [entry.to_dict() for entry in waiting],
         "waiting_split": waiting_split_issues(status_client, snap, cfg),
+        "halted_chains": halted_chain_parents(snap),
     }
 
 
@@ -2856,6 +2876,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
     if waiting_split:
         nums = ", ".join(f"#{n}" for n in waiting_split)
         print(f"  waiting_split: {len(waiting_split)} ({nums})")
+    halted = halted_chain_parents(snap)
+    if halted:
+        print(f"  halted_chains: {len(halted)}")
+        for item in halted:
+            print(f"  - halted chain parent=#{item['parent']} reason={item['reason']}")
     for entry in snap.in_flight:
         issue_num = entry.get("issue")
         engine = entry.get("engine", "")
@@ -2976,6 +3001,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
             "waiting_split_issues": [],
+            "halted_chain_parents": [],
         }
         return 1, payload
 
@@ -2990,6 +3016,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
             "waiting_split_issues": [],
+            "halted_chain_parents": [],
         }
     try:
         untracked = _find_untracked_running(client, snap)
@@ -3001,6 +3028,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
             "waiting_split_issues": [],
+            "halted_chain_parents": [],
         }
 
     stale: set[int] = set()
@@ -3020,7 +3048,8 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
         if _in_flight_finished_state(issue, snap, issue_num=issue_num) == "stale":
             stale.add(issue_num)
 
-    ok = not untracked and not stale
+    halted = halted_chain_parents(snap)
+    ok = not untracked and not stale and not halted
     cfg = get_config()
     payload = {
         "ok": ok,
@@ -3028,6 +3057,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
         "untracked_running_issues": sorted(untracked),
         "stale_in_flight_issues": sorted(stale),
         "waiting_split_issues": waiting_split_issues(client, snap, cfg),
+        "halted_chain_parents": halted,
     }
     return (0 if ok else 1), payload
 
@@ -3057,7 +3087,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     if waiting_split:
         nums = ", ".join(f"#{n}" for n in waiting_split)
         print(f"waiting for split: {nums} (manual mode; enqueue the split step)")
-    if untracked or stale:
+    halted = list(payload.get("halted_chain_parents") or [])
+    for item in halted:
+        print(f"halted milestone chain: #{item['parent']} ({item['reason']})")
+        print(f"  run: issuesmith milestone status {item['parent']}")
+    if untracked or stale or halted:
         return code
     print("doctor ok: no untracked running issues or stale in_flight entries")
     return code

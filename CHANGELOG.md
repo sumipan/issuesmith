@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- Milestone chains now close the parent once every child is terminal: as `completed` if any child merged, and as `not_planned` if none merged. A child closed as not planned no longer halts the chain.
+
+### Added
+
+- `queue status` reports `halted_chains`, and `queue doctor` reports `halted_chain_parents` and exits non-zero when a chain is halted.
+
 ### Fixed
 
 - Milestone chain children whose dependencies section lists open issues are no longer enqueued for implementation until those issues close.

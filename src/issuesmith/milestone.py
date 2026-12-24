@@ -918,7 +918,7 @@ def advance_milestone_chains(
                 )
             snap = store.snapshot()
 
-        # C4: all children terminal → auto-close parent (or notify / halt).
+        # C4: all children terminal → auto-close parent .
         if not children:
             continue
         statuses: list[tuple[int, str]] = []
@@ -944,36 +944,38 @@ def advance_milestone_chains(
         ]
 
         chain = store.get_milestone_chain(parent_num)
-        without_merge = [num for num, status in statuses if status == "closed_without_merge"]
-        if without_merge:
-            first = without_merge[0]
-            _end_lbl = _closing_done_token() or "closed"
+        if chain.get("closed_parent"):
+            continue
+        merged = [num for num, status in statuses if status == "merged"]
+        not_planned = [num for num, status in statuses if status == "closed_without_merge"]
+        if not not_planned:
+            child_refs = ", ".join(f"#{num}" for num, _ in statuses)
+            _ensure_parent_comment(
+                client,
+                parent_num,
+                _msg("chain_all_done_closed", children=child_refs),
+                "<!-- issuesmith:milestone-chain:all-done -->",
+            )
+            client.issue_close(parent_num, reason="completed")
+        else:
+            none_text = _msg("none_item").removeprefix("- ")
+
+            def _refs(nums: list[int]) -> str:
+                return ", ".join(f"#{n}" for n in nums) if nums else none_text
+
             _ensure_parent_comment(
                 client,
                 parent_num,
                 _msg(
-                    "chain_closed_without_merge",
-                    issue=first,
-                    issues=", ".join(f"#{num}" for num in without_merge),
-                    label=_end_lbl,
-                    parent=parent_num,
+                    "chain_all_terminal_closed",
+                    merged=_refs(merged),
+                    not_planned=_refs(not_planned),
                 ),
-                "<!-- issuesmith:milestone-chain:closed-without-merge -->",
+                "<!-- issuesmith:milestone-chain:all-terminal -->",
             )
-            _halt_chain(store, parent_num, f"child closed without {_end_lbl}: #{first}")
-            continue
-
-        # All children completed the merge phase.
-        if chain.get("closed_parent"):
-            continue
-        child_refs = ", ".join(f"#{num}" for num, _ in statuses)
-        _ensure_parent_comment(
-            client,
-            parent_num,
-            _msg("chain_all_done_closed", children=child_refs),
-            "<!-- issuesmith:milestone-chain:all-done -->",
-        )
-        client.issue_close(parent_num, reason="completed")
+            client.issue_close(
+                parent_num, reason="completed" if merged else "not_planned"
+            )
         store.update_milestone_chain(
             parent_num,
             {"notified_all_done": True, "closed_parent": True},
