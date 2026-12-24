@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking
 
+- `issuesmith.andon.Andon` (the deprecated alias of `AndonRecord`) is removed. Migration: replace `from issuesmith.andon import Andon` with `from issuesmith.andon import AndonRecord`; `issuesmith.contract.Andon` is unchanged.
 - `ISSUESMITH_ENGINE_WAIT_POLL_SEC`, `ISSUESMITH_ENGINE_WAIT_INTERVAL_SEC`, `ISSUESMITH_ENGINE_WAIT_MAX_SEC`, `ISSUESMITH_FETCH_LOCK_WAIT`, `ISSUESMITH_FETCH_TIMEOUT_SEC` and `ISSUESMITH_PYTEST_TIMEOUT_SEC` are no longer read; setting any of them to a non-empty value makes configuration loading raise `ConfigError`. The defaults now in force are: poll 60 s, max wait 21600 s, fetch lock wait 30 s, fetch timeout 300 s, command timeout 1500 s. Migration: unset the variables in process definitions, shell profiles and task environment files; there is no replacement key.
 - The lanes ledger (`paths.lanes`) now rejects unknown top-level keys with `ConfigError` (`lanes check` exits with `error[CONFIG_ERROR]`). Migration: remove the keys named in the error from the ledger file, or move them to a file owned by the consumer.
 - `queue status --json` and the MCP tool `issuesmith_queue_status` no longer emit `halt` and `halt_reason`. Migration: `halt` is `len(blocks) > 0`; `halt_reason` is the `reason` of the block with `scope == "all"` if there is one, otherwise of the first block.

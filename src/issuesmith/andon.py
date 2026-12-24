@@ -598,10 +598,6 @@ class AndonRecord:
         _check_andon_kind(self.kind)
 
 
-# Deprecated alias of AndonRecord; a later release removes it.
-Andon = AndonRecord
-
-
 @dataclass
 class AutoAnswerPlan:
     answers: list[dict[str, Any]] = field(default_factory=list)
@@ -1845,7 +1841,6 @@ def write_closed_andons(
 
 
 __all__ = [
-    "Andon",
     "AndonRecord",
     "raise_andon",
 ]

@@ -31,11 +31,15 @@ def _record(kind="broken", **kw):
     return AndonRecord(id=kw.pop("id", "a"), kind=kind, issue=ISSUE, step="s", summary="x", **kw)
 
 
-def test_alias_identity_and_all():
+def test_alias_removed():
     from issuesmith import andon
+    from issuesmith.contract import Andon
 
-    assert andon.Andon is andon.AndonRecord
-    assert "AndonRecord" in andon.__all__ and "Andon" in andon.__all__
+    assert not hasattr(andon, "Andon")
+    assert "Andon" not in andon.__all__ and "AndonRecord" in andon.__all__
+    with pytest.raises(ImportError):
+        exec("from issuesmith.andon import Andon", {})
+    assert Andon is not andon.AndonRecord
 
 
 def test_invalid_kind_raises_in_both_classes():
