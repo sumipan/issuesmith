@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import logging
 import posixpath
 import re
 import subprocess
@@ -17,6 +18,8 @@ from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
 from issuesmith.gates.base import ContractInput
 from issuesmith.worktree import fetch_base_gate_result
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from issuesmith.gates.command import CommandLintGate, CommandTestsGate
@@ -127,8 +130,14 @@ def _baseline_ref(root: Path, base_branch: str) -> str:
             sha = proc.stdout.strip()
             if sha:
                 return sha
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "git merge-base HEAD %s failed in %s; using %s as baseline: %s",
+            remote,
+            root,
+            remote,
+            exc,
+        )
     return remote
 
 _DERIVED_TESTS_PREFIX = "tests/"

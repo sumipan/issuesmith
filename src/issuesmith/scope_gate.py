@@ -9,6 +9,7 @@ paths beyond optional metrics append.
 from __future__ import annotations
 
 import fnmatch
+import logging
 import subprocess
 import sys
 import time
@@ -18,6 +19,8 @@ from pathlib import Path
 
 from issuesmith.config import IssuesmithConfig, ScopeGateConfig, get_config
 from issuesmith.metrics_events import append_event
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ScopeMeasure",
@@ -162,8 +165,12 @@ def record_p0_trip_metric(cfg: IssuesmithConfig, issue_number: int) -> None:
     }
     try:
         append_event(cfg.paths.metrics, record)
-    except Exception:  # noqa: BLE001 — metrics are best-effort, never fail the step
-        pass
+    except Exception as exc:  # noqa: BLE001 — metrics are best-effort, never fail the step
+        logger.debug(
+            "issue %s: recording scope_gate.p0_trip metric failed: %s",
+            issue_number,
+            exc,
+        )
 
 
 def _top_dir(path: str) -> str:

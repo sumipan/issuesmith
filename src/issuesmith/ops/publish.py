@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import logging
 import os
 import subprocess
 import sys
@@ -18,6 +19,8 @@ from issuesmith import scope_gate as _scope_gate
 from issuesmith.config import get_config
 from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
 from issuesmith.scope_gate import parse_allow_paths_from_ctx
+
+logger = logging.getLogger(__name__)
 
 RUNTIME_LOG_EXCLUDES: tuple[str, ...] = (
     "jobs/audit.jsonl",
@@ -392,8 +395,12 @@ def _ensure_rebased(
                 conflict_msg += (
                     f"\n\nConflicting commits on origin/{base_branch}:\n{log_result.stdout.strip()}"
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "rebase conflict on origin/%s: listing conflicting commits failed: %s",
+                base_branch,
+                exc,
+            )
     return PublishResult(
         status="REBASE_CONFLICT",
         stderr=conflict_msg,

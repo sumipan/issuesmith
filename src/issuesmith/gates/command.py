@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ from issuesmith.flaky_tests import (
 )
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -284,8 +287,14 @@ def _baseline_ref(root: Path, base_branch: str) -> str:
             sha = proc.stdout.strip()
             if sha:
                 return sha
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "git merge-base HEAD %s failed in %s; using %s as baseline: %s",
+            remote,
+            root,
+            remote,
+            exc,
+        )
     return remote
 
 

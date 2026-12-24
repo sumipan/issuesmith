@@ -9,6 +9,7 @@ reconcile() scans all open Issues for divergences.
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
@@ -21,6 +22,8 @@ from issuesmith.projection import IssueState
 
 if TYPE_CHECKING:
     from issuesmith.config import IssuesmithConfig
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Data types
@@ -340,7 +343,12 @@ def reconcile(
         label = f"{ns}:{ANDON_PREFIX}{kind}"
         try:
             andon_issues = client.list_issues(label=label, state="open")
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "reconcile: listing open issues with label %s failed; its andons are not counted: %s",
+                label,
+                exc,
+            )
             continue
         for ai in (andon_issues or []):
             if not isinstance(ai, dict):

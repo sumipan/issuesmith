@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sys
@@ -14,6 +15,8 @@ from typing import Literal
 from ghdag.dag import ENV_ATTEMPT, ENV_PREVIOUS_RESULT, ENV_REASON_PATH
 
 from issuesmith.config import StepConfig
+
+logger = logging.getLogger(__name__)
 
 _REDO_FENCE = "issuesmith-redo"
 _FENCE_CLOSE_LINE = re.compile(r"^```[ \t]*$", re.MULTILINE)
@@ -160,8 +163,12 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
             ap_raw = metadata.get("allow_paths", [])
             if isinstance(ap_raw, list) and ap_raw:
                 eval_context["allow_paths"] = "\n".join(f"- {p}" for p in ap_raw)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "issue %s: reading allow_paths from issue metadata failed; keeping the context value: %s",
+                context.get("issue_number"),
+                exc,
+            )
 
     issue_num = int(eval_context.get("issue_number") or "0")
     workflow = workflow_name(eval_context)

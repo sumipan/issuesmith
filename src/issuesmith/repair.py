@@ -15,6 +15,7 @@ because they need the same raise_andon / RetrySignal machinery.
 """
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -22,6 +23,8 @@ from typing import Any
 
 from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import Violation
+
+logger = logging.getLogger(__name__)
 
 
 def _violation_fingerprint(v) -> tuple[str, str, str]:
@@ -127,8 +130,13 @@ def apply_auto_fixes(
                     still_blocking.append(replaced)
                     source_gate[_violation_fingerprint(replaced)] = gate_id
                 continue
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning(
+                    "auto-fix by gate %s for %s raised; violation stays blocking: %s",
+                    gate_id,
+                    v.rule_id,
+                    exc,
+                )
         still_blocking.append(v)
 
     updated = RequiresResult(
