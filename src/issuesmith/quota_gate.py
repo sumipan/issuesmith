@@ -2,7 +2,7 @@
 
 ghdag dispatcher appends a ``github_rate_limit`` record to ``jobs/audit.jsonl`` for each
 API response (``X-RateLimit-Remaining`` / ``X-RateLimit-Reset``) via
-``ghdag.io.audit.write_rate_limit_audit``; the record kind is stored under ``event_type``.
+``ghdag.io.write_rate_limit_audit``; the record kind is stored under ``event_type``.
 This module reads the latest record and decides whether the remaining budget is too low
 to start new work. ``ForgePort.get_rate_limit()`` is not used because the local forge
 returns ``None``.

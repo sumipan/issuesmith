@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ghdag.forge import ForgePort, get_forge
-from ghdag.io import exec_jsonl
+from ghdag.io import check_idempotency
 
 from issuesmith.config import get_config
 from issuesmith.observe.jsonl import parse_jsonl_lines
@@ -87,11 +87,11 @@ def _idempotency_key(handler: str, issue: int, generation: int | None = None) ->
 
 def _idempotency_consumed(handler: str, issue: int) -> bool:
     key = _idempotency_key(handler, issue)
-    if not exec_jsonl.check_idempotency(_exec_path(), key):
+    if not check_idempotency(_exec_path(), key):
         return True
     if generation_keys_available():
         for gen in range(1, 16):
-            if not exec_jsonl.check_idempotency(_exec_path(), _idempotency_key(handler, issue, gen)):
+            if not check_idempotency(_exec_path(), _idempotency_key(handler, issue, gen)):
                 return True
     return False
 

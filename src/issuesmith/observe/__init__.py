@@ -900,7 +900,7 @@ def _detect_unstarted_tasks(
     obs_snapshot: ObserveSnapshot,
     now: datetime,
 ) -> list[ObserveEvent]:
-    from ghdag.io import done as ghdag_done
+    from ghdag.io import interpret_done, read_done_content
 
     if snapshot.observe_failure_watch_since is None:
         return []
@@ -932,8 +932,6 @@ def _detect_unstarted_tasks(
         dag_last_key[dag] = key
         dag_rows.setdefault(dag, []).append(row)
 
-    read_done_content = ghdag_done.read_done_content
-    interpret_done = ghdag_done.interpret_done
     first_seen_map = dict(snapshot.observe_unstarted_first_seen)
     ledger_sets: list[tuple[str, str]] = []
     ledger_remove: list[str] = []

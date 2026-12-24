@@ -35,7 +35,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
-from ghdag.config import project as ghdag_project
+from ghdag.config import resolve_settings
 from ghdag.dag import (
     PIPELINE_REPLY_BLOCK_FAILED,
     PIPELINE_WAIT_QUOTA,
@@ -904,7 +904,7 @@ def _allowed_models(engine: str) -> set[str] | None:
     None when unreadable (check skipped).
     """
     try:
-        models_path = ghdag_project.resolve_settings(_setting("REPO_ROOT")).llm_models
+        models_path = resolve_settings(_setting("REPO_ROOT")).llm_models
         if models_path is None:
             return None
         path = Path(models_path)

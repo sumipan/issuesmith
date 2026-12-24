@@ -34,6 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A `repair_limit` andon now recommends resuming from the nearest upstream step that writes code (`implement` for `review` and `verify`) instead of the failed step, which re-checked unchanged code. `resume_from_<failed step>` is still listed.
 - Milestone chains now close the parent once every child is terminal: as `completed` if any child merged, and as `not_planned` if none merged. A child closed as not planned no longer halts the chain.
 - Exec.jsonl idempotency keys with five parts, or with a non-decimal generation or issue, are no longer read as keys by observe, DAG state, diagnosis, or the develop hooks. An empty handler still yields its issue number in observe.
+- ghdag helpers are imported from package-level public names (`ghdag.io`, `ghdag.config`, `ghdag.status`), and the minimum ghdag version is now 0.167.0.
 
 ### Added
 

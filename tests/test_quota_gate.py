@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 
-from ghdag.io.audit import write_rate_limit_audit
+from ghdag.io import write_rate_limit_audit
 
 from issuesmith.quota_gate import is_github_api_low, read_github_api_state
 

@@ -543,12 +543,12 @@ def _run_ghdag_recover(
 
 def _read_step_statuses(issue: int, handler: str, workflow: str) -> list[StepStatus]:
     """Return steps for the current DAG run; raises on I/O or parse errors."""
-    from ghdag import status as ghdag_status
+    from ghdag.status import issue_status
     from ghdag.dag import running_uuids_from_queue_dir
 
     cfg = get_config()
     running = running_uuids_from_queue_dir(cfg.paths.exec_jsonl.parent)
-    result = ghdag_status.issue_status(
+    result = issue_status(
         issue,
         handler=handler,
         workflow=workflow,
@@ -720,12 +720,10 @@ def _format_blockers_message(
 
 def _write_step_mark_done(step: StepStatus) -> None:
     from ghdag.dag import DONE_SUCCESS
-    from ghdag.io import done
-
-    _mark_done_file = done.mark_done
+    from ghdag.io import mark_done
 
     cfg = get_config()
-    _mark_done_file(cfg.paths.done_dir, step.uuid, DONE_SUCCESS)
+    mark_done(cfg.paths.done_dir, step.uuid, DONE_SUCCESS)
     print(f"marked done: {step.step_name} ({step.uuid})", file=sys.stderr)
 
     if step.result_path:

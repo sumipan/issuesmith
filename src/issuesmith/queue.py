@@ -1681,12 +1681,12 @@ def _handler_key_consumed(handler: str, issue: int) -> bool:
     """
     if not _setting("EXEC_PATH").exists():
         return False
-    from ghdag.io import exec_jsonl
+    from ghdag.io import check_idempotency
 
     workflow = get_config().workflow_name()
     base = f"{workflow}:{handler}:{issue}"
     keys = [base] + [f"{base}:{gen}" for gen in range(1, _MAX_GENERATION_SCAN)]
-    return any(not exec_jsonl.check_idempotency(_setting("EXEC_PATH"), key) for key in keys)
+    return any(not check_idempotency(_setting("EXEC_PATH"), key) for key in keys)
 
 
 def _trigger_ghdag_redispatch(issue: int, handler: str, reason: str) -> int:

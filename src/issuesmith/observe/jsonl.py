@@ -7,7 +7,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from ghdag.io.exec_jsonl import parse_idempotency_key
+from ghdag.io import parse_idempotency_key
 
 logger = logging.getLogger(__name__)
 

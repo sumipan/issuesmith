@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-from ghdag import config as ghdag_config
+from ghdag.config import ghdag_task_records
 
 from issuesmith import env as env_vars
 from issuesmith.gate_registry import Violation
@@ -17,7 +17,7 @@ from issuesmith.observe.jsonl import parse_exec_key, parse_jsonl_lines
 
 def metrics_sink(default: Path) -> Path:
     """Return the ghdag task-records path when set, else ``default``."""
-    task_records = ghdag_config.env.ghdag_task_records()
+    task_records = ghdag_task_records()
     if task_records:
         return Path(task_records)
     return default
