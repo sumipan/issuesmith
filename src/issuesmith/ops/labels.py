@@ -315,11 +315,10 @@ def reconcile(
 ) -> list[dict[str, Any]]:
     """Scan all open Issues and report (or fix) managed-label divergences."""
     from issuesmith.andon import from_comment
-    from issuesmith.queue_store import QueueStore
 
     cfg = _config()
     ns = cfg.label_namespace
-    store = QueueStore()
+    store = _queue_store_for_config(cfg)
     snap = store.snapshot()
 
     in_flight_issues = {
