@@ -33,7 +33,7 @@ import sys
 import tempfile
 import traceback
 from collections import Counter
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,7 +50,6 @@ from issuesmith.contract import Andon, LabelWriteForbidden, StepContext, StepRes
 from issuesmith.engine import RetrySignal, emit_pipeline_reply, write_reply_block
 from issuesmith.forge_guard import guard_step_forge
 from issuesmith.gate_registry import Violation
-from issuesmith.ops.labels import add_attention
 from issuesmith.scope_gate import parse_allow_paths_from_ctx
 
 _step_body_active: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -64,9 +63,23 @@ def step_body_active() -> bool:
 
 logger = logging.getLogger(__name__)
 
-_cfg = get_config()
-REPO_ROOT = _cfg.root
-TEMPLATE_DIR = _cfg.paths.template_dir
+_LAZY_SETTINGS: dict[str, Callable[[Any], Any]] = {
+    "REPO_ROOT": lambda c: c.root,
+    "TEMPLATE_DIR": lambda c: c.paths.template_dir,
+}
+
+
+def __getattr__(name: str) -> Any:
+    try:
+        resolver = _LAZY_SETTINGS[name]
+    except KeyError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+    return resolver(get_config())
+
+
+def _setting(name: str) -> Any:
+    return _LAZY_SETTINGS[name](get_config())
+
 
 # None = use get_config().steps. Tests may set a dict (incl. {}) to override.
 _STEP_MODULES: dict[str, str] | None = None
@@ -140,7 +153,7 @@ def parse_context(args: list[str]) -> dict[str, str]:
 
 def render(step_id: str, context: dict[str, str], template_dir: Path | None = None) -> tuple[str, str]:
     """Render the template with ghdag semantics; return (body, first 12 hex of the template sha256)."""
-    template_path = (template_dir or TEMPLATE_DIR) / f"{step_id}.md"
+    template_path = (template_dir or _setting("TEMPLATE_DIR")) / f"{step_id}.md"
     if not template_path.exists():
         raise FileNotFoundError(f"template file not found: {template_path}")
     text = template_path.read_text(encoding="utf-8")
@@ -304,7 +317,7 @@ def _run_bash_step(step_id: str, context: dict[str, str]) -> int:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(body)
-        proc = subprocess.run(["bash", "-o", "pipefail", path], cwd=str(REPO_ROOT))
+        proc = subprocess.run(["bash", "-o", "pipefail", path], cwd=str(_setting("REPO_ROOT")))
         return proc.returncode
     finally:
         try:
@@ -2014,6 +2027,9 @@ def _handle_retry_signal(
     role = getattr(sig, "role", "") or ""
     cause = getattr(sig, "cause", "") or ""
     if issue_number:
+        # Imported here: ops.labels reads config at import time.
+        from issuesmith.ops.labels import add_attention
+
         add_attention(get_forge(), issue_number, waiting=True)
     if cause in _WAIT_SLOT_CAUSES and sig.engines:
         engines = sorted(set(sig.engines))
@@ -2168,7 +2184,7 @@ def main(argv: list[str]) -> int:
                 "add the step to issuesmith.yaml or provide its template under workflows/",
             )
             if step_id not in get_config().steps:
-                template_path = TEMPLATE_DIR / f"{step_id}.md"
+                template_path = _setting("TEMPLATE_DIR") / f"{step_id}.md"
                 summary = (
                     f"step {step_id} is not in config.steps and "
                     f"template {template_path} was not found"

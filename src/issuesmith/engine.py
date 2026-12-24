@@ -103,16 +103,6 @@ def _configured_engine_roles() -> frozenset[str] | None:
     )
 
 
-_cfg = get_config()
-_configured_roles = _configured_engine_roles()
-REPO_ROOT = _cfg.root
-WORKFLOW_FILE = _cfg.paths.workflow
-STATE_FILE = _cfg.paths.engine_state
-LEGACY_STATE_FILE = REPO_ROOT / ".issuesmith-engine"
-# jobs/metrics.jsonl is JSONL with the same schema as ghdag MetricsRecorder.
-METRICS_FILE = _cfg.paths.metrics
-QUOTA_STATE_PATH = _cfg.paths.quota_state
-
 _LLM_GITHUB_ENV_DENY = (
     "GITHUB_TOKEN",
     "GH_TOKEN",
@@ -122,9 +112,6 @@ _LLM_GITHUB_ENV_DENY = (
 
 _ENGINE_TRANSIENT_PAUSE_SEC = 600
 _GUARDED_TRANSIENT_MAX = 3
-_GUARDED_TRANSIENT_STATE_FILE = QUOTA_STATE_PATH.with_name(
-    "engine-transient-retries.json"
-)
 
 
 @contextmanager
@@ -374,25 +361,70 @@ _PERMISSION_OVERRIDES: dict[str, Permission] = {
 }
 
 def _role_in_config(role: str) -> bool:
-    return _configured_roles is None or role in _configured_roles
+    roles = _configured_engine_roles()
+    return roles is None or role in roles
 
 
-HEAVY_ROUTES: dict[str, tuple[tuple[str, str], ...]] = {
-    role: role_cfg.heavy
-    for role, role_cfg in _cfg.engines.items()
-    if _role_in_config(role)
+def _heavy_routes() -> dict[str, tuple[tuple[str, str], ...]]:
+    return {
+        role: role_cfg.heavy
+        for role, role_cfg in get_config().engines.items()
+        if _role_in_config(role)
+    }
+
+
+def _light_routes() -> dict[str, tuple[tuple[str, str], ...] | None]:
+    return {
+        role: role_cfg.light
+        for role, role_cfg in get_config().engines.items()
+        if _role_in_config(role)
+    }
+
+
+def _role_engines() -> dict[str, tuple[str, ...]]:
+    return {
+        role: tuple(engine for engine, _ in routes)
+        for role, routes in _heavy_routes().items()
+    }
+
+
+def _default_timeouts() -> dict[str, float]:
+    return {
+        role: float(role_cfg.timeout_sec)
+        for role, role_cfg in get_config().engines.items()
+        if _role_in_config(role)
+    }
+
+
+_LAZY_SETTINGS: dict[str, Callable[[Any], Any]] = {
+    "REPO_ROOT": lambda c: c.root,
+    "WORKFLOW_FILE": lambda c: c.paths.workflow,
+    "STATE_FILE": lambda c: c.paths.engine_state,
+    "LEGACY_STATE_FILE": lambda c: c.root / ".issuesmith-engine",
+    # jobs/metrics.jsonl is JSONL with the same schema as ghdag MetricsRecorder.
+    "METRICS_FILE": lambda c: c.paths.metrics,
+    "QUOTA_STATE_PATH": lambda c: c.paths.quota_state,
+    "_GUARDED_TRANSIENT_STATE_FILE": lambda c: c.paths.quota_state.with_name(
+        "engine-transient-retries.json"
+    ),
+    "HEAVY_ROUTES": lambda c: _heavy_routes(),
+    "LIGHT_ROUTES": lambda c: _light_routes(),
+    "ROLE_ENGINES": lambda c: _role_engines(),
+    "DEFAULT_TIMEOUTS": lambda c: _default_timeouts(),
 }
 
-LIGHT_ROUTES: dict[str, tuple[tuple[str, str], ...] | None] = {
-    role: role_cfg.light
-    for role, role_cfg in _cfg.engines.items()
-    if _role_in_config(role)
-}
 
-ROLE_ENGINES: dict[str, tuple[str, ...]] = {
-    role: tuple(engine for engine, _ in HEAVY_ROUTES[role])
-    for role in HEAVY_ROUTES
-}
+def __getattr__(name: str) -> Any:
+    try:
+        resolver = _LAZY_SETTINGS[name]
+    except KeyError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+    return resolver(get_config())
+
+
+def _setting(name: str) -> Any:
+    return _LAZY_SETTINGS[name](get_config())
+
 
 TIERS = frozenset({"light", "heavy"})
 
@@ -403,12 +435,6 @@ def _module_declared_step_ids() -> frozenset[str]:
     return frozenset(sid for sid, step in steps.items() if step.module)
 
 
-# Guard against runaway agent sessions: 3-5x the observed wall time (a few hundred seconds).
-DEFAULT_TIMEOUTS: dict[str, float] = {
-    role: float(role_cfg.timeout_sec)
-    for role, role_cfg in _cfg.engines.items()
-    if _configured_roles is None or role in _configured_roles
-}
 # Rate-limit pause lifetime; written as resume_at so the pause auto-releases.
 _DEFAULT_PAUSE_TTL_SEC = 3600
 DEFAULT_PAUSE_TTL_SEC = _DEFAULT_PAUSE_TTL_SEC
@@ -522,12 +548,12 @@ def _yaml_loader() -> YAML:
 
 
 def _default_engine_for_role(role: str) -> str:
-    engine, _model = HEAVY_ROUTES[role][0]
+    engine, _model = _setting("HEAVY_ROUTES")[role][0]
     return engine
 
 
 def _heavy_model_for(role: str, engine: str) -> str:
-    for eng, model in HEAVY_ROUTES[role]:
+    for eng, model in _setting("HEAVY_ROUTES")[role]:
         if eng == engine:
             return model
     raise KeyError(f"no heavy route entry for {role!r} engine {engine!r}")
@@ -535,8 +561,8 @@ def _heavy_model_for(role: str, engine: str) -> str:
 
 def _default_state() -> dict[str, dict[str, str]]:
     result: dict[str, dict[str, str]] = {}
-    for role in ROLE_ENGINES:
-        eng, mod = HEAVY_ROUTES[role][0]
+    for role in _setting("ROLE_ENGINES"):
+        eng, mod = _setting("HEAVY_ROUTES")[role][0]
         result[role] = {"engine": eng, "model": mod}
     return result
 
@@ -553,8 +579,8 @@ def _engine_state_path_explicit() -> bool:
 def _state_source_label(state_path: Path | None) -> str:
     if state_path is None:
         return "default"
-    if state_path == LEGACY_STATE_FILE:
-        return f"legacy:{LEGACY_STATE_FILE}"
+    if state_path == _setting("LEGACY_STATE_FILE"):
+        return f"legacy:{_setting("LEGACY_STATE_FILE")}"
     return f"paths.engine_state:{state_path}"
 
 
@@ -571,7 +597,7 @@ def _validate_state(data: Any) -> dict[str, dict[str, Any]]:
 
     normalized: dict[str, dict[str, Any]] = {}
     defaults = _default_state()
-    for role, allowed_engines in ROLE_ENGINES.items():
+    for role, allowed_engines in _setting("ROLE_ENGINES").items():
         if role not in data:
             normalized[role] = dict(defaults[role])
             continue
@@ -616,11 +642,11 @@ def _validate_state(data: Any) -> dict[str, dict[str, Any]]:
 
 def _resolve_state_path() -> Path | None:
     if _engine_state_path_explicit():
-        return STATE_FILE if STATE_FILE.exists() else None
-    if STATE_FILE.exists():
-        return STATE_FILE
-    if LEGACY_STATE_FILE.exists():
-        return LEGACY_STATE_FILE
+        return _setting("STATE_FILE") if _setting("STATE_FILE").exists() else None
+    if _setting("STATE_FILE").exists():
+        return _setting("STATE_FILE")
+    if _setting("LEGACY_STATE_FILE").exists():
+        return _setting("LEGACY_STATE_FILE")
     return None
 
 
@@ -695,8 +721,8 @@ def _build_role_route(
     )
     selected_light = str(from_state).strip() if from_state else None
     return build_route(
-        heavy=HEAVY_ROUTES[role],
-        light=LIGHT_ROUTES[role],
+        heavy=_setting("HEAVY_ROUTES")[role],
+        light=_setting("LIGHT_ROUTES")[role],
         selected_engine=selection.engine,
         selected_model=selection.model,
         selected_light_model=selected_light,
@@ -709,7 +735,7 @@ def _build_role_route(
 def _paused_engines(role: str, *snapshots: Any) -> frozenset[str]:
     return frozenset(
         engine
-        for engine in ROLE_ENGINES[role]
+        for engine in _setting("ROLE_ENGINES")[role]
         if _engine_paused(engine, *snapshots)
     )
 
@@ -721,7 +747,7 @@ def _effective_light_model(
     from_state = selected.get("light_model")
     if from_state:
         return str(from_state), "state"
-    light_route = LIGHT_ROUTES.get(role)
+    light_route = _setting("LIGHT_ROUTES").get(role)
     if light_route:
         for eng, model in light_route:
             if eng == engine:
@@ -787,7 +813,7 @@ def light_model_errors(state: dict[str, dict[str, Any]] | None = None) -> list[s
     state = state if state is not None else load_state()
     errors: list[str] = []
 
-    for role, light_route in sorted(LIGHT_ROUTES.items()):
+    for role, light_route in sorted(_setting("LIGHT_ROUTES").items()):
         if not light_route:
             continue
         for eng, model in light_route:
@@ -801,7 +827,7 @@ def light_model_errors(state: dict[str, dict[str, Any]] | None = None) -> list[s
             )
 
     # state overrides (existing behavior kept)
-    for role in ROLE_ENGINES:
+    for role in _setting("ROLE_ENGINES"):
         selected = state[role]
         eng = str(selected["engine"])
         from_state = selected.get("light_model")
@@ -840,7 +866,7 @@ def _iter_steps(workflow: dict[str, Any]):
 
 def _load_workflow() -> dict[str, Any]:
     yaml = _yaml_loader()
-    with WORKFLOW_FILE.open(encoding="utf-8") as stream:
+    with _setting("WORKFLOW_FILE").open(encoding="utf-8") as stream:
         data = yaml.load(stream)
     if not isinstance(data, dict):
         raise ConfigError(
@@ -853,8 +879,8 @@ def _load_workflow() -> dict[str, Any]:
 def switch_role(
     role: str, engine: str, model: str | None, light_model: str | None = None
 ) -> int:
-    if engine not in ROLE_ENGINES[role]:
-        allowed = ", ".join(sorted(ROLE_ENGINES[role]))
+    if engine not in _setting("ROLE_ENGINES")[role]:
+        allowed = ", ".join(sorted(_setting("ROLE_ENGINES")[role]))
         raise InvalidValueError(
             f"{role} engine must be one of: {allowed}",
             hint=f"choose one of: {allowed}",
@@ -874,7 +900,7 @@ def switch_role(
     state[role] = entry
     validated = _validate_state(state)
 
-    _atomic_yaml_write(STATE_FILE, validated)
+    _atomic_yaml_write(_setting("STATE_FILE"), validated)
     return 0
 
 
@@ -896,12 +922,12 @@ def _cursor_models() -> set[str]:
 
 
 def _allowed_models(engine: str) -> set[str] | None:
-    """Return the ghdag model allowlist for engine (resolved from REPO_ROOT/.ghdag).
+    """Return the ghdag model allowlist for engine (resolved from the config root/.ghdag).
 
     None when unreadable (check skipped).
     """
     try:
-        models_path = ghdag_project.resolve_settings(REPO_ROOT).llm_models
+        models_path = ghdag_project.resolve_settings(_setting("REPO_ROOT")).llm_models
         if models_path is None:
             return None
         path = Path(models_path)
@@ -920,7 +946,7 @@ def check_state() -> list[str]:
     errors: list[str] = []
     command_for_engine = {"claude": "claude", "codex": "codex", "cursor": "agent"}
     state = load_state()
-    for role in ROLE_ENGINES:
+    for role in _setting("ROLE_ENGINES"):
         selection = resolve(role)
         command = command_for_engine[selection.engine]
         if shutil.which(command) is None:
@@ -928,7 +954,7 @@ def check_state() -> list[str]:
 
     errors.extend(light_model_errors(state))
 
-    if "implementation" in ROLE_ENGINES:
+    if "implementation" in _setting("ROLE_ENGINES"):
         implementation = resolve("implementation")
         if implementation.engine == "cursor" and shutil.which("agent") is not None:
             try:
@@ -1001,7 +1027,7 @@ def _working_directory(cwd: str | None) -> Path | None:
         return None
     path = Path(cwd)
     if not path.is_absolute():
-        path = REPO_ROOT / path
+        path = _setting("REPO_ROOT") / path
     path = path.resolve()
     if not path.is_dir():
         raise InvalidValueError(
@@ -1031,7 +1057,7 @@ def _resolve_timeout_sec(role: str) -> float:
                 f"[issuesmith-engine] ignoring invalid {TIMEOUT_ENV_VAR}={override}",
                 file=sys.stderr,
             )
-    return DEFAULT_TIMEOUTS[role]
+    return _setting("DEFAULT_TIMEOUTS")[role]
 
 
 def _failure_class_from_value(value: str) -> FailureClass | None:
@@ -1153,7 +1179,7 @@ def _raise_engine_transient(
     quota_gate: QuotaGate | None = None,
 ) -> None:
     """Pause the engine briefly and schedule a quota-gated retry (#6604, #7397)."""
-    gate = quota_gate if quota_gate is not None else task_quota(QUOTA_STATE_PATH)
+    gate = quota_gate if quota_gate is not None else task_quota(_setting("QUOTA_STATE_PATH"))
     now = datetime.now(timezone.utc)
     resume_at = now + timedelta(seconds=_ENGINE_TRANSIENT_PAUSE_SEC)
     gate.report(
@@ -1173,7 +1199,7 @@ def _guarded_transient_key(task_uuid: str, template: str) -> str:
 
 
 def _load_guarded_transient_state() -> dict[str, int]:
-    path = _GUARDED_TRANSIENT_STATE_FILE
+    path = _setting("_GUARDED_TRANSIENT_STATE_FILE")
     if not path.is_file():
         return {}
     try:
@@ -1225,7 +1251,7 @@ def _write_guarded_transient_state_unlocked(
 
 
 def _increment_guarded_transient_count(task_uuid: str, template: str) -> int:
-    path = _GUARDED_TRANSIENT_STATE_FILE
+    path = _setting("_GUARDED_TRANSIENT_STATE_FILE")
     path.parent.mkdir(parents=True, exist_ok=True)
     key = _guarded_transient_key(task_uuid, template)
     with path.open("a+", encoding="utf-8") as fh:
@@ -1242,7 +1268,7 @@ def _increment_guarded_transient_count(task_uuid: str, template: str) -> int:
 
 
 def _clear_transient_count(key: str) -> None:
-    path = _GUARDED_TRANSIENT_STATE_FILE
+    path = _setting("_GUARDED_TRANSIENT_STATE_FILE")
     if not path.is_file():
         return
     with path.open("a+", encoding="utf-8") as fh:
@@ -1335,8 +1361,8 @@ def _execute(
             engine_used=None,
         )
     if engine is not None:
-        if engine not in ROLE_ENGINES[role]:
-            allowed = ", ".join(sorted(ROLE_ENGINES[role]))
+        if engine not in _setting("ROLE_ENGINES")[role]:
+            allowed = ", ".join(sorted(_setting("ROLE_ENGINES")[role]))
             raise InvalidValueError(
                 f"{role} engine must be one of: {allowed}",
                 hint=f"choose one of: {allowed}",
@@ -1372,7 +1398,7 @@ def _execute(
     total_deadline = started_mono + float(timeout_sec)
 
     # global quota: read + write (call / rate_limit_detected) and pause checks
-    quota_gate = task_quota(QUOTA_STATE_PATH)
+    quota_gate = task_quota(_setting("QUOTA_STATE_PATH"))
     quota_snap = quota_gate.snapshot()
     paused = _paused_engines(role, quota_snap)
     llm_route = _build_role_route(role, selection, tier, paused)
@@ -2642,7 +2668,7 @@ def run_verified(
 
 def _cmd_clear(args: argparse.Namespace) -> int:
     observed = datetime.now(timezone.utc)
-    gate = QuotaGate(state_path=QUOTA_STATE_PATH)
+    gate = QuotaGate(state_path=_setting("QUOTA_STATE_PATH"))
     kind = getattr(args, "kind", None)
     if kind:
         gate.clear(engine=args.engine, observed_at=observed, kind=kind)
@@ -2680,32 +2706,32 @@ def _build_parser() -> argparse.ArgumentParser:
     clear_parser.set_defaults(func=_cmd_clear)
 
     switch_parser = subparsers.add_parser("switch", help="switch one role")
-    switch_parser.add_argument("role", choices=tuple(ROLE_ENGINES))
+    switch_parser.add_argument("role", choices=tuple(_setting("ROLE_ENGINES")))
     switch_parser.add_argument("engine")
     switch_parser.add_argument("--model")
     switch_parser.add_argument("--light-model")
 
     resolve_parser = subparsers.add_parser("resolve", help=argparse.SUPPRESS)
-    resolve_parser.add_argument("role", choices=tuple(ROLE_ENGINES))
+    resolve_parser.add_argument("role", choices=tuple(_setting("ROLE_ENGINES")))
     resolve_parser.add_argument("--field", choices=("engine", "model"))
     resolve_parser.add_argument("--tier", choices=tuple(sorted(TIERS)))
 
     run_parser = subparsers.add_parser("run", help=argparse.SUPPRESS)
-    run_parser.add_argument("role", choices=tuple(ROLE_ENGINES))
+    run_parser.add_argument("role", choices=tuple(_setting("ROLE_ENGINES")))
     run_parser.add_argument("template_path")
     run_parser.add_argument("--cwd")
     run_parser.add_argument("--tier", choices=tuple(sorted(TIERS)))
     run_parser.add_argument("variables", nargs="*")
 
     exec_parser = subparsers.add_parser("exec", help=argparse.SUPPRESS)
-    exec_parser.add_argument("role", choices=tuple(ROLE_ENGINES))
+    exec_parser.add_argument("role", choices=tuple(_setting("ROLE_ENGINES")))
     exec_parser.add_argument("input_path")
     exec_parser.add_argument("--cwd")
     exec_parser.add_argument("--tier", choices=tuple(sorted(TIERS)))
     exec_parser.add_argument("--engine")
 
     guarded_parser = subparsers.add_parser("run-guarded", help=argparse.SUPPRESS)
-    guarded_parser.add_argument("role", choices=tuple(ROLE_ENGINES))
+    guarded_parser.add_argument("role", choices=tuple(_setting("ROLE_ENGINES")))
     guarded_parser.add_argument("template_path")
     guarded_parser.add_argument("--cwd")
     guarded_parser.add_argument("--tier", choices=tuple(sorted(TIERS)))
@@ -2716,7 +2742,7 @@ def _build_parser() -> argparse.ArgumentParser:
     guarded_parser.add_argument("variables", nargs="*")
 
     verified_parser = subparsers.add_parser("run-verified", help=argparse.SUPPRESS)
-    verified_parser.add_argument("role", choices=tuple(ROLE_ENGINES))
+    verified_parser.add_argument("role", choices=tuple(_setting("ROLE_ENGINES")))
     verified_parser.add_argument("template_path")
     verified_parser.add_argument("--cwd")
     verified_parser.add_argument("--tier", choices=tuple(sorted(TIERS)))
@@ -2745,14 +2771,14 @@ def main(argv: list[str] | None = None) -> int:
                             "engine": selection.engine,
                             "model": selection.model,
                         }
-                        for role in ROLE_ENGINES
+                        for role in _setting("ROLE_ENGINES")
                         for selection in [resolve(role)]
                     ],
                 }
                 print(json.dumps(payload, ensure_ascii=False))
                 return 0
             print(f"state_source\t{state_source_label()}")
-            for role in ROLE_ENGINES:
+            for role in _setting("ROLE_ENGINES"):
                 selection = resolve(role)
                 print(f"{role}\t{selection.engine}\t{selection.model}")
             return 0

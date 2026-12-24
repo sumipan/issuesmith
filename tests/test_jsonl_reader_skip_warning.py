@@ -45,10 +45,6 @@ def _call(reader, path, tmp_path, monkeypatch, pytestconfig):
     jobs.mkdir(parents=True, exist_ok=True)
     if reader in _CONFIG_READERS:
         _bind_exec(monkeypatch, pytestconfig, path)
-    if reader == "iter_exec":
-        import issuesmith.queue as queue_mod
-
-        monkeypatch.setattr(queue_mod, "EXEC_PATH", path)
     if reader == "dispatch_records":
         from issuesmith.resume import _dispatch_records_for_handler
 

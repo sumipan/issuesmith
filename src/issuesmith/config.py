@@ -747,10 +747,22 @@ def load_config(path: Path | None = None) -> IssuesmithConfig:
     """
     resolved = _resolve_config_path(path)
     if resolved is None:
-        root = _PACKAGE_FILE.parents[2]
-        return _build_config({}, root=root)
-    data = _read_yaml(resolved)
-    return _build_config(data, root=resolved.parent.resolve())
+        raise ConfigError(
+            f"no config file found: {_CONFIG_ENV} is unset, no {_CONFIG_FILENAME} "
+            f"at or above {Path.cwd()}, and no package fallback at "
+            f"{_package_fallback_yaml()}",
+            code="NOT_FOUND",
+            hint=f"set {_CONFIG_ENV} or create {_CONFIG_FILENAME} in the working directory",
+        )
+    try:
+        data = _read_yaml(resolved)
+        return _build_config(data, root=resolved.parent.resolve())
+    except ConfigError as exc:
+        raise ConfigError(
+            f"{exc.message} (config: {resolved})",
+            hint=exc.hint,
+            code=exc.code,
+        ) from exc
 
 
 def _resolve_config_path(path: Path | None) -> Path | None:

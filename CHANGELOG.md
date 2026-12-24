@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Milestone chain children whose dependencies section lists open issues are no longer enqueued for implementation until those issues close.
+- Importing `issuesmith.queue_store`, `issuesmith.lanes`, `issuesmith.queue`, `issuesmith.engine` and `issuesmith.ops.dispatch` no longer loads config. A config load error now names the file it read.
 
 ## 0.246.0 - 2026-12-24
 

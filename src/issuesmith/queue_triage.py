@@ -10,9 +10,9 @@ from typing import Any, Literal
 
 import yaml
 
+from issuesmith.config import get_config
 from issuesmith.contract import parse_frontmatter_fields, validate_frontmatter
 from issuesmith.queue_store import (
-    DEFAULT_SEED_PATH,
     PRIORITY_RANK,
     QueueRequest,
 )
@@ -277,7 +277,7 @@ def apply_priority_bucket_order(
 
 
 def load_seed_entries(path: Path | None = None) -> list[dict[str, Any]]:
-    seed_path = path or DEFAULT_SEED_PATH
+    seed_path = path or get_config().paths.seed
     if not seed_path.exists():
         return []
     data = yaml.safe_load(seed_path.read_text(encoding="utf-8")) or {}
@@ -318,7 +318,7 @@ def load_seed_entries(path: Path | None = None) -> list[dict[str, Any]]:
 
 
 def seed_window(path: Path | None = None) -> tuple[str, str, int]:
-    seed_path = path or DEFAULT_SEED_PATH
+    seed_path = path or get_config().paths.seed
     start, end, idle = "01:00", "07:00", 5
     if not seed_path.exists():
         return start, end, idle
@@ -335,7 +335,7 @@ def seed_window(path: Path | None = None) -> tuple[str, str, int]:
 
 def seed_extra_sources(path: Path | None = None) -> frozenset[str]:
     """Queue ``source`` values that dispatch only inside the seed night window."""
-    seed_path = path or DEFAULT_SEED_PATH
+    seed_path = path or get_config().paths.seed
     if not seed_path.exists():
         return frozenset()
     data = yaml.safe_load(seed_path.read_text(encoding="utf-8")) or {}

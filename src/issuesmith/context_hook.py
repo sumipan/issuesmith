@@ -36,7 +36,7 @@ from issuesmith.branch_reuse import find_reusable_branch
 from issuesmith.branch_reuse import is_base_recorded as _is_base_recorded
 from issuesmith.branch_reuse import previous_commits as _prev_commits
 from issuesmith.cli_errors import fail
-from issuesmith.config import ConfigError, get_config
+from issuesmith.config import get_config
 from issuesmith.errors import IssuesmithError
 
 logger = logging.getLogger(__name__)
@@ -94,13 +94,8 @@ _REPO_ROOT: str = ""
 _WORKTREES_REL: str = ""
 _EXTERNAL_REL: str = ""
 
-# Frozen on first successful config load in this interpreter (see SUPPORTED_REPOS).
-# Import must stay light when ISSUESMITH_CONFIG is incomplete: ConfigError → leave None.
+# Test override slot; None resolves via get_config() at call time.
 _SUPPORTED_REPOS: set[str] | None = None
-try:
-    _SUPPORTED_REPOS = set(get_config().supported_repos)
-except ConfigError:
-    pass
 
 
 def _supported_repos() -> set[str]:

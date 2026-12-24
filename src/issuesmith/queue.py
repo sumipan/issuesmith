@@ -9,7 +9,7 @@ import logging
 import re
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time, timezone
 from pathlib import Path
@@ -36,7 +36,6 @@ from issuesmith.milestone import _list_scope_milestone_parents, advance_mileston
 from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.projection import issue_progress
 from issuesmith.queue_store import (
-    DEFAULT_SEED_PATH,
     PRIORITY_RANK,
     EnqueueResult,
     QueueBlock,
@@ -65,17 +64,23 @@ from issuesmith.targets import normalize_allow_paths
 
 logger = logging.getLogger(__name__)
 
-_cfg = get_config()
-TZ = ZoneInfo(_cfg.timezone)
-REPO = _cfg.repo
-
-REPO_ROOT = _cfg.root
-JOBS_DIR = _cfg.paths.exec_jsonl.parent
-
 _DEPS_NOT_SATISFIED = "dependencies not satisfied"
-DONE_DIR = _cfg.paths.done_dir
-EXEC_PATH = _cfg.paths.exec_jsonl
-QUOTA_STATE_PATH = _cfg.paths.quota_state
+
+_LAZY_SETTINGS: dict[str, Callable[[IssuesmithConfig], Any]] = {
+    "TZ": lambda c: ZoneInfo(c.timezone),
+    "REPO": lambda c: c.repo,
+    "REPO_ROOT": lambda c: c.root,
+    "JOBS_DIR": lambda c: c.paths.exec_jsonl.parent,
+    "DONE_DIR": lambda c: c.paths.done_dir,
+    "EXEC_PATH": lambda c: c.paths.exec_jsonl,
+    "QUOTA_STATE_PATH": lambda c: c.paths.quota_state,
+    "ENGINE_STATE_PATH": lambda c: c.paths.engine_state,
+}
+
+
+def _setting(name: str) -> Any:
+    return _LAZY_SETTINGS[name](get_config())
+
 
 WAITING_DEPS_REASON = "waiting_deps"
 
@@ -166,6 +171,8 @@ def _phase_role_map() -> dict[str, str]:
 def __getattr__(name: str) -> Any:
     if name == "PHASE_ROLE":
         return _phase_role_map()
+    if name in _LAZY_SETTINGS:
+        return _setting(name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -246,7 +253,7 @@ def _plan_entry_to_dict(entry: PlanEntry) -> dict[str, Any]:
 
 def _now_local() -> datetime:
     """Return the current time in the configured timezone."""
-    return datetime.now(TZ)
+    return datetime.now(_setting("TZ"))
 
 
 def _parse_hhmm(value: str) -> time:
@@ -288,12 +295,12 @@ def _iter_issuesmith_exec_records() -> list[tuple[str, int | None]]:
     ``issuesmith:impl:2969``). issue_number is None when the last element is not a
     number (currently issuesmith-prefixed keys always end with the issue number).
     """
-    if not EXEC_PATH.exists():
+    if not _setting("EXEC_PATH").exists():
         return []
     prefix = f"{get_config().label_namespace}:"
     records: list[tuple[str, int | None]] = []
-    text = EXEC_PATH.read_text(encoding="utf-8")
-    for row in parse_jsonl_lines(text, EXEC_PATH):
+    text = _setting("EXEC_PATH").read_text(encoding="utf-8")
+    for row in parse_jsonl_lines(text, _setting("EXEC_PATH")):
         if not isinstance(row, dict):
             continue
         idempotency_key = str(row.get("idempotency_key", ""))
@@ -313,7 +320,7 @@ def _issue_has_incomplete_exec(issue_number: int) -> bool:
     for uuid, issue in _iter_issuesmith_exec_records():
         if issue != issue_number:
             continue
-        if not (DONE_DIR / uuid).exists():
+        if not (_setting("DONE_DIR") / uuid).exists():
             return True
     return False
 
@@ -328,15 +335,15 @@ def _issue_exec_all_done(issue_number: int) -> bool:
         if issue != issue_number:
             continue
         found = True
-        if not (DONE_DIR / uuid).exists():
+        if not (_setting("DONE_DIR") / uuid).exists():
             return False
     return found
 
 
 def _latest_done_mtime() -> float | None:
-    if not DONE_DIR.exists():
+    if not _setting("DONE_DIR").exists():
         return None
-    mtimes = [p.stat().st_mtime for p in DONE_DIR.iterdir() if p.is_file()]
+    mtimes = [p.stat().st_mtime for p in _setting("DONE_DIR").iterdir() if p.is_file()]
     if not mtimes:
         return None
     return max(mtimes)
@@ -348,7 +355,7 @@ def _issuesmith_latest_done_mtime() -> float | None:
         return None
     mtimes: list[float] = []
     for uuid in uuids:
-        done_path = DONE_DIR / uuid
+        done_path = _setting("DONE_DIR") / uuid
         if done_path.exists():
             mtimes.append(done_path.stat().st_mtime)
     if not mtimes:
@@ -360,7 +367,7 @@ def _pipeline_idle_enough(idle_minutes: int, now: datetime) -> bool:
     """Legacy idle helper (no in-flight awareness). Prefer _pipeline_idle_enough_v2."""
     uuids = _iter_issuesmith_exec_uuids()
     for uuid in uuids:
-        if not (DONE_DIR / uuid).exists():
+        if not (_setting("DONE_DIR") / uuid).exists():
             return False
     latest = _latest_done_mtime()
     if latest is None:
@@ -376,7 +383,7 @@ def _pipeline_idle_enough_v2(
         return False
     uuids = _iter_issuesmith_exec_uuids()
     for uuid in uuids:
-        if not (DONE_DIR / uuid).exists():
+        if not (_setting("DONE_DIR") / uuid).exists():
             return False
     latest = _issuesmith_latest_done_mtime()
     if latest is None:
@@ -412,9 +419,9 @@ def _dispatch_pipeline_ready(
     for uuid, issue_number in _iter_issuesmith_exec_records():
         if issue_number in in_flight_issues:
             continue
-        if not (DONE_DIR / uuid).exists():
+        if not (_setting("DONE_DIR") / uuid).exists():
             if dag_states is None:
-                dag_states = load_dag_states(EXEC_PATH, DONE_DIR, DONE_DIR.parent / "running")
+                dag_states = load_dag_states(_setting("EXEC_PATH"), _setting("DONE_DIR"), _setting("DONE_DIR").parent / "running")
             state = dag_states.get(issue_number) if issue_number is not None else None
             if state is not None and state.status == "running":
                 continue
@@ -428,9 +435,6 @@ def _dispatch_pipeline_ready(
     return elapsed >= idle_minutes * 60
 
 
-ENGINE_STATE_PATH = _cfg.paths.engine_state
-
-
 @dataclass(frozen=True)
 class RoleEngineSelection:
     selected_engine: str | None
@@ -438,7 +442,7 @@ class RoleEngineSelection:
 
 
 def _quota_snapshot(quota_path: Path | None = None) -> QuotaSnapshot:
-    resolved = quota_path or QUOTA_STATE_PATH
+    resolved = quota_path or _setting("QUOTA_STATE_PATH")
     return QuotaGate(state_path=resolved, pause_ttl_seconds=None).snapshot()
 
 
@@ -449,7 +453,7 @@ def _paused_engine_names(snapshot: QuotaSnapshot) -> frozenset[str]:
 
 
 def _read_engine_state_raw(engine_state_path: Path | None = None) -> dict[str, Any] | None:
-    path = engine_state_path or ENGINE_STATE_PATH
+    path = engine_state_path or _setting("ENGINE_STATE_PATH")
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
@@ -924,7 +928,7 @@ def _issue_dag_live(issue_number: int) -> bool:
     from issuesmith.observe.dag_state import load_dag_states
 
     try:
-        dag_states = load_dag_states(EXEC_PATH, DONE_DIR, DONE_DIR.parent / "running")
+        dag_states = load_dag_states(_setting("EXEC_PATH"), _setting("DONE_DIR"), _setting("DONE_DIR").parent / "running")
     except Exception:
         return True
     state = dag_states.get(issue_number)
@@ -1417,7 +1421,7 @@ def _find_untracked_running(client: ForgePort, snap: QueueSnapshot) -> list[int]
     tracked = {
         entry.get("issue") for entry in snap.in_flight if isinstance(entry, dict)
     }
-    dag_states = load_dag_states(EXEC_PATH, DONE_DIR, DONE_DIR.parent / "running")
+    dag_states = load_dag_states(_setting("EXEC_PATH"), _setting("DONE_DIR"), _setting("DONE_DIR").parent / "running")
     impl_phase = _primary_impl_phase_name()
     if impl_phase is None:
         return []
@@ -1673,14 +1677,14 @@ def _handler_key_consumed(handler: str, issue: int) -> bool:
     ("dispatch skipped (already dispatched)"; observed 2026-09-09 while recovering the
     CP2 FAIL of #2980). The generation must then be bumped to start it again.
     """
-    if not EXEC_PATH.exists():
+    if not _setting("EXEC_PATH").exists():
         return False
     from ghdag.io import exec_jsonl
 
     workflow = get_config().workflow_name()
     base = f"{workflow}:{handler}:{issue}"
     keys = [base] + [f"{base}:{gen}" for gen in range(1, _MAX_GENERATION_SCAN)]
-    return any(not exec_jsonl.check_idempotency(EXEC_PATH, key) for key in keys)
+    return any(not exec_jsonl.check_idempotency(_setting("EXEC_PATH"), key) for key in keys)
 
 
 def _trigger_ghdag_redispatch(issue: int, handler: str, reason: str) -> int:
@@ -1697,7 +1701,7 @@ def _trigger_ghdag_redispatch(issue: int, handler: str, reason: str) -> int:
         "--workflow",
         workflow,
         "--exec-jsonl",
-        str(EXEC_PATH),
+        str(_setting("EXEC_PATH")),
         "--redispatch",
         "--reason",
         reason,
@@ -2028,7 +2032,7 @@ def _plan_wait_entry(
 
 def _plan_observed_at(now: datetime) -> datetime:
     if now.tzinfo is None:
-        return now.replace(tzinfo=TZ).astimezone(timezone.utc)
+        return now.replace(tzinfo=_setting("TZ")).astimezone(timezone.utc)
     return now.astimezone(timezone.utc)
 
 
@@ -2525,7 +2529,7 @@ def dispatch_one(
     store = store or QueueStore()
     pruned: tuple[tuple[str, str], ...] = tuple(store.prune_unknown_phase_requests())
     # One tick = one read per Issue / one open-issue list (#3759).
-    client = _TickCachedForge(client or get_forge(repo=REPO))
+    client = _TickCachedForge(client or get_forge(repo=_setting("REPO")))
     start, end, idle_minutes = seed_window(seed_path)
     extra_sources = seed_extra_sources(seed_path)
 
@@ -2749,7 +2753,7 @@ def _cmd_enqueue(args: argparse.Namespace) -> int:
     parked = bool(result.waiting_deps)
     message = result.message
     try:
-        forge = get_forge(repo=REPO)
+        forge = get_forge(repo=_setting("REPO"))
     except Exception:
         forge = None
     if forge is not None and result.request_id:
@@ -2808,7 +2812,7 @@ def status_payload(
     snap = store.snapshot()
     status_client: ForgePort | None = None
     try:
-        status_client = get_forge(repo=REPO)
+        status_client = get_forge(repo=_setting("REPO"))
     except Exception:
         status_client = None
     stopped_issues = _stopped_issues_from_client(status_client)
@@ -2856,7 +2860,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         return 0
     status_client: ForgePort | None = None
     try:
-        status_client = get_forge(repo=REPO)
+        status_client = get_forge(repo=_setting("REPO"))
     except Exception:
         status_client = None
     stopped_issues = _stopped_issues_from_client(status_client)
@@ -2899,7 +2903,7 @@ def _cmd_status(args: argparse.Namespace) -> int:
         )
     client: ForgePort | None = None
     try:
-        client = get_forge(repo=REPO)
+        client = get_forge(repo=_setting("REPO"))
     except Exception:
         client = None
     open_pr_occupancy: list[dict[str, Any]] = []
@@ -3007,7 +3011,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
 
     snap = store.snapshot()
     try:
-        client = get_forge(repo=REPO)
+        client = get_forge(repo=_setting("REPO"))
     except Exception as exc:
         fail("FAILED", f"forge client unavailable: {exc}")
         return 1, {
@@ -3137,7 +3141,7 @@ def _cmd_dequeue(args: argparse.Namespace) -> int:
 
     if req is not None:
         try:
-            client = get_forge(repo=REPO)
+            client = get_forge(repo=_setting("REPO"))
         except Exception:
             client = None
         if client is not None and issue_num is not None:
@@ -3153,7 +3157,7 @@ def _cmd_dequeue(args: argparse.Namespace) -> int:
                     )
         try:
             if client is None:
-                client = get_forge(repo=REPO)
+                client = get_forge(repo=_setting("REPO"))
             client.issue_get(req.issue, fields=["number", "state"])
         except GitHubApiError as exc:
             if exc.status_code == 404:
@@ -3249,7 +3253,7 @@ def _cmd_release(args: argparse.Namespace) -> int:
             f"no in_flight entry for issue #{issue}",
             "run 'queue status' to list in_flight entries",
         )
-    dag_states = load_dag_states(EXEC_PATH, DONE_DIR, DONE_DIR.parent / "running")
+    dag_states = load_dag_states(_setting("EXEC_PATH"), _setting("DONE_DIR"), _setting("DONE_DIR").parent / "running")
     state = dag_states.get(issue)
     if state is not None and state.status == "running":
         return fail(
@@ -3299,7 +3303,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_enq.set_defaults(func=_cmd_enqueue)
 
     p_tick = sub.add_parser("tick")
-    p_tick.add_argument("--seed", default=str(DEFAULT_SEED_PATH))
+    p_tick.add_argument("--seed", default=str(get_config().paths.seed))
     p_tick.set_defaults(func=_cmd_tick)
 
     p_status = sub.add_parser("status")

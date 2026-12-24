@@ -9,7 +9,7 @@ import os
 import re
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -114,18 +114,26 @@ def parse_resume_payload(entry: Mapping[str, Any]) -> ResumePayload:
 def request_has_resume_payload(meta: Mapping[str, Any]) -> bool:
     return RESUME_PAYLOAD_META_KEY in meta
 
-_cfg = get_config()
-REPO_ROOT = _cfg.root
-DEFAULT_QUEUE_PATH = _cfg.paths.queue
-DEFAULT_STATE_PATH = _cfg.paths.queue_state
-DEFAULT_LOCK_PATH = _cfg.paths.queue_lock
-DEFAULT_SEED_PATH = _cfg.paths.seed
+_LAZY_SETTINGS: dict[str, Callable[[Any], Any]] = {
+    "REPO_ROOT": lambda c: c.root,
+    "DEFAULT_QUEUE_PATH": lambda c: c.paths.queue,
+    "DEFAULT_STATE_PATH": lambda c: c.paths.queue_state,
+    "DEFAULT_LOCK_PATH": lambda c: c.paths.queue_lock,
+    "DEFAULT_SEED_PATH": lambda c: c.paths.seed,
+    "PHASES": lambda c: tuple(p.name for p in c.phases),
+}
 
 
 def __getattr__(name: str) -> Any:
-    if name == "PHASES":
-        return tuple(p.name for p in get_config().phases)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    try:
+        resolver = _LAZY_SETTINGS[name]
+    except KeyError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+    return resolver(get_config())
+
+
+def _setting(name: str) -> Any:
+    return _LAZY_SETTINGS[name](get_config())
 
 
 class QueueValidationError(IssuesmithError, ValueError):
@@ -614,9 +622,9 @@ class QueueStore:
         state_path: Path | None = None,
         lock_path: Path | None = None,
     ) -> None:
-        self.queue_path = queue_path or DEFAULT_QUEUE_PATH
-        self.state_path = state_path or DEFAULT_STATE_PATH
-        self.lock_path = lock_path or DEFAULT_LOCK_PATH
+        self.queue_path = queue_path or _setting("DEFAULT_QUEUE_PATH")
+        self.state_path = state_path or _setting("DEFAULT_STATE_PATH")
+        self.lock_path = lock_path or _setting("DEFAULT_LOCK_PATH")
         # Separate from lock_path so dispatch_one can hold this while calling
         # snapshot()/complete() which acquire lock() on another FD.
         self.dispatch_lock_path = self.lock_path.with_name("dispatch.lock")
