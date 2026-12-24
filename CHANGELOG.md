@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Queue and dispatch log a WARNING (or DEBUG for best-effort metrics) with the issue number and the exception when `issue_get`, a comment post, gate lookup, or metrics write fails, instead of skipping silently.
 - Import `parse_frontmatter_fields`, `validate_frontmatter`, and the milestone gate helpers (`SUB_HEADER_RE`, `change_paths_for_repo`, `extract_change_table_rows`, `first_section`, `iter_sub_blocks`, `normalize_path`, `parse_table_rows`, `plan_dep_refs`, `table_cell_spans`) from `issuesmith.contract`, not from `issuesmith.queue_triage` or `issuesmith.gate_rules.milestone_subdesign_rules`. The `ac_contract.REPO_ROOT` module constant was removed; use `get_config().root` or pass `repo_root` to `contract_failures`.
 - The GitHub API rate-limit brake (`api_brake`) never engaged before, because `read_github_api_state` matched the key `event` while ghdag writes `event_type`. It now reads the newest record; when the remaining budget is below `min_remaining`, the queue does not start new work until the reset time.
 - JSONL readers across resume, recovery, queue, diagnose, quota gate, metrics, and convert-to-milestone now log one WARNING per file read (path and skipped-line count) when a line fails to parse, using `issuesmith.observe.jsonl.parse_jsonl_lines` or the same message shape in the quota-gate reverse audit scan.

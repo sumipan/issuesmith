@@ -25,6 +25,7 @@ import contextvars
 import hashlib
 import importlib
 import inspect
+import logging
 import os
 import string
 import subprocess
@@ -60,6 +61,8 @@ _step_body_active: contextvars.ContextVar[bool] = contextvars.ContextVar(
 def step_body_active() -> bool:
     """True while dispatch is executing a step module body (not bash-only steps)."""
     return _step_body_active.get()
+
+logger = logging.getLogger(__name__)
 
 _cfg = get_config()
 REPO_ROOT = _cfg.root
@@ -502,7 +505,13 @@ def _record_review_reverts(
                     "remote_reverted": rev.remote_reverted,
                 },
             )
-    except Exception:
+    except Exception as exc:
+        logger.debug(
+            "review_change_reverted metrics not recorded step=%s issue=#%s: %s",
+            step_id,
+            issue_num,
+            exc,
+        )
         pass
 
 
@@ -852,7 +861,14 @@ def _safe_record_metrics(
             record_metrics(path, event, step_id, issue_num, rule_ids, **kwargs)
         else:
             record_metrics(path, event, step_id, issue_num, rule_ids)
-    except Exception:
+    except Exception as exc:
+        logger.debug(
+            "metrics %s not recorded step=%s issue=#%s: %s",
+            event,
+            step_id,
+            issue_num,
+            exc,
+        )
         pass
 
 
@@ -1351,7 +1367,12 @@ def run_requires_loop(
             ap_raw = metadata.get("allow_paths", [])
             if isinstance(ap_raw, list) and ap_raw:
                 fresh_allow_paths = "\n".join(f"- {p}" for p in ap_raw)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "requires step=%s: fresh allow_paths parse failed, using context value: %s",
+                step_id,
+                exc,
+            )
             pass
 
     eval_context = dict(context)
@@ -1684,7 +1705,14 @@ def run_requires_loop(
                     issue_gate_rule_ids.add(v.rule_id)
                     if resume_step is None:
                         resume_step = _design_step_id()
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "requires step=%s: resolve_gate(%s) failed, violation %s not classified: %s",
+                    step_id,
+                    src,
+                    v.rule_id,
+                    exc,
+                )
                 continue
         options = _build_andon_options(
             result.blocking, step_id, resume_step=resume_step
@@ -1866,7 +1894,13 @@ def _record_preexisting_violations(
             + "\n".join(f"- `{v.rule_id}`: {v.message}" for v in violations)
         )
         get_forge().issue_comment(issue_num, msg)
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "preexisting violations comment not posted step=%s issue=#%s: %s",
+            step_id,
+            issue_num,
+            exc,
+        )
         pass
 
 

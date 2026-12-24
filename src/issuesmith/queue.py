@@ -1138,7 +1138,13 @@ def _waiting_deps_verdicts(
                 issue = client.issue_get(
                     req.issue, fields=["state", "labels", "body", "number"]
                 )
-            except Exception:
+            except Exception as exc:
+                logger.warning(
+                    "waiting_deps check skipped request=%s issue=#%s: issue_get failed: %s",
+                    rid,
+                    req.issue,
+                    exc,
+                )
                 continue
             if phase_deps_blocked(req.phase, issue, client, req.issue):
                 blocked[rid] = True
@@ -1152,7 +1158,13 @@ def _waiting_deps_verdicts(
             issue = client.issue_get(
                 req.issue, fields=["state", "labels", "body", "number"]
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "waiting_deps check skipped request=%s issue=#%s: issue_get failed: %s",
+                rid,
+                req.issue,
+                exc,
+            )
             continue
         recorded = _recorded_phases(snap, req.issue)
         ok, why = phase_preconditions(
@@ -1322,7 +1334,12 @@ def _release_finished_in_flight(
             continue
         try:
             issue = client.issue_get(issue_num, fields=["state", "labels"])
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "in_flight release skipped issue=#%s: issue_get failed: %s",
+                issue_num,
+                exc,
+            )
             # Do not release a design slot until successor enqueue has been decided.
             continue
         if label_names(issue) & andon_labels:
@@ -2357,7 +2374,12 @@ def _sync_deletion_refs_comments(
             continue
         try:
             issue = client.issue_get(entry.issue, fields=["body"])
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "deletion_refs comment skipped issue=#%s: issue_get failed: %s",
+                entry.issue,
+                exc,
+            )
             continue
         refs = deletion_references_for_body(str(issue.get("body") or ""))
         if not refs:
@@ -2848,7 +2870,12 @@ def _cmd_status(args: argparse.Namespace) -> int:
             issue = client.issue_get(
                 req.issue, fields=["state", "labels", "body", "number"]
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "queue status: allow_paths conflict check skipped issue=#%s: issue_get failed: %s",
+                req.issue,
+                exc,
+            )
             continue
         candidate_repo, candidate_paths = _issue_target_meta(issue)
         conflict = _allow_paths_conflict(
@@ -2937,7 +2964,12 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             continue
         try:
             issue = client.issue_get(issue_num, fields=["state", "state_reason", "labels"])
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "queue doctor: stale in_flight check skipped issue=#%s: issue_get failed: %s",
+                issue_num,
+                exc,
+            )
             continue
         if _in_flight_finished_state(issue, snap, issue_num=issue_num) == "stale":
             stale.add(issue_num)
