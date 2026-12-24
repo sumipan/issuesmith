@@ -71,6 +71,12 @@ def _resolve_handler(handler: str):
     return getattr(importlib.import_module(module_name), attr)
 
 
+def queue_status_payload() -> dict[str, Any]:
+    from issuesmith.queue import status_payload
+
+    return status_payload()
+
+
 def _operation_for_tool(name: str):
     for op in mcp_operations():
         if op.mcp_tool == name:

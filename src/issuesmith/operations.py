@@ -49,7 +49,7 @@ OPERATIONS: tuple[Operation, ...] = (
         command=("queue", "status"),
         mcp_tool="issuesmith_queue_status",
         mcp_description="Queue state (same JSON as queue status --json).",
-        mcp_handler="issuesmith.queue:status_payload",
+        mcp_handler="issuesmith.mcp:queue_status_payload",
     ),
     Operation(
         name="queue",
