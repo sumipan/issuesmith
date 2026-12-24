@@ -1,4 +1,4 @@
-"""MCP JSON-RPC 2.0 server over newline-delimited stdio."""
+"""MCP tool registry for issuesmith, served over stdio by ghdag.mcp.McpServer."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import importlib
 import json
 from importlib.metadata import PackageNotFoundError, version
 from typing import IO, Any
+
+from ghdag.mcp import McpServer
 
 from issuesmith.errors import IssuesmithError
 from issuesmith.operations import mcp_operations
@@ -17,7 +19,6 @@ except PackageNotFoundError:
 
 __all__: list[str] = []
 
-JSONRPC_VERSION = "2.0"
 SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
 
 _INSTRUCTIONS = """\
@@ -103,134 +104,83 @@ def _error_payload(err: IssuesmithError) -> dict[str, Any]:
     }
 
 
-def _jsonrpc_result(msg_id: Any, result: dict[str, Any]) -> dict[str, Any]:
-    return {"jsonrpc": JSONRPC_VERSION, "id": msg_id, "result": result}
+class _ToolRegistry:
+    """Tool registry consumed by ghdag.mcp.McpServer."""
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        return _tool_definitions()
+
+    def call_tool(self, name: str, arguments: dict[str, Any] | None) -> Any:
+        if name not in _USER_TOOL_NAMES:
+            raise KeyError(name)
+        return _invoke_tool(name, arguments or {})[0]
 
 
-def _jsonrpc_error(msg_id: Any, code: int, message: str) -> dict[str, Any]:
-    return {
-        "jsonrpc": JSONRPC_VERSION,
-        "id": msg_id,
-        "error": {"code": code, "message": message},
-    }
-
-
-def _handle_tools_call(msg_id: Any, params: dict[str, Any]) -> dict[str, Any]:
+def _missing_argument_error(message: Any) -> dict[str, Any] | None:
+    if not isinstance(message, dict):
+        return None
+    if message.get("jsonrpc") != "2.0" or message.get("method") != "tools/call":
+        return None
+    if "id" not in message:
+        return None
+    params = message.get("params")
+    if not isinstance(params, dict):
+        return None
     name = params.get("name")
-    if not isinstance(name, str) or not name:
-        return _jsonrpc_error(msg_id, -32602, "Invalid params: name is required")
-
+    if not isinstance(name, str) or name not in _USER_TOOL_NAMES:
+        return None
     arguments = params.get("arguments")
     if arguments is None:
         arguments = {}
     if not isinstance(arguments, dict):
-        return _jsonrpc_error(msg_id, -32602, "Invalid params: arguments must be an object")
-
-    if name not in _USER_TOOL_NAMES:
-        return _jsonrpc_error(msg_id, -32602, f"Unknown tool: {name}")
-
+        return None
     op = _operation_for_tool(name)
-    if op is not None:
-        for arg in op.mcp_required_args:
-            value = arguments.get(arg)
-            if not isinstance(value, str) or not value:
-                return _jsonrpc_error(msg_id, -32602, f"Invalid params: {arg} is required")
-
-    try:
-        structured, is_error = _invoke_tool(name, arguments)
-    except IssuesmithError as exc:
-        payload = json.dumps(_error_payload(exc), ensure_ascii=False)
-        return _jsonrpc_result(
-            msg_id,
-            {
-                "content": [{"type": "text", "text": payload}],
-                "isError": True,
-            },
-        )
-    except Exception as exc:
-        return _jsonrpc_error(msg_id, -32603, str(exc))
-
-    payload = json.dumps(structured, ensure_ascii=False)
-    return _jsonrpc_result(
-        msg_id,
-        {
-            "content": [{"type": "text", "text": payload}],
-            "isError": is_error,
-        },
-    )
-
-
-def _handle_message(message: dict[str, Any]) -> dict[str, Any] | None:
-    if message.get("jsonrpc") != JSONRPC_VERSION:
-        return _jsonrpc_error(message.get("id"), -32600, "Invalid Request")
-
-    method = message.get("method")
-    if not isinstance(method, str) or not method:
-        return _jsonrpc_error(message.get("id"), -32600, "Invalid Request")
-
-    msg_id = message.get("id")
-    is_notification = "id" not in message
-
-    if method == "notifications/initialized":
+    if op is None:
         return None
+    for arg in op.mcp_required_args:
+        value = arguments.get(arg)
+        if not isinstance(value, str) or not value:
+            return {
+                "jsonrpc": "2.0",
+                "id": message["id"],
+                "error": {"code": -32602, "message": f"Invalid params: {arg} is required"},
+            }
+    return None
 
-    if is_notification:
-        return None
 
-    params = message.get("params")
-    if params is None:
-        params = {}
-    if not isinstance(params, dict):
-        return _jsonrpc_error(msg_id, -32600, "Invalid Request")
+class _IssuesmithMcpServer(McpServer):
+    """McpServer with issuesmith's required-argument check and reply shape."""
 
-    if method == "initialize":
-        return _jsonrpc_result(
-            msg_id,
-            {
-                "protocolVersion": SUPPORTED_PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "issuesmith", "version": _PKG_VERSION},
-                "instructions": _INSTRUCTIONS,
-            },
-        )
-    if method == "ping":
-        return _jsonrpc_result(msg_id, {})
-    if method == "tools/list":
-        return _jsonrpc_result(msg_id, {"tools": _tool_definitions()})
-    if method == "tools/call":
-        return _handle_tools_call(msg_id, params)
-    return _jsonrpc_error(msg_id, -32601, f"Method not found: {method}")
+    def handle(self, message: dict[str, Any]) -> dict[str, Any] | None:
+        early = _missing_argument_error(message)
+        if early is not None:
+            return early
+        response = super().handle(message)
+        if (
+            isinstance(message, dict)
+            and message.get("method") == "tools/call"
+            and response is not None
+        ):
+            result = response.get("result")
+            if isinstance(result, dict) and "structuredContent" in result:
+                structured = result.pop("structuredContent")
+                if result.get("isError"):
+                    payload = {
+                        "error": {
+                            "code": structured["code"],
+                            "message": structured["message"],
+                            "hint": structured.get("hint"),
+                        }
+                    }
+                    result["content"][0]["text"] = json.dumps(payload, ensure_ascii=False)
+        return response
 
 
 def serve(stdin: IO[str], stdout: IO[str]) -> None:
     """Read newline-delimited JSON-RPC requests until EOF."""
-    for raw_line in stdin:
-        line = raw_line.strip()
-        if not line:
-            continue
-        msg_id: Any = None
-        try:
-            message = json.loads(line)
-        except json.JSONDecodeError:
-            stdout.write(
-                json.dumps(_jsonrpc_error(None, -32700, "Parse error"), ensure_ascii=False)
-                + "\n"
-            )
-            stdout.flush()
-            continue
-
-        if isinstance(message, dict):
-            msg_id = message.get("id")
-
-        try:
-            response = (
-                _handle_message(message)
-                if isinstance(message, dict)
-                else _jsonrpc_error(msg_id, -32600, "Invalid Request")
-            )
-        except Exception as exc:
-            response = _jsonrpc_error(msg_id, -32603, str(exc))
-
-        if response is not None:
-            stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-            stdout.flush()
+    _IssuesmithMcpServer(
+        _ToolRegistry(),
+        name="issuesmith",
+        version=_PKG_VERSION,
+        instructions=_INSTRUCTIONS,
+    ).serve(stdin, stdout)

@@ -417,7 +417,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.lines.develop.review` | Review step: branch freshness check, then review dispatch via requires. |
 | `issuesmith.lines.develop.split` | Create child Issues from a milestone split plan (reference develop line). |
 | `issuesmith.lines.develop.verify` | Verify step placeholder; gates run via dispatch requires. |
-| `issuesmith.mcp` | MCP JSON-RPC 2.0 server over newline-delimited stdio. |
+| `issuesmith.mcp` | MCP tool registry for issuesmith, served over stdio by ghdag.mcp.McpServer. |
 | `issuesmith.merge` | Reusable merge helpers for issuesmith consumers (#4275). |
 | `issuesmith.metrics_events` | Centralized metrics JSONL event writers (#4422). |
 | `issuesmith.metrics_leadtime` | Aggregate lead-time and wait metrics from queue and execution logs. |
