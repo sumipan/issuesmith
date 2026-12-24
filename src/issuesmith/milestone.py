@@ -31,7 +31,11 @@ from issuesmith.contract import (
     parse_table_rows,
     sub_block,
 )
-from issuesmith.dep_extractor import check_dependencies, extract_dependencies
+from issuesmith.dep_extractor import (
+    check_dependencies,
+    extract_dependencies,
+    unparsed_dependency_refs,
+)
 from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
 from issuesmith.gate_rules.milestone_subdesign_rules import subsection_text
@@ -158,6 +162,32 @@ def _classify_child_terminal(client: ForgePort, issue_number: int) -> str:
     if outcome == "not_planned":
         return "closed_without_merge"
     return "merged"
+
+
+def _child_deps_blocked(client: Any, child: dict[str, Any]) -> bool:
+    """True when the child's dependencies section lists issues not yet satisfied.
+
+    Mirrors the queue admission gate. Fails closed: any forge error blocks.
+    """
+    num = child.get("number")
+    try:
+        body = child.get("body")
+        if body is None:
+            body = client.issue_get(num, fields=["body"]).get("body")
+        body = str(body or "")
+        unparsed = unparsed_dependency_refs(body, self_issue=num if isinstance(num, int) else None)
+        deps = extract_dependencies(body)
+        if not deps and not unparsed:
+            return False
+        result = check_dependencies(deps, client=client, unparsed_refs=unparsed)
+        return result.decision == "BLOCK"
+    except Exception as exc:
+        logger.warning(
+            "milestone chain: could not check dependencies of child #%s (%s); not enqueuing this tick",
+            num,
+            exc,
+        )
+        return True
 
 
 def _is_pre_dispatch(child: dict[str, Any], snap: QueueSnapshot) -> bool:
@@ -866,16 +896,19 @@ def advance_milestone_chains(
             if not chain_cfg.auto_develop:
                 continue
 
+            chain = store.get_milestone_chain(parent_num)
+
+        # C3: enqueue develop for children whose dependencies are done (every tick).
+        if chain.get("stage") == "children_validated" and chain_cfg.auto_develop:
             snap = store.snapshot()
-            sorted_children = sorted(
-                pre_dispatch,
-                key=lambda item: int(item.get("number") or 0),
-            )
-            for child in sorted_children:
+            pre_dispatch = [c for c in children if _is_pre_dispatch(c, snap)]
+            for child in sorted(pre_dispatch, key=lambda item: int(item.get("number") or 0)):
                 child_num = child.get("number")
                 if not isinstance(child_num, int):
                     continue
                 if _has_request(store, snap, child_num, impl_phase):
+                    continue
+                if _child_deps_blocked(client, child):
                     continue
                 _enqueue_chain(
                     store,

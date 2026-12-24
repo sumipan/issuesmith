@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- Milestone chain children whose dependencies section lists open issues are no longer enqueued for implementation until those issues close.
+
 ## 0.246.0 - 2026-12-24
 
 ### Breaking
