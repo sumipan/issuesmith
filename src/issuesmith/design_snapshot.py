@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 from typing import Literal
+
+from ghdag.io import atomic_write_text
 
 from issuesmith.body_editor import get_section
 from issuesmith.config import get_config
@@ -75,17 +75,7 @@ def write_snapshot(worktree: Path, body: str) -> None:
     if path.exists():
         return
     data = json.dumps({"version": _VERSION, "digest": fingerprint(body)}) + "\n"
-    fd, tmp = tempfile.mkstemp(prefix=f".{_SNAPSHOT_NAME}.", dir=path.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(data)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    atomic_write_text(path, data)
 
 
 def compare_snapshot(worktree: Path, body: str) -> SnapshotState:

@@ -7,9 +7,10 @@ import json
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Mapping
+
+from ghdag.io import atomic_write_text, read_jsonl
 
 from issuesmith.andon import diagnosis_signature, from_comment, list_open_records
 from issuesmith.config import StepConfig, get_config
@@ -24,7 +25,7 @@ from issuesmith.diagnose import (
 )
 from issuesmith.engine import RetrySignal, run_guarded_output
 from issuesmith.forge import get_forge
-from issuesmith.observe.jsonl import issue_from_exec_key, parse_jsonl_lines
+from issuesmith.observe.jsonl import issue_from_exec_key
 
 _UUID_RE = re.compile(r"\buuid=([0-9a-f-]{36})\b", re.IGNORECASE)
 _RESULT_RE = re.compile(r"\bresult=([^\s]+)")
@@ -84,12 +85,10 @@ def _latest_generation_rows(
     issue_last_key: str | None = None
     rows: list[dict[str, Any]] = []
     try:
-        text = exec_path.read_text(encoding="utf-8")
+        parsed, _ = read_jsonl(exec_path)
     except OSError:
         return []
-    for row in parse_jsonl_lines(text, exec_path):
-        if not isinstance(row, dict):
-            continue
+    for row in parsed:
         key = str(row.get("idempotency_key") or "")
         if not key.startswith(prefix):
             continue
@@ -135,12 +134,10 @@ def _stderr_from_audit(
         return None
     last: str | None = None
     try:
-        text = audit_path.read_text(encoding="utf-8")
+        parsed, _ = read_jsonl(audit_path)
     except OSError:
         return None
-    for row in parse_jsonl_lines(text, audit_path):
-        if not isinstance(row, dict):
-            continue
+    for row in parsed:
         if str(row.get("uuid") or "") != uuid_val:
             continue
         stderr_path = row.get("stderr_path")
@@ -248,16 +245,7 @@ def _input_path(done_parent: Path, andon_id: str) -> Path:
 
 
 def _write_input(path: Path, payload: Mapping[str, Any]) -> None:
-    data = json.dumps(payload, ensure_ascii=False, indent=2)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    tmp = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(data + "\n")
-        os.replace(tmp, path)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
 
 def _build_input(

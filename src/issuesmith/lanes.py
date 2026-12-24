@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import tempfile
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -18,6 +16,7 @@ if TYPE_CHECKING:
     from issuesmith.queue import QueuePlan
 
 from ghdag.forge import ForgePort
+from ghdag.io import atomic_write_text
 
 from issuesmith.config import ConfigError, IssuesmithConfig, _as_int
 from issuesmith.projection import IssueProgress, issue_progress
@@ -243,14 +242,7 @@ def resolve_report_since(report_since: str, now: datetime, timezone: str) -> str
 
 def save_report_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(state, ensure_ascii=False, indent=2) + "\n")
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
 
 
 def _progress_for_issue(

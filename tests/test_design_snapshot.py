@@ -102,15 +102,16 @@ def test_prepare_keeps_record_of_existing_worktree_after_design_edit(cfg, repo, 
 
 @pytest.mark.parametrize("branch_existed", [False, True])
 def test_failed_record_removes_created_worktree_and_new_branch(cfg, repo, tmp_path, monkeypatch, branch_existed):
-    import issuesmith.design_snapshot as design_snapshot
-
     if branch_existed:
         _git(repo, "branch", BRANCH, "main")
 
-    def _fail(*_a, **_k):
+    attempted = []
+
+    def _fail(src, dst, *_a, **_k):
+        attempted.append((Path(src), Path(dst)))
         raise OSError("disk full")
 
-    monkeypatch.setattr(design_snapshot.os, "replace", _fail)
+    monkeypatch.setattr(os, "replace", _fail)
     worktree = tmp_path / "wt"
     result = _run_prepare(cfg, monkeypatch, worktree, _body(cfg, "- d"))
     assert result.status == "andon"
@@ -119,10 +120,14 @@ def test_failed_record_removes_created_worktree_and_new_branch(cfg, repo, tmp_pa
     assert "cleanup failed" not in result.andon.summary
     assert not worktree.exists()
     assert _has_branch(repo) is branch_existed
+    assert attempted
+    for tmp, final in attempted:
+        assert not final.exists()
+        assert not tmp.exists()
 
 
 def test_failed_cleanup_command_is_named_in_summary(cfg, repo, tmp_path, monkeypatch):
-    import issuesmith.design_snapshot as design_snapshot
+    from issuesmith.design_snapshot import snapshot_path
 
     worktree = tmp_path / "wt"
     real_replace = os.replace
@@ -132,11 +137,12 @@ def test_failed_cleanup_command_is_named_in_summary(cfg, repo, tmp_path, monkeyp
         _git(worktree, "worktree", "lock", str(worktree))
         raise OSError("disk full")
 
-    monkeypatch.setattr(design_snapshot.os, "replace", _lock_then_fail)
+    monkeypatch.setattr(os, "replace", _lock_then_fail)
     result = _run_prepare(cfg, monkeypatch, worktree, _body(cfg, "- d"))
     assert result.andon.rule_id == "prepare.design_snapshot_failed"
     assert "cleanup failed: git -C" in result.andon.summary
     assert "worktree remove --force" in result.andon.summary
+    assert not list(snapshot_path(worktree).parent.glob("*.tmp"))
 
 
 @pytest.mark.parametrize(

@@ -8,13 +8,13 @@ untouched so they are never mistaken for "main is red".
 from __future__ import annotations
 
 import json
-import os
 import subprocess
-import tempfile
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal
+
+from ghdag.io import atomic_write_text
 
 from issuesmith.errors import IssuesmithError
 
@@ -110,14 +110,7 @@ def _write_log(
     content = "\n".join(parts)
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(content)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, content)
 
 
 def load_log_tail(
@@ -180,14 +173,7 @@ def _write_state(path: Path, state: MainHealthState) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload: dict[str, Any] = asdict(state)
     payload["failing"] = list(state.failing)
-    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
 
 
 def _output_tail(output: str) -> str:
