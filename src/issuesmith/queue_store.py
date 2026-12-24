@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import os
@@ -16,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal
 
+from ghdag.io import atomic_write_text, file_lock
 from issuesmith.config import ConfigError, get_config
 from issuesmith.contract import PHASE_STATUSES
 from issuesmith.errors import IssuesmithError
@@ -657,23 +657,15 @@ class QueueStore:
     @contextmanager
     def lock(self) -> Iterator[None]:
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.lock_path, "a+", encoding="utf-8") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        with file_lock(self.lock_path):
+            yield
 
     @contextmanager
     def dispatch_lock(self) -> Iterator[None]:
         """Exclusive lock for the dispatch critical section (separate file from lock())."""
         self.dispatch_lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.dispatch_lock_path, "a+", encoding="utf-8") as fh:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        with file_lock(self.dispatch_lock_path):
+            yield
 
     def _load_state_unlocked(self) -> dict[str, Any]:
         state = default_state()
@@ -709,15 +701,10 @@ class QueueStore:
 
     def _save_state_unlocked(self, state: dict[str, Any]) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_path.with_name(f"{self.state_path.name}.tmp.{os.getpid()}")
         to_save = dict(state)
         to_save["blocks"] = _ensure_blocks_in_state(state)
         payload = json.dumps(to_save, ensure_ascii=False, indent=2) + "\n"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            fh.write(payload)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, self.state_path)
+        atomic_write_text(self.state_path, payload)
 
     def migrate_legacy_halt(self, *, dry_run: bool) -> tuple[bool, dict[str, Any] | None]:
         with self.lock():
@@ -1631,13 +1618,7 @@ class QueueStore:
                     archive_fh.write(line)
                 archive_fh.flush()
                 os.fsync(archive_fh.fileno())
-            tmp = self.queue_path.with_name(f"{self.queue_path.name}.tmp.{os.getpid()}")
-            payload = "".join(kept)
-            with open(tmp, "w", encoding="utf-8") as queue_fh:
-                queue_fh.write(payload)
-                queue_fh.flush()
-                os.fsync(queue_fh.fileno())
-            os.replace(tmp, self.queue_path)
+            atomic_write_text(self.queue_path, "".join(kept))
             return pruned
 
     def prune_milestone_chains(self, *, dry_run: bool = False) -> list[int]:

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 import contextvars
-import fcntl
+import io
 import json
 import os
 import re
@@ -44,6 +44,7 @@ from ghdag.dag import (
     split_reply_block,
 )
 from ghdag.forge import get_forge
+from ghdag.io import atomic_write_text, file_lock
 from ghdag.llm import DANGEROUS_FULL_ACCESS, Permission, call, load_engine_models
 from ghdag.metrics import FailureClass, MetricsRecorder, TaskMetrics
 from ghdag.quota import QuotaGate, task_quota
@@ -780,15 +781,9 @@ def light_model_errors(state: dict[str, dict[str, Any]] | None = None) -> list[s
 def _atomic_yaml_write(path: Path, data: Any) -> None:
     yaml = _yaml_loader()
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    temporary_path = Path(temporary_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            yaml.dump(data, stream)
-        os.replace(temporary_path, path)
-    finally:
-        if temporary_path.exists():
-            temporary_path.unlink()
+    buffer = io.StringIO()
+    yaml.dump(data, buffer)
+    atomic_write_text(path, buffer.getvalue())
 
 
 def _iter_steps(workflow: dict[str, Any]):
@@ -1170,52 +1165,41 @@ def _write_guarded_transient_state_unlocked(
     path: Path, data: dict[str, int]
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", dir=path.parent
-    )
-    temporary_path = Path(temporary_name)
+    atomic_write_text(path, json.dumps(data, indent=2) + "\n")
+
+
+def _guarded_transient_lock_path(path: Path) -> Path:
+    return path.with_name(f"{path.name}.lock")
+
+
+def _read_guarded_transient_unlocked(path: Path) -> dict[str, int]:
     try:
-        payload = json.dumps(data, indent=2) + "\n"
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary_path, path)
-    finally:
-        if temporary_path.exists():
-            temporary_path.unlink()
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    return _parse_guarded_transient_file(raw)
 
 
 def _increment_guarded_transient_count(task_uuid: str, template: str) -> int:
     path = _setting("_GUARDED_TRANSIENT_STATE_FILE")
     path.parent.mkdir(parents=True, exist_ok=True)
     key = _guarded_transient_key(task_uuid, template)
-    with path.open("a+", encoding="utf-8") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        try:
-            fh.seek(0)
-            data = _parse_guarded_transient_file(fh.read())
-            data[key] = int(data.get(key, 0)) + 1
-            updated = int(data[key])
-            _write_guarded_transient_state_unlocked(path, data)
-            return updated
-        finally:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    with file_lock(_guarded_transient_lock_path(path)):
+        data = _read_guarded_transient_unlocked(path)
+        data[key] = int(data.get(key, 0)) + 1
+        updated = int(data[key])
+        _write_guarded_transient_state_unlocked(path, data)
+        return updated
 
 
 def _clear_transient_count(key: str) -> None:
     path = _setting("_GUARDED_TRANSIENT_STATE_FILE")
     if not path.is_file():
         return
-    with path.open("a+", encoding="utf-8") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-        try:
-            fh.seek(0)
-            data = _parse_guarded_transient_file(fh.read())
-            data.pop(key, None)
-            _write_guarded_transient_state_unlocked(path, data)
-        finally:
-            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    with file_lock(_guarded_transient_lock_path(path)):
+        data = _read_guarded_transient_unlocked(path)
+        data.pop(key, None)
+        _write_guarded_transient_state_unlocked(path, data)
 
 
 def _transient_kind(proc: _EngineProcess) -> str | None:

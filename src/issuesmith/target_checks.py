@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Any, Literal, Mapping
 
 import yaml
+from ghdag.io import file_lock
 
 from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import Violation
@@ -488,8 +488,7 @@ def ensure_setup(worktree: Path) -> tuple[Path, ...]:
             "running setup without its output",
             file=sys.stderr,
         )
-    with marker.with_suffix(".lock").open("a", encoding="utf-8") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with file_lock(marker.with_suffix(".lock")):
         if not _read_setup_stamp(marker, key, output_digest):
             _run_setup_command(worktree, setup.command)
             _write_setup_stamp(marker, key, output_digest)
