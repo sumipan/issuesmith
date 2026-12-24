@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- The GitHub API rate-limit brake (`api_brake`) never engaged before, because `read_github_api_state` matched the key `event` while ghdag writes `event_type`. It now reads the newest record; when the remaining budget is below `min_remaining`, the queue does not start new work until the reset time.
 - JSONL readers across resume, recovery, queue, diagnose, quota gate, metrics, and convert-to-milestone now log one WARNING per file read (path and skipped-line count) when a line fails to parse, using `issuesmith.observe.jsonl.parse_jsonl_lines` or the same message shape in the quota-gate reverse audit scan.
 - The observer now logs one WARNING per JSONL file read, naming the file path and the number of lines that failed to parse, instead of skipping those lines silently (`issuesmith.observe.jsonl.parse_jsonl_lines`).
 - New `issuesmith resume <issue> --rebuild` (`issuesmith.resume.rebuild_from_p0`) deletes the issue's branch on `origin` when it exists, removes the worktree and the local branch, and resumes from the prepare step with `--force`; nothing changes when the remote branch cannot be read. The refusal line for a changed design now names this command, and andons on an Issue whose recorded design no longer matches offer only the new `design_changed` action (never answered by agents), which runs the rebuild.

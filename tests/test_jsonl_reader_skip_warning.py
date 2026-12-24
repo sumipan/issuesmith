@@ -12,7 +12,7 @@ _ROWS = {
     "handler_records": [{"idempotency_key": _KEY}],
     "iter_exec": [{"idempotency_key": _KEY, "uuid": UUID}],
     "ledger": [{"signature": "sig-a"}],
-    "quota_gate": [{"event": "github_rate_limit", "remaining": 100, "reset": int(time.time()) + 3600}],
+    "quota_gate": [{"event_type": "github_rate_limit", "remaining": 100, "reset": int(time.time()) + 3600}],
     "find_exec": [{"uuid": UUID}],
     "load_jsonl": [{"status": "failed"}],
     "uuid_map": [{"uuid": UUID, "issue": ISSUE}],

@@ -1,9 +1,11 @@
 """GitHub API rate-limit brake (#3769).
 
 ghdag dispatcher appends a ``github_rate_limit`` record to ``jobs/audit.jsonl`` for each
-API response (``X-RateLimit-Remaining`` / ``X-RateLimit-Reset``). This module reads the
-latest record and decides whether the remaining budget is too low to start new work.
-``ForgePort.get_rate_limit()`` is not used because the local forge returns ``None``.
+API response (``X-RateLimit-Remaining`` / ``X-RateLimit-Reset``) via
+``ghdag.io.audit.write_rate_limit_audit``; the record kind is stored under ``event_type``.
+This module reads the latest record and decides whether the remaining budget is too low
+to start new work. ``ForgePort.get_rate_limit()`` is not used because the local forge
+returns ``None``.
 """
 from __future__ import annotations
 
@@ -91,7 +93,7 @@ def read_github_api_state(audit_path: Path) -> GitHubApiState | None:
             except (json.JSONDecodeError, UnicodeDecodeError):
                 skipped += 1
                 continue
-            if not isinstance(record, dict) or record.get("event") != _RATE_LIMIT_EVENT:
+            if not isinstance(record, dict) or record.get("event_type") != _RATE_LIMIT_EVENT:
                 continue
             if skipped:
                 logger.warning("skipped %d unparseable line(s) in %s", skipped, audit)
