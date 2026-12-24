@@ -7,12 +7,14 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
 os.environ.setdefault("ISSUESMITH_CONFIG", str(_REPO_ROOT / BUNDLED))
 
 from issuesmith import queue as queue_mod  # noqa: E402
+from issuesmith.config import reset_config_cache  # noqa: E402
 from issuesmith.queue_store import (  # noqa: E402
     LEGACY_HALT_KEYS,
     QueueBlock,
@@ -22,22 +24,27 @@ from issuesmith.queue_store import (  # noqa: E402
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, monkeypatch):
+    data = yaml.safe_load((_REPO_ROOT / BUNDLED).read_text())
     q = tmp_path / "queue.jsonl"
     q.write_text("", encoding="utf-8")
-    return QueueStore(queue_path=q, state_path=tmp_path / "state.json", lock_path=tmp_path / "queue.lock")
+    data.setdefault("paths", {}).update(
+        {
+            "queue": str(q),
+            "queue_state": str(tmp_path / "state.json"),
+            "queue_lock": str(tmp_path / "queue.lock"),
+        }
+    )
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump(data))
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    yield QueueStore(queue_path=q, state_path=tmp_path / "state.json", lock_path=tmp_path / "queue.lock")
+    reset_config_cache()
 
 
 def _argv(store, *rest):
-    return [
-        "--queue-path",
-        str(store.queue_path),
-        "--state-path",
-        str(store.state_path),
-        "--lock-path",
-        str(store.lock_path),
-        *rest,
-    ]
+    return list(rest)
 
 
 def _write(store, data):

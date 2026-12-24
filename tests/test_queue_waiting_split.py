@@ -32,6 +32,13 @@ def _issue(num: int, labels: list[str]) -> dict:
 def manual_cfg(pytestconfig, tmp_path, monkeypatch):
     data = yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text())
     data["milestone_chain"] = {"mode": "manual"}
+    data.setdefault("paths", {}).update(
+        {
+            "queue": str(tmp_path / "queue.jsonl"),
+            "queue_state": str(tmp_path / "state.json"),
+            "queue_lock": str(tmp_path / "queue.lock"),
+        }
+    )
     path = tmp_path / "issuesmith.yaml"
     path.write_text(yaml.safe_dump(data))
     cfg = load_config(path)
@@ -53,7 +60,7 @@ def manual_cfg(pytestconfig, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, manual_cfg):
     q = tmp_path / "queue.jsonl"
     s = tmp_path / "state.json"
     lock = tmp_path / "queue.lock"
@@ -85,7 +92,7 @@ def test_waiting_split_in_status_and_doctor(manual_cfg, store, ready_parent):
     assert waiting_split_issues(client, snap, manual_cfg) == [42]
     payload = status_payload(**_store_paths(store))
     assert payload["waiting_split"] == [42]
-    args = argparse.Namespace(**{k: str(v) for k, v in _store_paths(store).items()})
+    args = argparse.Namespace()
     code, doc = _queue_doctor_payload(args)
     assert doc["waiting_split_issues"] == [42]
     assert doc["ok"] is True

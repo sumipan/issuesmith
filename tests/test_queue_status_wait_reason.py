@@ -24,6 +24,13 @@ NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 @pytest.fixture
 def cfg(pytestconfig, tmp_path, monkeypatch):
     data = yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text())
+    data.setdefault("paths", {}).update(
+        {
+            "queue": str(tmp_path / "queue.jsonl"),
+            "queue_state": str(tmp_path / "state.json"),
+            "queue_lock": str(tmp_path / "queue.lock"),
+        }
+    )
     path = tmp_path / "issuesmith.yaml"
     path.write_text(yaml.safe_dump(data))
     config = load_config(path)
@@ -45,7 +52,7 @@ def cfg(pytestconfig, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, cfg):
     q = tmp_path / "queue.jsonl"
     q.write_text("", encoding="utf-8")
     return QueueStore(
@@ -75,7 +82,7 @@ def _paths(store):
 
 
 def _line(store, capsys, issue):
-    args = argparse.Namespace(**{k: str(v) for k, v in _paths(store).items()}, json=False)
+    args = argparse.Namespace(json=False)
     assert queue_mod._cmd_status(args, now=NOW) == 0
     out = capsys.readouterr().out
     lines = [x for x in out.splitlines() if f"issue=#{issue} phase=" in x]

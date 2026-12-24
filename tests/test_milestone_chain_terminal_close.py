@@ -26,6 +26,13 @@ PARENT = 100
 def cfg(pytestconfig, tmp_path, monkeypatch):
     data = yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text())
     data["milestone_chain"] = {"enabled": True, "mode": "auto", "auto_develop": True}
+    data.setdefault("paths", {}).update(
+        {
+            "queue": str(tmp_path / "queue.jsonl"),
+            "queue_state": str(tmp_path / "state.json"),
+            "queue_lock": str(tmp_path / "queue.lock"),
+        }
+    )
     path = tmp_path / "issuesmith.yaml"
     path.write_text(yaml.safe_dump(data))
     config = load_config(path)
@@ -42,7 +49,7 @@ def cfg(pytestconfig, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def store(tmp_path):
+def store(tmp_path, cfg):
     q = tmp_path / "queue.jsonl"
     q.write_text("", encoding="utf-8")
     return QueueStore(
@@ -159,7 +166,7 @@ def test_queue_status_lists_halted_chain(cfg, store, capsys):
     _halt(store)
     expected = [{"parent": PARENT, "reason": "validation failed"}]
     assert queue_mod.status_payload(**_paths(store))["halted_chains"] == expected
-    args = argparse.Namespace(**{k: str(v) for k, v in _paths(store).items()}, json=False)
+    args = argparse.Namespace(json=False)
     assert queue_mod._cmd_status(args) == 0
     out = capsys.readouterr().out
     assert "parent=#100" in out
@@ -169,7 +176,7 @@ def test_queue_status_lists_halted_chain(cfg, store, capsys):
 def test_queue_doctor_lists_halted_chain(cfg, store, monkeypatch):
     _halt(store)
     monkeypatch.setattr(queue_mod, "_find_untracked_running", lambda *a, **k: [])
-    args = argparse.Namespace(**{k: str(v) for k, v in _paths(store).items()})
+    args = argparse.Namespace()
     code, payload = queue_mod._queue_doctor_payload(args)
     assert code == 1
     assert payload["ok"] is False

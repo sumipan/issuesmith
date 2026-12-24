@@ -218,7 +218,7 @@ The `implementation` role does not pass `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_REPO
 
 ### `queue` subcommands
 
-Global options: `--queue-path`, `--state-path`, `--lock-path`.
+The queue files are located by `paths.queue`, `paths.queue_state` and `paths.queue_lock` in `issuesmith.yaml`; `ISSUESMITH_CONFIG` selects a different config file.
 
 | Subcommand | Description |
 |---|---|

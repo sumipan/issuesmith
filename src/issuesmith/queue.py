@@ -2735,11 +2735,7 @@ def dispatch_one(
 
 
 def _cmd_enqueue(args: argparse.Namespace) -> int:
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if args.queue_path else None,
-        state_path=Path(args.state_path) if args.state_path else None,
-        lock_path=Path(args.lock_path) if args.lock_path else None,
-    )
+    store = QueueStore()
     try:
         result = store.enqueue(
             issue=args.issue,
@@ -2782,11 +2778,7 @@ def _cmd_enqueue(args: argparse.Namespace) -> int:
 
 
 def _cmd_tick(args: argparse.Namespace) -> int:
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
-    )
+    store = QueueStore()
     result = dispatch_one(store=store, seed_path=Path(args.seed) if getattr(args, "seed", None) else None)
     if result.pruned:
         print(_pruned_phase_message(result.pruned))
@@ -2911,11 +2903,7 @@ def status_payload(
 
 def _cmd_status(args: argparse.Namespace, *, now: datetime | None = None) -> int:
     now = now or _now_local()
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
-    )
+    store = QueueStore()
     snap = store.snapshot()
     if getattr(args, "json", False):
         print(
@@ -3062,11 +3050,7 @@ def _cmd_status(args: argparse.Namespace, *, now: datetime | None = None) -> int
 
 def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     """Collect queue doctor findings and an exit code."""
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
-    )
+    store = QueueStore()
     # Raw state may retain request_ids missing from the JSONL (snapshot filters them).
     state_path = store.state_path
     orphan_ids: list[str] = []
@@ -3185,11 +3169,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _cmd_unblock(args: argparse.Namespace) -> int:
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
-    )
+    store = QueueStore()
     kind = getattr(args, "kind", None)
     scope = getattr(args, "scope", None)
     removed = store.remove_blocks(kind=kind, scope=scope)
@@ -3198,11 +3178,7 @@ def _cmd_unblock(args: argparse.Namespace) -> int:
 
 
 def _cmd_migrate(args: argparse.Namespace) -> int:
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
-    )
+    store = QueueStore()
     dry_run = bool(getattr(args, "dry_run", False))
     found: list[str] = []
     try:
@@ -3227,11 +3203,7 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
 
 
 def _cmd_dequeue(args: argparse.Namespace) -> int:
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
-    )
+    store = QueueStore()
     request_id = str(args.request_id)
     reason = str(args.reason) if args.reason else ""
     snap = store.snapshot()
@@ -3295,11 +3267,7 @@ def _cmd_dequeue(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if getattr(args, "queue_path", None) else None,
-        state_path=Path(args.state_path) if getattr(args, "state_path", None) else None,
-        lock_path=Path(args.lock_path) if getattr(args, "lock_path", None) else None,
-    )
+    store = QueueStore()
     purged = store.purge_orphan_ids()
     json_mode = bool(getattr(args, "json", False))
 
@@ -3342,11 +3310,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 def _cmd_release(args: argparse.Namespace) -> int:
     from issuesmith.observe.dag_state import load_dag_states
 
-    store = QueueStore(
-        queue_path=Path(args.queue_path) if args.queue_path else None,
-        state_path=Path(args.state_path) if args.state_path else None,
-        lock_path=Path(args.lock_path) if args.lock_path else None,
-    )
+    store = QueueStore()
     issue = int(args.issue)
     snap = store.snapshot()
     entry = next(
@@ -3389,9 +3353,6 @@ def _cmd_release(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = ContractParser(command="queue")
-    parser.add_argument("--queue-path", default=None)
-    parser.add_argument("--state-path", default=None)
-    parser.add_argument("--lock-path", default=None)
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_enq = sub.add_parser("enqueue")
