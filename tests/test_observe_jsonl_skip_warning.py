@@ -10,7 +10,7 @@ from issuesmith import observe as ob
 from issuesmith.observe.dag_state import load_dag_states
 
 NOW = datetime.now(timezone.utc)
-EXEC = [{"idempotency_key": "ns:develop:7:1", "uuid": u} for u in ("u1", "u2")] + [[1]]
+EXEC = [{"idempotency_key": "ns:develop:7:1", "uuid": u} for u in ("u1", "u2")]
 TAGS = {"step": "s", "failure_class": "c"}
 METRICS = [
     {"status": "failed", "finished_at": time.time(), "additional_tags": {**TAGS, "issue": i}}
@@ -44,11 +44,13 @@ def test_unparseable_lines_warn_once(name, rows, tmp_path, caplog):
     clean, broken = tmp_path / "clean.jsonl", tmp_path / "broken.jsonl"
     lines = [json.dumps(r) for r in rows]
     clean.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    broken.write_text("\n".join([lines[0], "{bad", *lines[1:], '{"half": ']) + "\n", encoding="utf-8")
+    broken.write_text(
+        "\n".join([lines[0], "{bad", *lines[1:], "[1]", '{"half": ']) + "\n", encoding="utf-8"
+    )
     with caplog.at_level(logging.WARNING):
         expected = _call(name, tmp_path, clean)
         assert not caplog.records
         actual = _call(name, tmp_path, broken)
     assert actual == expected and expected
     (record,) = [r for r in caplog.records if r.levelno == logging.WARNING]
-    assert "2" in record.getMessage() and str(broken) in record.getMessage()
+    assert "3" in record.getMessage() and str(broken) in record.getMessage()

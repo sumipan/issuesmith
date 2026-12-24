@@ -1,4 +1,4 @@
-"""Shared JSONL parsing for the observer."""
+"""Exec idempotency-key parsing for the observer."""
 
 from __future__ import annotations
 

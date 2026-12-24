@@ -426,7 +426,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.observe` | issuesmith.observe -- pipeline observation layer. |
 | `issuesmith.observe.dag_state` | issuesmith.observe.dag_state — read DAG liveness from exec.jsonl and done/running markers. |
 | `issuesmith.observe.events` | issuesmith.observe.events — typed observe event definitions. |
-| `issuesmith.observe.jsonl` | Shared JSONL parsing for the observer. |
+| `issuesmith.observe.jsonl` | Exec idempotency-key parsing for the observer. |
 | `issuesmith.observe.main_health` | issuesmith.observe.main_health -- base-branch health check (#3664). |
 | `issuesmith.observe.policy` | issuesmith.observe.policy — evaluate events into actions, execute actions. |
 | `issuesmith.operations` | Operations table: CLI commands and whether each is offered over MCP. |

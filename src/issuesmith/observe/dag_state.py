@@ -12,7 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from issuesmith.observe.jsonl import issue_from_exec_key, parse_jsonl_lines
+from ghdag.io import read_jsonl
+
+from issuesmith.observe.jsonl import issue_from_exec_key
 
 logger = logging.getLogger(__name__)
 
@@ -64,13 +66,11 @@ def load_dag_states(
         workflow_prefix = workflow + ":"
 
     try:
-        raw_text = exec_jsonl.read_text(encoding="utf-8")
+        rows, _skipped = read_jsonl(exec_jsonl)
     except OSError:
         return {}
 
-    for row in parse_jsonl_lines(raw_text, exec_jsonl):
-        if not isinstance(row, dict):
-            continue
+    for row in rows:
         key = str(row.get("idempotency_key", ""))
         if not key.startswith(workflow_prefix):
             continue

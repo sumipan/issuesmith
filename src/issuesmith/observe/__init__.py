@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ghdag.io import read_jsonl
+
 from issuesmith.observe.dag_state import load_dag_states
 from issuesmith.observe.events import (
     AllEnginesPausedEvent,
@@ -31,7 +33,7 @@ from issuesmith.observe.events import (
     TaskTimeoutEvent,
     UnstartedTaskEvent,
 )
-from issuesmith.observe.jsonl import issue_from_exec_key, parse_jsonl_lines
+from issuesmith.observe.jsonl import issue_from_exec_key
 
 if TYPE_CHECKING:
     from ghdag.forge import ForgePort
@@ -464,9 +466,7 @@ def _detect_orphan_exec(
     external_dag_states: dict[str, dict[int, DagState]] = {}
 
     events: list[ObserveEvent] = []
-    for row in parse_jsonl_lines(exec_path.read_text(encoding="utf-8"), exec_path):
-        if not isinstance(row, dict):
-            continue
+    for row in read_jsonl(exec_path)[0]:
         idempotency_key = str(row.get("idempotency_key", ""))
         workflow_name = _workflow_name_from_key(idempotency_key, prefixes)
         if workflow_name is None:
@@ -629,9 +629,7 @@ def _known_exec_uuids(config: "IssuesmithConfig") -> set[str]:
     for wf in config.observe.workflows:
         prefixes.add(wf.name)
     uuids: set[str] = set()
-    for row in parse_jsonl_lines(exec_path.read_text(encoding="utf-8"), exec_path):
-        if not isinstance(row, dict):
-            continue
+    for row in read_jsonl(exec_path)[0]:
         key = str(row.get("idempotency_key", ""))
         if _workflow_name_from_key(key, prefixes) is None:
             continue
@@ -918,9 +916,7 @@ def _detect_unstarted_tasks(
 
     dag_rows: dict[tuple[str, int], list[dict]] = {}
     dag_last_key: dict[tuple[str, int], str] = {}
-    for row in parse_jsonl_lines(exec_path.read_text(encoding="utf-8"), exec_path):
-        if not isinstance(row, dict):
-            continue
+    for row in read_jsonl(exec_path)[0]:
         key = str(row.get("idempotency_key", ""))
         workflow = _workflow_name_from_key(key, prefixes)
         if workflow is None:
@@ -1139,9 +1135,7 @@ def _detect_systemic_failure(
     groups: dict[tuple[str, str], set[int]] = {}
     groups_no_template: dict[tuple[str, str], bool] = {}
 
-    for record in parse_jsonl_lines(path.read_text(encoding="utf-8"), path):
-        if not isinstance(record, dict):
-            continue
+    for record in read_jsonl(path)[0]:
         if str(record.get("status", "")) != "failed":
             continue
         finished_at = record.get("finished_at")

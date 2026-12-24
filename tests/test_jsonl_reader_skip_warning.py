@@ -108,3 +108,18 @@ def test_unparseable_lines_warn_once(reader, tmp_path, monkeypatch, caplog, pyte
     assert actual == expected
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and "1" in warnings[0].getMessage() and str(broken) in warnings[0].getMessage()
+
+@pytest.mark.parametrize("reader", list(_ROWS))
+def test_non_object_line_warns_once(reader, tmp_path, monkeypatch, caplog, pytestconfig):
+    clean, broken = tmp_path / "c.jsonl", tmp_path / "b.jsonl"
+    rows = _ROWS[reader]
+    _write(clean, rows)
+    _write(broken, rows, bad="[1]")
+    with caplog.at_level(logging.WARNING):
+        expected = _call(reader, clean, tmp_path, monkeypatch, pytestconfig)
+        assert expected
+        assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+        actual = _call(reader, broken, tmp_path, monkeypatch, pytestconfig)
+    assert actual == expected
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "1" in warnings[0].getMessage() and str(broken) in warnings[0].getMessage()

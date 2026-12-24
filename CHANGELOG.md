@@ -31,6 +31,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Atomic writes, locks, and JSONL reads now go through `ghdag.io`. The JSONL skip warning now comes from logger `ghdag.io.atomic` with the text `skipped N broken line(s) in <path>`, and lines that parse to something other than a JSON object are counted in it.
 - Every remaining environment variable read and scoped write goes through `issuesmith.env` (new `scoped`, `repair_active` and `redo_*` accessors); the three `GHDAG_REDO_*` variables are now listed in the README; behaviour is unchanged.
 - Reply blocks are read only through `ghdag.dag.split_reply_block`; for an invalid reply block, the text used for failure tails no longer keeps the two fence lines.
 - Environment variable reads in `config`, `engine`, `cli`, `worktree` and `metrics_events` go through the new `issuesmith.env` module; behaviour is unchanged.
