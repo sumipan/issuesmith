@@ -199,7 +199,9 @@ _MILESTONE_CHAIN_KEYS = frozenset({
     "auto_develop",
     "child_priority",
     "enabled",
+    "mode",
 })
+_MILESTONE_CHAIN_MODES = frozenset({"auto", "manual"})
 _MILESTONE_CHILD_PRIORITIES = frozenset({"high", "low", "normal"})
 _OBSERVE_KEYS = frozenset({
     "forge_max_consecutive_errors",
@@ -376,6 +378,7 @@ class ConcurrencyConfig:
 @dataclass(frozen=True)
 class MilestoneChainConfig:
     enabled: bool = False
+    mode: str = "auto"
     child_priority: str = "normal"
     auto_develop: bool = True
 
@@ -1016,11 +1019,57 @@ def _build_milestone_chain(raw: Mapping[str, Any] | None) -> MilestoneChainConfi
             code="INVALID_VALUE",
             hint="Allowed: high, low, normal",
         )
+    mode = str(raw.get("mode", "auto"))
+    if mode not in _MILESTONE_CHAIN_MODES:
+        raise ConfigError(
+            f"milestone_chain.mode must be one of {sorted(_MILESTONE_CHAIN_MODES)}, got {mode!r}",
+            code="INVALID_VALUE",
+            hint="Allowed: auto, manual",
+        )
     return MilestoneChainConfig(
         enabled=_as_bool(raw.get("enabled", False), "milestone_chain.enabled"),
+        mode=mode,
         child_priority=child_priority,
         auto_develop=_as_bool(raw.get("auto_develop", True), "milestone_chain.auto_develop"),
     )
+
+
+def _validate_split_settings(cfg: IssuesmithConfig) -> None:
+    label = cfg.milestone_label
+    chain = cfg.milestone_chain
+    split_ph: PhaseConfig | None = None
+    if label:
+        try:
+            split_ph = cfg.split_phase()
+        except ConfigError:
+            split_ph = None
+    has_split = split_ph is not None
+
+    if label and not has_split:
+        raise ConfigError(
+            f"milestone_label {label!r} is set but no phase lists it in preconditions (split phase)",
+            hint=f"add {label!r} to the split phase preconditions, or remove milestone_label",
+        )
+    if label and has_split and not chain.enabled and chain.mode == "auto":
+        assert split_ph is not None
+        raise ConfigError(
+            f"milestone_label {label!r} and split phase {split_ph.name!r} are set but"
+            " milestone_chain.enabled is false, so nothing starts the split",
+            hint=(
+                "set milestone_chain.enabled: true, set milestone_chain.mode: manual,"
+                " or remove milestone_label"
+            ),
+        )
+    if chain.enabled and not label:
+        raise ConfigError(
+            "milestone_chain.enabled is true but milestone_label is not set",
+            hint="set milestone_label and a split phase, or set milestone_chain.enabled: false",
+        )
+    if chain.enabled and chain.mode == "manual":
+        raise ConfigError(
+            "milestone_chain.enabled is true but milestone_chain.mode is manual",
+            hint="remove milestone_chain.mode, or set milestone_chain.enabled: false",
+        )
 
 
 def _label_list(raw: Any, *, field: str, index: int) -> tuple[str, ...]:
@@ -2121,7 +2170,7 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     paths = _build_paths(paths_raw, resolved_root)
     concurrency_overlay = _load_concurrency_overlay(paths.concurrency)
     concurrency_merged = _merge_concurrency_yaml(concurrency_yaml, concurrency_overlay)
-    return IssuesmithConfig(
+    cfg = IssuesmithConfig(
         repo=repo,
         label_namespace=label_namespace,
         timezone=timezone,
@@ -2172,6 +2221,8 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         ),
         line_configs=_build_line_configs(data.get("line_configs"), root=root.resolve()),
     )
+    _validate_split_settings(cfg)
+    return cfg
 
 
 __all__ = ["get_config", "load_config", "IssuesmithConfig"]

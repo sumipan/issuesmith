@@ -289,8 +289,8 @@ LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` 
 | `preexisting-failures list --json` | `list` of failure records (`recorded_at`, `target_repo`, `base_branch`, `issue`, `step`, `test_id`, `file`, `base_commit`, `command`) |
 | `milestone status <parent> --json` | `parent`, `state`, `stage`, `children`, `next`, … |
 | `observe --json` | `list` of observe events |
-| `queue status --json` | queue snapshot plus `plan` entries |
-| `queue doctor --json` | `ok`, `orphan_active_order_ids`, `untracked_running_issues`, `stale_in_flight_issues` |
+| `queue status --json` | queue snapshot plus `plan` entries and `waiting_split` (manual mode parents ready to split) |
+| `queue doctor --json` | `ok`, `orphan_active_order_ids`, `untracked_running_issues`, `stale_in_flight_issues`, `waiting_split_issues` |
 | `queue release --issue N --json` | release result object |
 | `engine show --json` | `state_source`, `roles` (`role` / `engine` / `model` per row) |
 
@@ -542,7 +542,7 @@ The issuesmith repository declares lint and test commands under `.issuesmith/che
 | `paths` | see below | Queue, state, metrics, worktree, template and ledger paths |
 | `engines.<role>` | see below | Per role (`design`, `implementation`): `heavy`, optional `light`, `timeout_sec` |
 | `concurrency` | `default: 1` | `default`, `per_engine`, `max_dispatch_per_tick` (`1`: requests started per queue tick; each engine still stops at its `per_engine` limit) |
-| `milestone_chain` | `enabled: false` | `enabled`, `child_priority` (`normal`), `auto_develop` (`true`) |
+| `milestone_chain` | `enabled: false`, `mode: auto` | `enabled`, `mode` (`auto` or `manual`), `child_priority` (`normal`), `auto_develop` (`true`); `milestone_label`, a split phase and either `enabled: true` or `mode: manual` must be set together |
 | `steps.<id>` | `p1` with `andon_when` | Per-step settings (see below) |
 | `label_write_guard` | `warn` | `warn` or `enforce`: warn about or block label writes from steps |
 | `merge_method` | `merge` | `merge`, `squash` or `rebase`: how the merge step merges pull requests |

@@ -21,7 +21,7 @@ from ghdag.forge import ForgePort, GitHubApiError, get_forge
 from ghdag.quota import QuotaGate, QuotaSnapshot
 
 from issuesmith.cli_errors import ContractParser, fail
-from issuesmith.config import get_config
+from issuesmith.config import ConfigError, IssuesmithConfig, get_config
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.engine_route import build_route
 from issuesmith.errors import IssuesmithError
@@ -32,7 +32,7 @@ from issuesmith.gate_rules.scope_coupling import (
 )
 from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.issue_outcome import issue_outcome
-from issuesmith.milestone import advance_milestone_chains
+from issuesmith.milestone import _list_scope_milestone_parents, advance_milestone_chains
 from issuesmith.observe.jsonl import parse_jsonl_lines
 from issuesmith.projection import issue_progress
 from issuesmith.queue_store import (
@@ -1353,6 +1353,42 @@ def _release_finished_in_flight(
         if _in_flight_should_release(client, entry, snap, issue=issue):
             store.remove_in_flight(issue_num)
             _recheck_dependents_after_merge(client, issue_num, open_issues)
+
+
+def waiting_split_issues(
+    client: ForgePort | None,
+    snap: QueueSnapshot,
+    cfg: IssuesmithConfig,
+) -> list[int]:
+    if client is None or not cfg.milestone_label or cfg.milestone_chain.mode != "manual":
+        return []
+    try:
+        split = cfg.split_phase()
+    except ConfigError:
+        return []
+    required = cfg.required_labels(split.name)
+    phase_lbls = set(cfg.phase_labels(split.name))
+    waiting: list[int] = []
+    for item in _list_scope_milestone_parents(client):
+        number = item.get("number")
+        if not isinstance(number, int):
+            continue
+        lbls = set(label_names(item))
+        if not required.issubset(lbls):
+            continue
+        if lbls.intersection(phase_lbls):
+            continue
+        if any(req.issue == number for req in snap.active_requests):
+            continue
+        if any(
+            isinstance(entry, dict) and entry.get("issue") == number
+            for entry in snap.in_flight
+        ):
+            continue
+        if str(number) in snap.milestone_chains:
+            continue
+        waiting.append(number)
+    return sorted(waiting)
 
 
 def _find_untracked_running(client: ForgePort, snap: QueueSnapshot) -> list[int]:
@@ -2764,6 +2800,7 @@ def status_payload(
     else:
         queue_plan = plan(store, status_client, now=_now_local())
     waiting = sorted(snap.waiting_deps, key=lambda e: (e.parked_at, e.request_id))
+    cfg = get_config()
     return {
         "revision": snap.revision,
         "active": len(snap.active_order),
@@ -2774,6 +2811,7 @@ def status_payload(
         "stopped": stopped_issues,
         "plan": [_plan_entry_to_dict(e) for e in queue_plan.entries],
         "waiting_deps": [entry.to_dict() for entry in waiting],
+        "waiting_split": waiting_split_issues(status_client, snap, cfg),
     }
 
 
@@ -2813,6 +2851,11 @@ def _cmd_status(args: argparse.Namespace) -> int:
         ordered = sorted(snap.waiting_deps, key=lambda e: (e.parked_at, e.request_id))
         nums = ", ".join(f"#{entry.issue}" for entry in ordered)
         print(f"  waiting_deps: {len(ordered)} ({nums})")
+    cfg = get_config()
+    waiting_split = waiting_split_issues(status_client, snap, cfg)
+    if waiting_split:
+        nums = ", ".join(f"#{n}" for n in waiting_split)
+        print(f"  waiting_split: {len(waiting_split)} ({nums})")
     for entry in snap.in_flight:
         issue_num = entry.get("issue")
         engine = entry.get("engine", "")
@@ -2932,6 +2975,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "orphan_active_order_ids": orphan_ids,
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
+            "waiting_split_issues": [],
         }
         return 1, payload
 
@@ -2945,6 +2989,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "orphan_active_order_ids": [],
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
+            "waiting_split_issues": [],
         }
     try:
         untracked = _find_untracked_running(client, snap)
@@ -2955,6 +3000,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "orphan_active_order_ids": [],
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
+            "waiting_split_issues": [],
         }
 
     stale: set[int] = set()
@@ -2975,11 +3021,13 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             stale.add(issue_num)
 
     ok = not untracked and not stale
+    cfg = get_config()
     payload = {
         "ok": ok,
         "orphan_active_order_ids": [],
         "untracked_running_issues": sorted(untracked),
         "stale_in_flight_issues": sorted(stale),
+        "waiting_split_issues": waiting_split_issues(client, snap, cfg),
     }
     return (0 if ok else 1), payload
 
@@ -3005,6 +3053,10 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(f"stale in_flight issues: {nums}")
         for n in stale:
             print(f"  run: issuesmith queue release --issue {n}")
+    waiting_split = list(payload.get("waiting_split_issues") or [])
+    if waiting_split:
+        nums = ", ".join(f"#{n}" for n in waiting_split)
+        print(f"waiting for split: {nums} (manual mode; enqueue the split step)")
     if untracked or stale:
         return code
     print("doctor ok: no untracked running issues or stale in_flight entries")

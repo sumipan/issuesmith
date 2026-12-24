@@ -176,6 +176,13 @@
         },
         "enabled": {
           "description": "issuesmith.yaml key 'enabled'."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "manual"
+          ]
         }
       }
     },

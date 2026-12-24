@@ -33,3 +33,80 @@ def test_missing_explicit_config_file_raises_not_found(tmp_path, monkeypatch, us
     assert error.code == "NOT_FOUND" and str(missing) in error.hint
 def test_api_brake_config_and_alias(pytestconfig, tmp_path):
     assert isinstance(load_with(pytestconfig, tmp_path).api_brake, ApiBrakeConfig) and ApiBreakConfig is ApiBrakeConfig
+
+
+def test_extracted_develop_line_milestone_chain_mode_manual(tmp_path):
+    cfg = load_config((extract_line("develop", tmp_path), tmp_path / "issuesmith.yaml")[1])
+    assert cfg.milestone_chain.mode == "manual"
+
+
+@pytest.mark.parametrize(
+    "overrides, msg_pair, hint_needle",
+    [
+        (
+            {"milestone_label": "scope:not-in-any-phase"},
+            ("milestone_label", "preconditions"),
+            "remove milestone_label",
+        ),
+        (
+            {"milestone_chain": {"enabled": False, "mode": "auto"}},
+            ("milestone_label", "milestone_chain.enabled"),
+            "milestone_chain.mode: manual",
+        ),
+        (
+            {"milestone_label": None, "milestone_chain": {"enabled": True}},
+            ("milestone_chain.enabled", "milestone_label"),
+            "milestone_chain.enabled: false",
+        ),
+        (
+            {"milestone_chain": {"enabled": True, "mode": "manual"}},
+            ("milestone_chain.enabled", "milestone_chain.mode"),
+            "milestone_chain.enabled: false",
+        ),
+    ],
+)
+def test_inconsistent_split_settings_raise_config_error(
+    pytestconfig, tmp_path, overrides, msg_pair, hint_needle
+):
+    error = pytest.raises(
+        ConfigError, load_with, pytestconfig, tmp_path, **overrides
+    ).value
+    assert msg_pair[0] in error.message and msg_pair[1] in error.message
+    assert hint_needle in error.hint
+
+
+def test_split_settings_load_when_chain_enabled(pytestconfig, tmp_path):
+    cfg = load_with(
+        pytestconfig,
+        tmp_path,
+        milestone_chain={"enabled": True, "mode": "auto"},
+    )
+    assert cfg.milestone_chain.enabled and cfg.milestone_label
+
+
+def test_split_settings_load_manual_mode_with_label_and_split(pytestconfig, tmp_path):
+    cfg = load_with(pytestconfig, tmp_path)
+    assert cfg.milestone_chain.mode == "manual" and not cfg.milestone_chain.enabled
+
+
+def test_split_settings_load_when_none_configured(pytestconfig, tmp_path):
+    base = yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text())
+    base.pop("milestone_label", None)
+    base.pop("milestone_chain", None)
+    for ph in base["phases"]:
+        if ph.get("name") == "split":
+            ph["preconditions"] = ["design-done"]
+    (tmp_path / "issuesmith.yaml").write_text(yaml.safe_dump(base))
+    cfg = load_config(tmp_path / "issuesmith.yaml")
+    assert cfg.milestone_label is None
+
+
+def test_invalid_milestone_chain_mode_raises_invalid_value(pytestconfig, tmp_path):
+    error = pytest.raises(
+        ConfigError,
+        load_with,
+        pytestconfig,
+        tmp_path,
+        milestone_chain={"mode": "bogus"},
+    ).value
+    assert error.code == "INVALID_VALUE" and "milestone_chain.mode" in error.message
