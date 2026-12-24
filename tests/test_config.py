@@ -35,9 +35,10 @@ def test_api_brake_config_and_alias(pytestconfig, tmp_path):
     assert isinstance(load_with(pytestconfig, tmp_path).api_brake, ApiBrakeConfig) and ApiBreakConfig is ApiBrakeConfig
 
 
-def test_extracted_develop_line_milestone_chain_mode_manual(tmp_path):
+def test_extracted_develop_line_milestone_chain_enabled_auto(tmp_path):
     cfg = load_config((extract_line("develop", tmp_path), tmp_path / "issuesmith.yaml")[1])
-    assert cfg.milestone_chain.mode == "manual"
+    assert cfg.milestone_chain.enabled is True
+    assert cfg.milestone_chain.mode == "auto"
 
 
 @pytest.mark.parametrize(
@@ -85,7 +86,7 @@ def test_split_settings_load_when_chain_enabled(pytestconfig, tmp_path):
 
 
 def test_split_settings_load_manual_mode_with_label_and_split(pytestconfig, tmp_path):
-    cfg = load_with(pytestconfig, tmp_path)
+    cfg = load_with(pytestconfig, tmp_path, milestone_chain={"mode": "manual"})
     assert cfg.milestone_chain.mode == "manual" and not cfg.milestone_chain.enabled
 
 

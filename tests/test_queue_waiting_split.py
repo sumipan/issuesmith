@@ -31,6 +31,7 @@ def _issue(num: int, labels: list[str]) -> dict:
 @pytest.fixture
 def manual_cfg(pytestconfig, tmp_path, monkeypatch):
     data = yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text())
+    data["milestone_chain"] = {"mode": "manual"}
     path = tmp_path / "issuesmith.yaml"
     path.write_text(yaml.safe_dump(data))
     cfg = load_config(path)

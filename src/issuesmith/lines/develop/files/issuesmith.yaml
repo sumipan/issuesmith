@@ -3,10 +3,8 @@ supported_repos:
   - example/reference-host
 milestone_label: "scope:milestone"
 milestone_chain:
-  mode: manual
-  # enabled: true   # with mode removed: enqueue split and each child's develop automatically
-# With mode: manual, enqueue the split step and child develop runs yourself; queue status
-# and queue doctor list parents waiting for split.
+  enabled: true
+  # Manual starts: remove enabled: true and set mode: manual (queue status and queue doctor then list parents waiting for split).
 label_namespace: issuesmith
 # merge_method: merge   # merge | squash | rebase (how pull requests are merged)
 paths:
