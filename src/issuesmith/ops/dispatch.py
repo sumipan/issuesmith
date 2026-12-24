@@ -41,9 +41,8 @@ from typing import Any, Literal
 
 from ghdag.forge import get_forge
 
-from issuesmith.andon import AndonRecord
+from issuesmith.andon import AndonRecord, redesign_options
 from issuesmith.andon import raise_step_andon as _raise_andon
-from issuesmith.andon import redesign_options
 from issuesmith.cli_errors import fail
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, LabelWriteForbidden, StepContext, StepResult, StepVerdict

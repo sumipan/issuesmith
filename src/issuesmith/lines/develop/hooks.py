@@ -460,9 +460,8 @@ class DevelopLineHooks(AuditHooks):
         path = Path(str(result_path))
         if not path.is_absolute():
             path = self._runner_config().root / path
-        from issuesmith.andon import AndonRecord
+        from issuesmith.andon import AndonRecord, redesign_options
         from issuesmith.andon import raise_step_andon as raise_andon
-        from issuesmith.andon import redesign_options
         from issuesmith.forge import get_forge
         from issuesmith.gate_registry import Violation
         from issuesmith.ops.dispatch import (

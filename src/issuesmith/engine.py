@@ -51,9 +51,8 @@ from ghdag.metrics import FailureClass, MetricsRecorder, TaskMetrics
 from ghdag.quota import QuotaGate, task_quota
 from ruamel.yaml import YAML
 
-from issuesmith.andon import AndonRecord
+from issuesmith.andon import AndonRecord, redesign_options
 from issuesmith.andon import raise_step_andon as _raise_andon
-from issuesmith.andon import redesign_options
 from issuesmith.config import ConfigError, get_config
 from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route

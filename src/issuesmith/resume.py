@@ -389,8 +389,7 @@ def resume(
 
 def _catch_up_base_before_resume(issue: int, *, caller_step: str) -> int:
     """Fetch base and rebase worktree onto it before resuming; fail closed on conflict."""
-    from issuesmith.andon import AndonRecord
-    from issuesmith.andon import raise_andon
+    from issuesmith.andon import AndonRecord, raise_andon
     from issuesmith.worktree import ensure_base_included
 
     cfg = get_config()
