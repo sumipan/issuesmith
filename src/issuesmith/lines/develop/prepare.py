@@ -6,6 +6,7 @@ import dataclasses
 import subprocess
 from pathlib import Path
 
+from issuesmith import design_snapshot
 from issuesmith.config import get_config
 from issuesmith.contract import Andon, StepConfig, StepContext, StepResult
 from issuesmith.forge import get_forge
@@ -94,22 +95,27 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
     if _MILESTONE_LABEL in labels:
         return _milestone_parent_block()
     try:
-        if _cross_repo(ctx):
-            clone = _target_clone(ctx)
+        cross = _cross_repo(ctx)
+        if cross:
+            repo_dir = _target_clone(ctx)
             worktree = _abs_under_config(Path(ctx.worktree_path))
+        else:
+            repo_dir = _repo_root()
+            worktree = Path(ctx.worktree_path)
+        created = not worktree.exists()
+        branch_existed = _branch_exists(repo_dir, ctx.branch)
+        if cross:
             prepare_worktree(
-                clone,
+                repo_dir,
                 ctx.base_branch,
                 ctx.branch,
                 worktree,
-                external_dir=clone,
+                external_dir=repo_dir,
                 target_repo=ctx.target_repo,
             )
         else:
-            repo = _repo_root()
-            worktree = Path(ctx.worktree_path)
             prepare_worktree(
-                repo,
+                repo_dir,
                 ctx.base_branch,
                 ctx.branch,
                 worktree,
@@ -119,10 +125,60 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
             status="andon",
             andon=Andon(kind="broken", rule_id="prepare.worktree_failed", summary=str(exc)),
         )
+    if created:
+        failed = _record_design(ctx, repo_dir, worktree, branch_existed=branch_existed)
+        if failed is not None:
+            return failed
     caught_up = _catch_up_to_base(ctx, worktree)
     if caught_up is not None:
         return caught_up
     return StepResult(status="done", markers=["PREPARE_DONE"])
+
+
+def _branch_exists(repo_dir: Path, branch: str) -> bool:
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "show-ref", "--verify", "--quiet", f"refs/heads/{branch}"],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return proc.returncode == 0
+
+
+def _cleanup_failure(cmd: list[str]) -> str | None:
+    """Run a cleanup command; return a summary fragment when it fails."""
+    shown = " ".join(cmd)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        return f"; cleanup failed: {shown} : {str(exc)[-300:]}"
+    if proc.returncode == 0:
+        return None
+    err = (proc.stderr or "").strip() or f"exit {proc.returncode}"
+    return f"; cleanup failed: {shown} : {err[-300:]}"
+
+
+def _record_design(
+    ctx: StepContext, repo_dir: Path, worktree: Path, *, branch_existed: bool
+) -> StepResult | None:
+    """Record the design fingerprint for a new worktree; undo the worktree on failure."""
+    try:
+        body = get_forge().issue_get(int(ctx.issue_number), fields=["body"])["body"]
+        design_snapshot.write_snapshot(worktree, body)
+    except Exception as exc:
+        summary = f"failed to record design snapshot: {exc}"
+        cleanup = [["git", "-C", str(repo_dir), "worktree", "remove", "--force", str(worktree)]]
+        if not branch_existed:
+            cleanup.append(["git", "-C", str(repo_dir), "branch", "-D", ctx.branch])
+        for cmd in cleanup:
+            summary += _cleanup_failure(cmd) or ""
+        return StepResult(
+            status="andon",
+            andon=Andon(kind="broken", rule_id="prepare.design_snapshot_failed", summary=summary),
+        )
+    return None
 
 
 def _git_out(worktree: Path, *args: str) -> str:

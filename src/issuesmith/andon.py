@@ -105,6 +105,7 @@ _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("merge.count_commits_failed", "environment"),
     ("prepare.labels_fetch_failed", "transient"),
     ("prepare.worktree_failed", "environment"),
+    ("prepare.design_snapshot_failed", "environment"),
     ("prepare.stale_base_conflict", "contention"),
     ("step.module_import_failed", "line_defect"),
     ("step.module_no_run", "line_defect"),

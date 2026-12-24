@@ -11,13 +11,15 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from ghdag.forge import get_forge
 
 from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
 from issuesmith.contract import parse_frontmatter_fields
+from issuesmith.design_snapshot import compare_snapshot
+from issuesmith.projection import phase_steps
 from issuesmith.queue import apply_redispatch_labels, handler_for_failed_step, issue_target_meta
 from issuesmith.queue_store import EnqueueResult, QueueStore, ResumePayload, in_flight_by_engine
 from issuesmith.worktree import WorktreeError, fetch_base_or_raise
@@ -39,6 +41,7 @@ _ORDER_PATH_RE = re.compile(r"(?:bash -o pipefail )?(\S+jobs/\S+\.md)")
 _WORKTREE_RE = re.compile(r'worktree_path=([^\s"]+)')
 _TARGET_WORKTREE_RE = re.compile(r'target_worktree_path=([^\s"]+)')
 _OBJECT_ID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
+_PREPARE_MODULE = "issuesmith.lines.develop.prepare"
 
 
 def _default_workflow_name() -> str:
@@ -204,6 +207,67 @@ def _worktree_path_for_resume(issue: int, records: list[dict]) -> Path | None:
     return None
 
 
+def _resume_worktree(issue: int) -> Path | None:
+    """Worktree recorded for ``issue`` by any phase handler's dispatch records."""
+    records: list[dict] = []
+    handlers: set[str] = set()
+    for ph in get_config().phases:
+        handler = getattr(ph, "handler", None)
+        if isinstance(handler, str) and handler:
+            handlers.add(handler)
+    for handler in sorted(handlers):
+        records.extend(_dispatch_records_for_handler(handler, issue))
+    return _worktree_path_for_resume(issue, records)
+
+
+def design_state(issue: int, body: str) -> Literal["missing", "match", "mismatch", "invalid"]:
+    """Compare the design recorded for the issue's worktree with ``body``."""
+    worktree = _resume_worktree(issue)
+    if worktree is None:
+        return "missing"
+    return compare_snapshot(worktree, body)
+
+
+def _prepare_step() -> str | None:
+    steps = [name for name, st in get_config().steps.items() if st.module == _PREPARE_MODULE]
+    return steps[0] if len(steps) == 1 else None
+
+
+def _design_check_applies(from_step: str | None, phase: str | None) -> bool:
+    """True when the resume would run the worktree creation step or a later step of its phase."""
+    prepare = _prepare_step()
+    if prepare is None:
+        return False
+    owner = next((ph for ph in get_config().phases if prepare in phase_steps(ph)), None)
+    if owner is None:
+        return False
+    if from_step is not None:
+        steps = phase_steps(owner)
+        return from_step in steps and steps.index(from_step) >= steps.index(prepare)
+    return phase is not None and phase == owner.name
+
+
+def _refuse_changed_design(issue: int) -> int:
+    """Return 1 (after one stderr line) when the design no longer matches the worktree record."""
+    cfg = get_config()
+    try:
+        client = get_forge(repo=cfg.repo)
+        body = str(client.issue_get(issue, fields=["body"]).get("body") or "")
+    except Exception as exc:
+        print(f"warning: resume design check skipped: {exc}", file=sys.stderr)
+        return 0
+    state = design_state(issue, body)
+    if state not in ("mismatch", "invalid"):
+        return 0
+    print(
+        f"resume: design changed since the worktree was created ({state}); "
+        f"delete the worktree {_resume_worktree(issue)} and its branch, "
+        f"then resume from step {_prepare_step()}",
+        file=sys.stderr,
+    )
+    return 1
+
+
 if TYPE_CHECKING:
     from ghdag.forge import ForgePort
     from ghdag.status import StepStatus
@@ -235,6 +299,11 @@ def resume(
     """
     if from_step is None and phase is None:
         raise ValueError("resume() requires from_step= or phase=")
+
+    if _design_check_applies(from_step, phase):
+        rc = _refuse_changed_design(issue)
+        if rc != 0:
+            return rc
 
     caller_step = from_step or phase or "resume"
     rc = _catch_up_base_before_resume(issue, caller_step=caller_step)
@@ -275,15 +344,7 @@ def _catch_up_base_before_resume(issue: int, *, caller_step: str) -> int:
     base_branch = str(meta.get("base_branch") or "main").strip() or "main"
     target_repo, _paths = issue_target_meta(issue_data)
 
-    records: list[dict] = []
-    handlers: set[str] = set()
-    for ph in cfg.phases:
-        handler = getattr(ph, "handler", None)
-        if isinstance(handler, str) and handler:
-            handlers.add(handler)
-    for handler in sorted(handlers):
-        records.extend(_dispatch_records_for_handler(handler, issue))
-    worktree = _worktree_path_for_resume(issue, records)
+    worktree = _resume_worktree(issue)
     if worktree is None:
         return 0
     if not worktree.is_dir():

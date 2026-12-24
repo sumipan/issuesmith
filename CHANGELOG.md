@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- `prepare` records a fingerprint of the Design and Acceptance Criteria sections when it creates a worktree (`issuesmith-design.json` in the worktree's git directory), and `resume` from `prepare` or a later step of its phase returns 1 with one stderr line naming the worktree and the `prepare` step when the Design or Acceptance Criteria changed since then or the record is malformed. When the record cannot be written, `prepare` removes the new worktree (and the branch, when it created it) and raises a `broken` andon `prepare.design_snapshot_failed`. New `issuesmith.design_snapshot` module and `issuesmith.resume.design_state`.
 - Renamed `ApiBreakConfig` to `ApiBrakeConfig` (old name kept as an alias) and renamed the private `queue._now_jst` helper to `_now_local`.
 
 - New `issuesmith preexisting-failures list [--json]` command prints the base-branch failure records; `--json` matches the `issuesmith_preexisting_failures` MCP tool, which is now listed in `README.md` and `llms.txt`.
