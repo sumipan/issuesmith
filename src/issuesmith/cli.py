@@ -553,6 +553,8 @@ def _cmd_andon(argv: list[str]) -> int:
         return 0
 
     if args.subcmd == "answer":
+        from issuesmith.andon import ResumeBlockedError
+
         try:
             resume_failure = answer(
                 client,
@@ -562,6 +564,8 @@ def _cmd_andon(argv: list[str]) -> int:
                 via=args.via,
                 via_job=args.via_job,
             )
+        except ResumeBlockedError as exc:
+            return fail("FAILED", str(exc), "answer with one of the options above")
         except ValueError as exc:
             return fail("INVALID_VALUE", str(exc))
         if resume_failure is not None:

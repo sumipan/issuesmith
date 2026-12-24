@@ -7,6 +7,7 @@ resume(issue, *, from_step=None, phase=None) unifies recover/redispatch:
 from __future__ import annotations
 
 import json
+import logging
 import re
 import subprocess
 import sys
@@ -541,32 +542,61 @@ def _run_ghdag_recover(
     return int(proc.returncode)
 
 
+def _read_step_statuses(issue: int, handler: str, workflow: str) -> list[StepStatus]:
+    """Return steps for the current DAG run; raises on I/O or parse errors."""
+    from ghdag import status as ghdag_status
+    from ghdag.dag import running_uuids_from_queue_dir
+
+    cfg = get_config()
+    running = running_uuids_from_queue_dir(cfg.paths.exec_jsonl.parent)
+    result = ghdag_status.issue_status(
+        issue,
+        handler=handler,
+        workflow=workflow,
+        exec_jsonl_path=cfg.paths.exec_jsonl,
+        state_dir=cfg.root / ".pipeline-state",
+        done_dir=cfg.paths.done_dir,
+        running_uuids=running,
+    )
+    return result.steps
+
+
 def _load_step_statuses(
     issue: int, handler: str, workflow: str
 ) -> list[StepStatus] | None:
     """Return steps for the current DAG run, or None on I/O error (fail closed)."""
-    from ghdag import status as ghdag_status
-    from ghdag.dag import running_uuids_from_queue_dir
-
     try:
-        cfg = get_config()
-        running = running_uuids_from_queue_dir(cfg.paths.exec_jsonl.parent)
-        result = ghdag_status.issue_status(
-            issue,
-            handler=handler,
-            workflow=workflow,
-            exec_jsonl_path=cfg.paths.exec_jsonl,
-            state_dir=cfg.root / ".pipeline-state",
-            done_dir=cfg.paths.done_dir,
-            running_uuids=running,
-        )
-        return result.steps
+        return _read_step_statuses(issue, handler, workflow)
     except (OSError, ValueError) as exc:
         fail(
             "FAILED",
             f"cannot load step statuses: {exc}",
             "check exec.jsonl, queue state, and ghdag status inputs",
         )
+        return None
+
+
+def _resolve_resume_handler(issue: int, from_step: str, *, announce: bool) -> str:
+    table = handler_for_failed_step(from_step)
+    inferred = _infer_handler_from_exec(issue, from_step)
+    if inferred and inferred != table:
+        if announce:
+            print(f"handler inferred from exec: {inferred} (table said {table})", file=sys.stderr)
+    return inferred or table
+
+
+def resume_blockers(issue: int, from_step: str) -> list[StepStatus] | None:
+    """Upstream steps blocking ``from_step``, or None when statuses cannot be resolved."""
+    _resume_log = logging.getLogger(__name__)
+    if not _generation_keys_available():
+        return None
+    try:
+        handler = _resolve_resume_handler(issue, from_step, announce=False)
+        workflow = _default_workflow_name()
+        steps = _read_step_statuses(issue, handler, workflow)
+        return _upstream_blockers(steps, from_step)
+    except Exception as exc:
+        _resume_log.debug("resume_blockers failed: %s", exc, exc_info=True)
         return None
 
 
@@ -1056,11 +1086,7 @@ def _resume_from_step(
     force: bool = False,
 ) -> int:
     if handler is None:
-        table = handler_for_failed_step(from_step)
-        inferred = _infer_handler_from_exec(issue, from_step)
-        if inferred and inferred != table:
-            print(f"handler inferred from exec: {inferred} (table said {table})", file=sys.stderr)
-        handler = inferred or table
+        handler = _resolve_resume_handler(issue, from_step, announce=True)
     workflow = workflow or _default_workflow_name()
     if not _generation_keys_available():
         print(

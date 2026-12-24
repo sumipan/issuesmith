@@ -18,9 +18,20 @@ from issuesmith.contract import ANDON_KINDS
 from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
-from issuesmith.resume import design_state, rebuild_from_p0, resume
+from issuesmith.resume import (
+    _format_blockers_message,
+    design_state,
+    rebuild_from_p0,
+    resume,
+    resume_blockers,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class ResumeBlockedError(ValueError):
+    """Resume would fail upstream blocker checks; andon must stay open."""
+
 
 # ---------------------------------------------------------------------------
 # Data model
@@ -287,6 +298,64 @@ def _parse_action_string(action: str, andon: Andon) -> dict[str, Any]:
     return entry
 
 
+def _resume_target(andon_id: str, action: str) -> tuple[int, str] | None:
+    try:
+        parts = andon_id.split(":")
+        if len(parts) < 3:
+            return None
+        issue_num = int(parts[1])
+        step = parts[2]
+    except Exception:
+        return None
+    if action == "resume" or action.startswith("widen:"):
+        return issue_num, step
+    if action.startswith("resume_from_"):
+        from_step = action[len("resume_from_") :]
+        if from_step:
+            return issue_num, from_step
+    return None
+
+
+def _actions_after_resume_blockers(
+    andon: Andon, actions: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    blocker_cache: dict[str, list[Any] | None] = {}
+    known_actions = {str(a.get("action")) for a in actions if a.get("action")}
+    adjusted: list[dict[str, Any]] = []
+    for entry in actions:
+        if entry.get("op") != "resume":
+            adjusted.append(entry)
+            continue
+        from_step = entry.get("from_step")
+        if not isinstance(from_step, str) or not from_step:
+            adjusted.append(entry)
+            continue
+        if from_step not in blocker_cache:
+            blocker_cache[from_step] = resume_blockers(andon.issue, from_step)
+        blockers = blocker_cache[from_step]
+        if blockers is None or not blockers:
+            adjusted.append(entry)
+            continue
+        roots = [b for b in blockers if b.status != "dep_failed"]
+        if not roots:
+            continue
+        root = roots[0].step_name
+        replacement = f"resume_from_{root}"
+        original_action = entry.get("action")
+        if replacement == original_action:
+            adjusted.append(entry)
+            continue
+        if replacement in known_actions:
+            continue
+        new_entry = {
+            **_parse_action_string(replacement, andon),
+            "source": entry.get("source"),
+        }
+        adjusted.append(new_entry)
+        known_actions.add(replacement)
+    return adjusted
+
+
 def answer_actions(
     andon: Andon,
     *,
@@ -332,6 +401,8 @@ def answer_actions(
         actions.append(_parse_action_string(opt, andon))
     if not andon.options:
         actions.append({**_parse_action_string("reject", andon), "source": "default"})
+
+    actions = _actions_after_resume_blockers(andon, actions)
 
     for entry in actions:
         op = entry.get("op")
@@ -1355,6 +1426,15 @@ def answer(
     if target is None:
         raise KeyError(f"Andon not found: {andon_id}")
 
+    resume_target = _resume_target(andon_id, action)
+    if resume_target is not None:
+        issue_num, from_step = resume_target
+        blockers = resume_blockers(issue_num, from_step)
+        if blockers:
+            raise ResumeBlockedError(
+                _format_blockers_message(issue_num, from_step, blockers)
+            )
+
     reply = _answer_comment(andon_id, action, answered_by)
     client.issue_comment(target.issue, reply)
     project_issue(client, target.issue, _without_andon(target.kind))
@@ -1528,13 +1608,30 @@ def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
         rule_name = str(entry["rule"])
         issue = int(entry["issue"])
         client.issue_comment(issue, _note_comment(andon_id, "auto_answer", rule_name))
-        answer(
-            client,
-            andon_id,
-            action,
-            answered_by=f"rule:{rule_name}",
-            via="auto_answer",
-        )
+        try:
+            answer(
+                client,
+                andon_id,
+                action,
+                answered_by=f"rule:{rule_name}",
+                via="auto_answer",
+            )
+        except ResumeBlockedError as exc:
+            logger.warning(
+                "auto_answer: resume blocked for andon %s action %s: %s",
+                andon_id,
+                action,
+                exc,
+            )
+            plan.escalations.append(
+                {
+                    "kind": "resume_blocked",
+                    "issue": issue,
+                    "andon_id": andon_id,
+                    "rule": rule_name,
+                    "summary": str(exc),
+                }
+            )
     return plan
 
 

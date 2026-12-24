@@ -196,7 +196,7 @@ Some commands (`mcp`, `metrics`, `tier`, `verify`, `comments`, `context`, `dispa
 | Subcommand | Description |
 |---|---|
 | `andon list [--all] [--json]` | List open (unanswered) andons; `--json` adds `raised_at` and `notes` |
-| `andon answer <andon-id> <action> [--by human\|agent]` | Post the answer, remove the label and call the resume hook |
+| `andon answer <andon-id> <action> [--by human\|agent]` | Post the answer, remove the label and call the resume hook. If the action would resume from a step whose upstream has not succeeded, the answer is refused (non-zero exit, alternatives printed) and the andon stays open; `andon list --json` `actions[]` offers `resume_from_<root failed step>` instead |
 | `andon auto-answer [--apply] [--json]` | Plan (or apply) the `andon.auto_answer` rules |
 | `andon diagnose [--apply] [--json]` | Plan (or apply) deterministic diagnosis bundling and triggers |
 
