@@ -22,8 +22,8 @@ Replace `<tag>` with a tag from [GitHub releases](https://github.com/sumipan/iss
 
 ```bash
 # ghdag is not on PyPI either. Install it first from a git tag at or above
-# the lower bound in pyproject.toml (ghdag>=0.165.1), then install issuesmith.
-pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.165.1"
+# the lower bound in pyproject.toml (ghdag>=0.165.2), then install issuesmith.
+pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.165.2"
 
 pip install "issuesmith[ghdag] @ git+https://github.com/sumipan/issuesmith.git@<tag>"
 ```
@@ -38,7 +38,7 @@ pip install "issuesmith @ git+https://github.com/sumipan/issuesmith.git@<tag>"
 |---|---|
 | Python | `>=3.14` (tested on 3.14, 3.15) |
 | Runtime dependencies | `pyyaml`, `ruamel.yaml`, `packaging`, `python-dotenv` |
-| `[ghdag]` extra | `ghdag>=0.165.1` lower bound in this repo's `pyproject.toml` (`[project.optional-dependencies].ghdag` and `[dev]`); install ghdag from its git tag first, as above |
+| `[ghdag]` extra | `ghdag>=0.165.2` lower bound in this repo's `pyproject.toml` (`[project.optional-dependencies].ghdag` and `[dev]`); install ghdag from its git tag first, as above |
 | `[dev]` extra | `pytest`, `pytest-cov`, `mypy`, `ruff`, plus the same ghdag lower bound as `[ghdag]` |
 | Console script | `issuesmith` (`issuesmith.cli:main`) |
 
@@ -271,7 +271,7 @@ Module-level parsers under `issuesmith.cli` and dedicated modules (`queue`, `eng
 
 ### Pipeline status (ghdag reply blocks)
 
-LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` finish **stdout** with one top-level ghdag reply block (fenced `ghdag` code) instead of a bare `PIPELINE_STATUS:` line. When stdout has no reply block, the engine still accepts a legacy standalone `PIPELINE_STATUS:` line for compatibility. Success and failure use `status: ok` / `status: failed` with `code:` (for example `IMPL_DONE`, `CP2_FAIL`); quota pauses use `status: wait_quota` with `engines:` and optional `after:`.
+LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` finish **stdout** with one top-level ghdag reply block (fenced `ghdag` code) instead of a bare `PIPELINE_STATUS:` line. Success and failure use `status: ok` / `status: failed` with `code:` (for example `IMPL_DONE`, `CP2_FAIL`); quota pauses use `status: wait_quota` with `engines:` and optional `after:`.
 
 ### `--json` commands
 
@@ -354,7 +354,6 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.andon` | Andon (paper lantern) — typed stop-the-line signals posted as Issue comment yaml blocks. |
 | `issuesmith.body_editor` | Utilities for deterministically editing H2 sections of an Issue body. |
 | `issuesmith.branch_reuse` | branch_reuse.py — locate and record reusable previous-generation branches. |
-| `issuesmith.bump_commits` | Shared helpers for publish-made version bump commits (#6177). |
 | `issuesmith.cli` | Unified issuesmith CLI (``python3 -m issuesmith <subcommand>``). |
 | `issuesmith.cli_errors` | Shared CLI usage-error contract for issuesmith command modules. |
 | `issuesmith.config` | issuesmith instance configuration (issuesmith.yaml). |
@@ -389,7 +388,6 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.gate_rules.scope_coupling` | CP1/B1 scope coupling gate (#3520). |
 | `issuesmith.gate_rules.scope_size` | B1 Issue size gate. |
 | `issuesmith.gates` | issuesmith.gates — unified gate public API with Verdict return type. |
-| `issuesmith.gates.ac_complete` | AC-complete gate — wraps ac_complete_entry.check_gate to return unified Verdict. |
 | `issuesmith.gates.ac_contract` | Acceptance contract gate — paths and greps_must_be_empty on a worktree. |
 | `issuesmith.gates.base` | Gate protocol and ContractInput for requires evaluation (#3626). |
 | `issuesmith.gates.command` | Configurable lint/tests gates driven by issuesmith.yaml commands (#7788). |
@@ -404,6 +402,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.language` | Language packs: host-facing vocabulary and GitHub-posted text. |
 | `issuesmith.lines` | Bundled reference production lines and file extract helpers. |
 | `issuesmith.lines.develop` | Reference develop-line step modules shipped with the issuesmith package. |
+| `issuesmith.lines.develop.design` | Run the design LLM step for the reference develop line. |
 | `issuesmith.lines.develop.diagnose` | Deterministic diagnosis step for the reference develop line. |
 | `issuesmith.lines.develop.hooks` | ghdag runner hooks for the reference develop line (failure record on the Issue). |
 | `issuesmith.lines.develop.implement` | Run the implementation LLM for the reference develop line. |
@@ -413,6 +412,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.lines.develop.publish` | Develop line publish step: push branch and open or reuse a PR. |
 | `issuesmith.lines.develop.repair` | Repair step for requires violations in the reference develop line (#4276). |
 | `issuesmith.lines.develop.review` | Review step: branch freshness check, then review dispatch via requires. |
+| `issuesmith.lines.develop.split` | Create child Issues from a milestone split plan (reference develop line). |
 | `issuesmith.lines.develop.verify` | Verify step placeholder; gates run via dispatch requires. |
 | `issuesmith.mcp` | MCP JSON-RPC 2.0 server over newline-delimited stdio. |
 | `issuesmith.merge` | Reusable merge helpers for issuesmith consumers (#4275). |
@@ -423,6 +423,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.observe` | issuesmith.observe -- pipeline observation layer. |
 | `issuesmith.observe.dag_state` | issuesmith.observe.dag_state — read DAG liveness from exec.jsonl and done/running markers. |
 | `issuesmith.observe.events` | issuesmith.observe.events — typed observe event definitions. |
+| `issuesmith.observe.jsonl` | Shared JSONL parsing for the observer. |
 | `issuesmith.observe.main_health` | issuesmith.observe.main_health -- base-branch health check (#3664). |
 | `issuesmith.observe.policy` | issuesmith.observe.policy — evaluate events into actions, execute actions. |
 | `issuesmith.ops` | Operational scripts relocated from scripts/issuesmith-*.py. |
@@ -431,11 +432,14 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.ops.labels` | labels.py — phase/attention label projection and reconciliation (#3484 / #4807). |
 | `issuesmith.ops.preflight` | **Runtime environment** health check to run before driving the issuesmith pipeline. |
 | `issuesmith.ops.publish` | Deterministic publish helper for issuesmith P3 (#2742). |
+| `issuesmith.ops.redo_check` | Ghdag redo helpers: environment, check steps, and result sections. |
+| `issuesmith.ops.rehearse` | Rehearse check_of step flows against a temporary forge and worktree. |
 | `issuesmith.ops.version_bump` | Deterministic pyproject.toml version bump for issuesmith publish (#2766). |
 | `issuesmith.pins` | Pin version reading from pyproject.toml text. |
 | `issuesmith.pipeline_comments` | Pipeline comment filter for issuesmith. |
 | `issuesmith.pr_scope` | PR diff scope gate — allow_paths / forbidden_pr_paths check (#3178). |
 | `issuesmith.preconditions` | Config-driven phase advance predicates (#4790). |
+| `issuesmith.preexisting_failures` | Stdout blocks and JSONL records for tests failing on the base branch. |
 | `issuesmith.projection` | Pure label projection: issue state -> managed label set (#4807). |
 | `issuesmith.queue` | issuesmith queue CLI — enqueue, triage, dispatch. |
 | `issuesmith.queue_store` | issuesmith queue store — JSONL requests, state, and exclusive lock. |
@@ -453,13 +457,11 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.targets` | targets.py — multi-target Issue model (#2866). |
 | `issuesmith.task_failure` | Machine-readable task failure records in Issue comments. |
 | `issuesmith.verbs` | issuesmith.verbs — public verb API extracted from step implementations. |
-| `issuesmith.verbs.acceptance` | Acceptance verbs — gate checks, contract, and review tier. |
 | `issuesmith.verbs.children` | Child-issue verbs — split plan, create, validate, allow_paths widen. |
 | `issuesmith.verbs.finalize` | cleanup_worktrees / cleanup_branches / close_issue / merge result verbs. |
 | `issuesmith.verbs.merge` | find_pr / merge_state / merge_pr verbs — public extraction from issuesmith.merge. |
 | `issuesmith.verbs.publish` | publish_branch verb — public extraction from ops.publish. |
 | `issuesmith.verbs.worktree` | prepare_worktree verb — public worktree orchestration. |
-| `issuesmith.version_policy` | Configurable version-bump policies for publish (#7789). |
 | `issuesmith.worktree` | Reusable git worktree helpers for issuesmith consumers (#4274). |
 
 ## Gates
@@ -477,7 +479,7 @@ Gate ids in `GATE_REGISTRY` (usable in `steps.*.requires`). `input_kind` is the 
 | `deps` | issue | no | yes | Declared Issue dependencies are satisfied |
 | `deps_format` | issue | no | yes | Dependencies section lists `#N` refs in table/list form, not prose-only |
 | `design_lint` | issue | no | yes | CP1 design rules |
-| `external_leak` | worktree | no | yes | Persona / CJK leak checks on external `target_repo` branches |
+| `external_leak` | worktree | no | yes | Secret patterns (GitHub token `ghp_`, AWS access key id `AKIA`, `sk-` API key) in changed files |
 | `lint` | worktree | no | yes | Lint command from the target repo declaration (`.issuesmith/checks.yaml` or skip when absent) |
 | `migration_plan` | issue | no | yes | Migration plan rules for B1 |
 | `milestone_consistency` | issue | no | yes | Split plan present without the `scope:milestone` label |
@@ -686,7 +688,7 @@ Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes 
 | `MergeStateTimeoutError` | `issuesmith.merge` | `IssuesmithError, Exception` | `FAILED` | 1 | The PR merge state did not settle before the timeout |
 | `ProposalError` | `issuesmith.diagnose` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The andon diagnosis proposal (LLM output) fails deterministic validation |
 | `QueueValidationError` | `issuesmith.queue_store` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | Invalid queue request input |
-| `RetrySignal` | `issuesmith.contract` | `RuntimeError` | - | - | Rate limit or quota pause: dispatch prints `PIPELINE_STATUS: WAIT_QUOTA` and ghdag keeps the task pending; not a step failure |
+| `RetrySignal` | `issuesmith.contract` | `RuntimeError` | - | - | Rate limit or quota pause: dispatch writes a `status: wait_quota` reply block and ghdag keeps the task pending; not a step failure |
 | `SplitPlanError` | `issuesmith.milestone` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The milestone split plan fails validation (carries `violations`) |
 | `TargetChecksError` | `issuesmith.target_checks` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | `.issuesmith/checks.yaml` in the target repository is invalid |
 | `TargetSetupError` | `issuesmith.target_checks` | `CommandStartError` | `FAILED` (inherited) | 1 | A declared setup command failed or its stamp file could not be resolved |
