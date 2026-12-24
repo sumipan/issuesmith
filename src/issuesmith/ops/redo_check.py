@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import sys
 import traceback
@@ -12,8 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from ghdag.dag import ENV_ATTEMPT, ENV_PREVIOUS_RESULT, ENV_REASON_PATH
-
+from issuesmith import env as env_vars
 from issuesmith.config import StepConfig
 
 logger = logging.getLogger(__name__)
@@ -37,21 +35,19 @@ class ProgressVerdict:
     no_progress: int
 
 
-def _optional_path(environ: Mapping[str, str], key: str) -> Path | None:
-    value = environ.get(key)
-    if value:
-        return Path(value)
-    return None
+def _optional_path(value: str | None) -> Path | None:
+    return Path(value) if value else None
 
 
-def read_redo_env(environ: Mapping[str, str] = os.environ) -> RedoEnv | None:
-    raw_attempt = environ.get(ENV_ATTEMPT)
+def read_redo_env(environ: Mapping[str, str] | None = None) -> RedoEnv | None:
+    """Read the redo launch variables; ``None`` means the process environment."""
+    raw_attempt = env_vars.redo_attempt(environ)
     if not raw_attempt:
         return None
     return RedoEnv(
         attempt=int(raw_attempt),
-        reason_path=_optional_path(environ, ENV_REASON_PATH),
-        previous_result=_optional_path(environ, ENV_PREVIOUS_RESULT),
+        reason_path=_optional_path(env_vars.redo_reason_path(environ)),
+        previous_result=_optional_path(env_vars.redo_previous_result(environ)),
     )
 
 

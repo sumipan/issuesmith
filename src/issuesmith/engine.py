@@ -29,7 +29,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -114,38 +114,14 @@ _ENGINE_TRANSIENT_PAUSE_SEC = 600
 _GUARDED_TRANSIENT_MAX = 3
 
 
-@contextmanager
-def _without_env(names: Iterable[str]) -> Iterator[None]:
+def _without_env(names: Iterable[str]) -> AbstractContextManager[None]:
     """Temporarily remove env vars; restore only those that were present on entry."""
-    saved: dict[str, str] = {}
-    for name in names:
-        if name in os.environ:
-            saved[name] = os.environ.pop(name)
-    try:
-        yield
-    finally:
-        for name, value in saved.items():
-            os.environ[name] = value
+    return env_vars.scoped({name: None for name in names})
 
 
-@contextmanager
-def _with_env(values: Mapping[str, str] | None) -> Iterator[None]:
+def _with_env(values: Mapping[str, str] | None) -> AbstractContextManager[None]:
     """Temporarily set env vars; restore prior values on exit."""
-    if not values:
-        yield
-        return
-    saved: dict[str, str | None] = {}
-    for key, value in values.items():
-        saved[key] = os.environ.get(key)
-        os.environ[key] = value
-    try:
-        yield
-    finally:
-        for key, prior in saved.items():
-            if prior is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = prior
+    return env_vars.scoped(values or {})
 
 
 class _EngineSignaled(Exception):
@@ -278,34 +254,19 @@ def _engine_signal_guard() -> Iterator[None]:
 
 @contextmanager
 def _engine_child_env(role: str, bin_dirs: tuple[Path, ...]) -> Iterator[None]:
-    saved: dict[str, str | None] = {}
+    values: dict[str, str | None] = {}
     config_path = _active_config_path()
     if config_path is not None:
-        saved["ISSUESMITH_CONFIG"] = os.environ.get("ISSUESMITH_CONFIG")
-        os.environ["ISSUESMITH_CONFIG"] = str(config_path.resolve())
+        values[env_vars.CONFIG] = str(config_path.resolve())
+    # A copy that builds the child environment; the scoped write below applies it.
     target = child_env(os.environ, bin_dirs)
     for key in (_PATH_ENV, "VIRTUAL_ENV"):
-        new_val = target.get(key)
-        old_val = os.environ.get(key)
-        if old_val == new_val:
-            continue
-        saved[key] = old_val
-        if new_val is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = new_val
+        values[key] = target.get(key)
     github_ctx = (
         _without_env(_LLM_GITHUB_ENV_DENY) if role == "implementation" else nullcontext()
     )
-    try:
-        with github_ctx:
-            yield
-    finally:
-        for key, prior in saved.items():
-            if prior is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = prior
+    with env_vars.scoped(values), github_ctx:
+        yield
 
 
 _scripted_replies: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(

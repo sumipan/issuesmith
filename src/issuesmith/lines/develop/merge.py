@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import importlib
-import os
 import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+from issuesmith import env as env_vars
 from issuesmith.config import DEFAULT_MERGE_METHOD, StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
@@ -1315,7 +1315,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                 )
             from issuesmith.engine import write_redo_section, write_reply_block
 
-            merge_step = os.environ.get("ISSUESMITH_CALLER_STEP", "merge").strip() or "merge"
+            merge_step = env_vars.caller_step() or "merge"
             write_redo_section(
                 sys.stdout,
                 {

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import subprocess
 import sys
@@ -17,6 +16,7 @@ from typing import Iterator, Literal
 from ghdag.dag import parse_reply_block
 from ghdag.forge import get_forge
 
+from issuesmith import env as env_vars
 from issuesmith.andon import AndonRecord, list_open
 from issuesmith.config import StepConfig, get_config, load_config, reset_config_cache
 from issuesmith.engine import scripted_replies
@@ -258,25 +258,17 @@ def _env_overlay(
     config_path: Path | None,
     forge_root: Path,
 ) -> Iterator[None]:
-    saved = {
-        "GHDAG_FORGE": os.environ.get("GHDAG_FORGE"),
-        "GHDAG_FORGE_ROOT": os.environ.get("GHDAG_FORGE_ROOT"),
-        "ISSUESMITH_CONFIG": os.environ.get("ISSUESMITH_CONFIG"),
+    values: dict[str, str | None] = {
+        env_vars.FORGE: "local",
+        env_vars.FORGE_ROOT: str(forge_root),
     }
+    if config_path is not None:
+        values[env_vars.CONFIG] = str(config_path)
     try:
-        os.environ["GHDAG_FORGE"] = "local"
-        os.environ["GHDAG_FORGE_ROOT"] = str(forge_root)
-        if config_path is not None:
-            os.environ["ISSUESMITH_CONFIG"] = str(config_path)
-        reset_config_cache()
-        yield
+        with env_vars.scoped(values):
+            reset_config_cache()
+            yield
     finally:
-        reset_config_cache()
-        for key, value in saved.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
         reset_config_cache()
 
 

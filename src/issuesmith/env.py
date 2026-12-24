@@ -7,7 +7,8 @@ import it without an import cycle.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 CONFIG = "ISSUESMITH_CONFIG"
@@ -16,6 +17,13 @@ READ_ONLY = "ISSUESMITH_READ_ONLY"
 TIMEOUT_SEC = "ISSUESMITH_TIMEOUT_SEC"
 REPAIR_ACTIVE = "ISSUESMITH_REPAIR_ACTIVE"
 TASK_UUID = "GHDAG_TASK_UUID"
+# Equal to ghdag.dag.ENV_ATTEMPT / ENV_REASON_PATH / ENV_PREVIOUS_RESULT (a test checks this).
+REDO_ATTEMPT = "GHDAG_REDO_ATTEMPT"
+REDO_REASON_PATH = "GHDAG_REDO_REASON_PATH"
+REDO_PREVIOUS_RESULT = "GHDAG_REDO_PREVIOUS_RESULT"
+# Only written by issuesmith for ghdag (during rehearse); never read.
+FORGE = "GHDAG_FORGE"
+FORGE_ROOT = "GHDAG_FORGE_ROOT"
 
 
 @dataclass(frozen=True)
@@ -31,6 +39,9 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar(TIMEOUT_SEC, "LLM run timeout used when the engine state has no timeout_sec"),
     EnvVar(REPAIR_ACTIVE, "Set during a repair run to stop nested repairs"),
     EnvVar(TASK_UUID, "Current DAG task UUID, recorded as parent_uuid"),
+    EnvVar(REDO_ATTEMPT, "Redo attempt number, set by ghdag when a step is redone"),
+    EnvVar(REDO_REASON_PATH, "Path to the redo reason file, set by ghdag"),
+    EnvVar(REDO_PREVIOUS_RESULT, "Path to the previous attempt's result, set by ghdag"),
 )
 
 
@@ -67,3 +78,39 @@ def task_uuid(environ: Mapping[str, str] | None = None) -> str:
 def timeout_override(environ: Mapping[str, str] | None = None) -> str | None:
     """Raw ``ISSUESMITH_TIMEOUT_SEC``, or None when unset or empty."""
     return _environ(environ).get(TIMEOUT_SEC) or None
+
+
+def repair_active(environ: Mapping[str, str] | None = None) -> bool:
+    """True when ``ISSUESMITH_REPAIR_ACTIVE`` is set to any non-empty value."""
+    return bool(_environ(environ).get(REPAIR_ACTIVE))
+
+
+def redo_attempt(environ: Mapping[str, str] | None = None) -> str | None:
+    return _environ(environ).get(REDO_ATTEMPT) or None
+
+
+def redo_reason_path(environ: Mapping[str, str] | None = None) -> str | None:
+    return _environ(environ).get(REDO_REASON_PATH) or None
+
+
+def redo_previous_result(environ: Mapping[str, str] | None = None) -> str | None:
+    return _environ(environ).get(REDO_PREVIOUS_RESULT) or None
+
+
+@contextmanager
+def scoped(values: Mapping[str, str | None]) -> Iterator[None]:
+    """Set ``values`` in the process environment (``None`` removes) and restore on exit."""
+    saved = {name: os.environ.get(name) for name in values}
+    try:
+        for name, value in values.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        yield
+    finally:
+        for name, prior in saved.items():
+            if prior is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = prior

@@ -51,4 +51,70 @@ def test_default_reads_os_environ(monkeypatch: pytest.MonkeyPatch):
 
 def test_env_vars_names_unique():
     names = [v.name for v in env.ENV_VARS]
-    assert len(names) == len(set(names)) == 6
+    assert len(names) == len(set(names)) == 9
+
+
+def test_repair_active():
+    assert env.repair_active({}) is False
+    assert env.repair_active({env.REPAIR_ACTIVE: ""}) is False
+    assert env.repair_active({env.REPAIR_ACTIVE: " "}) is True
+    assert env.repair_active({env.REPAIR_ACTIVE: "1"}) is True
+
+
+def test_redo_accessors():
+    assert env.redo_attempt({}) is None
+    assert env.redo_attempt({env.REDO_ATTEMPT: ""}) is None
+    assert env.redo_attempt({env.REDO_ATTEMPT: "2"}) == "2"
+    assert env.redo_reason_path({env.REDO_REASON_PATH: "/r"}) == "/r"
+    assert env.redo_reason_path({}) is None
+    assert env.redo_previous_result({env.REDO_PREVIOUS_RESULT: "/p"}) == "/p"
+    assert env.redo_previous_result({env.REDO_PREVIOUS_RESULT: ""}) is None
+
+
+def test_scoped_sets_removes_and_restores(monkeypatch: pytest.MonkeyPatch):
+    import os
+
+    monkeypatch.setenv("SC_A", "old")
+    monkeypatch.setenv("SC_B", "keep")
+    monkeypatch.delenv("SC_C", raising=False)
+    with env.scoped({"SC_A": "new", "SC_B": None, "SC_C": "c"}):
+        assert os.environ["SC_A"] == "new"
+        assert "SC_B" not in os.environ
+        assert os.environ["SC_C"] == "c"
+    assert os.environ["SC_A"] == "old"
+    assert os.environ["SC_B"] == "keep"
+    assert "SC_C" not in os.environ
+
+
+def test_scoped_restores_on_error(monkeypatch: pytest.MonkeyPatch):
+    import os
+
+    monkeypatch.setenv("SC_A", "old")
+    monkeypatch.delenv("SC_C", raising=False)
+    with pytest.raises(RuntimeError):
+        with env.scoped({"SC_A": "new", "SC_C": "c"}):
+            raise RuntimeError
+    assert os.environ["SC_A"] == "old"
+    assert "SC_C" not in os.environ
+
+
+def test_scoped_empty_is_noop():
+    with env.scoped({}):
+        pass
+
+
+def test_read_redo_env_default_and_mapping(monkeypatch: pytest.MonkeyPatch):
+    from issuesmith import engine
+    from issuesmith.ops import redo_check
+
+    monkeypatch.setenv(env.REDO_ATTEMPT, "3")
+    monkeypatch.setenv(env.REDO_REASON_PATH, "/proc/r")
+    monkeypatch.delenv(env.REDO_PREVIOUS_RESULT, raising=False)
+    for fn in (redo_check.read_redo_env, engine.read_redo_env):
+        got = fn()
+        assert got is not None and got.attempt == 3
+        assert str(got.reason_path) == "/proc/r" and got.previous_result is None
+        mapped = fn({env.REDO_ATTEMPT: "1", env.REDO_PREVIOUS_RESULT: "/x"})
+        assert mapped is not None and mapped.attempt == 1
+        assert mapped.reason_path is None and str(mapped.previous_result) == "/x"
+        assert fn({}) is None

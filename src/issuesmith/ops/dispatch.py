@@ -41,6 +41,7 @@ from typing import Any, Literal
 
 from ghdag.forge import get_forge
 
+from issuesmith import env as env_vars
 from issuesmith.andon import AndonRecord, redesign_options
 from issuesmith.andon import raise_step_andon as _raise_andon
 from issuesmith.cli_errors import fail
@@ -922,17 +923,11 @@ def _run_repair_step(
     if rc is None:
         # Bash fallback: mark repair active so a template that calls
         # `dispatch repair` again stops at the main() guard instead of recursing.
-        old_active = os.environ.get("ISSUESMITH_REPAIR_ACTIVE")
-        os.environ["ISSUESMITH_REPAIR_ACTIVE"] = "1"
-        try:
-            rc = _run_bash_step(_REPAIR_STEP_ID, repair_ctx)
-        except (KeyError, FileNotFoundError):
-            return None  # no template → treat as success, re-evaluate
-        finally:
-            if old_active is None:
-                os.environ.pop("ISSUESMITH_REPAIR_ACTIVE", None)
-            else:
-                os.environ["ISSUESMITH_REPAIR_ACTIVE"] = old_active
+        with env_vars.scoped({env_vars.REPAIR_ACTIVE: "1"}):
+            try:
+                rc = _run_bash_step(_REPAIR_STEP_ID, repair_ctx)
+            except (KeyError, FileNotFoundError):
+                return None  # no template → treat as success, re-evaluate
     return rc if rc != 0 else None
 
 
@@ -2022,7 +2017,7 @@ def _handle_retry_signal(
     """
     from issuesmith.engine import ROLE_ENGINES
 
-    uuid = (task_uuid if task_uuid is not None else os.environ.get("GHDAG_TASK_UUID", "")).strip()
+    uuid = (task_uuid if task_uuid is not None else env_vars.task_uuid()).strip()
     role = getattr(sig, "role", "") or ""
     cause = getattr(sig, "cause", "") or ""
     if issue_number:
@@ -2161,7 +2156,7 @@ def main(argv: list[str]) -> int:
 
     # Repair recursion guard: if ISSUESMITH_REPAIR_ACTIVE is set and we are asked to
     # run the repair step again, stop immediately with andon(broken).
-    if step_id == _REPAIR_STEP_ID and os.environ.get("ISSUESMITH_REPAIR_ACTIVE"):
+    if step_id == _REPAIR_STEP_ID and env_vars.repair_active():
         summary = "repair step re-entered itself (ISSUESMITH_REPAIR_ACTIVE is set)"
         broken = StepResult(
             status="andon",

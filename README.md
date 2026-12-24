@@ -523,6 +523,9 @@ The issuesmith repository declares lint and test commands under `.issuesmith/che
 | `ISSUESMITH_TIMEOUT_SEC` | (unset) | LLM run timeout used when the engine state has no `timeout_sec` for the role; falls back to `engines.<role>.timeout_sec` |
 | `ISSUESMITH_REPAIR_ACTIVE` | (unset) | Set internally during a repair run to stop nested repairs |
 | `GHDAG_TASK_UUID` | (set by ghdag) | Current DAG task UUID, recorded as `parent_uuid` in metrics and dispatch |
+| `GHDAG_REDO_ATTEMPT` | (set by ghdag) | Redo attempt number; internal |
+| `GHDAG_REDO_REASON_PATH` | (set by ghdag) | Path to the redo reason file; internal |
+| `GHDAG_REDO_PREVIOUS_RESULT` | (set by ghdag) | Path to the previous attempt's result; internal |
 
 The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sync.
 

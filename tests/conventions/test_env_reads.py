@@ -12,20 +12,8 @@ from issuesmith import config, engine, env, worktree
 
 PKG = Path(env.__file__).resolve().parent
 
-# Part 2 moves these modules to ``issuesmith.env`` and empties this set.
-PART2_MODULES = {
-    "ops/dispatch.py",
-    "ops/rehearse.py",
-    "ops/redo_check.py",
-    "lines/develop/repair.py",
-    "lines/develop/merge.py",
-}
-
 ALLOWED: dict[tuple[str, str], str] = {
-    ("engine.py", "_without_env"): "scoped removal and restore",
-    ("engine.py", "_with_env"): "scoped write; saves the prior value to restore it",
-    ("engine.py", "_engine_child_env"): "builds the LLM child environment; scoped write and restore",
-    ("cli.py", "_cmd_dispatch"): "scoped write of ISSUESMITH_CALLER_STEP; restores the prior value",
+    ("engine.py", "_engine_child_env"): "builds the LLM child environment with child_env(os.environ, ...)",
     ("merge.py", "run_post_merge_pytest"): "copy for a child process",
     ("ops/publish.py", "continue_rebase_past_changelog"): "copy for a child process",
     ("target_checks.py", "_key_command_digest"): "copy for a child process",
@@ -60,7 +48,7 @@ def find_reads(source: str) -> list[tuple[int, str]]:
 
 
 def violations(module: str, source: str) -> list[str]:
-    if module == "env.py" or module in PART2_MODULES:
+    if module == "env.py":
         return []
     return [
         f"{module}:{line} in {func}"
@@ -90,8 +78,8 @@ def test_allow_list_entries_still_match():
         assert any(f == func for _, f in found), (module, func)
 
 
-def test_readme_table_matches_env_vars(pytestconfig: pytest.Config):
-    lines = (pytestconfig.rootpath / "README.md").read_text(encoding="utf-8").splitlines()
+def readme_env_names(text: str) -> set[str]:
+    lines = text.splitlines()
     start = lines.index("### Environment variables")
     names: set[str] = set()
     seen_table = False
@@ -103,10 +91,33 @@ def test_readme_table_matches_env_vars(pytestconfig: pytest.Config):
                 names.add(m.group(1))
         elif seen_table and not line.strip():
             break
-    assert names == {v.name for v in env.ENV_VARS}
+    return names
+
+
+def test_readme_table_matches_env_vars(pytestconfig: pytest.Config):
+    text = (pytestconfig.rootpath / "README.md").read_text(encoding="utf-8")
+    assert readme_env_names(text) == {v.name for v in env.ENV_VARS}
+
+
+def _table(names: list[str]) -> str:
+    rows = "\n".join(f"| `{n}` | x | y |" for n in names)
+    return f"### Environment variables\n\n| Name | Default | Meaning |\n|---|---|---|\n{rows}\n\nafter\n"
+
+
+def test_readme_parser_detects_one_sided_differences():
+    expected = {v.name for v in env.ENV_VARS}
+    names = sorted(expected)
+    assert readme_env_names(_table(names)) == expected
+    assert readme_env_names(_table([*names, "EXTRA_VAR"])) != expected
+    assert readme_env_names(_table(names[1:])) != expected
 
 
 def test_constants_agree():
     assert engine.TIMEOUT_ENV_VAR == env.TIMEOUT_SEC == "ISSUESMITH_TIMEOUT_SEC"
     assert worktree.CALLER_STEP_ENV_VAR == env.CALLER_STEP == "ISSUESMITH_CALLER_STEP"
     assert config._CONFIG_ENV == env.CONFIG
+    from ghdag import dag
+
+    assert env.REDO_ATTEMPT == dag.ENV_ATTEMPT
+    assert env.REDO_REASON_PATH == dag.ENV_REASON_PATH
+    assert env.REDO_PREVIOUS_RESULT == dag.ENV_PREVIOUS_RESULT

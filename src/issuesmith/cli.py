@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -330,18 +329,9 @@ def _cmd_engine(argv: list[str]) -> int:
 
 def _cmd_dispatch(argv: list[str]) -> int:
     from issuesmith.ops.dispatch import main as dispatch_main
-    from issuesmith.worktree import CALLER_STEP_ENV_VAR
 
-    prior = os.environ.get(CALLER_STEP_ENV_VAR)
-    if argv:
-        os.environ[CALLER_STEP_ENV_VAR] = argv[0]
-    try:
+    with env_vars.scoped({env_vars.CALLER_STEP: argv[0]} if argv else {}):
         return int(dispatch_main(argv))
-    finally:
-        if prior is None:
-            os.environ.pop(CALLER_STEP_ENV_VAR, None)
-        else:
-            os.environ[CALLER_STEP_ENV_VAR] = prior
 
 
 def _cmd_publish(argv: list[str]) -> int:

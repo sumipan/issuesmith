@@ -7,20 +7,19 @@ non-auto-fixable violations.
 from __future__ import annotations
 
 import fnmatch
-import os
 import subprocess
 import sys
 from pathlib import Path
 from typing import Literal
 
 import issuesmith.engine as engine
+from issuesmith import env as env_vars
 from issuesmith.andon import redesign_options
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import run_guarded_output
 from issuesmith.gates.worktree import count_commits_excluding_wip
 
-_REPAIR_ACTIVE_ENV = "ISSUESMITH_REPAIR_ACTIVE"
 _SUMMARY_MAX_LEN = 600
 _RepairOutcome = Literal["done", "gave_up", "unreadable", "process_failed"]
 
@@ -382,7 +381,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
     Returns andon(broken) when repair_violations is empty or repair is re-entered.
     Raises RetrySignal unchanged (not counted as a repair cycle).
     """
-    if os.environ.get(_REPAIR_ACTIVE_ENV):
+    if env_vars.repair_active():
         return StepResult(
             status="andon",
             andon=Andon(
@@ -429,9 +428,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
 
     pre_head = _pre_head(worktree_path)
 
-    old_env = os.environ.get(_REPAIR_ACTIVE_ENV)
-    os.environ[_REPAIR_ACTIVE_ENV] = "1"
-    try:
+    with env_vars.scoped({env_vars.REPAIR_ACTIVE: "1"}):
         rc, stdout = run_guarded_output(
             "implementation",
             template,
@@ -441,11 +438,6 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             cwd=worktree_path or None,
             require_setup=False,
         )
-    finally:
-        if old_env is None:
-            os.environ.pop(_REPAIR_ACTIVE_ENV, None)
-        else:
-            os.environ[_REPAIR_ACTIVE_ENV] = old_env
 
     if pre_head and worktree_path:
         restore_err = _restore_history(worktree_path, pre_head)
