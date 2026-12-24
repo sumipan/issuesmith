@@ -1,8 +1,0 @@
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T17:51:46.539394+00:00", "parent_uuid": "181a1ab5-5a2e-44e9-a208-7477b4f8ef4c"}
-{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-24T17:51:46.550506+00:00", "parent_uuid": "181a1ab5-5a2e-44e9-a208-7477b4f8ef4c"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T17:51:46.557836+00:00", "parent_uuid": "181a1ab5-5a2e-44e9-a208-7477b4f8ef4c"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T17:51:46.564995+00:00", "parent_uuid": "181a1ab5-5a2e-44e9-a208-7477b4f8ef4c"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T17:51:54.869684+00:00", "parent_uuid": "181a1ab5-5a2e-44e9-a208-7477b4f8ef4c"}
-{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-24T17:51:54.878609+00:00", "parent_uuid": "181a1ab5-5a2e-44e9-a208-7477b4f8ef4c"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T17:51:54.885746+00:00", "parent_uuid": "181a1ab5-5a2e-44e9-a208-7477b4f8ef4c"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-24T17:51:54.892769+00:00", "parent_uuid": "181a1ab5-5a2e-44e9-a208-7477b4f8ef4c"}
