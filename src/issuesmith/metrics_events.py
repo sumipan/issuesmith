@@ -12,7 +12,7 @@ from typing import Protocol
 from ghdag import config as ghdag_config
 
 from issuesmith.gate_registry import Violation
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from issuesmith.observe.jsonl import parse_exec_key, parse_jsonl_lines
 
 
 def metrics_sink(default: Path) -> Path:
@@ -67,14 +67,14 @@ def append_event(path: Path, event: dict) -> None:
 
 
 def _parse_idempotency_key(key: str) -> tuple[str, int] | None:
-    parts = key.split(":")
-    if len(parts) < 3 or parts[0] != "issuesmith":
+    parsed = parse_exec_key(key)
+    if parsed is None:
         return None
-    workflow = parts[1]
-    issue_part = parts[2]
-    if not issue_part.isdigit():
+    from issuesmith.config import get_config
+
+    if parsed[0] != get_config().workflow_name():
         return None
-    return workflow, int(issue_part)
+    return parsed[1], parsed[2]
 
 
 def _find_exec_row(exec_path: Path, task_uuid: str) -> dict | None:

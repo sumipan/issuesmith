@@ -31,7 +31,7 @@ from issuesmith.observe.events import (
     TaskTimeoutEvent,
     UnstartedTaskEvent,
 )
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from issuesmith.observe.jsonl import issue_from_exec_key, parse_jsonl_lines
 
 if TYPE_CHECKING:
     from ghdag.forge import ForgePort
@@ -508,10 +508,7 @@ def _issue_from_key(key: str) -> int | None:
     Recovery / redispatch may append a generation suffix as a fourth ``:``-separated
     segment; the issue number is always the third segment, never the last one.
     """
-    parts = key.split(":")
-    if len(parts) >= 3 and parts[2].isdigit():
-        return int(parts[2])
-    return None
+    return issue_from_exec_key(key)
 
 
 def _done_dir_paths(config: "IssuesmithConfig") -> tuple[Path, Path, Path]:

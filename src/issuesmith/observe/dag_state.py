@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from issuesmith.observe.jsonl import issue_from_exec_key, parse_jsonl_lines
 
 logger = logging.getLogger(__name__)
 
@@ -97,10 +97,7 @@ def load_dag_states(
 
 
 def _issue_from_key(key: str) -> int | None:
-    parts = key.split(":")
-    if len(parts) >= 3 and parts[2].isdigit():
-        return int(parts[2])
-    return None
+    return issue_from_exec_key(key)
 
 
 def _is_pipeline_dag_key(key: str) -> bool:

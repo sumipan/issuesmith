@@ -24,7 +24,7 @@ from issuesmith.diagnose import (
 )
 from issuesmith.engine import RetrySignal, run_guarded_output
 from issuesmith.forge import get_forge
-from issuesmith.observe.jsonl import parse_jsonl_lines
+from issuesmith.observe.jsonl import issue_from_exec_key, parse_jsonl_lines
 
 _UUID_RE = re.compile(r"\buuid=([0-9a-f-]{36})\b", re.IGNORECASE)
 _RESULT_RE = re.compile(r"\bresult=([^\s]+)")
@@ -69,10 +69,7 @@ def _parse_evidence(evidence: str) -> tuple[str | None, str | None]:
 
 
 def _issue_from_idempotency(key: str) -> int | None:
-    parts = key.split(":")
-    if len(parts) >= 3 and parts[2].isdigit():
-        return int(parts[2])
-    return None
+    return issue_from_exec_key(key)
 
 
 def _latest_generation_rows(

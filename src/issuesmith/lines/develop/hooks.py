@@ -14,6 +14,7 @@ from ghdag.dag import AuditHooks
 
 from issuesmith.config import IssuesmithConfig, PhaseConfig, get_config
 from issuesmith.forge import get_forge
+from issuesmith.observe.jsonl import parse_exec_key
 from issuesmith.task_failure import COMMENT_MARKER, format_record
 
 if TYPE_CHECKING:
@@ -36,16 +37,10 @@ _RECOVERY_INTERACTIVE = (
 
 def parse_line_key(key: object, namespaces: Collection[str]) -> tuple[str, int] | None:
     """``<workflow>:<handler>:<issue>[:<generation>]`` -> (handler, issue)."""
-    if not isinstance(key, str):
+    parsed = parse_exec_key(key)
+    if parsed is None or parsed[0] not in namespaces:
         return None
-    parts = key.split(":")
-    if len(parts) not in (3, 4):
-        return None
-    if parts[0] not in namespaces:
-        return None
-    if not (parts[2].isascii() and parts[2].isdigit()):
-        return None
-    return parts[1], int(parts[2])
+    return parsed[1], parsed[2]
 
 
 def _stderr_tail(text: str) -> str:

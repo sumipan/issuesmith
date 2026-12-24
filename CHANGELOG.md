@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A `repair_limit` andon now recommends resuming from the nearest upstream step that writes code (`implement` for `review` and `verify`) instead of the failed step, which re-checked unchanged code. `resume_from_<failed step>` is still listed.
 - Milestone chains now close the parent once every child is terminal: as `completed` if any child merged, and as `not_planned` if none merged. A child closed as not planned no longer halts the chain.
+- Exec.jsonl idempotency keys with five parts, or with a non-decimal generation or issue, are no longer read as keys by observe, DAG state, diagnosis, or the develop hooks. An empty handler still yields its issue number in observe.
 
 ### Added
 
@@ -19,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Step metrics now find the exec row for any configured workflow name, not only `issuesmith`.
 - Milestone chain children whose dependencies section lists open issues are no longer enqueued for implementation until those issues close.
 - Importing `issuesmith.queue_store`, `issuesmith.lanes`, `issuesmith.queue`, `issuesmith.engine` and `issuesmith.ops.dispatch` no longer loads config. A config load error now names the file it read.
 
