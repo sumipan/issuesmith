@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from importlib.metadata import PackageNotFoundError, version
 from typing import IO, Any
 
 from issuesmith.errors import IssuesmithError
+from issuesmith.operations import mcp_operations
 
 try:
     _PKG_VERSION = version("issuesmith")
@@ -25,98 +27,64 @@ Use the CLI for any state change (andon answer, enqueue, dispatch). For what to 
 how to report, follow skills/report-line in this repository.
 """
 
-_USER_TOOL_NAMES = frozenset(
-    {
-        "issuesmith_andon_list",
-        "issuesmith_queue_status",
-        "issuesmith_lanes_check",
-        "issuesmith_metrics_rework",
-        "issuesmith_metrics_leadtime",
-        "issuesmith_preexisting_failures",
+_ARG_SCHEMAS: dict[str, dict[str, Any]] = {
+    "since": {
+        "type": "string",
+        "description": "Inclusive start date (YYYY-MM-DD).",
+    },
+}
+
+_USER_TOOL_NAMES = frozenset(op.mcp_tool for op in mcp_operations())
+
+
+def _input_schema_for(op_required_args: tuple[str, ...]) -> dict[str, Any]:
+    if not op_required_args:
+        return {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": False,
+        }
+    return {
+        "type": "object",
+        "properties": {arg: _ARG_SCHEMAS[arg] for arg in op_required_args},
+        "required": list(op_required_args),
+        "additionalProperties": False,
     }
-)
 
 
 def _tool_definitions() -> list[dict[str, Any]]:
-    empty_schema = {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": False,
-    }
-    since_schema = {
-        "type": "object",
-        "properties": {
-            "since": {
-                "type": "string",
-                "description": "Inclusive start date (YYYY-MM-DD).",
-            },
-        },
-        "required": ["since"],
-        "additionalProperties": False,
-    }
-    schemas = {
-        "issuesmith_andon_list": empty_schema,
-        "issuesmith_queue_status": empty_schema,
-        "issuesmith_lanes_check": empty_schema,
-        "issuesmith_metrics_rework": since_schema,
-        "issuesmith_metrics_leadtime": since_schema,
-        "issuesmith_preexisting_failures": empty_schema,
-    }
-    descriptions = {
-        "issuesmith_andon_list": "Open unanswered andons (same JSON as andon list --json).",
-        "issuesmith_queue_status": "Queue state (same JSON as queue status --json).",
-        "issuesmith_lanes_check": "Lane check without --apply or --out (lanes check --json).",
-        "issuesmith_metrics_rework": "Rework metrics for a period (metrics rework --since … --json).",
-        "issuesmith_metrics_leadtime": "Lead-time metrics for a period (metrics leadtime --since … --json).",
-        "issuesmith_preexisting_failures": (
-            "Tests failing on the base branch (same JSON as preexisting-failures list --json)."
-        ),
-    }
     tools: list[dict[str, Any]] = []
-    for name in sorted(_USER_TOOL_NAMES):
+    for op in mcp_operations():
         tools.append(
             {
-                "name": name,
-                "description": descriptions[name],
-                "inputSchema": schemas[name],
+                "name": op.mcp_tool,
+                "description": op.mcp_description,
+                "inputSchema": _input_schema_for(op.mcp_required_args),
                 "annotations": {"readOnlyHint": True},
             }
         )
     return tools
 
 
+def _resolve_handler(handler: str):
+    module_name, _, attr = handler.partition(":")
+    return getattr(importlib.import_module(module_name), attr)
+
+
+def _operation_for_tool(name: str):
+    for op in mcp_operations():
+        if op.mcp_tool == name:
+            return op
+    return None
+
+
 def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
-    if name == "issuesmith_andon_list":
-        from issuesmith.cli import andon_list_payload
-
-        return andon_list_payload(), False
-
-    if name == "issuesmith_queue_status":
-        from issuesmith.queue import status_payload
-
-        return status_payload(), False
-
-    if name == "issuesmith_lanes_check":
-        from issuesmith.cli import lanes_check_payload
-
-        return lanes_check_payload(), False
-
-    if name == "issuesmith_metrics_rework":
-        from issuesmith.metrics_rework import payload as rework_payload
-
-        return rework_payload(arguments["since"]), False
-
-    if name == "issuesmith_metrics_leadtime":
-        from issuesmith.metrics_leadtime import payload as leadtime_payload
-
-        return leadtime_payload(arguments["since"]), False
-
-    if name == "issuesmith_preexisting_failures":
-        from issuesmith.preexisting_failures import records_payload
-
-        return records_payload(), False
-
-    raise IssuesmithError(f"unknown tool: {name}", code="INVALID_VALUE")
+    op = _operation_for_tool(name)
+    if op is None:
+        raise IssuesmithError(f"unknown tool: {name}", code="INVALID_VALUE")
+    handler = _resolve_handler(op.mcp_handler)
+    kwargs = {arg: arguments[arg] for arg in op.mcp_required_args}
+    return handler(**kwargs), False
 
 
 def _error_payload(err: IssuesmithError) -> dict[str, Any]:
@@ -155,10 +123,12 @@ def _handle_tools_call(msg_id: Any, params: dict[str, Any]) -> dict[str, Any]:
     if name not in _USER_TOOL_NAMES:
         return _jsonrpc_error(msg_id, -32602, f"Unknown tool: {name}")
 
-    if name in {"issuesmith_metrics_rework", "issuesmith_metrics_leadtime"}:
-        since = arguments.get("since")
-        if not isinstance(since, str) or not since:
-            return _jsonrpc_error(msg_id, -32602, "Invalid params: since is required")
+    op = _operation_for_tool(name)
+    if op is not None:
+        for arg in op.mcp_required_args:
+            value = arguments.get(arg)
+            if not isinstance(value, str) or not value:
+                return _jsonrpc_error(msg_id, -32602, f"Invalid params: {arg} is required")
 
     try:
         structured, is_error = _invoke_tool(name, arguments)

@@ -179,7 +179,7 @@ Some commands (`mcp`, `metrics`, `tier`, `verify`, `comments`, `context`, `dispa
 
 ### MCP (read-only tools)
 
-`issuesmith mcp` speaks newline-delimited JSON-RPC on stdio. Tool names match `issuesmith.mcp._tool_definitions`:
+`issuesmith mcp` speaks newline-delimited JSON-RPC on stdio. Tool names come from `issuesmith.operations.OPERATIONS`:
 
 | Tool | CLI equivalent |
 |---|---|
@@ -426,6 +426,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.observe.jsonl` | Shared JSONL parsing for the observer. |
 | `issuesmith.observe.main_health` | issuesmith.observe.main_health -- base-branch health check (#3664). |
 | `issuesmith.observe.policy` | issuesmith.observe.policy — evaluate events into actions, execute actions. |
+| `issuesmith.operations` | Operations table: CLI commands and whether each is offered over MCP. |
 | `issuesmith.ops` | Operational scripts relocated from scripts/issuesmith-*.py. |
 | `issuesmith.ops.dispatch` | issuesmith-dispatch.py — live re-render runner for shell dispatch bodies (#2595 / #2596). |
 | `issuesmith.ops.doctor` | issuesmith doctor — requires_chain validation for StepConfig.requires / input_kind. |
