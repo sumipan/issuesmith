@@ -543,8 +543,8 @@ def _run_ghdag_recover(
 
 def _read_step_statuses(issue: int, handler: str, workflow: str) -> list[StepStatus]:
     """Return steps for the current DAG run; raises on I/O or parse errors."""
-    from ghdag.status import issue_status
     from ghdag.dag import running_uuids_from_queue_dir
+    from ghdag.status import issue_status
 
     cfg = get_config()
     running = running_uuids_from_queue_dir(cfg.paths.exec_jsonl.parent)
