@@ -22,7 +22,6 @@ def test_baseline_ref_logs_on_failure(module_name, monkeypatch, caplog):
 
 def test_reconcile_list_issues_logs(tmp_path, monkeypatch, pytestconfig, caplog):
     from issuesmith.config import reset_config_cache
-    from issuesmith.ops.labels import reconcile
 
     monkeypatch.setenv(
         "ISSUESMITH_CONFIG",
@@ -30,6 +29,8 @@ def test_reconcile_list_issues_logs(tmp_path, monkeypatch, pytestconfig, caplog)
     )
     monkeypatch.setenv("ISSUESMITH_QUEUE_DIR", str(tmp_path))
     reset_config_cache()
+
+    from issuesmith.ops.labels import reconcile
 
     class C:
         list_issues = staticmethod(lambda **_k: (_ for _ in ()).throw(RuntimeError()))
