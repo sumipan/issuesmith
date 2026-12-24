@@ -459,38 +459,18 @@ _FAILURE_STDERR_MAX_BYTES = 4096
 
 _RETRY_WAIT_MAX_SECONDS: int = 1800
 _WAIT_MAX_SEC_DEFAULT: int = 21600  # 6h — default cap to wait past the budget brake 5h window (#3091)
-_RETRY_INTERVAL_SEC_DEFAULT: int = 3600  # old INTERVAL default (compat reference, #3091)
 _WAIT_POLL_SEC_DEFAULT: int = 60  # re-check period while every engine is paused (#3256)
 _LLM_RESERVE_SEC: float = 300.0  # minimum time left for the LLM run after waiting (#3256)
 _WAIT_LOG_INTERVAL_SEC: float = 300.0  # interval of waiting progress logs (#3256)
 
 
 def _wait_max_sec() -> int:
-    raw = os.environ.get("ISSUESMITH_ENGINE_WAIT_MAX_SEC", str(_WAIT_MAX_SEC_DEFAULT))
-    try:
-        return int(raw)
-    except ValueError:
-        return _WAIT_MAX_SEC_DEFAULT
+    return _WAIT_MAX_SEC_DEFAULT
 
 
 def _wait_poll_sec() -> int:
-    """Snapshot re-fetch period (seconds) while every engine is paused.
-
-    ``ISSUESMITH_ENGINE_WAIT_POLL_SEC`` wins; only when unset is the compat
-    ``ISSUESMITH_ENGINE_WAIT_INTERVAL_SEC`` read. Values outside 1-60 or non-numeric give 60.
-    """
-    raw = os.environ.get("ISSUESMITH_ENGINE_WAIT_POLL_SEC")
-    if raw is None:
-        raw = os.environ.get(
-            "ISSUESMITH_ENGINE_WAIT_INTERVAL_SEC", str(_WAIT_POLL_SEC_DEFAULT)
-        )
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        return _WAIT_POLL_SEC_DEFAULT
-    if value < 1 or value > 60:
-        return _WAIT_POLL_SEC_DEFAULT
-    return value
+    """Return the fixed snapshot re-check period (60 s) while every engine is paused."""
+    return _WAIT_POLL_SEC_DEFAULT
 
 
 def _rate_limit_line_matches(line: str) -> bool:

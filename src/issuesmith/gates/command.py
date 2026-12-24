@@ -31,7 +31,6 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 _OUTPUT_TAIL = 2000
-_PYTEST_TIMEOUT_ENV = "ISSUESMITH_PYTEST_TIMEOUT_SEC"
 _PYTEST_TIMEOUT_DEFAULT_SEC = 1500.0
 _INTERRUPTED_RC: frozenset[int] = frozenset({143, 137, -15, -9})
 _SETUP_COMMAND_FAILURE_RULE_ID = ".".join(("setup", "command_failure"))
@@ -174,11 +173,7 @@ def read_junit_test_files(path: Path) -> dict[str, str] | None:
 
 
 def _command_timeout_sec() -> float:
-    raw = (os.environ.get(_PYTEST_TIMEOUT_ENV) or "").strip()
-    try:
-        return float(raw) if raw else _PYTEST_TIMEOUT_DEFAULT_SEC
-    except ValueError:
-        return _PYTEST_TIMEOUT_DEFAULT_SEC
+    return _PYTEST_TIMEOUT_DEFAULT_SEC
 
 
 def _interrupted_violation(rc: int) -> Violation:

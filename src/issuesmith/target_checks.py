@@ -23,7 +23,6 @@ from issuesmith.gates.command import CommandStartError
 CHECKS_RELPATH = Path(".issuesmith/checks.yaml")
 
 _OUTPUT_TAIL = 2000
-_PYTEST_TIMEOUT_ENV = "ISSUESMITH_PYTEST_TIMEOUT_SEC"
 _PYTEST_TIMEOUT_DEFAULT_SEC = 1500.0
 
 _TOP_KEYS = frozenset({"lint", "test", "setup", "version"})
@@ -417,11 +416,7 @@ def _key_command_digest(worktree: Path, command: tuple[str, ...]) -> str:
 
 
 def _setup_command_timeout_sec() -> float:
-    raw = (os.environ.get(_PYTEST_TIMEOUT_ENV) or "").strip()
-    try:
-        return float(raw) if raw else _PYTEST_TIMEOUT_DEFAULT_SEC
-    except ValueError:
-        return _PYTEST_TIMEOUT_DEFAULT_SEC
+    return _PYTEST_TIMEOUT_DEFAULT_SEC
 
 
 def _run_setup_command(worktree: Path, command: tuple[str, ...]) -> None:

@@ -279,17 +279,23 @@ _DEFAULT_REL_PATHS: dict[str, str] = {
     "agent_skills": "~/.agents/skills",
 }
 
-_REMOVED_PATH_ENV_VARS: dict[str, str] = {
-    "ISSUESMITH_QUEUE_DIR": "paths.queue, paths.queue_state and paths.queue_lock",
-    "METRICS_JSONL_PATH": "paths.metrics",
-    "AGENT_SKILLS_DIR": "paths.agent_skills",
+_REMOVED_ENV_VARS: dict[str, str] = {
+    "ISSUESMITH_QUEUE_DIR": "set paths.queue, paths.queue_state and paths.queue_lock in issuesmith.yaml",
+    "METRICS_JSONL_PATH": "set paths.metrics in issuesmith.yaml",
+    "AGENT_SKILLS_DIR": "set paths.agent_skills in issuesmith.yaml",
+    "ISSUESMITH_ENGINE_WAIT_POLL_SEC": "the built-in default 60 s applies; unset it",
+    "ISSUESMITH_ENGINE_WAIT_INTERVAL_SEC": "the built-in default 60 s applies; unset it",
+    "ISSUESMITH_ENGINE_WAIT_MAX_SEC": "the built-in default 21600 s applies; unset it",
+    "ISSUESMITH_FETCH_LOCK_WAIT": "the built-in default 30 s applies; unset it",
+    "ISSUESMITH_FETCH_TIMEOUT_SEC": "the built-in default 300 s applies; unset it",
+    "ISSUESMITH_PYTEST_TIMEOUT_SEC": "the built-in default 1500 s applies; unset it",
 }
 
 
-def _reject_removed_path_env() -> None:
-    for name, keys in _REMOVED_PATH_ENV_VARS.items():
+def _reject_removed_env() -> None:
+    for name, remedy in _REMOVED_ENV_VARS.items():
         if os.environ.get(name, "").strip():
-            raise ConfigError(f"{name} is no longer read; set {keys} in issuesmith.yaml")
+            raise ConfigError(f"{name} is no longer read; {remedy}")
 
 
 _PATHS_CONFIG_KEYS = frozenset(_DEFAULT_REL_PATHS) | frozenset({
@@ -2164,7 +2170,7 @@ def _build_api_brake(raw: Mapping[str, Any] | None) -> ApiBrakeConfig:
 
 
 def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
-    _reject_removed_path_env()
+    _reject_removed_env()
     _reject_legacy_vocab_keys(data)
     _reject_unknown_keys(data, _TOP_LEVEL_CONFIG_KEYS, "issuesmith.yaml")
     repo_raw = data.get("repo")

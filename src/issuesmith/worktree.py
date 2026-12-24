@@ -100,26 +100,18 @@ def _git_common_dir(repo_dir: Path) -> Path:
     return path
 
 
+_FETCH_LOCK_WAIT_DEFAULT_SEC = 30
+
+
 def _lock_wait_seconds() -> int:
-    raw = os.environ.get("ISSUESMITH_FETCH_LOCK_WAIT", "30")
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return 30
+    return _FETCH_LOCK_WAIT_DEFAULT_SEC
 
 
 _FETCH_TIMEOUT_DEFAULT_SEC = 300.0
 
 
 def _fetch_timeout_sec() -> float:
-    raw = os.environ.get("ISSUESMITH_FETCH_TIMEOUT_SEC", str(_FETCH_TIMEOUT_DEFAULT_SEC))
-    try:
-        value = float(raw)
-    except ValueError:
-        return _FETCH_TIMEOUT_DEFAULT_SEC
-    if value <= 0:
-        return _FETCH_TIMEOUT_DEFAULT_SEC
-    return value
+    return _FETCH_TIMEOUT_DEFAULT_SEC
 
 
 def _fetch_failure_reason(returncode: int, stderr: str, *, timed_out: bool) -> str:
