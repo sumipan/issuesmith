@@ -6,7 +6,7 @@ from issuesmith import contract as contract_mod
 
 def test_no_compat_reexports_or_shims() -> None:
     root = Path(__file__).resolve().parents[1]
-    wrong = frozenset({"issuesmith.queue_triage", "issuesmith.gate_rules.milestone_subdesign_rules"})
+    wrong = frozenset({"issuesmith.queue_decision", "issuesmith.gate_rules.milestone_subdesign_rules"})
     extra = "SUB_HEADER_RE normalize_path parse_frontmatter_fields plan_dep_refs table_cell_spans validate_frontmatter"
     contract = {n for n in contract_mod.CONTRACT_EXTRACTORS if not n.startswith("_")} | frozenset(extra.split())
     shims = {"src/issuesmith/pr_scope.py": "_FIXTURE_EXCLUDE", "src/issuesmith/ac_contract.py": "REPO_ROOT", "src/issuesmith/context_hook.py": "_fetch_issue_body_from_gh", "src/issuesmith/engine.py": "_is_rate_limited"}

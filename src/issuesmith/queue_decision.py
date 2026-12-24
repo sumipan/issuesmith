@@ -29,10 +29,10 @@ DecisionKind = Literal[
 
 
 def _msg(key: str, /, **kwargs: Any) -> str:
-    """Render a ``queue_triage.*`` language-pack message (posted as an Issue comment)."""
+    """Render a ``queue_decision.*`` language-pack message (posted as an Issue comment)."""
     from issuesmith.config import get_config
 
-    return get_config().language.message(f"queue_triage.{key}", **kwargs)
+    return get_config().language.message(f"queue_decision.{key}", **kwargs)
 
 
 def _status_token(phase: str, status: str) -> str:

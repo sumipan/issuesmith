@@ -50,7 +50,7 @@ from issuesmith.queue_store import (
     request_has_resume_payload,
     waiting_deps_transition,
 )
-from issuesmith.queue_triage import (
+from issuesmith.queue_decision import (
     apply_deterministic_order_constraints,
     comment_marker,
     deterministic_decision,

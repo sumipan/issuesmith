@@ -444,7 +444,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.projection` | Pure label projection: issue state -> managed label set (#4807). |
 | `issuesmith.queue` | issuesmith queue CLI — enqueue, triage, dispatch. |
 | `issuesmith.queue_store` | issuesmith queue store — JSONL requests, state, and exclusive lock. |
-| `issuesmith.queue_triage` | Deterministic gates and ordering for issuesmith queue. |
+| `issuesmith.queue_decision` | Deterministic gates and ordering for issuesmith queue. |
 | `issuesmith.quota_gate` | GitHub API rate-limit brake (#3769). |
 | `issuesmith.recovery` | issuesmith recovery — plan recover vs redispatch and execute operator commands (#2865). |
 | `issuesmith.repair` | Requires evaluation and repair orchestration for completed steps (#3626). |

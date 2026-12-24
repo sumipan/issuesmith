@@ -230,21 +230,21 @@ _EN_MESSAGES: dict[str, str] = {
         "issuesmith queue dispatched `{label}` for request `{request_id}`.{note}"
     ),
     "queue.dequeued": "issuesmith queue: dequeued request {request_id}. reason: {reason}",
-    # queue_triage (decision reasons posted as comments)
-    "queue_triage.closed": "issue #{issue} is CLOSED",
-    "queue_triage.already_present": "{label} already present",
-    "queue_triage.phase_requires_label": "{phase} phase requires {label} label",
-    "queue_triage.phase_excludes_label": "{phase} phase rejects issues with {label} label",
-    "queue_triage.missing_yaml": "missing YAML fields: {fields}",
-    "queue_triage.missing_yaml_fence": (
+    # queue_decision (decision reasons posted as comments)
+    "queue_decision.closed": "issue #{issue} is CLOSED",
+    "queue_decision.already_present": "{label} already present",
+    "queue_decision.phase_requires_label": "{phase} phase requires {label} label",
+    "queue_decision.phase_excludes_label": "{phase} phase rejects issues with {label} label",
+    "queue_decision.missing_yaml": "missing YAML fields: {fields}",
+    "queue_decision.missing_yaml_fence": (
         "The body starts with `---`; "
         "the metadata must be a fenced ```yaml block at the top of the Issue body."
     ),
-    "queue_triage.unsupported_repo": (
+    "queue_decision.unsupported_repo": (
         "target_repo {repo} is not supported by this workflow ({namespace}); "
         "supported repos: {supported}"
     ),
-    "queue_triage.phase_passed_through": (
+    "queue_decision.phase_passed_through": (
         "issuesmith queue passed phase `{phase}` through: target_repo `{repo}` is not in"
         " phases[].repos ({repos}); added `{label}`."
     ),
@@ -430,6 +430,9 @@ def _as_str_tuple(where: str, value: Any) -> tuple[str, ...]:
     return tuple(value)
 
 
+_RENAMED_MESSAGE_PREFIXES: Mapping[str, str] = {"queue_triage.": "queue_decision."}
+
+
 def _as_str_map(where: str, value: Any, expected: tuple[str, ...]) -> Mapping[str, str]:
     if not isinstance(value, Mapping):
         raise _config_error(f"{where} must be a mapping of strings")
@@ -437,7 +440,13 @@ def _as_str_map(where: str, value: Any, expected: tuple[str, ...]) -> Mapping[st
     missing = sorted(set(expected) - keys)
     unknown = sorted(keys - set(expected))
     if missing or unknown:
-        raise _config_error(f"{where}: missing keys {missing}, unknown keys {unknown}")
+        msg = f"{where}: missing keys {missing}, unknown keys {unknown}"
+        for old, new in _RENAMED_MESSAGE_PREFIXES.items():
+            renamed = [k for k in unknown if k.startswith(old)]
+            if renamed:
+                hints = ", ".join(f"rename {k!r} to {new + k[len(old):]!r}" for k in renamed)
+                msg += f"; {old!r} keys were renamed to {new!r} ({hints})"
+        raise _config_error(msg)
     return {str(k): _as_str(f"{where}.{k}", v) for k, v in value.items()}
 
 

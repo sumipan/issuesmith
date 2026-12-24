@@ -783,7 +783,7 @@ def _detect_failure_marks(
             else None
         )
         from issuesmith.projection import issue_progress
-        from issuesmith.queue_triage import label_names
+        from issuesmith.queue_decision import label_names
 
         progress = issue_progress(label_names(issue_data), recorded, config)
         phase = ""

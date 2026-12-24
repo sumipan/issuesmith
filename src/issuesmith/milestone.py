@@ -43,7 +43,7 @@ from issuesmith.issue_outcome import issue_outcome
 from issuesmith.language import LanguagePack
 from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue_store import QueueSnapshot, QueueStore
-from issuesmith.queue_triage import label_names
+from issuesmith.queue_decision import label_names
 
 logger = logging.getLogger(__name__)
 

@@ -77,4 +77,4 @@ def test_design_lint_hint_for_dashes_body() -> None:
 
 
 def test_language_pack_has_fence_hint() -> None:
-    assert "```yaml" in get_config().language.message("queue_triage.missing_yaml_fence")
+    assert "```yaml" in get_config().language.message("queue_decision.missing_yaml_fence")

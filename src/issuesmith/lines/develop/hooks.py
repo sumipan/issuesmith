@@ -113,7 +113,7 @@ def _then_phase(cfg: IssuesmithConfig, issue: int, phase_name: str) -> PhaseConf
     if not then:
         return None
     from issuesmith.preconditions import PreconditionContext, evaluate
-    from issuesmith.queue_triage import label_names
+    from issuesmith.queue_decision import label_names
 
     nxt = cfg.phase(then)
     client = get_forge()
