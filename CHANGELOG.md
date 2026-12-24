@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+- Andon widen, lane views, milestone chain ticks, observer issue reads, and precondition PR lookups log a WARNING with the issue or PR number and the exception when a forge read, comment post, or resume fails, instead of skipping silently.
 - Queue and dispatch log a WARNING (or DEBUG for best-effort metrics) with the issue number and the exception when `issue_get`, a comment post, gate lookup, or metrics write fails, instead of skipping silently.
 - Fallback exception handlers now log instead of failing silently: WARNING in `gates.command._baseline_ref`, `gates.worktree._baseline_ref`, `ops.labels.reconcile` (open-issue listing per andon label), `ops.publish._ensure_rebased` (conflicting commits), `ops.redo_check.run_check` (issue `allow_paths` metadata), and `repair.apply_auto_fixes` (gate `fix`); DEBUG in `scope_gate.record_p0_trip_metric`.
 - Import `parse_frontmatter_fields`, `validate_frontmatter`, and the milestone gate helpers (`SUB_HEADER_RE`, `change_paths_for_repo`, `extract_change_table_rows`, `first_section`, `iter_sub_blocks`, `normalize_path`, `parse_table_rows`, `plan_dep_refs`, `table_cell_spans`) from `issuesmith.contract`, not from `issuesmith.queue_triage` or `issuesmith.gate_rules.milestone_subdesign_rules`. The `ac_contract.REPO_ROOT` module constant was removed; use `get_config().root` or pass `repo_root` to `contract_failures`.

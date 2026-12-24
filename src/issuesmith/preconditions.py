@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, cast
@@ -11,6 +12,8 @@ from ghdag.forge import ForgePort
 
 from issuesmith.config import ConfigError, IssuesmithConfig, PhaseConfig
 from issuesmith.forge_api import api_request
+
+logger = logging.getLogger(__name__)
 
 Predicate = Callable[["PreconditionContext", IssuesmithConfig], tuple[bool, str]]
 
@@ -238,7 +241,13 @@ def find_open_prs_closing_issue(
             continue
         try:
             detail = client.pr_get(number)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "preconditions: could not read open PR #%s while matching issue #%s (%s); skipping PR",
+                number,
+                issue_number,
+                exc,
+            )
             continue
         if not isinstance(detail, dict):
             continue
@@ -309,7 +318,13 @@ def _find_merged_prs_closing_issue(
             continue
         try:
             fetched = client.pr_get(number)
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "preconditions: could not read merged PR #%s while matching issue #%s (%s); skipping PR",
+                number,
+                issue_number,
+                exc,
+            )
             continue
         if not isinstance(fetched, dict):
             continue

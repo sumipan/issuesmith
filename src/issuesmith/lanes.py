@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from dataclasses import dataclass, field, replace
@@ -22,6 +23,8 @@ from issuesmith.config import ConfigError, IssuesmithConfig
 from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue import phase_preconditions
 from issuesmith.queue_store import QueueSnapshot, in_flight_by_engine
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -688,7 +691,12 @@ def fetch_issue_views(
             continue
         try:
             raw = client.issue_get(number, fields=["number", "state", "labels"])
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "lanes: could not read issue #%s (%s); issue omitted from lane views",
+                number,
+                exc,
+            )
             continue
         if not isinstance(raw, Mapping):
             continue

@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import functools
 import json
+import logging
 import re
 import sys
 from collections.abc import Mapping, Sequence
@@ -39,6 +40,8 @@ from issuesmith.language import LanguagePack
 from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue_store import QueueSnapshot, QueueStore
 from issuesmith.queue_triage import label_names
+
+logger = logging.getLogger(__name__)
 
 
 def _split_phase_name() -> str | None:
@@ -776,7 +779,12 @@ def advance_milestone_chains(
                 parent_num,
                 fields=["state", "labels", "body", "milestone", "number", "title"],
             )
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "milestone chain: could not read parent issue #%s (%s); skipping this tick",
+                parent_num,
+                exc,
+            )
             continue
         parent.setdefault("number", parent_num)
         labels = label_names(parent)

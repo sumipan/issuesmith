@@ -1076,8 +1076,12 @@ def _handle_widen_action(
             data_yaml = _yaml.safe_load(m.group(1))
             if isinstance(data_yaml, dict) and "allow_paths" in data_yaml:
                 existing = list(data_yaml["allow_paths"]) if isinstance(data_yaml["allow_paths"], list) else []
-    except Exception:
-        pass
+    except _yaml.YAMLError as exc:
+        logger.warning(
+            "widen: could not parse allow_paths yaml for issue #%s (%s); merging into an empty list",
+            issue_num,
+            exc,
+        )
 
     # Merge without duplicates
     merged = list(existing)
@@ -1094,8 +1098,12 @@ def _handle_widen_action(
                 "<!-- andon-widen-failed -->\n"
                 + get_config().language.message("andon.widen_failed", files=new_files),
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning(
+                "widen: failed to post widen-failed comment on issue #%s (%s)",
+                issue_num,
+                exc,
+            )
         return
 
     # Update issue body
@@ -1107,8 +1115,13 @@ def _handle_widen_action(
     # Call resume
     try:
         resume(issue_num, from_step=step)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "widen: resume of issue #%s from step %s failed (%s)",
+            issue_num,
+            step,
+            exc,
+        )
 
 
 def _default_metrics_path() -> Path:

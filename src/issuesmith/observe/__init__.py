@@ -84,8 +84,8 @@ class ObserveSnapshot:
             self._attempted.add(issue_num)
             try:
                 self.issues[issue_num] = client.issue_get(issue_num, fields=_ISSUE_FIELDS)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("observe: failed to read issue #%s (%s)", issue_num, exc)
         return self.issues.get(issue_num)
 
     def get_issue_comments(
