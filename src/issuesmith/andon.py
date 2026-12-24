@@ -487,13 +487,13 @@ def answer_actions(
     actions: list[dict[str, Any]] = []
     resume_step_action = f"resume_from_{step_s}" if step_s else None
 
+    target = (
+        _repair_limit_resume_step(step_s)
+        if repeats == 0 and step_s and andon.facts.get("trigger") == "repair_limit"
+        else None
+    )
     if repeats == 0 and step_s:
         resume_default = f"resume_from_{step_s}"
-        target = (
-            _repair_limit_resume_step(step_s)
-            if andon.facts.get("trigger") == "repair_limit"
-            else None
-        )
         if target:
             target_default = f"resume_from_{target}"
             if target_default not in andon.options:
@@ -549,8 +549,14 @@ def answer_actions(
             and step_s
         )
         if may_issue_edit:
+            resume_default_action = f"resume_from_{target or step_s}"
             for entry in actions:
-                if entry.get("source") == "default" and entry.get("op") == "resume":
+                if (
+                    repeats == 0
+                    and entry.get("source") == "default"
+                    and entry.get("op") == "resume"
+                    and entry.get("action") == resume_default_action
+                ):
                     entry["agent_may_answer"] = True
                     break
     return actions
