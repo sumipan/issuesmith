@@ -66,10 +66,7 @@ class _Store:
 @pytest.fixture
 def line(tmp_path, monkeypatch, request):
     """Host root with config, a target repo with a bare remote, and a worktree made by prepare.run."""
-    import issuesmith.resume as resume_mod
     from issuesmith.config import get_config, reset_config_cache
-    from issuesmith.contract import StepContext
-    from issuesmith.lines.develop import prepare
 
     prepare_step = getattr(request, "param", "prepare")
     steps = (prepare_step, "implement", "verify")
@@ -77,6 +74,10 @@ def line(tmp_path, monkeypatch, request):
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(tmp_path / "issuesmith.yaml"))
     reset_config_cache()
     cfg = get_config()
+
+    import issuesmith.resume as resume_mod
+    from issuesmith.contract import StepContext
+    from issuesmith.lines.develop import prepare
 
     remote, repo, worktree = tmp_path / "remote.git", tmp_path / "repo", tmp_path / "wt"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)

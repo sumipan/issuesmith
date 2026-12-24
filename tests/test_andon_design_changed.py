@@ -4,6 +4,17 @@ import pytest
 from test_resume_design_changed import BRANCH, ISSUE, _ref_exists, line  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _bundled_config(monkeypatch, pytestconfig):
+    from issuesmith.config import reset_config_cache
+
+    bundled = pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml"
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(bundled))
+    reset_config_cache()
+    yield
+    reset_config_cache()
+
+
 def _andon():
     from issuesmith.andon import Andon
 
