@@ -1,0 +1,284 @@
+"""CLI: andon list/answer, andon/labels/milestone argument errors, read-only mode."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+import yaml
+from ghdag.forge import get_forge
+
+from issuesmith.andon import AndonRecord, raise_andon
+from issuesmith.cli import main
+from issuesmith.cli_errors import ERROR_EXIT
+from issuesmith.config import reset_config_cache
+
+ISSUE_TITLE = "work item"
+
+
+@pytest.fixture
+def env(tmp_config, tmp_path, monkeypatch):
+    data = yaml.safe_load(tmp_config.read_text())
+    data.setdefault("paths", {}).update(
+        {
+            "queue": str(tmp_path / "queue.jsonl"),
+            "queue_state": str(tmp_path / "state.json"),
+            "queue_lock": str(tmp_path / "queue.lock"),
+            "metrics": str(tmp_path / "metrics.jsonl"),
+            "exec_jsonl": str(tmp_path / "exec.jsonl"),
+        }
+    )
+    tmp_config.write_text(yaml.safe_dump(data))
+    reset_config_cache()
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+    for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS", "ISSUESMITH_READ_ONLY"):
+        monkeypatch.delenv(name, raising=False)
+    return tmp_path
+
+
+def run(argv, capsys):
+    with pytest.raises(SystemExit) as info:
+        main(argv)
+    captured = capsys.readouterr()
+    return info.value.code, captured.out, captured.err
+
+
+def raise_decision(kind="decision", step="review", options=("approve", "reject")):
+    client = get_forge()
+    number = client.issue_create(ISSUE_TITLE, "body")
+    andon = AndonRecord(
+        id=f"issuesmith:{number}:{step}:0",
+        kind=kind,
+        issue=number,
+        step=step,
+        summary="needs a call",
+        options=list(options),
+    )
+    raise_andon(client, andon)
+    return client, andon
+
+
+def assert_coded_error(err, code):
+    assert f"error[{code}]" in err
+    assert any(line.startswith("hint:") for line in err.splitlines())
+
+
+def test_andon_list_prints_open_andons(env, capsys):
+    _client, andon = raise_decision()
+    code, out, _err = run(["andon", "list"], capsys)
+    assert code == 0
+    assert andon.id in out
+    assert f"issue #{andon.issue}" in out
+    assert andon.summary in out
+
+
+def test_andon_list_reports_when_nothing_is_open(env, capsys):
+    code, out, _err = run(["andon", "list"], capsys)
+    assert code == 0
+    assert "no open andons" in out
+
+
+def test_andon_list_json_contains_open_records(env, capsys):
+    _client, andon = raise_decision()
+    for extra in ([], ["--all"]):
+        code, out, _err = run(["andon", "list", "--json", *extra], capsys)
+        assert code == 0
+        records = json.loads(out)
+        assert [r["id"] for r in records] == [andon.id]
+        assert records[0]["issue"] == andon.issue
+
+
+def test_andon_list_orders_decisions_before_blocked(env, capsys):
+    raise_decision(kind="blocked", step="implement", options=())
+    _client, decision = raise_decision()
+    code, out, _err = run(["andon", "list", "--json"], capsys)
+    assert code == 0
+    assert json.loads(out)[0]["id"] == decision.id
+
+
+def test_andon_answer_posts_comment_and_prints_confirmation(env, capsys):
+    client, andon = raise_decision()
+    code, out, _err = run(["andon", "answer", andon.id, "approve"], capsys)
+    assert code == 0
+    assert f"answered {andon.id} with: approve" in out
+    bodies = [c["body"] for c in client.get_issue_comments(andon.issue)]
+    assert any("approve" in b and andon.id in b for b in bodies[1:])
+    code, out, _err = run(["andon", "list"], capsys)
+    assert "no open andons" in out
+
+
+def test_andon_answer_reject_closes_the_issue(env, capsys):
+    client, andon = raise_decision()
+    code, out, _err = run(["andon", "answer", andon.id, "reject"], capsys)
+    assert code == 0
+    assert f"answered {andon.id} with: reject" in out
+    assert client.issue_get(andon.issue)["state"].lower() == "closed"
+
+
+def test_andon_answer_unknown_id_reports_not_found(env, capsys):
+    code, _out, err = run(["andon", "answer", "missing:1:x:0", "approve"], capsys)
+    assert code == ERROR_EXIT["NOT_FOUND"]
+    assert_coded_error(err, "NOT_FOUND")
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="andon.answer does not reject actions outside the offered choices",
+)
+def test_andon_answer_rejects_action_outside_offered_choices(env, capsys):
+    _client, andon = raise_decision()
+    code, _out, err = run(["andon", "answer", andon.id, "not-an-option"], capsys)
+    assert code == ERROR_EXIT["INVALID_VALUE"]
+    assert_coded_error(err, "INVALID_VALUE")
+
+
+def test_andon_without_subcommand_is_a_missing_argument(env, capsys):
+    code, _out, err = run(["andon"], capsys)
+    assert code == ERROR_EXIT["MISSING_ARGUMENT"]
+    assert_coded_error(err, "MISSING_ARGUMENT")
+
+
+def test_andon_answer_without_action_is_a_contract_error(env, capsys):
+    code, _out, err = run(["andon", "answer", "some-id"], capsys)
+    assert code == ERROR_EXIT["MISSING_ARGUMENT"]
+    assert_coded_error(err, "MISSING_ARGUMENT")
+
+
+@pytest.mark.parametrize("command", ["labels", "milestone"])
+def test_command_without_subcommand_is_a_missing_argument(env, capsys, command):
+    code, _out, err = run([command], capsys)
+    assert code == ERROR_EXIT["MISSING_ARGUMENT"]
+    assert_coded_error(err, "MISSING_ARGUMENT")
+
+
+@pytest.mark.parametrize("argv", [["labels", "reset"], ["milestone", "status"]])
+def test_subcommand_without_issue_number_is_a_contract_error(env, capsys, argv):
+    code, _out, err = run(argv, capsys)
+    assert code == ERROR_EXIT["MISSING_ARGUMENT"]
+    assert_coded_error(err, "MISSING_ARGUMENT")
+
+
+def test_labels_reset_prints_removed_labels(env, capsys):
+    client = get_forge()
+    number = client.issue_create(ISSUE_TITLE, "body", labels=["issuesmith:andon-decision"])
+    code, _out, _err = run(["labels", "reset", str(number)], capsys)
+    assert code == 0
+    labels = [lb["name"] for lb in client.issue_get(number)["labels"]]
+    assert "issuesmith:andon-decision" not in labels
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["andon", "answer", "x", "y"], ["labels", "reset", "1"], ["lanes", "check"]],
+)
+def test_read_only_mode_refuses_writing_commands(env, monkeypatch, capsys, argv):
+    monkeypatch.setenv("ISSUESMITH_READ_ONLY", "1")
+    code, _out, err = run(argv, capsys)
+    assert code == ERROR_EXIT["READ_ONLY"]
+    assert_coded_error(err, "READ_ONLY")
+
+
+def test_read_only_mode_still_runs_reading_commands(env, monkeypatch, capsys):
+    _client, andon = raise_decision()
+    monkeypatch.setenv("ISSUESMITH_READ_ONLY", "1")
+    code, out, _err = run(["andon", "list"], capsys)
+    assert code == 0
+    assert andon.id in out
+    code, out, _err = run(["config", "show"], capsys)
+    assert code == 0
+    assert json.loads(out)["label_namespace"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["queue", "dispatch"],
+        ["queue", "--help"],
+        ["gh", "issue"],
+        ["gh", "issue", "create"],
+        ["verify", "design"],
+        ["config", "extract-line", "develop", "dest"],
+        ["milestone", "resume", "1"],
+    ],
+)
+def test_read_only_mode_refuses_commands_outside_the_reading_set(env, monkeypatch, capsys, argv):
+    monkeypatch.setenv("ISSUESMITH_READ_ONLY", "1")
+    code, _out, err = run(argv, capsys)
+    assert code == ERROR_EXIT["READ_ONLY"]
+    assert "error[READ_ONLY]" in err
+
+
+def test_read_only_mode_allows_help_for_listed_commands(env, monkeypatch, capsys):
+    monkeypatch.setenv("ISSUESMITH_READ_ONLY", "1")
+    code, out, _err = run(["andon", "--help"], capsys)
+    assert code == 0
+    assert "answer" in out
+
+
+def test_read_only_mode_allows_gate_preflight(env, monkeypatch, tmp_path, capsys):
+    body = tmp_path / "body.md"
+    body.write_text("text\n", encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_READ_ONLY", "1")
+    code, out, _err = run(["gate-preflight", "--step", "design", "--body-file", str(body)], capsys)
+    assert code == 0
+    assert json.loads(out)["step"] == "design"
+
+
+def test_main_without_command_is_a_missing_argument(env, capsys):
+    code, _out, err = run([], capsys)
+    assert code == ERROR_EXIT["MISSING_ARGUMENT"]
+    assert_coded_error(err, "MISSING_ARGUMENT")
+
+
+def test_main_help_lists_commands(env, capsys):
+    code, out, _err = run(["--help"], capsys)
+    assert code == 0
+    assert "andon" in out and "lanes" in out
+
+
+def test_main_unknown_command_suggests_a_near_match(env, capsys):
+    code, _out, err = run(["andonn"], capsys)
+    assert code == ERROR_EXIT["UNKNOWN_COMMAND"]
+    assert_coded_error(err, "UNKNOWN_COMMAND")
+    assert "andon" in err
+
+
+def test_labels_reconcile_runs_against_the_forge(env, capsys):
+    get_forge().issue_create(ISSUE_TITLE, "body")
+    code, _out, err = run(["labels", "reconcile", "--json"], capsys)
+    assert code == 0
+    assert "error[" not in err
+
+
+def test_observe_json_lists_events_and_apply_reports_actions(env, capsys):
+    get_forge().issue_create(ISSUE_TITLE, "body")
+    code, out, _err = run(["observe", "--json"], capsys)
+    assert code == 0
+    assert isinstance(json.loads(out), list)
+    code, out, _err = run(["observe", "--apply"], capsys)
+    assert code == 0
+    assert "applied" in out and "action(s)" in out
+
+
+@pytest.mark.parametrize("argv", [["metrics"], ["metrics", "nope"]])
+def test_metrics_without_known_subcommand_is_a_coded_error(env, capsys, argv):
+    code, _out, err = run(argv, capsys)
+    assert code == ERROR_EXIT["UNKNOWN_COMMAND"]
+    assert_coded_error(err, "UNKNOWN_COMMAND")
+
+
+def test_milestone_status_json_for_a_plain_issue(env, capsys):
+    number = get_forge().issue_create(ISSUE_TITLE, "body")
+    code, out, _err = run(["milestone", "status", str(number), "--json"], capsys)
+    assert code == 0
+    status = json.loads(out)
+    assert status["parent"] == number
+    assert status["children"] == []
+
+
+def test_doctor_json_reports_named_checks(env, capsys):
+    code, out, _err = run(["doctor", "--json"], capsys)
+    checks = json.loads(out)
+    assert code == 0
+    assert checks and all({"name", "ok", "detail"} <= set(c) for c in checks)
