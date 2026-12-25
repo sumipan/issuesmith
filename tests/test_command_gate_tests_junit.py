@@ -166,8 +166,9 @@ def test_failure_in_file_changed_on_branch_is_a_junit_failure(
     tmp_path: Path, tmp_config: Path
 ) -> None:
     failing = _case(CHANGED_FILE, "test_new", fail=True)
+    passing = _case(CHANGED_FILE, "test_new", fail=False)
     work = _make_repo(
-        tmp_path, _data([]), _data([failing]),
+        tmp_path, _data([]), _data([failing], rerun={"cases": [passing], "rc": 0}),
         branch_files={CHANGED_FILE: "# added on the branch\n"},
     )
     gate = _gate(work)
