@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import os
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
-os.environ.setdefault("ISSUESMITH_CONFIG", str(_REPO_ROOT / BUNDLED))
 
 from issuesmith.config import load_config, reset_config_cache
 from issuesmith.queue import _queue_doctor_payload, status_payload, waiting_split_issues
