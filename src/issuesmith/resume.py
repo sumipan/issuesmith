@@ -241,7 +241,7 @@ def _design_check_applies(from_step: str | None, phase: str | None) -> bool:
 
 
 def _refuse_changed_design(issue: int) -> int:
-    """Return 1 (after one stderr line) when the design no longer matches the worktree record."""
+    """Return 1 (after an error line and a hint line) when the design no longer matches the worktree record."""
     cfg = get_config()
     try:
         client = get_forge(repo=cfg.repo)
@@ -252,24 +252,30 @@ def _refuse_changed_design(issue: int) -> int:
     state = design_state(issue, body)
     if state not in ("mismatch", "invalid"):
         return 0
-    print(
-        f"resume: design changed since the worktree was created ({state}); "
+    fail(
+        "FAILED",
+        f"resume: design changed since the worktree was created ({state})",
         f"run python3 -m issuesmith resume {issue} --rebuild to delete the worktree "
         f"{_resume_worktree(issue)} and its branch and resume from step {_prepare_step()}",
-        file=sys.stderr,
     )
     return 1
 
 
-def _rebuild_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
-    """Run git in ``cwd``; on failure print one stderr line and return None."""
+def _rebuild_git(
+    cwd: Path, *args: str, issue: int
+) -> subprocess.CompletedProcess[str] | None:
+    """Run git in ``cwd``; on failure print an error line and a hint line, and return None."""
+    hint = (
+        f"fix the git state in {cwd}, then run "
+        f"python3 -m issuesmith resume {issue} --rebuild again"
+    )
     try:
         proc = _git_in_worktree(cwd, *args)
     except OSError as exc:
-        print(f"rebuild: git {args[0]} failed: {' '.join(str(exc).split())}", file=sys.stderr)
+        fail("FAILED", f"rebuild: git {args[0]} failed: {' '.join(str(exc).split())}", hint)
         return None
     if proc.returncode != 0:
-        print(f"rebuild: git {args[0]} failed: {' '.join(_git_tail(proc).split())}", file=sys.stderr)
+        fail("FAILED", f"rebuild: git {args[0]} failed: {' '.join(_git_tail(proc).split())}", hint)
         return None
     return proc
 
@@ -279,23 +285,38 @@ def rebuild_from_p0(issue: int) -> int:
     from issuesmith.worktree import _branch_on_remote
 
     prepare = _prepare_step()
+    RBA = f"run python3 -m issuesmith resume {issue} --rebuild again"
     if prepare is None:
-        print("rebuild: no single step runs issuesmith.lines.develop.prepare", file=sys.stderr)
+        fail(
+            "CONFIG_ERROR",
+            "rebuild: no single step runs issuesmith.lines.develop.prepare",
+            "exactly one step in `steps` must use module issuesmith.lines.develop.prepare; "
+            "check with python3 -m issuesmith config show",
+        )
         return 1
     worktree = _resume_worktree(issue)
     if worktree is None or not worktree.is_dir():
-        print(f"rebuild: no worktree on this host for issue {issue} ({worktree})", file=sys.stderr)
+        fail(
+            "NOT_FOUND",
+            f"rebuild: no worktree on this host for issue {issue} ({worktree})",
+            "run the command on the host that holds the worktree; the path comes from "
+            "the worktree_path= record in paths.exec_jsonl",
+        )
         return 1
 
-    branch_proc = _rebuild_git(worktree, "branch", "--show-current")
+    branch_proc = _rebuild_git(worktree, "branch", "--show-current", issue=issue)
     if branch_proc is None:
         return 1
     branch = (branch_proc.stdout or "").strip()
     if not branch:
-        print(f"rebuild: worktree {worktree} has a detached HEAD", file=sys.stderr)
+        fail(
+            "FAILED",
+            f"rebuild: worktree {worktree} has a detached HEAD",
+            f"check out the issue branch in {worktree}, then {RBA}",
+        )
         return 1
 
-    list_proc = _rebuild_git(worktree, "worktree", "list", "--porcelain")
+    list_proc = _rebuild_git(worktree, "worktree", "list", "--porcelain", issue=issue)
     if list_proc is None:
         return 1
     main_checkout = next(
@@ -307,25 +328,37 @@ def rebuild_from_p0(issue: int) -> int:
         None,
     )
     if main_checkout is None:
-        print("rebuild: git worktree list returned no main checkout", file=sys.stderr)
+        fail(
+            "FAILED",
+            "rebuild: git worktree list returned no main checkout",
+            f"check git worktree list --porcelain in {worktree}, then {RBA}",
+        )
         return 1
 
     try:
         on_remote = _branch_on_remote(worktree, branch)
     except OSError as exc:
-        print(f"rebuild: cannot read remote branch {branch}: {exc}", file=sys.stderr)
+        fail(
+            "FAILED",
+            f"rebuild: cannot read remote branch {branch}: {exc}",
+            f"check access to origin from {worktree}, then {RBA}",
+        )
         return 1
     if on_remote is None:
-        print(f"rebuild: cannot read remote branch {branch}; nothing changed", file=sys.stderr)
+        fail(
+            "FAILED",
+            f"rebuild: cannot read remote branch {branch}; nothing changed",
+            f"check access to origin from {worktree}, then {RBA}",
+        )
         return 1
     if on_remote and _rebuild_git(
-        worktree, "push", "origin", "--delete", f"refs/heads/{branch}"
+        worktree, "push", "origin", "--delete", f"refs/heads/{branch}", issue=issue
     ) is None:
         return 1
 
-    if _rebuild_git(main_checkout, "worktree", "remove", "--force", str(worktree)) is None:
+    if _rebuild_git(main_checkout, "worktree", "remove", "--force", str(worktree), issue=issue) is None:
         return 1
-    if _rebuild_git(main_checkout, "branch", "-D", branch) is None:
+    if _rebuild_git(main_checkout, "branch", "-D", branch, issue=issue) is None:
         return 1
 
     return resume(issue, from_step=prepare, force=True)
@@ -712,6 +745,14 @@ def _format_blockers_message(
     return "\n".join(lines)
 
 
+def _blockers_error(
+    issue: int, from_step: str, blockers: list[StepStatus]
+) -> tuple[str, str]:
+    """Split the blockers text into an error message and a hint."""
+    first, *rest = _format_blockers_message(issue, from_step, blockers).split("\n")
+    return first, "; ".join(line.strip() for line in rest)
+
+
 def _write_step_mark_done(step: StepStatus) -> None:
     from ghdag.dag import DONE_SUCCESS
     from ghdag.io import mark_done
@@ -942,18 +983,18 @@ def _steps_accept_resume(
         return True
     exec_pairs = _exec_step_handlers(issue)
     if not exec_pairs:
-        print(
-            f"no steps to reset: #{issue} has no exec.jsonl record (cleaned up?); "
+        fail(
+            "NOT_FOUND",
+            f"no steps to reset: #{issue} has no exec.jsonl record (cleaned up?)",
             "to start a new run from main, discarding the worktree changes: "
             f'ghdag trigger --issue {issue} --handler {handler} --redispatch --reason "..."',
-            file=sys.stderr,
         )
         return False
     candidates = sorted({h for h, s in exec_pairs if s == from_step} - {handler})
-    print(
-        f"no steps to reset: step {from_step} not found in handler {handler}"
-        f" (try --handler {'/'.join(candidates) or '…'})",
-        file=sys.stderr,
+    fail(
+        "NOT_FOUND",
+        f"no steps to reset: step {from_step} not found in handler {handler}",
+        f"try --handler {'/'.join(candidates) or '…'}",
     )
     return False
 
@@ -1015,8 +1056,7 @@ def _validate_and_recover_from_step(
         mark_done_set = set(mark_done)
         remaining = [b for b in blockers if b.step_name not in mark_done_set]
         if remaining:
-            print(_format_blockers_message(issue, from_step, blockers), file=sys.stderr)
-            return 1
+            return fail("FAILED", *_blockers_error(issue, from_step, blockers))
 
         for name in mark_done:
             _write_step_mark_done(by_name[name])
@@ -1025,8 +1065,7 @@ def _validate_and_recover_from_step(
 
     blockers = _upstream_blockers(steps, from_step)
     if blockers:
-        print(_format_blockers_message(issue, from_step, blockers), file=sys.stderr)
-        return 1
+        return fail("FAILED", *_blockers_error(issue, from_step, blockers))
 
     return _recover_and_restore(issue, handler, from_step, workflow, steps, force=force)
 
@@ -1080,11 +1119,12 @@ def _resume_from_step(
         handler = _resolve_resume_handler(issue, from_step, announce=True)
     workflow = workflow or _default_workflow_name()
     if not _generation_keys_available():
-        print(
+        return fail(
+            "FAILED",
             f"ghdag dag recover is not available; cannot resume from step {from_step!r}",
-            file=sys.stderr,
+            "install a ghdag version where python3 -m ghdag dag recover --help succeeds, "
+            "then run the resume again",
         )
-        return 1
 
     steps = _load_step_statuses(issue, handler, workflow)
     if steps is None:

@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `resume` failures (rebuild, changed design, no steps to reset, upstream blockers, missing `ghdag dag recover`) now print `error[CODE]:` and `hint:` on stderr instead of bare text.
 - Importing `issuesmith.ops.labels` (and `issuesmith.verbs.children` / `issuesmith.lines.develop.split`) no longer reads the config; it no longer fails with `ConfigError` when the config has no `phases`.
 - The repair step now rebases onto `origin/<base>` before calling the LLM, so it no longer loops on errors already fixed on the base. With `repair.push: true` it pushes with a lease on the remote commit seen before the rebase instead of a plain push.
 - A change-table path cell with text after the closing backtick (for example "`src/x.py` line 10") now yields the path inside the code span instead of a value with a stray backtick, so it no longer fails `change_table_scope`. The `fix_hint` now says to write only the path in the path cell.

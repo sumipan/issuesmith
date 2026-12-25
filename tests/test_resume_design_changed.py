@@ -169,8 +169,9 @@ def test_design_edit_refuses_resume_without_side_effects(line, capsys):
 
     assert _resume() == 1
     err_lines = capsys.readouterr().err.splitlines()
-    assert len(err_lines) == 1
-    assert "prepare" in err_lines[0] and str(line.worktree) in err_lines[0]
+    assert len(err_lines) == 2
+    assert err_lines[0].startswith("error[") and err_lines[1].startswith("hint:")
+    assert "prepare" in err_lines[1] and str(line.worktree) in err_lines[1]
     assert _git(line.worktree, "rev-parse", "HEAD") == head
     assert _Store.in_flight == in_flight
     assert line.recovers == []
@@ -241,9 +242,10 @@ def test_refusal_line_names_rebuild(line, capsys):
 
     assert _resume() == 1
     err = capsys.readouterr().err.splitlines()
-    assert len(err) == 1
-    assert f"resume {ISSUE} --rebuild" in err[0]
-    assert str(line.worktree) in err[0] and "prepare" in err[0]
+    assert len(err) == 2
+    assert err[0].startswith("error[") and err[1].startswith("hint:")
+    assert f"resume {ISSUE} --rebuild" in err[1]
+    assert str(line.worktree) in err[1] and "prepare" in err[1]
 
 
 @pytest.mark.parametrize("line", ["prepare", "setup"], indirect=True)
@@ -279,7 +281,9 @@ def test_rebuild_changes_nothing_when_remote_cannot_be_read(line, capsys):
     capsys.readouterr()
 
     assert _rebuild() == 1
-    assert len(capsys.readouterr().err.splitlines()) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 2
+    assert err[0].startswith("error[") and err[1].startswith("hint:")
     assert line.worktree.is_dir()
     assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
     assert _ref_exists(line.remote, f"refs/heads/{BRANCH}")
@@ -295,7 +299,9 @@ def test_rebuild_stops_when_remote_delete_is_refused(line, capsys):
     capsys.readouterr()
 
     assert _rebuild() == 1
-    assert len(capsys.readouterr().err.splitlines()) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert len(err) == 2
+    assert err[0].startswith("error[") and err[1].startswith("hint:")
     assert line.worktree.is_dir()
     assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
     assert _ref_exists(line.remote, f"refs/heads/{BRANCH}")
@@ -308,7 +314,8 @@ def test_rebuild_stops_at_the_failing_git_command(line, capsys):
 
     assert _rebuild() == 1
     err = capsys.readouterr().err.splitlines()
-    assert len(err) == 1
+    assert len(err) == 2
+    assert err[0].startswith("error[") and err[1].startswith("hint:")
     assert "worktree" in err[0] and "locked" in err[0]
     assert _ref_exists(line.repo, f"refs/heads/{BRANCH}")
     assert line.recovers == []
