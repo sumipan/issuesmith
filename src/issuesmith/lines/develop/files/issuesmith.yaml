@@ -49,6 +49,9 @@ phases:
     excludes: ["scope:milestone"]
     advance_when: [deps_terminal]
 terminal_labels: [issuesmith:develop-done]
+# Must name the last step of the develop handler.
+metrics:
+  done_step: merge
 steps:
   design:
     module: issuesmith.lines.develop.design

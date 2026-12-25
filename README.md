@@ -561,7 +561,7 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `version` | `policy: auto` | Publish bump policy: `auto`, `none`, or `pyproject` |
 | `path_env_prefixes` | `[]` | Extra directory prefixes prepended to `PATH` when resolving launcher commands relative to the config file |
 | `target_remotes` | `{}` | Map `supported_repos` entries to non-GitHub clone URLs (also used for merge-without-pr targets) |
-| `metrics` | `done_step: m2` | Rework metrics: `done_step`, `repair_templates`, `cause_targets` |
+| `metrics` | `done_step: merge` | Rework metrics: `done_step`, `repair_templates`, `cause_targets`; the bundled develop line sets `done_step` to its last step (`merge`) |
 | `derived_allow` | `ledger_globs: [tests/conventions/known_*.txt]` | Let repair (and impl ahead of repair) edit tests outside allow_paths when they reference in-scope changes, or shrink matching ledgers; newly failing tests still extend the set via TestsGate, including repository `.md` files those tests name in source (`[]` turns ledger derivation off) |
 | `observe` | see below | Observe thresholds and `main_health` |
 | `api_brake` | `enabled: false` | GitHub API brake: `min_remaining` (`800`) |
