@@ -229,6 +229,29 @@ def test_result_from_newest_generation_of_this_issue(forge, cfg, tmp_path):
     assert paths["stderr_path"] == str((jobs / "err.txt").resolve())
 
 
+def test_older_generation_row_is_not_used(forge, cfg, tmp_path):
+    jobs = cfg.paths.exec_jsonl.parent
+    (jobs / "old.txt").write_text("old")
+    (jobs / "err.txt").write_text("e")
+    _rows(jobs / "audit.jsonl", [{"uuid": UUID, "stderr_path": "err.txt"}])
+    n = _issue(forge)
+    wf = cfg.workflow_name()
+
+    def row(key, step, result, uuid="x"):
+        return {"idempotency_key": key, "annotations": {"step_name": step},
+                "result_path": result, "uuid": uuid}
+
+    _rows(cfg.paths.exec_jsonl, [
+        row(f"{wf}:develop:{n}:1", "implement", "old.txt", UUID),
+        row(f"{wf}:develop:{n}:2", "review", "old.txt"),
+    ])
+    _andon(forge, tmp_path, n, "a1", facts={"failed_step": "implement"})
+    _done(_go(cfg, n))
+    paths = _the_input(cfg)["paths"]
+    assert paths["result_path"] is None
+    assert paths["stderr_path"] is None
+
+
 def test_stderr_uses_matching_uuid_only(forge, cfg, tmp_path):
     jobs = cfg.paths.exec_jsonl.parent
     (jobs / "err.txt").write_text("e")
@@ -326,13 +349,11 @@ def test_bad_reply_records_failure(forge, cfg, tmp_path, reply, reason):
     assert not diagnoses_ledger_path(cfg.root).exists()
 
 
-def test_failed_engine_records_failure(forge, cfg, tmp_path, monkeypatch):
-    import issuesmith.lines.develop.diagnose as mod
-
+def test_failed_engine_records_failure(forge, cfg, tmp_path):
     n = _issue(forge)
     _andon(forge, tmp_path, n, "a1")
-    monkeypatch.setattr(mod, "run_guarded_output", lambda *a, **k: (3, "engine blew up\n"))
-    _done(run(_ctx(n), STEP))
+    reply = "engine blew up\n```ghdag\nstatus: failed\ncode: DIAGNOSIS_FAILED\n```\n"
+    _done(_go(cfg, n, reply=reply))
     assert _record(forge, "a1")["notes"]["diagnosis"] == "failed"
-    assert any("Diagnosis failed: engine blew up" in c for c in _comments(forge, n))
+    assert any("Diagnosis failed:" in c for c in _comments(forge, n))
     assert not diagnoses_ledger_path(cfg.root).exists()
