@@ -670,7 +670,7 @@ Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes 
 | `CONFIG_UNKNOWN_KEY` | 1 | Unknown key in a strict config section |
 | `FAILED` | 1 | External failure (for example forge API error) |
 | `CONFLICT` | 1 | Target exists but the operation is not allowed in the current state |
-| `READ_ONLY` | 1 | `ISSUESMITH_READ_ONLY` is set and the command is not read-only (registered into `ERROR_EXIT` by `issuesmith.cli`) |
+| `READ_ONLY` | 1 | `ISSUESMITH_READ_ONLY` is set and the command is not read-only |
 
 ### Exception types
 

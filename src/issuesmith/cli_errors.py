@@ -75,6 +75,7 @@ ERROR_EXIT: dict[str, int] = {
     "CONFIG_UNKNOWN_KEY": 1,
     "FAILED": 1,
     "CONFLICT": 1,
+    "READ_ONLY": 1,
 }
 
 

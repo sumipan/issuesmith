@@ -12,11 +12,8 @@ from typing import Any, Sequence
 from ghdag import GhdagError
 
 from issuesmith import env as env_vars
-from issuesmith.cli_errors import ERROR_EXIT, ContractParser, fail, unknown_command_hint
+from issuesmith.cli_errors import ContractParser, fail, unknown_command_hint
 from issuesmith.errors import IssuesmithError
-
-if "READ_ONLY" not in ERROR_EXIT:
-    ERROR_EXIT["READ_ONLY"] = 1
 
 _READ_ONLY_COMMANDS = frozenset(
     {"deps", "tier", "gate-preflight", "doctor", "metrics", "comments"}

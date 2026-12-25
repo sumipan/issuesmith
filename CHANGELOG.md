@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `READ_ONLY` is now part of `issuesmith.cli_errors.ERROR_EXIT` without importing `issuesmith.cli`; a convention test checks that every literal `fail()` code and every `IssuesmithError` subclass code is in the table.
 - `issuesmith andon answer <unknown-id>` now prints `error[NOT_FOUND]: Andon not found: <id>` with a hint and exits 1 instead of a traceback. `answer()` and `note()` raise `AndonNotFoundError` (an `IssuesmithError` and still a `KeyError`), and `ResumeBlockedError` is now an `IssuesmithError` (code `FAILED`) and still a `ValueError`.
 - `verify` input errors (missing body or labels file, conflicting `--body-file` options, missing issue number), `queue dequeue` for an unknown request and `queue enqueue` validation errors now print a `hint:` line on stderr. Codes, messages and exit codes are unchanged.
 - `--help` / `-h` now prints usage for `comments`, `context`, `dispatch`, `gh`, `main-health`, `mcp`, `metrics`, `tier` and `verify` instead of running the command or failing.
