@@ -121,7 +121,7 @@ def test_no_allow_paths_commits_everything(world):
 
 def test_allow_paths_excludes_runtime_dir_files(world, capsys):
     (world.wt / "feature.txt").write_text("new\n")
-    (world.wt / "jobs").mkdir(exist_ok=True)
+    (world.wt / _runtime_path()).parent.mkdir(exist_ok=True)
     (world.wt / _runtime_path()).write_text("changed\n")
     result = run_publish(world, allow_paths=["feature.txt", pub.RUNTIME_DIR_EXCLUDES[0]])
     assert result.status == "OK"
@@ -129,7 +129,7 @@ def test_allow_paths_excludes_runtime_dir_files(world, capsys):
     assert _runtime_path() in changed
     (world.wt / _runtime_path()).write_text("again\n")
     (world.wt / "feature.txt").write_text("newer\n")
-    run_publish(world, allow_paths=["feature.txt", "jobs/*"])
+    run_publish(world, allow_paths=["feature.txt", pub.RUNTIME_DIR_EXCLUDES[0].replace("**", "*")])
     assert _runtime_path() in capsys.readouterr().err
 
 
