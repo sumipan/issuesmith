@@ -112,7 +112,8 @@ def test_invalid_milestone_chain_mode_raises_invalid_value(pytestconfig, tmp_pat
     ).value
     assert error.code == "INVALID_VALUE" and "milestone_chain.mode" in error.message
 
-@pytest.mark.parametrize("value", [".nan", ".inf", "-.inf", -1, -0.5])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), -1, -0.5])
 def test_non_finite_or_negative_timeout_raises_config_error(pytestconfig, tmp_path, value):
     error = pytest.raises(ConfigError, load_timeout, pytestconfig, tmp_path, "review", timeout_sec=value).value
     assert "engines.review.timeout_sec" in error.message
+    assert "finite number >= 0" in error.message
