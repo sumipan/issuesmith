@@ -71,7 +71,7 @@ Your host root need not be a checkout of the repository you change. Set `host_is
 python3 -m issuesmith config extract-line develop .
 ```
 
-3. Edit extracted `issuesmith.yaml`: set `repo`, `supported_repos`, engines, and paths. Step `module` values already reference `issuesmith.lines.develop.*`. The bundled engines route design and review to `[[claude, claude-opus-5-5]]` and implementation to `[[cursor, composer-2.5]]`; `composer-2.5` needs a ghdag release whose `cursor` model list contains it (ghdag 0.165.2 does not).
+3. Edit extracted `issuesmith.yaml`: set `repo`, `supported_repos`, engines, and paths. Step `module` values already reference `issuesmith.lines.develop.*`. The bundled engines route design and review to `[[claude, claude-opus-5-5]]` and implementation to `[[cursor, composer-2.5]]`; `composer-2.5` needs a ghdag release whose `cursor` model list contains it.
 
 ```yaml
 steps:
@@ -110,18 +110,6 @@ allow_paths:
 
 `target_repo` must appear in `supported_repos`. The `## Changed Files` section uses a table whose header has the language pack's `change_table_columns` (default `| Repository | File path | Change type | Description |`); a table without the repository, path and type columns contributes no paths. An optional `## Acceptance Criteria` section with a fenced `yaml` block (`paths_must_exist`, `paths_must_not_exist`, `greps_must_be_empty`) lets `ac_format` and `ac_contract` enforce contract checks. The line calls `python3 -m issuesmith context`, then packaged prepare through merge.
 
-**When the line stops:** Every develop step re-reads `allow_paths` from the current Issue body when dispatch starts, so edits to the YAML `allow_paths` list (or a `widen:<files>` andon answer) take effect on the next resume; `target_repo` and `base_branch` keep the values from the first dispatch for the existing worktree. Issues labeled `scope:milestone` halt at `prepare` with a `decision` andon before any worktree exists. Issue-shaped gate violations on `prepare` (`design_lint`, `ac_format`, `scope_breadth`, …) are not auto-repaired. Dispatch raises a `decision` andon such as `non-repairable gate violation in step prepare: <message>`. Fix the Issue body, then `python3 -m issuesmith andon answer <id> resume`. On `verify`, repairable failures may run the repair step twice; persistent violations open a `decision` andon (`pr_scope` can offer `widen:<files>`). Andons raised in steps after the design phase also offer `redesign`: it clears the design and later phase labels, starts a new design generation, and `then` continues into a new develop run when design finishes. When `prepare` reuses an existing branch or worktree that is behind `origin/<base>`, it catches up before `implement` by rebasing the branch onto `origin/<base>` (`ensure_base_included` with `discard_local_only=False`, so commits are never discarded on `prepare`). If the branch moved, the old base is recorded in git config (`branch.<branch>.issuesmithbasemoved`) and the `implement` prompt adds a note that the design was written against an older base. A rebase conflict on `prepare` aborts the rebase, leaves the branch unchanged, and raises a `decision` andon (`prepare.stale_base_conflict`) offering a manual rebase followed by resume from `implement`. The repair step also rebases onto `origin/<base>` before it calls the LLM (`ensure_base_included` with `discard_local_only=False`); a conflict there raises `p0.base_rebase_conflict`, and with `repair.push: true` the repair push uses a lease on the remote commit seen before the rebase. When `prepare` creates a worktree it records a fingerprint of the Design and Acceptance Criteria sections in the worktree's git directory (`issuesmith-design.json`; ticked check boxes, whitespace, the YAML block and other sections do not count); a resume from `prepare` or a later step of its phase, or a resume of that phase, stops with exit code 1 when the Design or Acceptance Criteria changed since then (or the record is malformed) and names `python3 -m issuesmith resume <issue> --rebuild`. `resume <issue> --rebuild` deletes the issue's branch on `origin` when it exists (that exact branch only), removes the worktree and the local branch, and resumes from the prepare step (the step whose module is `issuesmith.lines.develop.prepare`) with `--force`, so `prepare` creates a new branch from `origin/<base>` and records the new design; when the remote branch cannot be read, nothing changes and it returns 1. While the recorded design does not match, andons on that Issue offer only `design_changed`, which runs the same rebuild; agents never answer it. `base_freshness` on `verify` still catches bases that move during `implement`. A failed catch-up on `verify` raises a `decision` andon (`base_freshness.rebase_conflict` lists the conflicting files) offering `resume_from_verify` after the conflict is resolved by hand.
-
-### Reference line gates by step
-
-Gate ids for each step's `requires` list appear in the extracted `issuesmith.yaml`. Definitions are in [Gates](#gates).
-
-| Step | `requires` gates |
-|---|---|
-| `prepare` | `deps`, `design_lint`, `ac_format`, `scope_coupling`, `allow_paths_forbidden`, `scope_breadth` |
-| `verify` | `base_freshness`, `lint`, `tests`, `pr_scope`, `ac_contract` |
-| `review` | `review` (bound gate; see [Gates](#gates)) |
-
 Validate configuration:
 
 ```bash
@@ -140,6 +128,142 @@ Custom pipelines define host `steps.<id>.module` implementations (see [Protocols
 | [skills/file-issue/SKILL.md](skills/file-issue/SKILL.md) | Draft Issues the line accepts and enqueue them once |
 | [skills/operate-line/SKILL.md](skills/operate-line/SKILL.md) | Read queue state and pick the next action when work stalls |
 | [skills/report-line/SKILL.md](skills/report-line/SKILL.md) | Read line-wide state and report what needs human attention |
+
+## Concepts
+
+**When the line stops:** Every develop step re-reads `allow_paths` from the current Issue body when dispatch starts, so edits to the YAML `allow_paths` list (or a `widen:<files>` andon answer) take effect on the next resume; `target_repo` and `base_branch` keep the values from the first dispatch for the existing worktree. Issues labeled `scope:milestone` halt at `prepare` with a `decision` andon before any worktree exists. Issue-shaped gate violations on `prepare` (`design_lint`, `ac_format`, `scope_breadth`, …) are not auto-repaired. Dispatch raises a `decision` andon such as `non-repairable gate violation in step prepare: <message>`. Fix the Issue body, then `python3 -m issuesmith andon answer <id> resume`. On `verify`, repairable failures may run the repair step twice; persistent violations open a `decision` andon (`pr_scope` can offer `widen:<files>`). Andons raised in steps after the design phase also offer `redesign`: it clears the design and later phase labels, starts a new design generation, and `then` continues into a new develop run when design finishes. When `prepare` reuses an existing branch or worktree that is behind `origin/<base>`, it catches up before `implement` by rebasing the branch onto `origin/<base>` (`ensure_base_included` with `discard_local_only=False`, so commits are never discarded on `prepare`). If the branch moved, the old base is recorded in git config (`branch.<branch>.issuesmithbasemoved`) and the `implement` prompt adds a note that the design was written against an older base. A rebase conflict on `prepare` aborts the rebase, leaves the branch unchanged, and raises a `decision` andon (`prepare.stale_base_conflict`) offering a manual rebase followed by resume from `implement`. The repair step also rebases onto `origin/<base>` before it calls the LLM (`ensure_base_included` with `discard_local_only=False`); a conflict there raises `p0.base_rebase_conflict`, and with `repair.push: true` the repair push uses a lease on the remote commit seen before the rebase. When `prepare` creates a worktree it records a fingerprint of the Design and Acceptance Criteria sections in the worktree's git directory (`issuesmith-design.json`; ticked check boxes, whitespace, the YAML block and other sections do not count); a resume from `prepare` or a later step of its phase, or a resume of that phase, stops with exit code 1 when the Design or Acceptance Criteria changed since then (or the record is malformed) and names `python3 -m issuesmith resume <issue> --rebuild`. `resume <issue> --rebuild` deletes the issue's branch on `origin` when it exists (that exact branch only), removes the worktree and the local branch, and resumes from the prepare step (the step whose module is `issuesmith.lines.develop.prepare`) with `--force`, so `prepare` creates a new branch from `origin/<base>` and records the new design; when the remote branch cannot be read, nothing changes and it returns 1. While the recorded design does not match, andons on that Issue offer only `design_changed`, which runs the same rebuild; agents never answer it. `base_freshness` on `verify` still catches bases that move during `implement`. A failed catch-up on `verify` raises a `decision` andon (`base_freshness.rebase_conflict` lists the conflicting files) offering `resume_from_verify` after the conflict is resolved by hand.
+
+### Reference line gates by step
+
+Gate ids for each step's `requires` list appear in the extracted `issuesmith.yaml`. Definitions are in [Gates](#gates).
+
+| Step | `requires` gates |
+|---|---|
+| `prepare` | `deps`, `design_lint`, `ac_format`, `scope_coupling`, `allow_paths_forbidden`, `scope_breadth` |
+| `verify` | `base_freshness`, `lint`, `tests`, `pr_scope`, `ac_contract` |
+| `review` | `review` (bound gate; see [Gates](#gates)) |
+
+## Configuration
+
+### Config file resolution
+
+`get_config()` loads the configuration once per process (`reset_config_cache()` clears it). `load_config(path)` looks for the file in this order:
+
+1. the `path` argument
+2. `ISSUESMITH_CONFIG`
+3. `issuesmith.yaml` in the current directory or a parent
+4. `issuesmith.yaml` at the root of the issuesmith source checkout
+
+An explicit `path` or `ISSUESMITH_CONFIG` that names a missing file raises `ConfigError` with code `NOT_FOUND`. When discovery finds no file, the configuration is empty, which fails validation because `repo` and `phases` are required. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`).
+
+### Target repo checks (`.issuesmith/checks.yaml`)
+
+The issuesmith repository declares lint and test commands under `.issuesmith/checks.yaml` (`setup`, `lint`, `test`, optional `version`). Worktree gates `lint` and `tests` run those commands when the file exists; when it is missing, the gates are skipped. Host clones of other targets supply their own `.issuesmith/checks.yaml` beside the code they gate.
+
+### Environment variables
+
+| Name | Default | Description |
+|---|---|---|
+| `ISSUESMITH_CONFIG` | (unset) | Path to `issuesmith.yaml` |
+| `ISSUESMITH_CALLER_STEP` | (unset) | Set for the duration of `dispatch` to the dispatched step id; `ensure_base_included` reads it when reconciling the base branch |
+| `ISSUESMITH_READ_ONLY` | (unset) | When set, only read-only CLI fragments are allowed (`andon list`, `queue status`, …); other commands exit with `READ_ONLY` |
+| `ISSUESMITH_TIMEOUT_SEC` | (unset) | LLM run timeout used when the engine state has no `timeout_sec` for the role; falls back to `engines.<role>.timeout_sec` |
+| `ISSUESMITH_REPAIR_ACTIVE` | (unset) | Set internally during a repair run to stop nested repairs |
+| `ISSUESMITH_ANDON_ID` | (set for `andon.on_raise`) | Andon id; set by issuesmith for the `andon.on_raise` command |
+| `ISSUESMITH_ANDON_ISSUE` | (set for `andon.on_raise`) | Issue number of the andon; set by issuesmith for the `andon.on_raise` command |
+| `GHDAG_TASK_UUID` | (set by ghdag) | Current DAG task UUID, recorded as `parent_uuid` in metrics and dispatch |
+| `GHDAG_REDO_ATTEMPT` | (set by ghdag) | Redo attempt number; internal |
+| `GHDAG_REDO_REASON_PATH` | (set by ghdag) | Path to the redo reason file; internal |
+| `GHDAG_REDO_PREVIOUS_RESULT` | (set by ghdag) | Path to the previous attempt's result; internal |
+
+The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sync.
+
+### `issuesmith.yaml` keys
+
+| Key | Default | Description |
+|---|---|---|
+| `repo` | (required) | Host repository `owner/name` |
+| `phases` | (required) | Phase list (see below); there are no built-in phases |
+| `label_namespace` | `issuesmith` | Managed label prefix |
+| `timezone` | `UTC` | IANA timezone for reports and `--since` |
+| `supported_repos` | `[]` | Repositories allowed as cross-repo targets |
+| `host_is_repo_checkout` | `true` | Whether the config directory is a checkout of the issue repository. When false, issues targeting that repository (or with no target_repo) use the clone under paths.external_dir like other targets, and the repository must be listed in supported_repos |
+| `paths` | see below | Queue, state, metrics, worktree, template and ledger paths |
+| `engines.<role>` | see below | Per role (`design`, `implementation`): `heavy`, optional `light`, `timeout_sec` |
+| `concurrency` | `default: 1` | `default`, `per_engine`, `max_dispatch_per_tick` (`1`: requests started per queue tick; each engine still stops at its `per_engine` limit) |
+| `milestone_chain` | `enabled: false`, `mode: auto` | `enabled`, `mode` (`auto` or `manual`), `child_priority` (`normal`), `auto_develop` (`true`); `milestone_label`, a split phase and either `enabled: true` or `mode: manual` must be set together |
+| `steps.<id>` | `p1` with `andon_when` | Per-step settings (see below) |
+| `label_write_guard` | `warn` | `warn` or `enforce`: warn about or block label writes from steps |
+| `merge_method` | `merge` | `merge`, `squash` or `rebase`: how the merge step merges pull requests |
+| `forbidden_pr_paths` | `jobs/**`, `logs/**`, `.sessions/**`, `*.jsonl`, `*.pid`, `*.lock` | Paths a PR may not touch |
+| `forbidden_pr_paths_except` | `[]` | Glob patterns exempt from `forbidden_pr_paths` (they must still match allow_paths); `tests/**/fixtures/**` is always exempt |
+| `terminal_labels` | `[]` | Labels that mark a finished Issue |
+| `terminal_without_merge` | `[]` | Labels that mark an Issue finished without a merge (names without `:` get the `label_namespace` prefix) |
+| `scope_gate` | `enabled: true` | P0 allow_paths size: `max_files` (`80`), `max_lines` (`20000`), `hard_max_files` (`200`) |
+| `scope_coupling` | `enabled: true` | `search_dirs` (`[tests, src]`) |
+| `scope_size` | (unset) | B1 Issue size: `max_files` (`8`), `max_concerns` (`4`) |
+| `version` | `policy: auto` | Publish bump policy: `auto`, `none`, or `pyproject` |
+| `path_env_prefixes` | `[]` | Extra directory prefixes prepended to `PATH` when resolving launcher commands relative to the config file |
+| `target_remotes` | `{}` | Map `supported_repos` entries to non-GitHub clone URLs (also used for merge-without-pr targets) |
+| `metrics` | `done_step: merge` | Rework metrics: `done_step`, `repair_templates`, `cause_targets`; the bundled develop line sets `done_step` to its last step (`merge`) |
+| `derived_allow` | `ledger_globs: [tests/conventions/known_*.txt]` | Let repair (and impl ahead of repair) edit tests outside allow_paths when they reference in-scope changes, or shrink matching ledgers; newly failing tests still extend the set via TestsGate, including repository `.md` files those tests name in source (`[]` turns ledger derivation off) |
+| `observe` | see below | Observe thresholds and `main_health` |
+| `api_brake` | `enabled: false` | GitHub API brake: `min_remaining` (`800`) |
+| `andon.auto_answer` | `[]` | Auto-answer rules: `name` (unique), `match` (non-empty; key `rule_id`), `action`, `max_per_issue` (`1`), `max_files` (`5`, used only by `widen_repair_candidates`). Action `widen_repair_candidates` answers `widen:<files>` from `facts.repair_widen_candidates` (set on every `repair.gave_up` andon); it refuses the whole list (no answer, `auto_answer_refused` escalation with a `reason`) when the list is missing, empty, longer than `max_files`, or has an absolute, `..`, comma, directory, wildcard or `.md` entry |
+| `andon.agent_answer.after_issue_edit` | `false` | For `issue_design` andons, allow one agent `resume_from_<step>` answer when the Issue body was edited after the andon was raised (requires a forge with GraphQL) |
+| `andon.on_raise` | `[]` | Command (argument vector, no shell) started once, detached, after an andon is posted, labeled and recorded; gets `ISSUESMITH_ANDON_ID` and `ISSUESMITH_ANDON_ISSUE`; exit status is not observed |
+| `language_pack` | (unset: `EN`) | Path to a language pack YAML (see [Language packs](#language-packs)) |
+| `pin_packages` | `[]` | Package names the `pin_bump` gate watches for pin changes in feature Issues; empty watches none |
+
+`metrics`, `derived_allow`, `steps.*.repair` and `steps.*.review` reject unknown keys.
+
+#### `engines.<role>` fields
+
+| Field | Default (`design` / `implementation`) | Description |
+|---|---|---|
+| `heavy` | `[[claude, claude-opus-4-6], [codex, gpt-5.6-sol]]` / `[[claude, claude-sonnet-4-6], [cursor, auto]]` | Ordered `[engine, model]` pairs for the heavy tier (state selection is tried first, then the rest in list order) |
+| `light` | `[[claude, claude-sonnet-4-6], [codex, gpt-5.5]]` / omitted | Optional light-tier route; omitted means the heavy route is used for light tier |
+| `timeout_sec` | `1800` / `3600` | LLM run timeout |
+
+#### `phases[]` fields
+
+| Field | Default | Description |
+|---|---|---|
+| `name` | (required) | Phase name; labels are `<namespace>:<name>-ready` / `-running` / `-done` |
+| `role` | (required) | `design` or `implementation` (at most one design phase) |
+| `entry_step` | (required) | Step id that starts the phase |
+| `handler` | (required) | Workflow handler name |
+| `preconditions` | `[]` | Labels required before the phase can start (names without `:` get the namespace prefix) |
+| `excludes` | `[]` | Labels that block the phase |
+| `writes_files` | `true` | Whether the phase writes files |
+| `advance_when` | `[]` | Predicates from `PRECONDITION_REGISTRY` or `module.path:attr` references |
+| `steps` | `[]` | Step ids in run order; empty means `[entry_step]`. A step may belong to one phase only |
+| `then` | (unset) | Phase started for the Issue when this phase finishes successfully, if the Issue passes that phase's `preconditions`, `excludes` and `advance_when`; otherwise the phase ends with `-done`. Must name another declared phase |
+
+#### `steps.<id>` fields
+
+| Field | Default | Description |
+|---|---|---|
+| `module` | `""` | Python module implementing the step; empty means an LLM step run through `engine run-guarded` |
+| `template` | (unset) | Template path for LLM steps |
+| `requires` | `[]` | Gate ids (or `module.path:attr`) evaluated after the step |
+| `recheck` | `[]` | Gate ids to re-run after repair before accepting the step result |
+| `input_kind` | `issue` | `issue`, `worktree` or `artifact` |
+| `accepts` | `[]` | Accepted artifact kinds |
+| `andon_when` | `[]` (`p1`: `external_leak.target_unknown`) | Violation ids that raise an andon instead of a repair |
+| `repair.max` | `3` | Repair attempts for blocking violations (`0` disables repair) |
+| `repair.push` | `false` | Push the branch after a repair |
+| `tier` | (unset) | Tier selection for `issuesmith tier <id>`: `kind: design_doc` (issue body) or `pr_diff` (`light_max_diff_lines`, default `200`). For the `review` gate, `pr_diff` selects the engine tier from PR diff lines and unchecked AC count; otherwise the gate uses the step’s default engine tier |
+| `verify` | (unset) | When set to `design_doc`, `issuesmith verify <id>` runs the design-doc gate bundle (`VERIFY_RECOVERY:` markers) |
+| `review` | (unset) | Required when `requires` or `accepts` lists `review`: `role`, `template`, `success_status`, `failure_status` (required), `optional_variables` (template variables that may be omitted) |
+
+#### `paths` keys
+
+Relative to the config file directory: `queue` `jobs/issuesmith-queue.jsonl`, `queue_state` `logs/issuesmith-queue-state.json`, `queue_lock` `logs/issuesmith-queue.lock`, `seed` `configs/night-queue.yaml`, `night_state` `logs/night-queue-state.json`, `exec_jsonl` `jobs/exec.jsonl`, `done_dir` `jobs/done`, `quota_state` `jobs/quota-gate.json`, `metrics` `jobs/metrics.jsonl`, `worktrees_dir` `.claude/worktrees`, `external_dir` `.claude/external`, `workflow` `workflows/issuesmith.yml`, `template_dir` `workflows/issuesmith`, `engine_state` `.pipeline-state/issuesmith-engine.yml`, `agent_skills` `~/.agents/skills` (the skills directory that `doctor` checks; `~` expands to the home directory), `lanes` (unset; the ledger read by the `lanes` command), `concurrency` (unset; a file whose `default` / `per_engine` / `max_dispatch_per_tick` override the `concurrency` section, per engine for `per_engine`; a missing file is ignored).
+
+#### `observe` keys
+
+`stall_minutes` `120`, `task_timeout_minutes` `90`, `systemic_min_issues` `2`, `systemic_window_minutes` `60`, `forge_max_consecutive_errors` `3`, `max_api_calls` `8`, `workflows` (`[]`). `workflows` lists non-issuesmith ghdag workflows to watch for `dag_terminated`: each entry needs `name` (workflow id) and optional `label_namespace` (defaults to `name`; used for running-label and andon namespacing). Entries whose `name` equals the host `label_namespace` are ignored; duplicate names raise `ConfigError`. `observe.main_health` is off when unset; it takes `worktree` and `command` (both required), `base_branch` (`main`), `timeout_seconds` (`1800`), and `halt_on_red` (`true`). When the worktree path is missing, issuesmith creates a detached worktree from `repo_root` before running the command. The check writes full command output to `issuesmith-main-health.log` and persists `output_tail` in state when status is red. When `halt_on_red` is `false`, main red still raises the `main_red` andon but does not halt `phase:develop`, and clears an existing halt raised by `main_red`.
 
 ## CLI Reference
 
@@ -259,7 +383,107 @@ Integer values (list items, `queued_stale_minutes`, `api_min_remaining`) must be
 | `milestone resume <parent>` | Resume milestone chain progress |
 | `milestone consolidate <child> --into <sibling>` | Mark a child as consolidated into a sibling so the chain treats it as merged when the sibling merges |
 
-## Output contract
+## Public API
+
+Supported Python imports are limited to seven modules (`issuesmith.__all__` is empty). The CLI (`python3 -m issuesmith` / `issuesmith`) and `module.path:attr` hooks in `issuesmith.yaml` are separate extension surfaces. Each module below lists its `__all__` names; names starting with `_` are internal.
+
+| Module | Symbols |
+|---|---|
+| `issuesmith.andon` | `AndonRecord`, `raise_andon` |
+| `issuesmith.config` | `IssuesmithConfig`, `get_config`, `load_config` |
+| `issuesmith.contract` | `Andon`, `MetadataViolation`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `get_section`, `parse_allow_paths_from_ctx`, `parse_issue_metadata`, `validate_issue_metadata` |
+| `issuesmith.forge` | `ForgePort`, `GitHubClient`, `get_forge` |
+| `issuesmith.gates` | `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Violation`, `external_target_state`, `normalize_allow_path` |
+| `issuesmith.queue` | `QueueBlock`, `QueueStore` |
+| `issuesmith.verbs` | `close_issue`, `map_step_result`, `resolve`, `run_guarded`, `run_verified` |
+
+Deeper import paths (for example `issuesmith.engine`, `issuesmith.merge`, or other subpackages) may still resolve while the interface shrinks, but they are not part of the supported public API and may change or be removed in any release.
+
+A `module.path:attr` reference loads an external gate.
+
+## Gates
+
+Gate ids in `GATE_REGISTRY` (usable in `steps.*.requires`). `input_kind` is the step `input_kind` the gate expects. `pre_llm` gates run before the LLM in `engine run-guarded --requires-step`. Non-repairable violations raise an andon or block without a repair loop.
+
+| id | input_kind | pre_llm | repairable | Responsibility |
+|---|---|---|---|---|
+| `ac_complete` | issue | no | yes | M2 merge readiness rules |
+| `ac_contract` | worktree | no | yes | Enforce acceptance-contract `paths_must_exist` / `paths_must_not_exist` / `greps_must_be_empty` on the worktree |
+| `ac_format` | issue | no | yes | Acceptance-criteria YAML format in the Issue body |
+| `allow_paths_forbidden` | issue | yes | no | allow_paths / host_allow_paths overlap with `forbidden_pr_paths` (no repair loop) |
+| `base_freshness` | worktree | yes | yes | Worktree includes the configured base branch; auto-fix rebases onto it (merge commits dropped, uncommitted changes kept); conflicts and rebase failures raise an andon |
+| `change_table_scope` | issue | no | yes | Change-table paths (target / host rows) stay within allow_paths / host_allow_paths |
+| `deps` | issue | no | yes | Declared Issue dependencies are satisfied |
+| `deps_format` | issue | no | yes | Dependencies section lists `#N` refs in table/list form, not prose-only |
+| `design_lint` | issue | no | yes | CP1 design rules |
+| `external_leak` | worktree | no | yes | Secret patterns (GitHub token `ghp_`, AWS access key id `AKIA`, `sk-` API key) in changed files |
+| `lint` | worktree | no | yes | Lint command from the target repo declaration (`.issuesmith/checks.yaml` or skip when absent) |
+| `migration_plan` | issue | no | yes | Migration plan rules for B1 |
+| `milestone_consistency` | issue | no | yes | Split plan present without the `scope:milestone` label |
+| `milestone_subdesign` | issue | no | yes | Milestone sub-design blocks, dependency inference and fixes |
+| `pin_bump` | issue | no | yes | Reject dependency pin changes in feature Issues |
+| `pr_scope` | worktree | no | yes | PR diff paths stay within allow_paths (plus derived test paths) |
+| `publish_diff` | worktree | no | yes | `pyproject.toml` version-line changes and exact version asserts under `tests/` in the branch diff (same checks as publish) |
+| `scope` | worktree | no | yes | Changed files stay within allow_paths |
+| `scope_breadth` | issue | yes | no | P0 allow_paths breadth; oversized scope must split (no repair loop) |
+| `scope_coupling` | issue | no | yes | Caller / test coupling and deletion-reference rules |
+| `scope_size` | issue | no | yes | B1 Issue size limits and sub-plan promotion (`split: atomic` skips promotion) |
+| `tests` | worktree | no | yes | Test command from the target repo declaration (`.issuesmith/checks.yaml` or skip when absent) |
+
+`review` is bound to `steps.<id>.review` (`STEP_BOUND_GATES`) and is not a `GATE_REGISTRY` key. Hosts may also reference `module.path:attr` gates.
+
+## Error Reference
+
+### CLI error codes
+
+Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes exit **2**, failures exit **1**. Runtime failures raised as `IssuesmithError` use the same `code` values where applicable. `GhdagError` failures from upstream keep ghdag's own `code`, and `fail()` exits **1** for any code not in `ERROR_EXIT`.
+
+| Code | Exit | When |
+|---|---|---|
+| `UNKNOWN_COMMAND` | 2 | Unknown command or subcommand name |
+| `UNKNOWN_ARGUMENT` | 2 | Undeclared option or extra positional argument |
+| `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted subcommand) |
+| `INVALID_VALUE` | 2 | Value shape is wrong (for example a non-integer Issue number) |
+| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, config file, queue entry, …) |
+| `CONFIG_ERROR` | 1 | Resolved configuration fails validation |
+| `CONFIG_UNKNOWN_GATE` | 1 | Configuration names a gate that is not registered |
+| `CONFIG_UNKNOWN_KEY` | 1 | Unknown key in a strict config section |
+| `FAILED` | 1 | External failure (for example forge API error) |
+| `CONFLICT` | 1 | Target exists but the operation is not allowed in the current state |
+| `READ_ONLY` | 1 | `ISSUESMITH_READ_ONLY` is set and the command is not read-only |
+
+### Exception types
+
+| Type | Module | Base | Code | Exit | Raised when |
+|---|---|---|---|---|---|
+| `AcContractError` | `issuesmith.ac_contract` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The acceptance-criteria YAML contract exists but cannot be parsed as a mapping |
+| `AutoFixIncomplete` | `issuesmith.repair` | `IssuesmithError, Exception` | `FAILED` | 1 | A gate's `fix()` ran but violations remain |
+| `ChildPlanError` | `issuesmith.verbs.children` | `IssuesmithError, RuntimeError` | `INVALID_VALUE` | 2 | Child-plan validation or creation failed with structured violations |
+| `CommandStartError` | `issuesmith.gates.command` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The configured lint/tests command or `python_bin_command` launcher could not be started |
+| `ConfigError` | `issuesmith.config` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | Invalid `issuesmith.yaml` section, language pack, gate or predicate reference; missing `phases:` or `phases[].handler`; a step in two phases; `review` gate without `steps.<id>.review` |
+| `ContextHookError` | `issuesmith.context_hook` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | Issue YAML metadata failed security validation before ghdag context-hook template expansion |
+| `DerivedAllowPathsError` | `issuesmith.pr_scope` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | `derived_allow_paths_from_result` finds malformed entries |
+| `GateBuildError` | `issuesmith.gates` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | A gate cannot be built from its `GateBuildContext` |
+| `GateMaterializationError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The temporary `origin/<base>` worktree for gate checks could not be created |
+| `GrepError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | `git grep` for acceptance-contract `greps_must_be_empty` failed with a non-zero exit other than 1 (no matches) |
+| `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | User-facing input or CLI argument value is invalid; malformed metadata or acceptance criteria `targets` in an Issue body (`issuesmith.targets`) |
+| `IssuesmithError` | `issuesmith.errors` | `GhdagError` | `FAILED` (default; a `code=` argument overrides it) | from `code` | CLI or runtime failure with a structured `code`, `message`, and optional `hint` |
+| `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | Label projection failed after `project_issue(..., raise_on_error=True)` |
+| `LabelWriteForbidden` | `issuesmith.contract` | `IssuesmithError, RuntimeError` | `CONFLICT` | 1 | A step wrote labels while `label_write_guard` is `enforce` |
+| `MainHealthError` | `issuesmith.observe.main_health` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The base-branch health check could not run (git, worktree, timeout); state is not updated |
+| `ProposalError` | `issuesmith.diagnose` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The andon diagnosis proposal (LLM output) fails deterministic validation |
+| `QueueValidationError` | `issuesmith.queue_store` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | Invalid queue request input |
+| `RetrySignal` | `issuesmith.contract` | `RuntimeError` | - | - | Rate limit or quota pause: dispatch writes a `status: wait_quota` reply block and ghdag keeps the task pending; not a step failure |
+| `SplitPlanError` | `issuesmith.milestone` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The milestone split plan fails validation (carries `violations`) |
+| `TargetChecksError` | `issuesmith.target_checks` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | `.issuesmith/checks.yaml` in the target repository is invalid |
+| `TargetSetupError` | `issuesmith.target_checks` | `CommandStartError` | `FAILED` (inherited) | 1 | A declared setup command failed or its stamp file could not be resolved |
+| `WorktreeError` | `issuesmith.worktree` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | Worktree preparation failed |
+
+Constructors may pass `code=` to override the class-default `code` shown above (for example `CONFIG_UNKNOWN_GATE` on `ConfigError`).
+
+`TemplateVariableError` (`ghdag.pipeline.order`) can propagate from `issuesmith.engine` when a template variable is missing.
+
+### Output contract
 
 Commands routed through `issuesmith.cli` print usage errors to **stderr** in a machine-readable form:
 
@@ -268,15 +492,15 @@ Commands routed through `issuesmith.cli` print usage errors to **stderr** in a m
 - Invalid user input must not print a Python traceback.
 - `issuesmith --help` / `issuesmith -h` prints `_USAGE` on stdout and exits **0**. `issuesmith` with no arguments fails with `error[MISSING_ARGUMENT]` and a `hint:` listing the commands (exit **2**).
 
-`IssuesmithError` (`issuesmith.errors`) carries a `code` from the same vocabulary; handlers map it through `fail()` so stderr matches the [CLI error codes](#cli-error-codes) table. `GhdagError` failures that reach `issuesmith.cli.main` use the same `error[<CODE>]:` / `hint:` / `--json` shape with ghdag's own `code`; `fail()` exits **1** for any code not in `ERROR_EXIT`.
+`IssuesmithError` (`issuesmith.errors`) carries a `code` from the same vocabulary; handlers map it through `fail()` so stderr matches the [CLI error codes](#cli-error-codes) table. `GhdagError` failures that reach `issuesmith.cli.main` use the same `error[<CODE>]:` / `hint:` / `--json` shape with ghdag's own `code`.
 
 Module-level parsers under `issuesmith.cli` and dedicated modules (`queue`, `engine`, `metrics rework`, `metrics leadtime`, `publish`, `version-bump`, `labels`, `andon`, `config`, `lanes`, `observe`, `doctor`, …) use this contract on usage mistakes. `gh` runs its own ready-label and `--repo` checks through the contract, then forwards everything else to `ghdag.github_cli`, whose usage errors keep ghdag's stderr shapes. When `ISSUESMITH_READ_ONLY` is set, disallowed commands fail with `error[READ_ONLY]` (exit **1**).
 
-### Pipeline status (ghdag reply blocks)
+#### Pipeline status (ghdag reply blocks)
 
 LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` finish **stdout** with one top-level ghdag reply block (fenced `ghdag` code) instead of a bare `PIPELINE_STATUS:` line. Success and failure use `status: ok` / `status: failed` with `code:` (for example `IMPL_DONE`, `CP2_FAIL`); quota pauses use `status: wait_quota` with `engines:` and optional `after:`.
 
-### `--json` commands
+#### `--json` commands
 
 | Command | JSON top-level shape |
 |---|---|
@@ -312,23 +536,7 @@ LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` 
   | `rule:<name>` | An `andon.auto_answer` rule (`<name>` is the rule name) | `apply_auto_answers` |
   | `observe` | Observe auto-closed the andon when its condition cleared | `answer_if_open` only |
 
-## Public API
-
-Supported Python imports are limited to seven modules (`issuesmith.__all__` is empty). The CLI (`python3 -m issuesmith` / `issuesmith`) and `module.path:attr` hooks in `issuesmith.yaml` are separate extension surfaces. Each module below lists its `__all__` names; names starting with `_` are internal.
-
-| Module | Symbols |
-|---|---|
-| `issuesmith.andon` | `AndonRecord`, `raise_andon` |
-| `issuesmith.config` | `IssuesmithConfig`, `get_config`, `load_config` |
-| `issuesmith.contract` | `Andon`, `MetadataViolation`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `get_section`, `parse_allow_paths_from_ctx`, `parse_issue_metadata`, `validate_issue_metadata` |
-| `issuesmith.forge` | `ForgePort`, `GitHubClient`, `get_forge` |
-| `issuesmith.gates` | `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Violation`, `external_target_state`, `normalize_allow_path` |
-| `issuesmith.queue` | `QueueBlock`, `QueueStore` |
-| `issuesmith.verbs` | `close_issue`, `map_step_result`, `resolve`, `run_guarded`, `run_verified` |
-
-Deeper import paths (for example `issuesmith.engine`, `issuesmith.merge`, or other subpackages) may still resolve while the interface shrinks, but they are not part of the supported public API and may change or be removed in any release.
-
-Gate ids usable in `steps.*.requires`: `ac_complete`, `ac_contract`, `ac_format`, `allow_paths_forbidden`, `base_freshness`, `change_table_scope`, `deps`, `deps_format`, `design_lint`, `external_leak`, `lint`, `migration_plan`, `milestone_consistency`, `milestone_subdesign`, `pin_bump`, `pr_scope`, `publish_diff`, `scope`, `scope_breadth`, `scope_coupling`, `scope_size`, `tests` (`GATE_REGISTRY`), plus `review` (`STEP_BOUND_GATES`; needs `steps.<id>.review`). A `module.path:attr` reference loads an external gate.
+## Extending
 
 ### Protocols and extension points
 
@@ -337,13 +545,37 @@ Gate ids usable in `steps.*.requires`: `ac_complete`, `ac_contract`, `ac_format`
 - `phases[].advance_when` and `steps.*.requires` accept `module.path:attr` references, so a host can add predicates and gates without changing issuesmith.
 - Language packs replace the Issue-body vocabulary and posted text (see [Language packs](#language-packs)).
 
-### Public API Stability
+### Language packs
 
-issuesmith is pre-1.0 and follows `0.Y.Z`: a `Y` bump may change or remove public API, a `Z` bump does not. The seven modules in the [Public API](#public-api) table are the supported surface; anything else may change in any release. Bundled reference-line step modules and the files under `issuesmith.lines.*/files/` may change in `0.Y.0` releases; module path changes are listed under Breaking in [CHANGELOG.md](./CHANGELOG.md).
+A language pack holds the words issuesmith uses to read Issue bodies and the text it posts to GitHub (Issue comments, andon summaries, PR titles). The package ships one pack, `issuesmith.language.EN`, which is used when `language_pack` is not set. A host that writes Issues in another language sets:
 
-### Deprecated API
+```yaml
+language_pack: configs/issuesmith-lang.xx.yaml
+```
 
-No symbols are currently deprecated. Retired interfaces are listed under Deprecated and Removed in [CHANGELOG.md](./CHANGELOG.md); they must not reappear in the CLI or Public API tables above.
+The pack file is a YAML mapping keyed by `LanguagePack` field names. Fields the pack omits, and keys it omits from `sections` and `messages`, fall back to `EN`. Unknown keys, wrong types and wrong list lengths raise `ConfigError`. The resolved pack is `get_config().language`.
+
+| Field | Type | `EN` value |
+|---|---|---|
+| `sections` | mapping | H2 headings keyed `acceptance_criteria`, `migration`, `migration_state_survey`, `sub_plan`, `design`, `background`, `dependencies`, `impact_survey`, `milestone`, `changed_files` |
+| `sub_design_subsections` | list of 4 | `Scope`, `Design Policy`, `Changed Files`, `Acceptance Criteria` |
+| `sub_header_prefix` | string | `Sub` (header `#### Sub<N>:`) |
+| `sub_plan_columns` | list of 5 | `#`, `Title`, `Target repo`, `Content`, `Depends on` |
+| `change_table_columns` | list of 4 | `Repository`, `File path`, `Change type`, `Description` |
+| `no_deps_word` | string | `none` |
+| `delete_words` | list | `delete` |
+| `new_words` | list | `new`, `add` |
+| `removal_words` | list | `delete`, `remove`, `replace`, `substitute`, `deprecate` |
+| `placeholder_words` | list | `TBD`, `TODO`, `FIXME`, `XXX`, `placeholder` |
+| `vague_ac_words` | list | `works correctly`, `properly`, `without problems`, `as needed` |
+| `derived_from_phrase` | string | `derived` |
+| `parent_issue_label` | string | `Parent issue` |
+| `dependencies_table_header` | string | `\| # \| Dependency \| State \|` |
+| `out_of_scope_heading` | string | `Out of Scope` |
+| `order_after_words` | list | `after`, `once`, `depends on` |
+| `messages` | mapping | GitHub-posted text keyed `<module>.<id>` (`str.format` templates); copy the keys from `EN.messages` |
+
+Logs, exception messages, CLI help and violation text stay English and are not part of a pack.
 
 ## Architecture
 
@@ -469,243 +701,15 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.verbs.worktree` | prepare_worktree verb — public worktree orchestration. |
 | `issuesmith.worktree` | Reusable git worktree helpers for issuesmith consumers (#4274). |
 
-## Gates
+## Versioning and compatibility
 
-Gate ids in `GATE_REGISTRY` (usable in `steps.*.requires`). `input_kind` is the step `input_kind` the gate expects. `pre_llm` gates run before the LLM in `engine run-guarded --requires-step`. Non-repairable violations raise an andon or block without a repair loop.
+### Public API Stability
 
-| id | input_kind | pre_llm | repairable | Responsibility |
-|---|---|---|---|---|
-| `ac_complete` | issue | no | yes | M2 merge readiness rules |
-| `ac_contract` | worktree | no | yes | Enforce acceptance-contract `paths_must_exist` / `paths_must_not_exist` / `greps_must_be_empty` on the worktree |
-| `ac_format` | issue | no | yes | Acceptance-criteria YAML format in the Issue body |
-| `allow_paths_forbidden` | issue | yes | no | allow_paths / host_allow_paths overlap with `forbidden_pr_paths` (no repair loop) |
-| `base_freshness` | worktree | yes | yes | Worktree includes the configured base branch; auto-fix rebases onto it (merge commits dropped, uncommitted changes kept); conflicts and rebase failures raise an andon |
-| `change_table_scope` | issue | no | yes | Change-table paths (target / host rows) stay within allow_paths / host_allow_paths |
-| `deps` | issue | no | yes | Declared Issue dependencies are satisfied |
-| `deps_format` | issue | no | yes | Dependencies section lists `#N` refs in table/list form, not prose-only |
-| `design_lint` | issue | no | yes | CP1 design rules |
-| `external_leak` | worktree | no | yes | Secret patterns (GitHub token `ghp_`, AWS access key id `AKIA`, `sk-` API key) in changed files |
-| `lint` | worktree | no | yes | Lint command from the target repo declaration (`.issuesmith/checks.yaml` or skip when absent) |
-| `migration_plan` | issue | no | yes | Migration plan rules for B1 |
-| `milestone_consistency` | issue | no | yes | Split plan present without the `scope:milestone` label |
-| `milestone_subdesign` | issue | no | yes | Milestone sub-design blocks, dependency inference and fixes |
-| `pin_bump` | issue | no | yes | Reject dependency pin changes in feature Issues |
-| `pr_scope` | worktree | no | yes | PR diff paths stay within allow_paths (plus derived test paths) |
-| `publish_diff` | worktree | no | yes | `pyproject.toml` version-line changes and exact version asserts under `tests/` in the branch diff (same checks as publish) |
-| `scope` | worktree | no | yes | Changed files stay within allow_paths |
-| `scope_breadth` | issue | yes | no | P0 allow_paths breadth; oversized scope must split (no repair loop) |
-| `scope_coupling` | issue | no | yes | Caller / test coupling and deletion-reference rules |
-| `scope_size` | issue | no | yes | B1 Issue size limits and sub-plan promotion (`split: atomic` skips promotion) |
-| `tests` | worktree | no | yes | Test command from the target repo declaration (`.issuesmith/checks.yaml` or skip when absent) |
+issuesmith is pre-1.0 and follows `0.Y.Z`: a `Y` bump may change or remove public API, a `Z` bump does not. The seven modules in the [Public API](#public-api) table are the supported surface; anything else may change in any release. Bundled reference-line step modules and the files under `issuesmith.lines.*/files/` may change in `0.Y.0` releases; module path changes are listed under Breaking in [CHANGELOG.md](./CHANGELOG.md).
 
-`review` is bound to `steps.<id>.review` (`STEP_BOUND_GATES`) and is not a `GATE_REGISTRY` key. Hosts may also reference `module.path:attr` gates.
+### Deprecated API
 
-## Configuration
-
-### Config file resolution
-
-`get_config()` loads the configuration once per process (`reset_config_cache()` clears it). `load_config(path)` looks for the file in this order:
-
-1. the `path` argument
-2. `ISSUESMITH_CONFIG`
-3. `issuesmith.yaml` in the current directory or a parent
-4. `issuesmith.yaml` at the root of the issuesmith source checkout
-
-An explicit `path` or `ISSUESMITH_CONFIG` that names a missing file raises `ConfigError` with code `NOT_FOUND`. When discovery finds no file, the configuration is empty, which fails validation because `repo` and `phases` are required. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`).
-
-### Target repo checks (`.issuesmith/checks.yaml`)
-
-The issuesmith repository declares lint and test commands under `.issuesmith/checks.yaml` (`setup`, `lint`, `test`, optional `version`). Worktree gates `lint` and `tests` run those commands when the file exists; when it is missing, the gates are skipped. Host clones of other targets supply their own `.issuesmith/checks.yaml` beside the code they gate.
-
-### Environment variables
-
-| Name | Default | Description |
-|---|---|---|
-| `ISSUESMITH_CONFIG` | (unset) | Path to `issuesmith.yaml` |
-| `ISSUESMITH_CALLER_STEP` | (unset) | Set for the duration of `dispatch` to the dispatched step id; `ensure_base_included` reads it when reconciling the base branch |
-| `ISSUESMITH_READ_ONLY` | (unset) | When set, only read-only CLI fragments are allowed (`andon list`, `queue status`, …); other commands exit with `READ_ONLY` |
-| `ISSUESMITH_TIMEOUT_SEC` | (unset) | LLM run timeout used when the engine state has no `timeout_sec` for the role; falls back to `engines.<role>.timeout_sec` |
-| `ISSUESMITH_REPAIR_ACTIVE` | (unset) | Set internally during a repair run to stop nested repairs |
-| `ISSUESMITH_ANDON_ID` | (set for `andon.on_raise`) | Andon id; set by issuesmith for the `andon.on_raise` command |
-| `ISSUESMITH_ANDON_ISSUE` | (set for `andon.on_raise`) | Issue number of the andon; set by issuesmith for the `andon.on_raise` command |
-| `GHDAG_TASK_UUID` | (set by ghdag) | Current DAG task UUID, recorded as `parent_uuid` in metrics and dispatch |
-| `GHDAG_REDO_ATTEMPT` | (set by ghdag) | Redo attempt number; internal |
-| `GHDAG_REDO_REASON_PATH` | (set by ghdag) | Path to the redo reason file; internal |
-| `GHDAG_REDO_PREVIOUS_RESULT` | (set by ghdag) | Path to the previous attempt's result; internal |
-
-The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sync.
-
-`ISSUESMITH_ENGINE_WAIT_POLL_SEC`, `ISSUESMITH_ENGINE_WAIT_INTERVAL_SEC`, `ISSUESMITH_ENGINE_WAIT_MAX_SEC`, `ISSUESMITH_FETCH_LOCK_WAIT`, `ISSUESMITH_FETCH_TIMEOUT_SEC` and `ISSUESMITH_PYTEST_TIMEOUT_SEC` were removed; setting any of them makes configuration loading raise `ConfigError`.
-
-### `issuesmith.yaml` keys
-
-| Key | Default | Description |
-|---|---|---|
-| `repo` | (required) | Host repository `owner/name` |
-| `phases` | (required) | Phase list (see below); there are no built-in phases |
-| `label_namespace` | `issuesmith` | Managed label prefix |
-| `timezone` | `UTC` | IANA timezone for reports and `--since` |
-| `supported_repos` | `[]` | Repositories allowed as cross-repo targets |
-| `host_is_repo_checkout` | `true` | Whether the config directory is a checkout of the issue repository. When false, issues targeting that repository (or with no target_repo) use the clone under paths.external_dir like other targets, and the repository must be listed in supported_repos |
-| `paths` | see below | Queue, state, metrics, worktree, template and ledger paths |
-| `engines.<role>` | see below | Per role (`design`, `implementation`): `heavy`, optional `light`, `timeout_sec` |
-| `concurrency` | `default: 1` | `default`, `per_engine`, `max_dispatch_per_tick` (`1`: requests started per queue tick; each engine still stops at its `per_engine` limit) |
-| `milestone_chain` | `enabled: false`, `mode: auto` | `enabled`, `mode` (`auto` or `manual`), `child_priority` (`normal`), `auto_develop` (`true`); `milestone_label`, a split phase and either `enabled: true` or `mode: manual` must be set together |
-| `steps.<id>` | `p1` with `andon_when` | Per-step settings (see below) |
-| `label_write_guard` | `warn` | `warn` or `enforce`: warn about or block label writes from steps |
-| `merge_method` | `merge` | `merge`, `squash` or `rebase`: how the merge step merges pull requests |
-| `forbidden_pr_paths` | `jobs/**`, `logs/**`, `.sessions/**`, `*.jsonl`, `*.pid`, `*.lock` | Paths a PR may not touch |
-| `forbidden_pr_paths_except` | `[]` | Glob patterns exempt from `forbidden_pr_paths` (they must still match allow_paths); `tests/**/fixtures/**` is always exempt |
-| `terminal_labels` | `[]` | Labels that mark a finished Issue |
-| `terminal_without_merge` | `[]` | Labels that mark an Issue finished without a merge (names without `:` get the `label_namespace` prefix) |
-| `scope_gate` | `enabled: true` | P0 allow_paths size: `max_files` (`80`), `max_lines` (`20000`), `hard_max_files` (`200`) |
-| `scope_coupling` | `enabled: true` | `search_dirs` (`[tests, src]`) |
-| `scope_size` | (unset) | B1 Issue size: `max_files` (`8`), `max_concerns` (`4`) |
-| `version` | `policy: auto` | Publish bump policy: `auto`, `none`, or `pyproject` |
-| `path_env_prefixes` | `[]` | Extra directory prefixes prepended to `PATH` when resolving launcher commands relative to the config file |
-| `target_remotes` | `{}` | Map `supported_repos` entries to non-GitHub clone URLs (also used for merge-without-pr targets) |
-| `metrics` | `done_step: merge` | Rework metrics: `done_step`, `repair_templates`, `cause_targets`; the bundled develop line sets `done_step` to its last step (`merge`) |
-| `derived_allow` | `ledger_globs: [tests/conventions/known_*.txt]` | Let repair (and impl ahead of repair) edit tests outside allow_paths when they reference in-scope changes, or shrink matching ledgers; newly failing tests still extend the set via TestsGate, including repository `.md` files those tests name in source (`[]` turns ledger derivation off) |
-| `observe` | see below | Observe thresholds and `main_health` |
-| `api_brake` | `enabled: false` | GitHub API brake: `min_remaining` (`800`) |
-| `andon.auto_answer` | `[]` | Auto-answer rules: `name` (unique), `match` (non-empty; key `rule_id`), `action`, `max_per_issue` (`1`), `max_files` (`5`, used only by `widen_repair_candidates`). Action `widen_repair_candidates` answers `widen:<files>` from `facts.repair_widen_candidates` (set on every `repair.gave_up` andon); it refuses the whole list (no answer, `auto_answer_refused` escalation with a `reason`) when the list is missing, empty, longer than `max_files`, or has an absolute, `..`, comma, directory, wildcard or `.md` entry |
-| `andon.agent_answer.after_issue_edit` | `false` | For `issue_design` andons, allow one agent `resume_from_<step>` answer when the Issue body was edited after the andon was raised (requires a forge with GraphQL) |
-| `andon.on_raise` | `[]` | Command (argument vector, no shell) started once, detached, after an andon is posted, labeled and recorded; gets `ISSUESMITH_ANDON_ID` and `ISSUESMITH_ANDON_ISSUE`; exit status is not observed |
-| `language_pack` | (unset: `EN`) | Path to a language pack YAML (see [Language packs](#language-packs)) |
-| `pin_packages` | `[]` | Package names the `pin_bump` gate watches for pin changes in feature Issues; empty watches none |
-
-`metrics`, `derived_allow`, `steps.*.repair` and `steps.*.review` reject unknown keys. `scope_coupling.ignore_symbols` is no longer supported and raises `ConfigError`.
-
-#### `engines.<role>` fields
-
-| Field | Default (`design` / `implementation`) | Description |
-|---|---|---|
-| `heavy` | `[[claude, claude-opus-4-6], [codex, gpt-5.6-sol]]` / `[[claude, claude-sonnet-4-6], [cursor, auto]]` | Ordered `[engine, model]` pairs for the heavy tier (state selection is tried first, then the rest in list order) |
-| `light` | `[[claude, claude-sonnet-4-6], [codex, gpt-5.5]]` / omitted | Optional light-tier route; omitted means the heavy route is used for light tier |
-| `timeout_sec` | `1800` / `3600` | LLM run timeout |
-
-#### `phases[]` fields
-
-| Field | Default | Description |
-|---|---|---|
-| `name` | (required) | Phase name; labels are `<namespace>:<name>-ready` / `-running` / `-done` |
-| `role` | (required) | `design` or `implementation` (at most one design phase) |
-| `entry_step` | (required) | Step id that starts the phase |
-| `handler` | (required) | Workflow handler name |
-| `preconditions` | `[]` | Labels required before the phase can start (names without `:` get the namespace prefix) |
-| `excludes` | `[]` | Labels that block the phase |
-| `writes_files` | `true` | Whether the phase writes files |
-| `advance_when` | `[]` | Predicates from `PRECONDITION_REGISTRY` or `module.path:attr` references |
-| `steps` | `[]` | Step ids in run order; empty means `[entry_step]`. A step may belong to one phase only |
-| `then` | (unset) | Phase started for the Issue when this phase finishes successfully, if the Issue passes that phase's `preconditions`, `excludes` and `advance_when`; otherwise the phase ends with `-done`. Must name another declared phase |
-
-#### `steps.<id>` fields
-
-| Field | Default | Description |
-|---|---|---|
-| `module` | `""` | Python module implementing the step; empty means an LLM step run through `engine run-guarded` |
-| `template` | (unset) | Template path for LLM steps |
-| `requires` | `[]` | Gate ids (or `module.path:attr`) evaluated after the step |
-| `recheck` | `[]` | Gate ids to re-run after repair before accepting the step result |
-| `input_kind` | `issue` | `issue`, `worktree` or `artifact` |
-| `accepts` | `[]` | Accepted artifact kinds |
-| `andon_when` | `[]` (`p1`: `external_leak.target_unknown`) | Violation ids that raise an andon instead of a repair |
-| `repair.max` | `3` | Repair attempts for blocking violations (`0` disables repair) |
-| `repair.push` | `false` | Push the branch after a repair |
-| `tier` | (unset) | Tier selection for `issuesmith tier <id>`: `kind: design_doc` (issue body) or `pr_diff` (`light_max_diff_lines`, default `200`). For the `review` gate, `pr_diff` selects the engine tier from PR diff lines and unchecked AC count; otherwise the gate uses the step’s default engine tier |
-| `verify` | (unset) | When set to `design_doc`, `issuesmith verify <id>` runs the design-doc gate bundle (`VERIFY_RECOVERY:` markers) |
-| `review` | (unset) | Required when `requires` or `accepts` lists `review`: `role`, `template`, `success_status`, `failure_status` (required), `optional_variables` (template variables that may be omitted) |
-
-#### `paths` keys
-
-Relative to the config file directory: `queue` `jobs/issuesmith-queue.jsonl`, `queue_state` `logs/issuesmith-queue-state.json`, `queue_lock` `logs/issuesmith-queue.lock`, `seed` `configs/night-queue.yaml`, `night_state` `logs/night-queue-state.json`, `exec_jsonl` `jobs/exec.jsonl`, `done_dir` `jobs/done`, `quota_state` `jobs/quota-gate.json`, `metrics` `jobs/metrics.jsonl`, `worktrees_dir` `.claude/worktrees`, `external_dir` `.claude/external`, `workflow` `workflows/issuesmith.yml`, `template_dir` `workflows/issuesmith`, `engine_state` `.pipeline-state/issuesmith-engine.yml`, `agent_skills` `~/.agents/skills` (the skills directory that `doctor` checks; `~` expands to the home directory), `lanes` (unset; the ledger read by the `lanes` command), `concurrency` (unset; a file whose `default` / `per_engine` / `max_dispatch_per_tick` override the `concurrency` section, per engine for `per_engine`; a missing file is ignored). Setting `ISSUESMITH_QUEUE_DIR`, `METRICS_JSONL_PATH`, or `AGENT_SKILLS_DIR` raises `ConfigError`. A `.issuesmith-engine` file in the config directory is no longer read and raises `ConfigError`; delete it and set the roles with `engine switch`.
-
-#### `observe` keys
-
-`stall_minutes` `120`, `task_timeout_minutes` `90`, `systemic_min_issues` `2`, `systemic_window_minutes` `60`, `forge_max_consecutive_errors` `3`, `max_api_calls` `8`, `workflows` (`[]`). `workflows` lists non-issuesmith ghdag workflows to watch for `dag_terminated`: each entry needs `name` (workflow id) and optional `label_namespace` (defaults to `name`; used for running-label and andon namespacing). Entries whose `name` equals the host `label_namespace` are ignored; duplicate names raise `ConfigError`. `observe.main_health` is off when unset; it takes `worktree` and `command` (both required), `base_branch` (`main`), `timeout_seconds` (`1800`), and `halt_on_red` (`true`). When the worktree path is missing, issuesmith creates a detached worktree from `repo_root` before running the command. The check writes full command output to `issuesmith-main-health.log` and persists `output_tail` in state when status is red. When `halt_on_red` is `false`, main red still raises the `main_red` andon but does not halt `phase:develop`, and clears an existing halt raised by `main_red`.
-
-### Language packs
-
-A language pack holds the words issuesmith uses to read Issue bodies and the text it posts to GitHub (Issue comments, andon summaries, PR titles). The package ships one pack, `issuesmith.language.EN`, which is used when `language_pack` is not set. A host that writes Issues in another language sets:
-
-```yaml
-language_pack: configs/issuesmith-lang.xx.yaml
-```
-
-The pack file is a YAML mapping keyed by `LanguagePack` field names. Fields the pack omits, and keys it omits from `sections` and `messages`, fall back to `EN`. Unknown keys, wrong types and wrong list lengths raise `ConfigError`. The resolved pack is `get_config().language`.
-
-| Field | Type | `EN` value |
-|---|---|---|
-| `sections` | mapping | H2 headings keyed `acceptance_criteria`, `migration`, `migration_state_survey`, `sub_plan`, `design`, `background`, `dependencies`, `impact_survey`, `milestone`, `changed_files` |
-| `sub_design_subsections` | list of 4 | `Scope`, `Design Policy`, `Changed Files`, `Acceptance Criteria` |
-| `sub_header_prefix` | string | `Sub` (header `#### Sub<N>:`) |
-| `sub_plan_columns` | list of 5 | `#`, `Title`, `Target repo`, `Content`, `Depends on` |
-| `change_table_columns` | list of 4 | `Repository`, `File path`, `Change type`, `Description` |
-| `no_deps_word` | string | `none` |
-| `delete_words` | list | `delete` |
-| `new_words` | list | `new`, `add` |
-| `removal_words` | list | `delete`, `remove`, `replace`, `substitute`, `deprecate` |
-| `placeholder_words` | list | `TBD`, `TODO`, `FIXME`, `XXX`, `placeholder` |
-| `vague_ac_words` | list | `works correctly`, `properly`, `without problems`, `as needed` |
-| `derived_from_phrase` | string | `derived` |
-| `parent_issue_label` | string | `Parent issue` |
-| `dependencies_table_header` | string | `\| # \| Dependency \| State \|` |
-| `out_of_scope_heading` | string | `Out of Scope` |
-| `order_after_words` | list | `after`, `once`, `depends on` |
-| `messages` | mapping | GitHub-posted text keyed `<module>.<id>` (`str.format` templates); copy the keys from `EN.messages` |
-
-Logs, exception messages, CLI help and violation text stay English and are not part of a pack.
-
-## Error Reference
-
-### CLI error codes
-
-Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes exit **2**, failures exit **1**. Runtime failures raised as `IssuesmithError` use the same `code` values where applicable. `GhdagError` failures from upstream keep ghdag's own `code`, and `fail()` exits **1** for any code not in `ERROR_EXIT`.
-
-| Code | Exit | When |
-|---|---|---|
-| `UNKNOWN_COMMAND` | 2 | Unknown command or subcommand name |
-| `UNKNOWN_ARGUMENT` | 2 | Undeclared option or extra positional argument |
-| `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted subcommand) |
-| `INVALID_VALUE` | 2 | Value shape is wrong (for example a non-integer Issue number) |
-| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, config file, queue entry, …) |
-| `CONFIG_ERROR` | 1 | Resolved configuration fails validation |
-| `CONFIG_UNKNOWN_GATE` | 1 | Configuration names a gate that is not registered |
-| `CONFIG_UNKNOWN_KEY` | 1 | Unknown key in a strict config section |
-| `FAILED` | 1 | External failure (for example forge API error) |
-| `CONFLICT` | 1 | Target exists but the operation is not allowed in the current state |
-| `READ_ONLY` | 1 | `ISSUESMITH_READ_ONLY` is set and the command is not read-only |
-
-### Exception types
-
-| Type | Module | Base | Code | Exit | Raised when |
-|---|---|---|---|---|---|
-| `AcContractError` | `issuesmith.ac_contract` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The acceptance-criteria YAML contract exists but cannot be parsed as a mapping |
-| `AutoFixIncomplete` | `issuesmith.repair` | `IssuesmithError, Exception` | `FAILED` | 1 | A gate's `fix()` ran but violations remain |
-| `ChildPlanError` | `issuesmith.verbs.children` | `IssuesmithError, RuntimeError` | `INVALID_VALUE` | 2 | Child-plan validation or creation failed with structured violations |
-| `CommandStartError` | `issuesmith.gates.command` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The configured lint/tests command or `python_bin_command` launcher could not be started |
-| `ConfigError` | `issuesmith.config` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | Invalid `issuesmith.yaml` section, language pack, gate or predicate reference; missing `phases:` or `phases[].handler`; a step in two phases; `review` gate without `steps.<id>.review` |
-| `ContextHookError` | `issuesmith.context_hook` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | Issue YAML metadata failed security validation before ghdag context-hook template expansion |
-| `DerivedAllowPathsError` | `issuesmith.pr_scope` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | `derived_allow_paths_from_result` finds malformed entries |
-| `GateBuildError` | `issuesmith.gates` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | A gate cannot be built from its `GateBuildContext` |
-| `GateMaterializationError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The temporary `origin/<base>` worktree for gate checks could not be created |
-| `GrepError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | `git grep` for acceptance-contract `greps_must_be_empty` failed with a non-zero exit other than 1 (no matches) |
-| `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | User-facing input or CLI argument value is invalid; malformed metadata or acceptance criteria `targets` in an Issue body (`issuesmith.targets`) |
-| `IssuesmithError` | `issuesmith.errors` | `GhdagError` | `FAILED` (default; a `code=` argument overrides it) | from `code` | CLI or runtime failure with a structured `code`, `message`, and optional `hint` |
-| `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | Label projection failed after `project_issue(..., raise_on_error=True)` |
-| `LabelWriteForbidden` | `issuesmith.contract` | `IssuesmithError, RuntimeError` | `CONFLICT` | 1 | A step wrote labels while `label_write_guard` is `enforce` |
-| `MainHealthError` | `issuesmith.observe.main_health` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The base-branch health check could not run (git, worktree, timeout); state is not updated |
-| `ProposalError` | `issuesmith.diagnose` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The andon diagnosis proposal (LLM output) fails deterministic validation |
-| `QueueValidationError` | `issuesmith.queue_store` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | Invalid queue request input |
-| `RetrySignal` | `issuesmith.contract` | `RuntimeError` | - | - | Rate limit or quota pause: dispatch writes a `status: wait_quota` reply block and ghdag keeps the task pending; not a step failure |
-| `SplitPlanError` | `issuesmith.milestone` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The milestone split plan fails validation (carries `violations`) |
-| `TargetChecksError` | `issuesmith.target_checks` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | `.issuesmith/checks.yaml` in the target repository is invalid |
-| `TargetSetupError` | `issuesmith.target_checks` | `CommandStartError` | `FAILED` (inherited) | 1 | A declared setup command failed or its stamp file could not be resolved |
-| `WorktreeError` | `issuesmith.worktree` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | Worktree preparation failed |
-
-Constructors may pass `code=` to override the class-default `code` shown above (for example `CONFIG_UNKNOWN_GATE` on `ConfigError`).
-
-`TemplateVariableError` (`ghdag.pipeline.order`) can propagate from `issuesmith.engine` when a template variable is missing.
+No symbols are currently deprecated. Retired interfaces are listed under Deprecated and Removed in [CHANGELOG.md](./CHANGELOG.md); they must not reappear in the CLI or Public API tables above.
 
 ## License
 

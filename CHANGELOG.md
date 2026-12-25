@@ -26,6 +26,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Removed
 
 - Removed the unused modules `issuesmith.ac_complete_entry` and `issuesmith.design_lint_entry`; the gate logic stays in `gate_rules/ac_complete_rules.py` and `gate_rules/design_lint_rules.py`.
+- The `scope_coupling.ignore_symbols` config key. Setting it raises `ConfigError`.
 
 ### Fixed
 
