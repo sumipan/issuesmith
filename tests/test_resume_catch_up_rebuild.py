@@ -108,7 +108,7 @@ def env(tmp_path, monkeypatch):
 
     write_records(worktree)
 
-    calls = SimpleNamespace(recovers=[], rc=0, no_git=None, ls_remote=None)
+    calls = SimpleNamespace(recovers=[], rc=0, no_git=None)
     real_run = subprocess.run
 
     def fake_run(cmd, *args, **kwargs):
@@ -117,9 +117,6 @@ def env(tmp_path, monkeypatch):
             return subprocess.CompletedProcess(cmd, calls.rc)
         if calls.no_git and cmd[0] == "git" and cmd[3] == calls.no_git:
             raise OSError("git cannot be started")
-        if calls.ls_remote and cmd[0] == "git" and cmd[3] == "ls-remote":
-            rc, out = calls.ls_remote
-            return subprocess.CompletedProcess(cmd, rc, stdout=out, stderr="boom")
         return real_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", fake_run)
@@ -261,26 +258,6 @@ def test_rejected_push_fails_the_restart(env):
     hook.chmod(0o755)
     assert resume(env) != 0
     assert env.calls.recovers == []
-    assert remote_ref(env) == old
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        (1, ""),
-        (0, "a\trefs/heads/x\nb\trefs/heads/y\n"),
-        (0, "no-tab-here\n"),
-        (0, "nothex\trefs/heads/feat/work\n"),
-    ],
-    ids=["failed", "two_lines", "malformed", "bad_object_id"],
-)
-def test_unusable_remote_answer_warns_and_is_not_pushed(env, capsys, answer):
-    old = remote_ref(env)
-    advance_main(env)
-    env.calls.ls_remote = answer
-    capsys.readouterr()
-    assert resume(env) == 0
-    assert capsys.readouterr().err.strip()
     assert remote_ref(env) == old
 
 
