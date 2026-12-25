@@ -183,7 +183,6 @@ def test_derived_paths_read_from_result_path(tmp_path, tmp_config):
     got = check_pr_scope_with_derived(
         _detail("src/a.py", "tests/t.py", "tests/u.py"),
         ["src/**"],
-        derived_allow_paths=["tests/t.py"],
         result_path=p,
         forbidden_patterns=FORBIDDEN,
     )
@@ -289,6 +288,15 @@ def test_found_by_refs_in_pr_body(forge, tmp_path):
     })
     number, detail = find_pr_for_branch(client, REPO, BRANCH, issue_number=7)
     assert number == n and detail["number"] == n
+
+
+def test_body_refs_win_over_issue_body_link(forge, tmp_path):
+    n = _make_pr(forge, tmp_path)
+    client = _ApiForge(forge, {
+        HEAD_PATH: [],
+        LIST_PATH: [{"number": 999, "body": ""}, {"number": n, "body": "Refs #7"}],
+    })
+    assert find_pr_for_branch(client, REPO, BRANCH, issue_number=7, issue_body="see #999")[0] == n
 
 
 def test_found_by_issue_body_link(forge, tmp_path):
