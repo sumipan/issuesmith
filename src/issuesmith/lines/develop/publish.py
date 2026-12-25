@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import subprocess
 import sys
 from pathlib import Path
 from typing import Literal
 
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
+from issuesmith.gitcmd import run_git as _git
 from issuesmith.verbs.publish import PublishResult, publish_pr
 
 _AUTO_FIX_COMMIT_MESSAGE = "Apply gate auto-fixes"
@@ -43,15 +43,6 @@ def _worktree_path(ctx: StepContext) -> Path:
     if path.is_absolute():
         return path
     return get_config().root / path
-
-
-def _git(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(worktree), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 
 def _commit_gate_autofixes(worktree: Path) -> bool:

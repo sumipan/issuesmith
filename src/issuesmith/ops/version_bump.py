@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+
+from issuesmith.gitcmd import run_git as _run_git
 
 # type!: or type(scope)!: — Conventional Commits breaking subject line
 _CC_BREAKING_SUBJECT = re.compile(r"^[a-z]+(?:\([^)]+\))?!:")
@@ -64,15 +65,6 @@ class BumpDecision:
     bump_type: str  # "Y" | "Z"
     reason_code: str
     reason: str
-
-
-def _run_git(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(worktree), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 
 @dataclass(frozen=True)

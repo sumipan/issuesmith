@@ -21,6 +21,7 @@ from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.design_snapshot import compare_snapshot
+from issuesmith.gitcmd import run_git as _git_in_worktree
 from issuesmith.projection import phase_steps
 from issuesmith.queue import apply_redispatch_labels, handler_for_failed_step, issue_target_meta
 from issuesmith.queue_store import EnqueueResult, QueueStore, ResumePayload, in_flight_by_engine
@@ -77,15 +78,6 @@ def _frozen_orders_for_issue(issue: int) -> list[Path]:
         if marker in text:
             found.append(path)
     return found
-
-
-def _git_in_worktree(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(worktree), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 
 def _git_tail(proc: subprocess.CompletedProcess[str], *, max_len: int = 300) -> str:

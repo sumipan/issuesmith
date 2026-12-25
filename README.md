@@ -399,6 +399,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.gates.worktree` | Worktree gates: external_leak, base_freshness (#3626), publish_diff (#7031). |
 | `issuesmith.ghdag_trigger` | Build the `ghdag trigger` argv and cwd from config. |
 | `issuesmith.github_api` | github_api |
+| `issuesmith.gitcmd` | Run git in a worktree and return the completed process without raising. |
 | `issuesmith.issue_outcome` | Single definition of whether an Issue has finished (close reason only). |
 | `issuesmith.lanes` | Lane ledger planning: capacity, candidates, enqueue, and patrol report (#4792). |
 | `issuesmith.language` | Language packs: host-facing vocabulary and GitHub-posted text. |

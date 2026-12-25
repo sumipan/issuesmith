@@ -13,6 +13,7 @@ from issuesmith import env as env_vars
 from issuesmith.config import DEFAULT_MERGE_METHOD, StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
+from issuesmith.gitcmd import run_git as _git
 from issuesmith.merge import verify_local_merge
 from issuesmith.verbs.finalize import (
     cleanup_branches,
@@ -113,15 +114,6 @@ class _PushRejected(Exception):
     def __init__(self, detail: str) -> None:
         self.detail = detail
         super().__init__()
-
-
-def _git(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(worktree), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 
 def _merge_commit_on_base(repo_dir: Path, sha: str, base: str) -> str | None:

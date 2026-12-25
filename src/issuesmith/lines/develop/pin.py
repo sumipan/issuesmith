@@ -16,6 +16,7 @@ from packaging.version import InvalidVersion, Version
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
+from issuesmith.gitcmd import run_git as _git
 
 _TITLE_RE = re.compile(r"^.+:\s+bump\s+(?P<package>[A-Za-z0-9_.-]+)\s+to\s+\S+$")
 _REQUIREMENT_NAME_RE = re.compile(r"^(?P<pkg>[A-Za-z0-9_.-]+)(?:\[[^\]]*\])?(?=\s*(?:@|[<>=!~;]|$))")
@@ -31,15 +32,6 @@ def _worktree(ctx: StepContext) -> Path:
     if path.is_absolute():
         return path
     return get_config().root / path
-
-
-def _git(worktree: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["git", "-C", str(worktree), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 
 def _andon(kind: str, rule_id: str, summary: str) -> StepResult:
