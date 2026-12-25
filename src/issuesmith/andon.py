@@ -324,7 +324,18 @@ def _parse_action_string(action: str, andon: AndonRecord) -> dict[str, Any]:
     return entry
 
 
-def _resume_target(andon_id: str, action: str) -> tuple[int, str] | None:
+def _widen_resume_step(id_step: str, andon: AndonRecord | None) -> str:
+    """Step to resume after ``widen:``: the failed step for a repair andon."""
+    if id_step == "repair" and andon is not None:
+        failed = failed_step(andon)
+        if failed:
+            return failed
+    return id_step
+
+
+def _resume_target(
+    andon_id: str, action: str, andon: AndonRecord | None = None
+) -> tuple[int, str] | None:
     try:
         parts = andon_id.split(":")
         if len(parts) < 3:
@@ -333,7 +344,9 @@ def _resume_target(andon_id: str, action: str) -> tuple[int, str] | None:
         step = parts[2]
     except Exception:
         return None
-    if action == "resume" or action.startswith("widen:"):
+    if action.startswith("widen:"):
+        return issue_num, _widen_resume_step(step, andon)
+    if action == "resume":
         return issue_num, step
     if action.startswith("resume_from_"):
         from_step = action[len("resume_from_") :]
@@ -1268,7 +1281,7 @@ def _call_resume_hook(
     if action.startswith("widen:"):
         files_str = action[len("widen:"):]
         new_files = [f.strip() for f in files_str.split(",") if f.strip()]
-        _handle_widen_action(client, issue_num, step, new_files)
+        _handle_widen_action(client, issue_num, _widen_resume_step(step, andon), new_files)
         return None
 
     if action == "redesign":
@@ -1603,7 +1616,7 @@ def answer(
     if target is None:
         raise AndonNotFoundError(andon_id)
 
-    resume_target = _resume_target(andon_id, action)
+    resume_target = _resume_target(andon_id, action, target)
     if resume_target is not None:
         issue_num, from_step = resume_target
         blockers = resume_blockers(issue_num, from_step)
@@ -1726,6 +1739,34 @@ def _andon_matches_rule(andon: AndonRecord, rule: Any) -> bool:
     return True
 
 
+WIDEN_REPAIR_CANDIDATES = "widen_repair_candidates"
+
+
+def _widen_candidates_action(andon: AndonRecord, max_files: int) -> tuple[str | None, str]:
+    """Build ``widen:<files>`` from ``facts.repair_widen_candidates`` or refuse the whole list."""
+    raw = (andon.facts or {}).get("repair_widen_candidates")
+    if not isinstance(raw, list):
+        return None, "missing: repair_widen_candidates"
+    entries = [str(e) for e in raw]
+    if not entries:
+        return None, "empty: repair_widen_candidates"
+    if len(entries) > max_files:
+        return None, f"too_many: {len(entries)} > {max_files}"
+    checks: list[tuple[str, Any]] = [
+        ("absolute", lambda e: e.startswith("/")),
+        ("parent", lambda e: ".." in e.split("/")),
+        ("comma", lambda e: "," in e),
+        ("directory", lambda e: e.endswith("/")),
+        ("wildcard", lambda e: any(c in e for c in "*?[")),
+        ("document", lambda e: e.lower().endswith(".md")),
+    ]
+    for name, bad in checks:
+        for entry in entries:
+            if bad(entry):
+                return None, f"{name}: {entry}"
+    return "widen:" + ",".join(entries), ""
+
+
 def plan_auto_answers(
     client: Any,
     rules: tuple[Any, ...],
@@ -1766,12 +1807,30 @@ def plan_auto_answers(
                 }
             )
             continue
+        action = matched_rule.action
+        if action == WIDEN_REPAIR_CANDIDATES:
+            concrete, reason = _widen_candidates_action(
+                andon, int(getattr(matched_rule, "max_files", 5))
+            )
+            if concrete is None:
+                plan.escalations.append(
+                    {
+                        "kind": "auto_answer_refused",
+                        "issue": andon.issue,
+                        "andon_id": andon.id,
+                        "rule": matched_rule.name,
+                        "reason": reason,
+                        "summary": andon.summary,
+                    }
+                )
+                continue
+            action = concrete
         plan.answers.append(
             {
                 "andon_id": andon.id,
                 "issue": andon.issue,
                 "rule": matched_rule.name,
-                "action": matched_rule.action,
+                "action": action,
             }
         )
     return plan

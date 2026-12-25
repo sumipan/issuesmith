@@ -346,6 +346,7 @@ class AutoAnswerRule:
     match: Mapping[str, str]
     action: str
     max_per_issue: int = 1
+    max_files: int = 5
 
 
 @dataclass(frozen=True)
@@ -2141,12 +2142,19 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
         )
         if max_per_issue < 1:
             raise ConfigError(f"andon.auto_answer[{name!r}].max_per_issue must be >= 1")
+        max_files = _as_int(
+            item.get("max_files", 5),
+            f"andon.auto_answer[{name!r}].max_files",
+        )
+        if max_files < 1:
+            raise ConfigError(f"andon.auto_answer[{name!r}].max_files must be >= 1")
         rules.append(
             AutoAnswerRule(
                 name=name,
                 match=match,
                 action=action,
                 max_per_issue=max_per_issue,
+                max_files=max_files,
             )
         )
     return AndonConfig(

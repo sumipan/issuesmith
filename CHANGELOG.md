@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- `andon.auto_answer` rule action `widen_repair_candidates` answers a `repair.gave_up` andon with `widen:<files>` built from `facts.repair_widen_candidates`, and refuses the whole list (escalation `auto_answer_refused`) for an empty list, more than `max_files` (new rule key, default `5`) entries, or absolute, `..`, comma, directory, wildcard or `.md` entries. The repair step now writes the list from `widen: <path>` lines in its failed reply. A `widen:` answer on a repair andon resumes the failed step instead of `repair`.
+
 ### Changed
 
 - Bare `issuesmith deps` now exits 2 with `error[MISSING_ARGUMENT]: subcommand required` instead of printing help and exiting 0. Callers that ran bare `deps` to get the help should use `deps --help`.

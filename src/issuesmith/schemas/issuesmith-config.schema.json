@@ -33,6 +33,10 @@
               "max_per_issue": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "max_files": {
+                "type": "integer",
+                "minimum": 1
               }
             }
           }

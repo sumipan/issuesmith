@@ -32,7 +32,7 @@ _LEVEL_CONSTANTS: dict[str, frozenset[str]] = {
 }
 
 # config.py validates auto-answer rule items field by field (name, match, action,
-# max_per_issue) and has no allowed-key constant for them. Adding one is out of scope.
+# max_per_issue, max_files) and has no allowed-key constant for them. Adding one is out of scope.
 _EXCLUDED_LEVELS = frozenset({"andon.auto_answer[]"})
 
 

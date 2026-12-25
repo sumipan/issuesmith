@@ -33,7 +33,9 @@ git reset, git commit --fixup / --squash, or git push --force. Add new commits
 on top of the current HEAD instead.
 
 If fixing a violation would require changes outside the allowed scope described in
-the violations block, make no changes. Explain why and end your reply with one
+the violations block, make no changes. Explain why. Before the failed reply block, write one line per
+file you would need to change, in the form `widen: <repository-relative path>`
+(one path per line, no globs, no directories). Then end your reply with one
 top-level reply block:
 
 ```ghdag

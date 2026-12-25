@@ -7,8 +7,10 @@ non-auto-fixable violations.
 from __future__ import annotations
 
 import fnmatch
+import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -383,16 +385,40 @@ def _build_gave_up_summary(
     return text
 
 
-def _widen_path_candidates(ctx: StepContext) -> list[str]:
+_WIDEN_LINE = re.compile(r"^\s*widen:\s*(\S+)\s*$")
+
+
+def _reply_widen_paths(stdout: str) -> list[str]:
+    """Paths from ``widen: <path>`` lines of the reply; prose is never parsed."""
+    out: list[str] = []
+    for line in engine.text_without_reply_block(stdout).splitlines():
+        m = _WIDEN_LINE.match(line)
+        if m is None:
+            continue
+        path = m.group(1).strip("`")
+        if path:
+            out.append(path)
+    return out
+
+
+def _widen_fact_candidates(ctx: StepContext, reply_paths: Sequence[str]) -> list[str]:
     allow_patterns = _parse_path_patterns(ctx.allow_paths)
     derived_patterns = _parse_path_patterns(ctx.derived_allow_paths)
     structured = {p.strip() for p in ctx.repair_widen_candidates.splitlines() if p.strip()}
+    structured.update(p for p in reply_paths if p)
+    worktree_path = ctx.worktree_path or ctx.target_worktree_path or ""
     out: list[str] = []
     for path in sorted(structured):
-        if path.startswith("/") or ".." in path.split("/"):
-            continue
         if _path_allowed(path, allow_patterns) or _path_allowed(path, derived_patterns):
             continue
+        if (
+            worktree_path
+            and not path.endswith("/")
+            and not path.startswith("/")
+            and ".." not in path.split("/")
+            and (Path(worktree_path) / path).is_dir()
+        ):
+            path = f"{path}/"
         out.append(path)
     return out
 
@@ -402,20 +428,25 @@ def _repair_gave_up_andon(
     stdout: str,
     *,
     lead: str | None = None,
+    reply_paths: Sequence[str] = (),
 ) -> StepResult:
+    candidates = _widen_fact_candidates(ctx, reply_paths)
     return StepResult(
         status="andon",
         andon=Andon(
             kind="decision",
             rule_id="repair.gave_up",
             summary=_build_gave_up_summary(ctx, stdout, lead=lead),
-            options=_decision_options(ctx),
+            options=_decision_options(ctx, candidates),
+            facts={"repair_widen_candidates": candidates},
         ),
     )
 
 
-def _decision_options(ctx: StepContext) -> list[str]:
-    widen_paths = _widen_path_candidates(ctx)
+def _decision_options(ctx: StepContext, candidates: Sequence[str]) -> list[str]:
+    widen_paths = [
+        p for p in candidates if not p.startswith("/") and ".." not in p.split("/") and "," not in p
+    ]
     options: list[str] = []
     if widen_paths:
         options.append(f"widen:{','.join(widen_paths)}")
@@ -543,7 +574,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             file=sys.stderr,
         )
     if repair_outcome == "gave_up":
-        return _repair_gave_up_andon(ctx, stdout)
+        return _repair_gave_up_andon(ctx, stdout, reply_paths=_reply_widen_paths(stdout))
     if repair_outcome == "unreadable":
         origin = ctx.repair_step_origin or "unknown"
         return _repair_gave_up_andon(
