@@ -4,7 +4,7 @@ setup:
   key_command: [git, ls-remote, https://github.com/sumipan/ghdag.git, refs/heads/main]
   path: [.venv/bin]
 lint:
-  command: [sh, -c, "ruff check src/ && mypy src/issuesmith/"]
+  command: [sh, -c, "ruff check src/ && lint-imports && mypy src/issuesmith/"]
 test:
   command:
     [python3, .issuesmith/affected_tests.py, -q, --junitxml=.issuesmith/junit.xml, -o, junit_family=xunit1]
