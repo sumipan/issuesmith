@@ -63,6 +63,7 @@ def _parent_body(
     design: bool = True,
     plan: bool = True,
     plan_order: tuple[int, ...] = (1, 2),
+    deps: dict[int, str] | None = None,
 ) -> str:
     cfg = get_config()
     lang = cfg.language
@@ -82,9 +83,9 @@ def _parent_body(
                 "",
             ]
         if plan:
-            deps = {1: lang.no_deps_word, 2: "#1"}
+            row_deps = deps or {1: lang.no_deps_word, 2: "#1"}
             rows = [
-                [str(n), _row_title(n), repo, f"scope {n}", deps[n]]
+                [str(n), _row_title(n), repo, f"scope {n}", row_deps[n]]
                 for n in plan_order
             ]
             parts += [
@@ -112,15 +113,18 @@ def _repo() -> str:
 
 
 def test_plan_orders_entries_by_dependency(forge: LocalForge) -> None:
-    parent = _make_parent(forge, plan_order=(2, 1))
+    parent = _make_parent(
+        forge,
+        deps={1: "#2", 2: get_config().language.no_deps_word},
+    )
     plan = plan_children(forge, parent, repo=_repo())
 
-    assert [e.row_number for e in plan.entries] == [1, 2]
+    assert [e.row_number for e in plan.entries] == [2, 1]
     first, second = plan.entries
     assert first.depends_on_rows == ()
-    assert second.depends_on_rows == (1,)
-    assert first.allow_paths == (_row_file(1),)
-    assert second.allow_paths == (_row_file(2),)
+    assert second.depends_on_rows == (2,)
+    assert first.allow_paths == (_row_file(2),)
+    assert second.allow_paths == (_row_file(1),)
     assert plan.milestone_number is not None
     assert forge.issue_get(parent, fields=["milestone"])["milestone"]["number"] == (
         plan.milestone_number
@@ -160,6 +164,18 @@ def test_create_child_creates_then_reuses_existing(forge: LocalForge) -> None:
     assert len(forge.list_all_issues(state="all")) == count
 
 
+def test_create_child_links_reused_unlinked_child(forge: LocalForge) -> None:
+    parent = _make_parent(forge)
+    milestone = plan_children(forge, parent, repo=_repo()).milestone_number
+    other = int(forge.issue_create(_row_title(1), "stray", milestone=milestone))
+    assert other not in [i["number"] for i in forge.list_sub_issues(parent)]
+
+    got = create_child(forge, parent, _entry(forge, parent, 1))
+
+    assert got == other
+    assert other in [i["number"] for i in forge.list_sub_issues(parent)]
+
+
 def test_create_child_restores_yaml_and_dependencies_from_draft(
     forge: LocalForge,
 ) -> None:
@@ -190,14 +206,24 @@ def test_widen_allow_paths_is_idempotent(forge: LocalForge) -> None:
     parent = _make_parent(forge)
     number = create_child(forge, parent, _entry(forge, parent, 1))
     extra = "docs/extra.md"
+    updates: list[int] = []
+    original = forge.issue_update
+
+    def counting_update(num: int, *args: Any, **kwargs: Any) -> Any:
+        updates.append(num)
+        return original(num, *args, **kwargs)
+
+    forge.issue_update = counting_update  # type: ignore[method-assign]
 
     assert widen_allow_paths(forge, number, [extra]) is True
     body = str(forge.issue_get(number)["body"])
     paths = parse_frontmatter_fields(body)["allow_paths"]
     assert paths == [_row_file(1), extra]
 
+    updates.clear()
     assert widen_allow_paths(forge, number, [extra]) is True
     assert str(forge.issue_get(number)["body"]) == body
+    assert updates == []
 
 
 def test_widen_allow_paths_rejects_empty_input(forge: LocalForge) -> None:
