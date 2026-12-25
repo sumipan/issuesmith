@@ -214,7 +214,7 @@ _OBSERVE_KEYS = frozenset({
     "workflows",
 })
 _SCOPE_SIZE_KEYS = frozenset({"max_concerns", "max_files"})
-_ANDON_KEYS = frozenset({"agent_answer", "auto_answer", "diagnose"})
+_ANDON_KEYS = frozenset({"agent_answer", "auto_answer", "diagnose", "on_raise"})
 _ANDON_AGENT_ANSWER_KEYS = frozenset({"after_issue_edit"})
 _API_BRAKE_KEYS = frozenset({"enabled", "min_remaining"})
 _REPAIR_KEYS = frozenset({"max", "push"})
@@ -369,6 +369,7 @@ class AndonConfig:
     auto_answer: tuple[AutoAnswerRule, ...] = ()
     diagnose: AndonDiagnoseConfig = field(default_factory=AndonDiagnoseConfig)
     agent_answer: AndonAgentAnswerConfig = field(default_factory=AndonAgentAnswerConfig)
+    on_raise: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -2093,6 +2094,12 @@ def _build_andon_diagnose(raw: Any) -> AndonDiagnoseConfig:
     )
 
 
+def _build_andon_on_raise(raw: Any) -> tuple[str, ...]:
+    if raw is None or raw == []:
+        return ()
+    return _parse_command_tuple(raw, field="andon.on_raise")
+
+
 def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
     if raw:
         _reject_unknown_keys(raw, _ANDON_KEYS, "andon")
@@ -2100,9 +2107,10 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
         return AndonConfig()
     agent_answer = _build_andon_agent_answer(raw.get("agent_answer"))
     diagnose = _build_andon_diagnose(raw.get("diagnose"))
+    on_raise = _build_andon_on_raise(raw.get("on_raise"))
     auto_raw = raw.get("auto_answer")
     if auto_raw is None:
-        return AndonConfig(diagnose=diagnose, agent_answer=agent_answer)
+        return AndonConfig(diagnose=diagnose, agent_answer=agent_answer, on_raise=on_raise)
     if not isinstance(auto_raw, list):
         raise ConfigError("andon.auto_answer must be a list")
     rules: list[AutoAnswerRule] = []
@@ -2158,7 +2166,10 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
             )
         )
     return AndonConfig(
-        auto_answer=tuple(rules), diagnose=diagnose, agent_answer=agent_answer
+        auto_answer=tuple(rules),
+        diagnose=diagnose,
+        agent_answer=agent_answer,
+        on_raise=on_raise,
     )
 
 

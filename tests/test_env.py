@@ -51,7 +51,7 @@ def test_default_reads_os_environ(monkeypatch: pytest.MonkeyPatch):
 
 def test_env_vars_names_unique():
     names = [v.name for v in env.ENV_VARS]
-    assert len(names) == len(set(names)) == 9
+    assert len(names) == len(set(names)) == 11
 
 
 def test_repair_active():

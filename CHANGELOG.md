@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `andon.on_raise`: an optional command (argument vector, no shell) started once, detached, after an andon is posted, labeled and recorded. It receives `ISSUESMITH_ANDON_ID` and `ISSUESMITH_ANDON_ISSUE`. A command that cannot be started logs a warning and writes an `andon_on_raise_failed` metrics row.
 - `andon.auto_answer` rule action `widen_repair_candidates` answers a `repair.gave_up` andon with `widen:<files>` built from `facts.repair_widen_candidates`, and refuses the whole list (escalation `auto_answer_refused`) for an empty list, more than `max_files` (new rule key, default `5`) entries, or absolute, `..`, comma, directory, wildcard or `.md` entries. The repair step now writes the list from `widen: <path>` lines in its failed reply. A `widen:` answer on a repair andon resumes the failed step instead of `repair`.
 
 ### Changed

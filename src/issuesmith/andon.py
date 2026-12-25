@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+import subprocess
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runti
 
 import yaml
 
+from issuesmith import env
 from issuesmith.contract import ANDON_KINDS, _check_andon_kind
 from issuesmith.errors import IssuesmithError
 from issuesmith.metrics_events import parent_uuid, utc_ts
@@ -1444,6 +1446,29 @@ def _write_raise_metrics(path: Path, posted: _Posted) -> None:
     _write_metrics(path, "andon_closed", posted.superseded, closed)
 
 
+def _start_on_raise(path: Path, andon: AndonRecord) -> None:
+    """Start the configured ``andon.on_raise`` command detached; never raises."""
+    from issuesmith.config import get_config
+
+    command = get_config().andon.on_raise
+    if not command:
+        return
+    try:
+        subprocess.Popen(
+            list(command),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+            env=env.andon_hook_env(andon.id, andon.issue),
+        )
+    except OSError as exc:
+        logger.warning("andon.on_raise command could not be started for %s: %s", andon.id, exc)
+        _write_metrics(
+            path, "andon_on_raise_failed", andon, {"error": f"{type(exc).__name__}: {exc}"}
+        )
+
+
 def raise_step_andon(
     client: Any,
     andon: AndonRecord,
@@ -1468,6 +1493,7 @@ def raise_step_andon(
         sink.emit(posted.andon)
     path = metrics_path if metrics_path is not None else _default_metrics_path()
     _write_raise_metrics(path, posted)
+    _start_on_raise(path, posted.andon)
 
 
 def raise_andon(
@@ -1496,6 +1522,7 @@ def raise_andon(
             sink.emit(posted.andon)
         path = metrics_path if metrics_path is not None else _default_metrics_path()
         _write_raise_metrics(path, posted)
+        _start_on_raise(path, posted.andon)
         return
 
     phase = phase_for_step(posted.andon.step, get_config())
@@ -1514,6 +1541,7 @@ def raise_andon(
 
     path = metrics_path if metrics_path is not None else _default_metrics_path()
     _write_raise_metrics(path, posted)
+    _start_on_raise(path, posted.andon)
 
 
 def _release_stopped_issue(andon: AndonRecord) -> None:

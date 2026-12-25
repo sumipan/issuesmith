@@ -299,6 +299,7 @@ LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` 
 `paths.metrics` JSONL contracts (backward compatible additions):
 
 - `requires_repair` may include optional `violations`: a list of `{"rule_id", "location", "message"}` objects (same shape as `serialize_violations`).
+- `andon_on_raise_failed` is written when the `andon.on_raise` command cannot be started: `event`, `andon_id`, `issue`, `step`, `kind`, `error`. Rework aggregation ignores it (not in `metrics_rework` `_EVENT_NAMES`).
 - `verify_check` is written by design-doc verify (`issuesmith verify <step> <issue>`): `event`, `step`, `issue`, `rule_ids`, and `violations` (empty lists on PASS). Rework aggregation ignores `verify_check` rows.
 - `requires_waived` is written when requires evaluation reaches the auto-fix round limit (`_MAX_AUTO_FIX_ROUNDS`) and waives allowed violations at that cap: `event`, `step`, `issue`, `rule_ids` (waived rule ids), `origin` (`requires` or `accepts`), and `violations` (waived violations as `{"rule_id", "location", "message"}` objects, same shape as `serialize_violations`). Only `base_freshness.behind_base` is waivable (`_WAIVABLE_AT_AUTO_FIX_LIMIT`); other auto-fixable violations at the cap go to repair instead. Rework aggregation ignores `requires_waived` rows (not in `metrics_rework` `_EVENT_NAMES`).
 - `andon_answered` rows (from `andon.answer` / `andon answer`, `apply_auto_answers`, or `answer_if_open`) include `action` (the chosen action string) and `answered_by` (who answered). Vocabulary for `answered_by`:
@@ -525,6 +526,8 @@ The issuesmith repository declares lint and test commands under `.issuesmith/che
 | `ISSUESMITH_READ_ONLY` | (unset) | When set, only read-only CLI fragments are allowed (`andon list`, `queue status`, …); other commands exit with `READ_ONLY` |
 | `ISSUESMITH_TIMEOUT_SEC` | (unset) | LLM run timeout used when the engine state has no `timeout_sec` for the role; falls back to `engines.<role>.timeout_sec` |
 | `ISSUESMITH_REPAIR_ACTIVE` | (unset) | Set internally during a repair run to stop nested repairs |
+| `ISSUESMITH_ANDON_ID` | (set for `andon.on_raise`) | Andon id; set by issuesmith for the `andon.on_raise` command |
+| `ISSUESMITH_ANDON_ISSUE` | (set for `andon.on_raise`) | Issue number of the andon; set by issuesmith for the `andon.on_raise` command |
 | `GHDAG_TASK_UUID` | (set by ghdag) | Current DAG task UUID, recorded as `parent_uuid` in metrics and dispatch |
 | `GHDAG_REDO_ATTEMPT` | (set by ghdag) | Redo attempt number; internal |
 | `GHDAG_REDO_REASON_PATH` | (set by ghdag) | Path to the redo reason file; internal |
@@ -567,6 +570,7 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `api_brake` | `enabled: false` | GitHub API brake: `min_remaining` (`800`) |
 | `andon.auto_answer` | `[]` | Auto-answer rules: `name` (unique), `match` (non-empty; key `rule_id`), `action`, `max_per_issue` (`1`), `max_files` (`5`, used only by `widen_repair_candidates`). Action `widen_repair_candidates` answers `widen:<files>` from `facts.repair_widen_candidates` (set on every `repair.gave_up` andon); it refuses the whole list (no answer, `auto_answer_refused` escalation with a `reason`) when the list is missing, empty, longer than `max_files`, or has an absolute, `..`, comma, directory, wildcard or `.md` entry |
 | `andon.agent_answer.after_issue_edit` | `false` | For `issue_design` andons, allow one agent `resume_from_<step>` answer when the Issue body was edited after the andon was raised (requires a forge with GraphQL) |
+| `andon.on_raise` | `[]` | Command (argument vector, no shell) started once, detached, after an andon is posted, labeled and recorded; gets `ISSUESMITH_ANDON_ID` and `ISSUESMITH_ANDON_ISSUE`; exit status is not observed |
 | `language_pack` | (unset: `EN`) | Path to a language pack YAML (see [Language packs](#language-packs)) |
 | `pin_packages` | `[]` | Package names the `pin_bump` gate watches for pin changes in feature Issues; empty watches none |
 

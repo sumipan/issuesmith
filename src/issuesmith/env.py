@@ -22,6 +22,8 @@ REDO_ATTEMPT = "GHDAG_REDO_ATTEMPT"
 REDO_REASON_PATH = "GHDAG_REDO_REASON_PATH"
 REDO_PREVIOUS_RESULT = "GHDAG_REDO_PREVIOUS_RESULT"
 # Only written by issuesmith for ghdag (during rehearse); never read.
+ANDON_ID = "ISSUESMITH_ANDON_ID"
+ANDON_ISSUE = "ISSUESMITH_ANDON_ISSUE"
 FORGE = "GHDAG_FORGE"
 FORGE_ROOT = "GHDAG_FORGE_ROOT"
 
@@ -42,6 +44,8 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar(REDO_ATTEMPT, "Redo attempt number, set by ghdag when a step is redone"),
     EnvVar(REDO_REASON_PATH, "Path to the redo reason file, set by ghdag"),
     EnvVar(REDO_PREVIOUS_RESULT, "Path to the previous attempt's result, set by ghdag"),
+    EnvVar(ANDON_ID, "Andon id; set by issuesmith for the andon.on_raise command"),
+    EnvVar(ANDON_ISSUE, "Issue number of the andon; set by issuesmith for the andon.on_raise command"),
 )
 
 
@@ -95,6 +99,16 @@ def redo_reason_path(environ: Mapping[str, str] | None = None) -> str | None:
 
 def redo_previous_result(environ: Mapping[str, str] | None = None) -> str | None:
     return _environ(environ).get(REDO_PREVIOUS_RESULT) or None
+
+
+def andon_hook_env(
+    andon_id: str, issue: int, environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Copy of the environment with the andon variables added, for ``andon.on_raise``."""
+    out = dict(_environ(environ))
+    out[ANDON_ID] = andon_id
+    out[ANDON_ISSUE] = str(issue)
+    return out
 
 
 @contextmanager

@@ -44,6 +44,14 @@
         "diagnose": {
           "type": "object"
         },
+        "on_raise": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": []
+        },
         "agent_answer": {
           "type": "object",
           "additionalProperties": false,
