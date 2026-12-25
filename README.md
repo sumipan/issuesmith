@@ -100,18 +100,7 @@ Gate ids for each step's `requires` list appear in the extracted `issuesmith.yam
 
 ### Config file resolution
 
-`get_config()` loads the configuration once per process (`reset_config_cache()` clears it). `load_config(path)` looks for the file in this order:
-
-1. the `path` argument
-2. `ISSUESMITH_CONFIG`
-3. `issuesmith.yaml` in the current directory or a parent
-4. `issuesmith.yaml` at the root of the issuesmith source checkout
-
-A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`).
-
-### Target repo checks (`.issuesmith/checks.yaml`)
-
-The keys are `setup`, `lint`, `test` and `version`. The worktree gates `lint` and `tests` run those commands when the file exists and are skipped when it is missing. Each target repository supplies its own file beside the code it gates.
+`get_config()` loads the configuration once per process (`reset_config_cache()` clears it). `load_config(path)` looks for the file in this order: the `path` argument, `ISSUESMITH_CONFIG`, `issuesmith.yaml` in the current directory or a parent, then `issuesmith.yaml` at the root of the issuesmith source checkout. A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`). Target repositories may supply `.issuesmith/checks.yaml` (keys `setup`, `lint`, `test`, `version`); the `lint` and `tests` worktree gates run them when it exists and are skipped otherwise.
 
 ### Environment variables
 
@@ -122,12 +111,8 @@ The keys are `setup`, `lint`, `test` and `version`. The worktree gates `lint` an
 | `ISSUESMITH_READ_ONLY` | (unset) | When set, only read-only CLI fragments are allowed (`andon list`, `queue status`, …); other commands exit with `READ_ONLY` |
 | `ISSUESMITH_TIMEOUT_SEC` | (unset) | LLM run timeout used when the engine state has no `timeout_sec` for the role; falls back to `engines.<role>.timeout_sec` |
 | `ISSUESMITH_REPAIR_ACTIVE` | (unset) | Set internally during a repair run to stop nested repairs |
-| `ISSUESMITH_ANDON_ID` | (set for `andon.on_raise`) | Andon id; set by issuesmith for the `andon.on_raise` command |
-| `ISSUESMITH_ANDON_ISSUE` | (set for `andon.on_raise`) | Issue number of the andon; set by issuesmith for the `andon.on_raise` command |
-| `GHDAG_TASK_UUID` | (set by ghdag) | Current DAG task UUID, recorded as `parent_uuid` in metrics and dispatch |
-| `GHDAG_REDO_ATTEMPT` | (set by ghdag) | Redo attempt number; internal |
-| `GHDAG_REDO_REASON_PATH` | (set by ghdag) | Path to the redo reason file; internal |
-| `GHDAG_REDO_PREVIOUS_RESULT` | (set by ghdag) | Path to the previous attempt's result; internal |
+| `ISSUESMITH_ANDON_ID`, `ISSUESMITH_ANDON_ISSUE` | (set for `andon.on_raise`) | Andon id and Issue number; set by issuesmith for the `andon.on_raise` command |
+| `GHDAG_TASK_UUID`, `GHDAG_REDO_ATTEMPT`, `GHDAG_REDO_REASON_PATH`, `GHDAG_REDO_PREVIOUS_RESULT` | (set by ghdag) | DAG task UUID (recorded as `parent_uuid` in metrics and dispatch); redo attempt number, reason file and previous result paths (internal) |
 
 The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sync. The variables in `_REMOVED_ENV_VARS` (`config.py`) raise `ConfigError` when set.
 
@@ -137,43 +122,30 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 |---|---|---|
 | `repo` | (required) | Host repository `owner/name` |
 | `phases` | (required) | Phase list (see `phases[]` fields); there are no built-in phases |
-| `label_namespace` | `issuesmith` | Managed label prefix |
-| `timezone` | `UTC` | IANA timezone for reports and `--since` |
-| `supported_repos` | `[]` | Repositories allowed as cross-repo targets |
-| `host_is_repo_checkout` | `true` | Whether the config directory is a checkout of the issue repository. When false, issues targeting that repository (or with no target_repo) use the clone under `paths.external_dir`, and the repository must be listed in `supported_repos` |
+| `label_namespace`, `timezone` | `issuesmith`, `UTC` | Managed label prefix; IANA timezone for reports and `--since` |
+| `supported_repos`, `host_is_repo_checkout` | `[]`, `true` | Repositories allowed as cross-repo targets; whether the config directory is a checkout of the issue repository. When false, issues targeting that repository (or with no target_repo) use the clone under `paths.external_dir`, and the repository must be listed in `supported_repos` |
 | `paths` | see `paths` keys | Queue, state, metrics, worktree, template and ledger paths |
 | `engines.<role>` | see `engines.<role>` fields | Per role: `heavy`, optional `light`, `timeout_sec` |
-| `concurrency` | `default: 1` | `default`, `per_engine` (`{}`), `max_dispatch_per_tick` (`1`: requests started per queue tick; each engine still stops at its `per_engine` limit) |
-| `milestone_label` | (unset) | Label that marks split-parent Issues; set it together with a split phase and either `milestone_chain.enabled: true` or `mode: manual` |
-| `milestone_chain` | `enabled: false`, `mode: auto` | `enabled`, `mode` (`auto` or `manual`), `child_priority` (`normal`; `high`, `low`), `auto_develop` (`true`) |
-| `line_configs` | `{}` | Map of workflow name to the path of that line's config file; each file must exist |
+| `concurrency`, `line_configs` | `default: 1`; `{}` | `concurrency` keys: `default`, `per_engine` (`{}`), `max_dispatch_per_tick` (`1`: requests started per queue tick; each engine still stops at its `per_engine` limit). `line_configs` maps a workflow name to the path of that line's config file; each file must exist |
+| `milestone_label`, `milestone_chain` | (unset); `enabled: false`, `mode: auto` | `milestone_label` marks split-parent Issues; set it together with a split phase and either `milestone_chain.enabled: true` or `mode: manual`. `milestone_chain` keys: `enabled`, `mode` (`auto` or `manual`), `child_priority` (`normal`; `high`, `low`), `auto_develop` (`true`) |
 | `steps.<id>` | none (no built-in steps) | Per-step settings (see `steps.<id>` fields) |
-| `label_write_guard` | `warn` | `warn` or `enforce`: warn about or block label writes from steps |
-| `merge_method` | `merge` | `merge`, `squash` or `rebase`: how the merge step merges pull requests |
-| `forbidden_pr_paths` | `jobs/**`, `logs/**`, `.sessions/**`, `*.jsonl`, `*.pid`, `*.lock` | Paths a PR may not touch |
-| `forbidden_pr_paths_except` | `[]` | Glob patterns exempt from `forbidden_pr_paths` (they must still match allow_paths); `tests/**/fixtures/**` is always exempt |
-| `terminal_labels` | `[]` | Labels that mark a finished Issue |
-| `terminal_without_merge` | `[]` | Labels that mark an Issue finished without a merge (names without `:` get the `label_namespace` prefix) |
-| `scope_gate` | `enabled: true` | The allow_paths size gate: `max_files` (`80`), `max_lines` (`20000`), `hard_max_files` (`200`) |
-| `scope_size` | `max_files: 8`, `max_concerns: 4` | The design-doc size check: `max_files`, `max_concerns` |
-| `version` | `policy: auto` | Publish bump policy: `auto`, `none`, or `pyproject` |
-| `path_env_prefixes` | `[]` | Extra directory prefixes prepended to `PATH` when resolving launcher commands relative to the config file |
-| `target_remotes` | `{}` | Map `supported_repos` entries to non-GitHub clone URLs (also used for merge-without-pr targets) |
+| `label_write_guard`, `merge_method` | `warn`, `merge` | `warn` or `enforce` for label writes from steps; `merge`, `squash` or `rebase` for how the merge step merges pull requests |
+| `forbidden_pr_paths`, `forbidden_pr_paths_except` | `jobs/**`, `logs/**`, `.sessions/**`, `*.jsonl`, `*.pid`, `*.lock`; `[]` | Paths a PR may not touch; glob patterns exempt from that (they must still match allow_paths; `tests/**/fixtures/**` is always exempt) |
+| `terminal_labels`, `terminal_without_merge` | `[]`, `[]` | Labels that mark a finished Issue; labels that mark one finished without a merge (names without `:` get the `label_namespace` prefix) |
+| `scope_gate`, `scope_size` | `enabled: true`; `max_files: 8`, `max_concerns: 4` | `scope_gate` is the allow_paths size gate: `max_files` (`80`), `max_lines` (`20000`), `hard_max_files` (`200`). `scope_size` is the design-doc size check: `max_files`, `max_concerns` |
+| `version`, `api_brake` | `policy: auto`; `enabled: false`, `min_remaining: 800` | Publish bump policy (`auto`, `none`, or `pyproject`); GitHub API brake |
+| `path_env_prefixes`, `target_remotes` | `[]`, `{}` | Extra directory prefixes prepended to `PATH` when resolving launcher commands relative to the config file; map of `supported_repos` entries to non-GitHub clone URLs (also used for merge-without-pr targets) |
 | `metrics` | `done_step` unset, `repair_templates: []`, `cause_targets: {}` | Rework metrics; the bundled develop line sets `done_step` to its last step (`merge`) |
 | `derived_allow` | `ledger_globs: [tests/conventions/known_*.txt]` | Let repair (and impl ahead of repair) edit tests outside allow_paths when they reference in-scope changes, or shrink matching ledgers; newly failing tests still extend the set via TestsGate, including repository `.md` files those tests name in source (`[]` turns ledger derivation off) |
 | `observe` | see `observe` keys | Observe thresholds and `main_health` |
-| `api_brake` | `enabled: false`, `min_remaining: 800` | GitHub API brake |
 | `andon.auto_answer` | `[]` | Auto-answer rules: `name` (unique), `match` (non-empty; key `rule_id`), `action`, `max_per_issue` (`1`), `max_files` (`5`, used only by `widen_repair_candidates`). Action `widen_repair_candidates` answers `widen:<files>` from `facts.repair_widen_candidates` (set on every `repair.gave_up` andon); it refuses the whole list (no answer, `auto_answer_refused` escalation with a `reason`) when the list is missing, empty, longer than `max_files`, or has an absolute, `..`, comma, directory, wildcard or `.md` entry |
 | `andon.diagnose` | `enabled: false`, `step: diagnose`, `handler: diagnose`, `reuse_days: 7`, `role: design`, `on_proposal: null` | Diagnosis run for andons; `on_proposal` is `module:function` or null |
-| `andon.agent_answer.after_issue_edit` | `false` | For `issue_design` andons, allow one agent `resume_from_<step>` answer when the Issue body is edited after the andon is raised (requires a forge with GraphQL) |
-| `andon.on_raise` | `[]` | Command (argument vector, no shell) started once, detached, after an andon is posted, labeled and recorded; gets `ISSUESMITH_ANDON_ID` and `ISSUESMITH_ANDON_ISSUE`; exit status is not observed |
-| `language_pack` | (unset: `EN`) | Path to a language pack YAML (see [Language packs](#language-packs)) |
-| `pin_packages` | `[]` | Package names the `pin_bump` gate watches for pin changes in feature Issues; empty watches none |
+| `andon.agent_answer.after_issue_edit`, `andon.on_raise` | `false`, `[]` | `after_issue_edit`: for `issue_design` andons, allow one agent `resume_from_<step>` answer when the Issue body is edited after the andon is raised (requires a forge with GraphQL). `on_raise`: command (argument vector, no shell) started once, detached, after an andon is posted, labeled and recorded; gets `ISSUESMITH_ANDON_ID` and `ISSUESMITH_ANDON_ISSUE`; exit status is not observed |
+| `language_pack`, `pin_packages` | (unset: `EN`), `[]` | Path to a language pack YAML (see [Language packs](#language-packs)); package names the `pin_bump` gate watches for pin changes in feature Issues (empty watches none) |
 
 `metrics`, `derived_allow`, `steps.*.repair` and `steps.*.review` reject unknown keys.
 
 #### `engines.<role>` fields
-
 `design` and `implementation` have built-in defaults: `design` has `heavy` `[[claude, claude-opus-4-6], [codex, gpt-5.6-sol]]`, `light` `[[claude, claude-sonnet-4-6], [codex, gpt-5.5]]`, `timeout_sec` `1800`; `implementation` has `heavy` `[[claude, claude-sonnet-4-6], [cursor, auto]]`, no `light`, `timeout_sec` `3600`. Any other role name may be declared; the starter config adds `review`. `heavy` and `light` are ordered `[engine, model]` pairs (state selection is tried first, then the rest in list order); without `light` the heavy route serves the light tier.
 
 #### `phases[]` fields
@@ -184,8 +156,7 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `role` | (required) | `design` or `implementation` (at most one design phase) |
 | `entry_step` | (required) | Step id that starts the phase |
 | `handler` | (required) | Workflow handler name |
-| `preconditions` | `[]` | Labels required before the phase can start (names without `:` get the namespace prefix) |
-| `excludes` | `[]` | Labels that block the phase |
+| `preconditions`, `excludes` | `[]`, `[]` | Labels required before the phase can start; labels that block it (names without `:` get the namespace prefix) |
 | `repos` | `[]` | Target repositories the phase runs for; empty means every target, others pass through to the next phase |
 | `writes_files` | `true` | Whether the phase writes files |
 | `advance_when` | `[]` | Predicates from `PRECONDITION_REGISTRY` or `module.path:attr` references |
@@ -200,42 +171,26 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `template` | (unset) | Template path for LLM steps |
 | `requires` | `[]` | Gate ids (or `module.path:attr`) evaluated after the step |
 | `recheck` | `[]` | Gate ids to re-run after repair before accepting the step result |
-| `input_kind` | `issue` | `issue`, `worktree` or `artifact` |
-| `accepts` | `[]` | Accepted artifact kinds |
+| `input_kind`, `accepts` | `issue`, `[]` | `issue`, `worktree` or `artifact`; accepted artifact kinds |
 | `andon_when` | `[]` | Violation ids that raise an andon instead of a repair |
 | `check_of` | (unset) | Id of the step this step checks; the step is evaluated once and either rejects for a ghdag redo or raises an andon |
-| `conflict` | (unset) | `reject`: the merge step rejects the result on a redoable conflict so ghdag redoes it; cannot be combined with `redo_on_conflict` |
-| `redo_on_conflict` | (unset) | Step id the merge step redoes on a redoable conflict |
-| `repair.max` | `3` | Repair attempts for blocking violations (`0` disables repair) |
-| `repair.push` | `false` | Push the branch after a repair |
+| `conflict`, `redo_on_conflict` | (unset) | `conflict: reject` makes the merge step reject the result on a redoable conflict so ghdag redoes it; `redo_on_conflict` is the step id the merge step redoes instead; the two cannot be combined |
+| `repair.max`, `repair.push` | `3`, `false` | Repair attempts for blocking violations (`0` disables repair); push the branch after a repair |
 | `tier` | (unset) | Tier selection for `issuesmith tier <id>`: `kind: design_doc` (issue body) or `pr_diff` (`light_max_diff_lines`, default `200`). For the `review` gate, `pr_diff` selects the engine tier from PR diff lines and unchecked AC count; otherwise the gate uses the step’s default engine tier |
-| `verify` | (unset) | When set to `design_doc`, `issuesmith verify <id>` runs the design-doc gate bundle (`VERIFY_RECOVERY:` markers) |
-| `recover_template` | (unset) | Template under `paths.template_dir` that the design step runs to recover after a failed verify (up to 2 loops) |
+| `verify`, `recover_template` | (unset) | `verify: design_doc` makes `issuesmith verify <id>` run the design-doc gate bundle (`VERIFY_RECOVERY:` markers); `recover_template` is the template under `paths.template_dir` that the design step runs to recover after a failed verify (up to 2 loops) |
 | `review` | (unset) | Required when `requires` or `accepts` lists `review`: `role`, `template`, `success_status`, `failure_status` (required), `optional_variables` (template variables that may be omitted) |
 
 #### `paths` keys
 
-Relative to the config file directory.
+All paths are relative to the config file directory. Defaults:
 
-| Key | Default | Description |
-|---|---|---|
-| `queue` | `jobs/issuesmith-queue.jsonl` | Queue file |
-| `queue_state` | `logs/issuesmith-queue-state.json` | Queue state |
-| `queue_lock` | `logs/issuesmith-queue.lock` | Queue lock |
-| `seed` | `configs/night-queue.yaml` | Night-queue seed file |
-| `night_state` | `logs/night-queue-state.json` | Night-queue state |
-| `exec_jsonl` | `jobs/exec.jsonl` | Exec log |
-| `done_dir` | `jobs/done` | Finished job records |
-| `quota_state` | `jobs/quota-gate.json` | Quota gate state |
-| `metrics` | `jobs/metrics.jsonl` | Metrics log |
-| `worktrees_dir` | `.claude/worktrees` | Worktree root |
-| `external_dir` | `.claude/external` | Clones of external target repositories |
-| `workflow` | `workflows/issuesmith/workflow.yml` | Workflow file |
-| `template_dir` | `workflows/issuesmith` | Step template directory |
-| `engine_state` | `.pipeline-state/issuesmith-engine.yml` | Engine selection state |
-| `agent_skills` | `~/.agents/skills` | Skills directory that `doctor` checks; `~` expands to the home directory |
-| `lanes` | (unset) | Ledger read by the `lanes` command |
-| `concurrency` | (unset) | File whose `default` / `per_engine` / `max_dispatch_per_tick` override the `concurrency` section, per engine for `per_engine`; a missing file is ignored |
+- Queue: `queue` (`jobs/issuesmith-queue.jsonl`), `queue_state` (`logs/issuesmith-queue-state.json`), `queue_lock` (`logs/issuesmith-queue.lock`).
+- Night queue: `seed` (`configs/night-queue.yaml`), `night_state` (`logs/night-queue-state.json`).
+- Logs and records: `exec_jsonl` (`jobs/exec.jsonl`), `done_dir` (`jobs/done`), `quota_state` (`jobs/quota-gate.json`), `metrics` (`jobs/metrics.jsonl`).
+- Worktrees: `worktrees_dir` (`.claude/worktrees`), `external_dir` (`.claude/external`, clones of external target repositories).
+- Workflow: `workflow` (`workflows/issuesmith/workflow.yml`), `template_dir` (`workflows/issuesmith`), `engine_state` (`.pipeline-state/issuesmith-engine.yml`).
+- `agent_skills` (`~/.agents/skills`): skills directory that `doctor` checks; `~` expands to the home directory.
+- Unset by default: `lanes` (ledger read by the `lanes` command) and `concurrency` (file whose `default` / `per_engine` / `max_dispatch_per_tick` override the `concurrency` section; a missing file is ignored).
 
 The environment variables `ISSUESMITH_QUEUE_DIR`, `METRICS_JSONL_PATH` and `AGENT_SKILLS_DIR` are rejected; set the matching `paths` keys instead. A `.issuesmith-engine` file is not read; the engine choice lives in `paths.engine_state`.
 
@@ -243,12 +198,9 @@ The environment variables `ISSUESMITH_QUEUE_DIR`, `METRICS_JSONL_PATH` and `AGEN
 
 | Key | Default | Description |
 |---|---|---|
-| `stall_minutes` | `120` | Minutes without progress before an Issue counts as stalled |
-| `task_timeout_minutes` | `90` | Minutes before a task counts as timed out |
-| `systemic_min_issues` | `2` | Issues that must fail the same way to count as a systemic failure |
-| `systemic_window_minutes` | `60` | Window for systemic failure detection |
-| `forge_max_consecutive_errors` | `3` | Consecutive forge errors before the forge counts as unavailable |
-| `max_api_calls` | `8` | API calls per observe run |
+| `stall_minutes`, `task_timeout_minutes` | `120`, `90` | Minutes without progress before an Issue counts as stalled; minutes before a task counts as timed out |
+| `systemic_min_issues`, `systemic_window_minutes` | `2`, `60` | Issues that must fail the same way within the window (minutes) to count as a systemic failure |
+| `forge_max_consecutive_errors`, `max_api_calls` | `3`, `8` | Consecutive forge errors before the forge counts as unavailable; API calls per observe run |
 | `main_health` | (unset: off) | Required `worktree` and `command`; `base_branch` (`main`), `timeout_seconds` (`1800`), `halt_on_red` (`true`). A missing worktree is created detached from `repo_root`. Full output goes to `issuesmith-main-health.log`; a red status keeps `output_tail` in state. With `halt_on_red: false`, a red main still raises the `main_red` andon but does not halt `phase:develop`, and clears a halt raised by `main_red` |
 | `workflows` | `[]` | Non-issuesmith ghdag workflows watched for `dag_terminated`: `name` (workflow id) and optional `label_namespace` (defaults to `name`). Entries named like the host `label_namespace` are ignored; duplicate names raise `ConfigError` |
 
