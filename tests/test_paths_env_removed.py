@@ -196,7 +196,7 @@ def test_tuning_env_is_not_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("opt", ["--queue-path", "--state-path", "--lock-path"])
 def test_queue_path_options_are_rejected(
-    opt: str, capsys: pytest.CaptureFixture[str]
+    opt: str, tmp_config: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     for argv in (["status", opt, "x"], [f"{opt}=x", "status"]):
         with pytest.raises(SystemExit) as exc:

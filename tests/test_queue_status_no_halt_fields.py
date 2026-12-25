@@ -4,16 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 import yaml
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
-os.environ.setdefault("ISSUESMITH_CONFIG", str(_REPO_ROOT / BUNDLED))
 
 from issuesmith import queue as queue_mod  # noqa: E402
 from issuesmith.config import load_config, reset_config_cache  # noqa: E402

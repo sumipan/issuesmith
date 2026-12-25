@@ -3,18 +3,16 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import pytest
 import yaml
 
+from issuesmith import queue as queue_mod
+from issuesmith.config import load_config, reset_config_cache
+
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
-os.environ.setdefault("ISSUESMITH_CONFIG", str(_REPO_ROOT / BUNDLED))
-
-from issuesmith.config import load_config, reset_config_cache
-from issuesmith import queue as queue_mod
 
 KEYS = {
     "ok",
