@@ -64,7 +64,8 @@ class Setup:
         config_mod.reset_config_cache()
         monkeypatch.setenv("GHDAG_FORGE", "local")
         monkeypatch.setenv("GHDAG_FORGE_ROOT", str(self.origin))
-        monkeypatch.delenv("ISSUESMITH_REDO", raising=False)
+        for name in ("GHDAG_REDO_ATTEMPT", "GHDAG_REDO_REASON_PATH", "GHDAG_REDO_PREVIOUS_RESULT"):
+            monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(merge, "_CHECK_WAIT_SECONDS", 0)
         monkeypatch.setattr(merge, "_STATE_WAIT_SECONDS", 0)
         self.forge = LocalForge(self.origin)
