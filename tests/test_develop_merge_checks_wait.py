@@ -321,6 +321,31 @@ def test_pr_path_redo_reads_lease_from_origin_branch_and_calls_step(setup):
     assert git(setup.origin, "merge-base", "main", BRANCH) == setup.origin_ref("main")
 
 
+def test_pr_path_redo_push_is_leased_to_origin_branch_read_before_the_redo(setup):
+    setup.create_pr(mergeable=False)
+    moved = setup.tmp_path / "mover"
+    body = (
+        "    if n == 1:\n"
+        f"        git(COUNT.parent, 'clone', {str(setup.origin)!r}, {str(moved)!r})\n"
+        f"        git({str(moved)!r}, 'checkout', {BRANCH!r})\n"
+        f"        commit_in = Path({str(moved)!r})\n"
+        "        (commit_in / 'moved.txt').write_text('m\\n')\n"
+        f"        git({str(moved)!r}, 'add', 'moved.txt')\n"
+        f"        git({str(moved)!r}, 'commit', '-m', 'moved')\n"
+        f"        git({str(moved)!r}, 'push', 'origin', {BRANCH!r})\n"
+        '    commit(ctx, "redo-%d.txt" % n, "r\\n")'
+    )
+    count = setup.add_redo_step("redo_pr_lease_moved", body)
+
+    result = setup.run(redo_on_conflict="fixup")
+
+    # origin/<branch> moved after the lease was read, so the leased push is refused
+    assert result.status == "andon"
+    assert result.andon.rule_id == "merge.redo_lease_failed"
+    assert ran(count) == 1
+    assert git(setup.origin, "show", f"{BRANCH}:moved.txt") == "m"
+
+
 def test_pr_path_conflict_reject_prints_lease_from_origin_branch(setup, capsys):
     setup.create_pr(mergeable=False)
     leased = setup.origin_ref(BRANCH)
