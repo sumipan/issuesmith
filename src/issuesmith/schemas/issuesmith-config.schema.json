@@ -38,11 +38,43 @@
                 "type": "integer",
                 "minimum": 1
               }
-            }
+            },
+            "additionalProperties": false
           }
         },
         "diagnose": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "step": {
+              "type": "string",
+              "default": "diagnose"
+            },
+            "handler": {
+              "type": "string",
+              "default": "diagnose"
+            },
+            "reuse_days": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 7
+            },
+            "role": {
+              "type": "string",
+              "default": "design"
+            },
+            "on_proposal": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          }
         },
         "on_raise": {
           "type": "array",
@@ -216,7 +248,38 @@
           "description": "issuesmith.yaml key 'forge_max_consecutive_errors'."
         },
         "main_health": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "worktree": {
+              "type": "string"
+            },
+            "command": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "base_branch": {
+              "type": "string",
+              "default": "main"
+            },
+            "timeout_seconds": {
+              "type": "integer",
+              "default": 1800
+            },
+            "halt_on_red": {
+              "type": "boolean",
+              "default": true
+            }
+          }
         },
         "max_api_calls": {
           "description": "issuesmith.yaml key 'max_api_calls'."
@@ -236,7 +299,16 @@
         "workflows": {
           "type": "array",
           "items": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "label_namespace": {
+                "type": "string"
+              }
+            }
           }
         }
       }

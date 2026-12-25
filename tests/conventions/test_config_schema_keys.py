@@ -11,7 +11,9 @@ _SCHEMA_REL = "src/issuesmith/schemas/issuesmith-config.schema.json"
 _LEVEL_CONSTANTS: dict[str, frozenset[str]] = {
     "": config._TOP_LEVEL_CONFIG_KEYS,
     "andon": config._ANDON_KEYS,
+    "andon.auto_answer[]": config._AUTO_ANSWER_RULE_KEYS,
     "andon.auto_answer[].match": config._AUTO_ANSWER_MATCH_KEYS,
+    "andon.diagnose": config._ANDON_DIAGNOSE_KEYS,
     "andon.agent_answer": config._ANDON_AGENT_ANSWER_KEYS,
     "api_brake": config._API_BRAKE_KEYS,
     "concurrency": config._CONCURRENCY_OVERLAY_KEYS,
@@ -20,6 +22,8 @@ _LEVEL_CONSTANTS: dict[str, frozenset[str]] = {
     "metrics": config._METRICS_KEYS,
     "milestone_chain": config._MILESTONE_CHAIN_KEYS,
     "observe": config._OBSERVE_KEYS,
+    "observe.main_health": config._MAIN_HEALTH_KEYS,
+    "observe.workflows[]": config._OBSERVE_WORKFLOW_KEYS,
     "paths": config._PATHS_CONFIG_KEYS,
     "phases[]": config._PHASE_KEYS,
     "scope_gate": config._SCOPE_GATE_KEYS,
@@ -31,9 +35,7 @@ _LEVEL_CONSTANTS: dict[str, frozenset[str]] = {
     "version": config._VERSION_KEYS,
 }
 
-# config.py validates auto-answer rule items field by field (name, match, action,
-# max_per_issue, max_files) and has no allowed-key constant for them. Adding one is out of scope.
-_EXCLUDED_LEVELS = frozenset({"andon.auto_answer[]"})
+_EXCLUDED_LEVELS = frozenset()
 
 
 def _join(path: str, key: str) -> str:

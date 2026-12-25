@@ -6,6 +6,7 @@ config file so the package can be reused outside this repository.
 
 from __future__ import annotations
 
+import math
 import re
 import shlex
 import warnings
@@ -75,17 +76,25 @@ def _as_float(value: Any, key_path: str) -> float:
             f"{key_path} must be a number",
             hint=f"expected number, got bool: {value!r}",
         )
+    parsed: float | None = None
     if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
+        parsed = float(value)
+    elif isinstance(value, str):
         try:
-            return float(value.strip())
+            parsed = float(value.strip())
         except ValueError:
             pass
-    raise ConfigError(
-        f"{key_path} must be a number",
-        hint=f"expected number, got {type(value).__name__}: {value!r}",
-    )
+    if parsed is None:
+        raise ConfigError(
+            f"{key_path} must be a number",
+            hint=f"expected number, got {type(value).__name__}: {value!r}",
+        )
+    if not math.isfinite(parsed) or parsed < 0:
+        raise ConfigError(
+            f"{key_path} must be a finite number >= 0",
+            hint=f"got {value!r}; use 0 for no timeout from config",
+        )
+    return parsed
 
 
 def _as_bool(value: Any, key_path: str) -> bool:
@@ -338,6 +347,16 @@ class PathsConfig:
 
 
 _AUTO_ANSWER_MATCH_KEYS = frozenset({"rule_id"})
+_MAIN_HEALTH_KEYS = frozenset({
+    "base_branch", "command", "halt_on_red", "timeout_seconds", "worktree",
+})
+_OBSERVE_WORKFLOW_KEYS = frozenset({"label_namespace", "name"})
+_ANDON_DIAGNOSE_KEYS = frozenset({
+    "enabled", "handler", "on_proposal", "reuse_days", "role", "step",
+})
+_AUTO_ANSWER_RULE_KEYS = frozenset({
+    "action", "match", "max_files", "max_per_issue", "name",
+})
 
 
 @dataclass(frozen=True)
@@ -1011,7 +1030,17 @@ def _build_concurrency(raw: Mapping[str, Any] | None) -> ConcurrencyConfig:
         return ConcurrencyConfig(default=1, per_engine={})
     default_raw = raw.get("default")
     default = 1 if default_raw is None else _as_int(default_raw, "concurrency.default")
-    per_raw = raw.get("per_engine") or {}
+    per_raw = raw.get("per_engine")
+    if per_raw is None:
+        per_raw = {}
+    elif not isinstance(per_raw, Mapping):
+        raise ConfigError(
+            "concurrency.per_engine must be a mapping",
+            hint=(
+                "expected a mapping of engine name to integer, "
+                f"got {type(per_raw).__name__}: {per_raw!r}"
+            ),
+        )
     per_engine = {
         str(k): _as_int(v, f"concurrency.per_engine.{k}")
         for k, v in dict(per_raw).items()
@@ -1900,6 +1929,7 @@ def _build_main_health(raw: Any, root: Path) -> MainHealthConfig | None:
             "observe.main_health must be a mapping",
             hint=f"expected a mapping, got {type(raw).__name__}",
         )
+    _reject_unknown_keys(raw, _MAIN_HEALTH_KEYS, "observe.main_health")
     worktree_raw = str(raw.get("worktree") or "").strip()
     if not worktree_raw:
         raise ConfigError(
@@ -1949,6 +1979,7 @@ def _build_observe_workflows(
     for idx, item in enumerate(raw):
         if not isinstance(item, dict):
             raise ConfigError(f"observe.workflows[{idx}] must be a mapping")
+        _reject_unknown_keys(item, _OBSERVE_WORKFLOW_KEYS, f"observe.workflows[{idx}]")
         name_raw = item.get("name")
         if not isinstance(name_raw, str) or not name_raw.strip():
             raise ConfigError(f"observe.workflows[{idx}].name is required")
@@ -2044,6 +2075,7 @@ def _build_andon_diagnose(raw: Any) -> AndonDiagnoseConfig:
         return defaults
     if not isinstance(raw, Mapping):
         raise ConfigError("andon.diagnose must be a mapping")
+    _reject_unknown_keys(raw, _ANDON_DIAGNOSE_KEYS, "andon.diagnose")
     if "enabled" in raw:
         enabled_raw = raw["enabled"]
         if type(enabled_raw) is not bool:
@@ -2124,6 +2156,7 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
     for idx, item in enumerate(auto_raw):
         if not isinstance(item, dict):
             raise ConfigError(f"andon.auto_answer[{idx}] must be a mapping")
+        _reject_unknown_keys(item, _AUTO_ANSWER_RULE_KEYS, f"andon.auto_answer[{idx}]")
         name = str(item.get("name") or "").strip()
         if not name:
             raise ConfigError(f"andon.auto_answer[{idx}].name is required")
@@ -2217,6 +2250,14 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     supported_raw = data.get("supported_repos")
     if supported_raw is None:
         supported = _DEFAULT_SUPPORTED_REPOS
+    elif not isinstance(supported_raw, list):
+        raise ConfigError(
+            "supported_repos must be a list",
+            hint=(
+                "expected a list of owner/name strings, "
+                f"got {type(supported_raw).__name__}: {supported_raw!r}"
+            ),
+        )
     else:
         supported = frozenset(str(x) for x in supported_raw)
     paths_raw = _optional_mapping(data, "paths")

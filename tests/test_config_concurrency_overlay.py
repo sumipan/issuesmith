@@ -122,3 +122,10 @@ def test_overlay_unknown_key_has_unknown_key_code(tmp_path: Path) -> None:
     assert info.value.code == "CONFIG_UNKNOWN_KEY"
     assert "paths.concurrency" in info.value.message
     assert "bogus" in info.value.message
+
+
+def test_non_mapping_per_engine_raises_config_error(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as info:
+        _load(tmp_path, None, {"per_engine": 5})
+    assert "concurrency.per_engine" in info.value.message
+    assert "mapping" in (info.value.hint or "")

@@ -102,11 +102,6 @@ def test_andon_diagnose_accepts_valid_values(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="gap: _build_andon_diagnose does not call _reject_unknown_keys, so an "
-    "unknown andon.diagnose key is accepted",
-)
 def test_andon_diagnose_rejects_unknown_key(tmp_path: Path) -> None:
     _rejects(
         tmp_path,
@@ -493,3 +488,46 @@ def scoped_cfg(tmp_path: Path):
 )
 def test_phase_passes_through(scoped_cfg, phase: str, repo: str, expected: bool) -> None:
     assert scoped_cfg.phase_passes_through(phase, repo) is expected
+
+
+# unknown keys and shapes ---------------------------------------------------
+
+
+def _unknown(tmp_path: Path, path: str, allowed: str, **sections: Any) -> None:
+    err = _rejects(tmp_path, f"unknown key(s) in {path}", code="CONFIG_UNKNOWN_KEY", **sections)
+    assert (err.hint or "").startswith("Allowed:")
+    assert allowed in (err.hint or "")
+
+
+def test_main_health_rejects_unknown_key(tmp_path: Path) -> None:
+    _unknown(
+        tmp_path, "observe.main_health", "timeout_seconds",
+        observe={"main_health": _health(bogus=1)},
+    )
+
+
+def test_observe_workflow_rejects_unknown_key(tmp_path: Path) -> None:
+    _unknown(
+        tmp_path, "observe.workflows[0]", "label_namespace",
+        observe={"workflows": [{"name": "w", "bogus": 1}]},
+    )
+
+
+def test_observe_workflow_own_namespace_item_is_also_checked(tmp_path: Path) -> None:
+    _unknown(
+        tmp_path, "observe.workflows[0]", "label_namespace",
+        observe={"workflows": [{"name": "issuesmith", "bogus": 1}]},
+    )
+
+
+def test_andon_auto_answer_rejects_unknown_key(tmp_path: Path) -> None:
+    _unknown(
+        tmp_path, "andon.auto_answer[0]", "max_per_issue",
+        andon={"auto_answer": [{"bogus": 1}]},
+    )
+
+
+@pytest.mark.parametrize("value", [5, "a/b"])
+def test_supported_repos_must_be_a_list(tmp_path: Path, value: Any) -> None:
+    err = _rejects(tmp_path, "supported_repos", supported_repos=value)
+    assert "expected a list" in (err.hint or "")
