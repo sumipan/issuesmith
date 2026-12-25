@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 
+from issuesmith.config import get_config
 from issuesmith.errors import InvalidValueError, IssuesmithError
 from issuesmith.targets import (
     AC_CONTRACT_HINT,
@@ -19,11 +20,21 @@ from issuesmith.targets import (
 ISSUE_REPO = "owner/host"
 
 
-def _ac(yaml_text: str) -> str:
-    return f"## Acceptance Criteria\n\n```yaml\n{yaml_text}```\n"
+def _ac(yaml_text: str) -> Callable[[], str]:
+    """Return a builder; the heading is read lazily so import never loads config."""
+
+    def build() -> str:
+        heading = get_config().sections["acceptance_criteria"]
+        return f"## {heading}\n\n```yaml\n{yaml_text}```\n"
+
+    return build
 
 
-CASES: list[tuple[str, dict[str, Any], str | None, str, str]] = [
+def _body(body: Any) -> str | None:
+    return body() if callable(body) else body
+
+
+CASES: list[tuple[str, dict[str, Any], Any, str, str]] = [
     ("meta-not-list", {"targets": "x"}, None,
      "metadata targets must be a list", METADATA_TARGETS_HINT),
     ("meta-empty", {"targets": []}, None,
@@ -53,7 +64,7 @@ IDS = [c[0] for c in CASES]
                          [c[1:] for c in CASES], ids=IDS)
 def test_malformed_targets_raise_invalid_value(meta, body, message, hint):
     with pytest.raises(InvalidValueError) as info:
-        targets_from_issue(meta, issue_repo=ISSUE_REPO, body=body)
+        targets_from_issue(meta, issue_repo=ISSUE_REPO, body=_body(body))
     exc = info.value
     assert isinstance(exc, IssuesmithError)
     assert isinstance(exc, ValueError)
@@ -66,7 +77,7 @@ def test_malformed_targets_raise_invalid_value(meta, body, message, hint):
 def test_malformed_targets_caught_as_value_error(meta, body):
     caught = False
     try:
-        targets_from_issue(meta, issue_repo=ISSUE_REPO, body=body)
+        targets_from_issue(meta, issue_repo=ISSUE_REPO, body=_body(body))
     except ValueError:
         caught = True
     assert caught
@@ -95,7 +106,7 @@ def test_ac_targets_contract_well_formed():
         "      paths_must_exist: [src/x.py]\n"
     )
     meta = {"target_repo": "a/main", "allow_paths": ["src/x.py"]}
-    assert targets_from_issue(meta, issue_repo=ISSUE_REPO, body=body) == [
+    assert targets_from_issue(meta, issue_repo=ISSUE_REPO, body=_body(body)) == [
         Target("a/main", "main", ("src/x.py",),
                {"paths_must_exist": ["src/x.py"]}, True),
     ]
