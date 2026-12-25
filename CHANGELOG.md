@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The repair step now rebases onto `origin/<base>` before calling the LLM, so it no longer loops on errors already fixed on the base. With `repair.push: true` it pushes with a lease on the remote commit seen before the rebase instead of a plain push.
 - A change-table path cell with text after the closing backtick (for example "`src/x.py` line 10") now yields the path inside the code span instead of a value with a stray backtick, so it no longer fails `change_table_scope`. The `fix_hint` now says to write only the path in the path cell.
 - The bundled develop line now sets `metrics.done_step: merge`, so `metrics leadtime` and `metrics rework` run on a freshly extracted line.
 - `metrics rework` and `metrics leadtime` runtime errors now use `error[CODE]:` / `hint:` on stderr, or one `{"error": ...}` object on stdout with `--json`. Invalid `--since` now exits 2 instead of 1.

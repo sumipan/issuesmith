@@ -440,7 +440,12 @@ def _push_failed(pushed: subprocess.CompletedProcess[str], what: str) -> Publish
     return PublishResult(status="PUSH_FAILED", stderr=err, exit_code=1)
 
 
-def push_branch(worktree: Path, branch: str) -> PublishResult | None:
+def push_branch(
+    worktree: Path,
+    branch: str,
+    *,
+    expected_remote_sha: str | None = None,
+) -> PublishResult | None:
     """Push ``branch`` with rebase-aware ``--force-with-lease`` (#3237).
 
     Plain pushes never raise: a failure after retries is returned as
@@ -452,7 +457,32 @@ def push_branch(worktree: Path, branch: str) -> PublishResult | None:
     non-fast-forward. When the remote tip is not an ancestor, push with
     ``--force-with-lease=<branch>:<remote_sha>`` so a concurrent unknown
     remote update is rejected (``PUSH_DIVERGED``) instead of overwritten.
+
+    ``expected_remote_sha`` lets the caller supply the lease from a remote commit it
+    saw earlier (for example before a rebase). When it is a string, the fetch and the
+    ancestor check are skipped and one push runs with
+    ``--force-with-lease=refs/heads/<branch>:<expected_remote_sha>``. The push succeeds
+    only while the remote branch is still at that commit, whether HEAD fast-forwards
+    it or is a rebase of it; an empty string requires that the branch does not exist
+    on the remote yet. Failures map to ``PUSH_DIVERGED`` (rejection) or ``PUSH_FAILED``.
+    With ``None`` (the default) the behaviour described above applies.
     """
+    if expected_remote_sha is not None:
+        pushed = _push_with_retry(
+            worktree,
+            f"--force-with-lease=refs/heads/{branch}:{expected_remote_sha}",
+            "-u",
+            "origin",
+            branch,
+        )
+        if pushed.returncode == 0:
+            return None
+        err = (pushed.stderr or pushed.stdout or "").strip() or (
+            f"git push --force-with-lease failed with exit {pushed.returncode}"
+        )
+        if any(marker in err for marker in _PUSH_REJECTED_MARKERS):
+            return PublishResult(status="PUSH_DIVERGED", stderr=err, exit_code=1)
+        return PublishResult(status="PUSH_FAILED", stderr=err, exit_code=1)
     # Explicit refspec: clones made with a single-branch fetch config
     # (``+refs/heads/main:refs/remotes/origin/main``, the default for the /var/tmp/<repo>
     # clones) never create ``origin/<branch>`` from a bare ``git fetch origin <branch>``, so

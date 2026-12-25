@@ -18,7 +18,10 @@ from issuesmith.andon import redesign_options
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import run_guarded_output
+from issuesmith.forge import get_forge
 from issuesmith.gates.worktree import count_commits_excluding_wip
+from issuesmith.verbs.publish import publish_branch
+from issuesmith.verbs.worktree import ensure_base_included
 
 _SUMMARY_MAX_LEN = 600
 _RepairOutcome = Literal["done", "gave_up", "unreadable", "process_failed"]
@@ -80,6 +83,51 @@ def _git_stderr_tail(proc: subprocess.CompletedProcess[str]) -> str:
     if len(err) > _ERR_TAIL_MAX:
         return err[-_ERR_TAIL_MAX:]
     return err
+
+
+def _remote_branch_sha(worktree_path: str, branch: str) -> str | None:
+    """Return the remote sha of *branch*, ``""`` when absent, ``None`` when unreadable."""
+    try:
+        proc = subprocess.run(
+            ["git", "ls-remote", "origin", f"refs/heads/{branch}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_GIT_TIMEOUT,
+            cwd=worktree_path,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    if proc.returncode != 0:
+        return None
+    out = proc.stdout.strip()
+    return out.split()[0] if out else ""
+
+
+def _current_branch(worktree_path: str) -> str:
+    try:
+        proc = subprocess.run(
+            ["git", "branch", "--show-current"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_GIT_TIMEOUT,
+            cwd=worktree_path,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return ""
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _push_failed_andon(detail: str) -> StepResult:
+    return StepResult(
+        status="andon",
+        andon=Andon(
+            kind="broken",
+            rule_id="repair.push_failed",
+            summary=f"repair push failed: {detail}",
+        ),
+    )
 
 
 def _restore_history(worktree_path: str, pre_head: str) -> str | None:
@@ -413,6 +461,29 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
 
     template = str(get_config().paths.template_dir / step.template)
     worktree_path = ctx.worktree_path or ctx.target_worktree_path or ""
+    origin_step = get_config().steps.get(ctx.repair_step_origin or "")
+    push_enabled = origin_step is not None and origin_step.repair.push and bool(worktree_path)
+
+    branch = ""
+    remote_sha: str | None = None
+    if push_enabled:
+        branch = ctx.branch or _current_branch(worktree_path)
+        if not branch:
+            return _push_failed_andon("no branch")
+        remote_sha = _remote_branch_sha(worktree_path, branch)
+
+    if worktree_path:
+        catch_up = ensure_base_included(
+            Path(worktree_path),
+            ctx.base_branch,
+            get_forge(),
+            int(ctx.issue_number),
+            stale_base_comment_template="",
+            caller_step=ctx.repair_step_origin or None,
+            discard_local_only=False,
+        )
+        if catch_up is not None:
+            return catch_up
 
     previous_commits = _get_previous_commits(worktree_path, ctx.base_branch)
     variables = [
@@ -495,38 +566,12 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             ),
         )
 
-    origin_id = ctx.repair_step_origin or ""
-    origin_step = get_config().steps.get(origin_id)
-    if origin_step is not None and origin_step.repair.push and worktree_path:
+    if push_enabled:
         try:
-            push_proc = subprocess.run(
-                ["git", "push", "origin", "HEAD"],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=120,
-                cwd=worktree_path,
-            )
+            publish_branch(Path(worktree_path), branch, expected_remote_sha=remote_sha)
         except subprocess.TimeoutExpired:
-            return StepResult(
-                status="andon",
-                andon=Andon(
-                    kind="broken",
-                    rule_id="repair.push_failed",
-                    summary="repair push failed: timeout",
-                ),
-            )
-        if push_proc.returncode != 0:
-            err_tail = (push_proc.stderr or push_proc.stdout or "").strip()
-            if len(err_tail) > 500:
-                err_tail = err_tail[-500:]
-            return StepResult(
-                status="andon",
-                andon=Andon(
-                    kind="broken",
-                    rule_id="repair.push_failed",
-                    summary=f"repair push failed: {err_tail}",
-                ),
-            )
+            return _push_failed_andon("timeout")
+        except RuntimeError as exc:
+            return _push_failed_andon(str(exc)[-500:])
 
     return StepResult(status="done")

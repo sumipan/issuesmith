@@ -14,15 +14,22 @@ from issuesmith.ops.publish import (
 )
 
 
-def publish_branch(repo_cwd: Path, branch: str, remote: str = "origin") -> None:
+def publish_branch(
+    repo_cwd: Path,
+    branch: str,
+    remote: str = "origin",
+    *,
+    expected_remote_sha: str | None = None,
+) -> None:
     """Push *branch* to *remote*, using force-with-lease when already published.
 
     Delegates to the rebase-aware push logic in ops.publish for the default
     "origin" remote; falls back to a plain push for non-origin remotes.
+    ``expected_remote_sha`` is passed to ``push_branch`` as the lease (origin only).
     """
     repo_cwd = Path(repo_cwd)
     if remote == "origin":
-        result = push_branch(repo_cwd, branch)
+        result = push_branch(repo_cwd, branch, expected_remote_sha=expected_remote_sha)
         if result is not None:
             raise RuntimeError(f"push failed [{result.status}]: {result.stderr}")
         return
