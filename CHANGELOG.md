@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The bundled develop line now sets `metrics.done_step: merge`, so `metrics leadtime` and `metrics rework` run on a freshly extracted line.
 - `metrics rework` and `metrics leadtime` runtime errors now use `error[CODE]:` / `hint:` on stderr, or one `{"error": ...}` object on stdout with `--json`. Invalid `--since` now exits 2 instead of 1.
 - `queue doctor` no longer prints `doctor ok` after `error[FAILED]` when the forge client cannot be built or the untracked check fails; the error now carries a hint and the exit code stays 1.
+- `issuesmith.cli.main` now reports an upstream `GhdagError` (for example a missing `GITHUB_TOKEN`) as `error[<CODE>]:` with exit 1 instead of a traceback; `fail()` exits 1 for a code not in `ERROR_EXIT`.
 
 ## 0.247.0 - 2026-12-25
 

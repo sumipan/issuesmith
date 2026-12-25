@@ -85,7 +85,7 @@ def fail(
     *,
     output_json: bool = False,
 ) -> int:
-    rc = ERROR_EXIT[code]
+    rc = ERROR_EXIT.get(code, 1)
     if output_json:
         print(
             json.dumps(

@@ -262,12 +262,12 @@ Integer values (list items, `queued_stale_minutes`, `api_min_remaining`) must be
 
 Commands routed through `issuesmith.cli` print usage errors to **stderr** in a machine-readable form:
 
-- The first line is `error[<CODE>]: <message>` where `<CODE>` is one of the [CLI error codes](#cli-error-codes).
+- The first line is `error[<CODE>]: <message>` where `<CODE>` is one of the [CLI error codes](#cli-error-codes), or a ghdag error code for upstream `GhdagError` failures.
 - When a fix is obvious, following lines use `hint: <text>` (for example a list of valid commands or options).
 - Invalid user input must not print a Python traceback.
 - `issuesmith --help` / `issuesmith -h` prints `_USAGE` on stdout and exits **0**. `issuesmith` with no arguments fails with `error[MISSING_ARGUMENT]` and a `hint:` listing the commands (exit **2**).
 
-`IssuesmithError` (`issuesmith.errors`) carries a `code` from the same vocabulary; handlers map it through `fail()` so stderr matches the [CLI error codes](#cli-error-codes) table.
+`IssuesmithError` (`issuesmith.errors`) carries a `code` from the same vocabulary; handlers map it through `fail()` so stderr matches the [CLI error codes](#cli-error-codes) table. `GhdagError` failures that reach `issuesmith.cli.main` use the same `error[<CODE>]:` / `hint:` / `--json` shape with ghdag's own `code`; `fail()` exits **1** for any code not in `ERROR_EXIT`.
 
 Module-level parsers under `issuesmith.cli` and dedicated modules (`queue`, `engine`, `metrics rework`, `metrics leadtime`, `publish`, `version-bump`, `labels`, `andon`, `config`, `lanes`, `observe`, `doctor`, …) use this contract on usage mistakes. `gh` runs its own ready-label and `--repo` checks through the contract, then forwards everything else to `ghdag.github_cli`, whose usage errors keep ghdag's stderr shapes. When `ISSUESMITH_READ_ONLY` is set, disallowed commands fail with `error[READ_ONLY]` (exit **1**).
 
@@ -656,7 +656,7 @@ Logs, exception messages, CLI help and violation text stay English and are not p
 
 ### CLI error codes
 
-Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes exit **2**, failures exit **1**. Runtime failures raised as `IssuesmithError` use the same `code` values where applicable.
+Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes exit **2**, failures exit **1**. Runtime failures raised as `IssuesmithError` use the same `code` values where applicable. `GhdagError` failures from upstream keep ghdag's own `code`, and `fail()` exits **1** for any code not in `ERROR_EXIT`.
 
 | Code | Exit | When |
 |---|---|---|

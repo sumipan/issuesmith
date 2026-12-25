@@ -9,6 +9,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Sequence
 
+from ghdag import GhdagError
+
 from issuesmith import env as env_vars
 from issuesmith.cli_errors import ERROR_EXIT, ContractParser, fail, unknown_command_hint
 from issuesmith.errors import IssuesmithError
@@ -1311,7 +1313,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
     try:
         rc = handler(rest)
-    except IssuesmithError as exc:
+    except GhdagError as exc:
         rc = fail(
             exc.code,
             exc.message,
