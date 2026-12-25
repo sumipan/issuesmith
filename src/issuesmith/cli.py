@@ -1287,6 +1287,53 @@ _HANDLERS = {
 }
 
 
+_COMMAND_USAGE: dict[str, str] = {
+    "comments": """\
+usage: issuesmith comments
+
+Reads a JSON object from stdin.
+""",
+    "context": """\
+usage: issuesmith context <issue_number>
+""",
+    "dispatch": """\
+usage: issuesmith dispatch <step_id> [key=value ...]
+""",
+    "gh": """\
+usage: issuesmith gh <gh-args...>
+
+Arguments are passed through to ghdag.github_cli.
+""",
+    "main-health": """\
+usage: issuesmith main-health
+
+Runs observe.main_health.command on the base branch and writes state.
+Takes no arguments.
+""",
+    "mcp": """\
+usage: issuesmith mcp
+
+Stdio MCP server. Takes no arguments.
+""",
+    "metrics": """\
+usage: issuesmith metrics <subcommand> ...
+
+subcommands:
+  rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
+  leadtime [--since YYYY-MM-DD] [--issue N] [--json]
+""",
+    "tier": """\
+usage: issuesmith tier <step> ...
+
+Arguments are passed on to the step's tier checker.
+""",
+    "verify": """\
+usage: issuesmith verify <step> <issue>
+       issuesmith verify <step> [<issue>] --body-file <file> [--labels-file <file>] [--prev-report <file>] [--json]
+""",
+}
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
@@ -1313,6 +1360,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "report the finding instead of running it",
             )
         )
+    if rest and rest[0] in {"-h", "--help"} and cmd in _COMMAND_USAGE:
+        print(_COMMAND_USAGE[cmd], end="")
+        raise SystemExit(0)
     try:
         rc = handler(rest)
     except GhdagError as exc:

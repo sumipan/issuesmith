@@ -176,7 +176,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 
 `version-bump` prints `VERSION_BUMP_TYPE` and `VERSION_BUMP_REASON`, then commits `chore: bump version to <new>`. It bumps Y (minor) when the diff adds or removes a public `def` / `class`, an `__all__` entry or a `[project.scripts]` / entry-point key, or when a commit carries a Conventional Commits breaking marker (`type!:` or `BREAKING CHANGE:`); otherwise it bumps Z (patch). It never changes X (major). When `CHANGELOG.md` has a non-empty `## Unreleased` section, the bump inserts the new release heading under it, so the Unreleased entries become the release notes of the bumped version (`ops.version_bump.fold_unreleased`).
 
-Some commands (`mcp`, `metrics`, `tier`, `verify`, `comments`, `context`, `dispatch`, `gh`) treat `--help` as an ordinary argument rather than printing usage; the authoritative command list is `_HANDLERS` and the subcommand tables below, not per-command `--help`.
+Every top-level command accepts `--help` / `-h` and prints its usage without side effects. Help for nested subcommands (for example `metrics rework --help`) is not covered.
 
 ### MCP (read-only tools)
 
