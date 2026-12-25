@@ -2730,7 +2730,7 @@ def _cmd_enqueue(args: argparse.Namespace) -> int:
             force=bool(args.force),
         )
     except QueueValidationError as exc:
-        return fail("INVALID_VALUE", str(exc))
+        return fail("INVALID_VALUE", str(exc), exc.hint)
     parked = bool(result.waiting_deps)
     message = result.message
     try:
@@ -3210,7 +3210,11 @@ def _cmd_dequeue(args: argparse.Namespace) -> int:
     snap = store.snapshot()
     waiting_ids = {entry.request_id for entry in snap.waiting_deps}
     if request_id not in snap.active_order and request_id not in waiting_ids:
-        return fail("NOT_FOUND", f"request {request_id} is not queued")
+        return fail(
+            "NOT_FOUND",
+            f"request {request_id} is not queued",
+            "run 'issuesmith queue status' to list the queued request ids",
+        )
 
     req = store.effective_request(snap, request_id)
     issue_num = req.issue if req is not None else None

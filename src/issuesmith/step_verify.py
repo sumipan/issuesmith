@@ -269,14 +269,22 @@ def _read_body_file_labels(body_file: str, labels_file: str | None) -> tuple[str
 
     body_path = Path(body_file)
     if not body_path.exists():
-        return fail("NOT_FOUND", f"body file {body_file!r} does not exist")
+        return fail(
+            "NOT_FOUND",
+            f"body file {body_file!r} does not exist",
+            "check the path passed to --body-file; write the Issue body to that file first",
+        )
 
     body = body_path.read_text(encoding="utf-8")
     labels: list[str] = []
     if labels_file is not None:
         labels_path = Path(labels_file)
         if not labels_path.exists():
-            return fail("NOT_FOUND", f"labels file {labels_file!r} does not exist")
+            return fail(
+                "NOT_FOUND",
+                f"labels file {labels_file!r} does not exist",
+                "check the path passed to --labels-file, or drop --labels-file",
+            )
         labels = [
             line.strip()
             for line in labels_path.read_text(encoding="utf-8").splitlines()
@@ -290,21 +298,36 @@ def _validate_verify_cli_args(args: argparse.Namespace) -> int | None:
 
     if args.body_file is None:
         if args.labels_file is not None:
-            return fail("INVALID_VALUE", "--labels-file requires --body-file")
+            return fail(
+                "INVALID_VALUE",
+                "--labels-file requires --body-file",
+                "add --body-file PATH, or drop --labels-file when verifying an Issue by number",
+            )
         if args.json:
-            return fail("INVALID_VALUE", "--json requires --body-file")
+            return fail(
+                "INVALID_VALUE",
+                "--json requires --body-file",
+                "add --body-file PATH, or drop --json when verifying an Issue by number",
+            )
         if args.issue_number is None:
             return fail(
                 "MISSING_ARGUMENT",
                 "the following arguments are required: issue_number",
+                "run 'issuesmith verify <step> ISSUE_NUMBER' or "
+                "'issuesmith verify <step> --body-file PATH'",
             )
         return None
     if args.dry_run:
-        return fail("INVALID_VALUE", "--dry-run cannot be used with --body-file")
+        return fail(
+            "INVALID_VALUE",
+            "--dry-run cannot be used with --body-file",
+            "drop --dry-run; --body-file never writes to the Issue",
+        )
     if not args.apply_deterministic:
         return fail(
             "INVALID_VALUE",
             "--no-apply-deterministic cannot be used with --body-file",
+            "drop --no-apply-deterministic; it only applies when verifying an Issue by number",
         )
     return None
 
