@@ -206,45 +206,54 @@ The environment variables `ISSUESMITH_QUEUE_DIR`, `METRICS_JSONL_PATH` and `AGEN
 
 ## CLI Reference
 
-Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` console script. Top-level commands are exactly the keys of `issuesmith.cli._HANDLERS`. With no arguments, `issuesmith` prints a hint listing command names and exits with a usage error.
+Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` console script. The table lists every top-level command; `issuesmith` with no arguments prints the same names as a hint and exits 2. Every command and nested subcommand accepts `--help` / `-h`, prints usage and exits 0.
 
 | Command | Description |
 |---|---|
-| `context` | ghdag context hook: Issue YAML metadata and step context |
-| `gate-preflight` | Run a declared rule-class gate against an Issue body (`--gate`, `--body-file`) |
-| `verify <step_id>` | Deterministic verify for a step with `steps.<id>.verify: design_doc` (`VERIFY_RECOVERY:` markers; `--prev-report FILE` adds oscillation detection) |
+| `context <issue_number>` | ghdag context hook: Issue YAML metadata and step context |
+| `gate-preflight (--gate G \| --step S) --body-file F [--labels-file F]` | Run a declared rule-class gate (`--gate`) or the Issue gates of `steps.<id>.requires` (`--step`) against an Issue body |
+| `verify <step_id> [<issue>] [--body-file F] [--labels-file F] [--prev-report F] [--json]` | Deterministic verify for a step with `steps.<id>.verify: design_doc` (`VERIFY_RECOVERY:` markers; `--prev-report` adds oscillation detection) |
 | `queue <subcommand>` | Request queue (see [queue](#queue-subcommands)) |
-| `deps` | Extract and check Issue dependencies |
+| `deps check <issue>` | Extract and check Issue dependencies |
 | `tier <step_id>` | Pick light or heavy model tier when `steps.<id>.tier` is set (`design_doc` or `pr_diff`) |
-| `comments` | Pipeline comment filter |
-| `gh` | Issue / PR helpers on the ghdag forge client, with label and target guards (does not shell out to the `gh` CLI) |
+| `comments` | Pipeline comment filter (reads a JSON object from stdin) |
+| `gh <gh-args...>` | Issue / PR helpers on the ghdag forge client, with label and target guards (does not shell out to the `gh` CLI) |
 | `engine <subcommand>` | LLM role switcher and runner (see [engine](#engine-subcommands)) |
-| `dispatch` | Live re-render runner for shell step bodies |
+| `dispatch <step_id> [key=value ...]` | Live re-render runner for shell step bodies |
 | `publish --issue N --branch B --base B --worktree W --repo R --issue-repo R [--allow-paths A] [--target-count N]` | Push the branch, run the version bump and open the PR |
 | `labels reconcile [--fix] [--json]` | Report (or fix) managed-label divergences on all open Issues |
-| `doctor` | Runtime environment health check |
+| `labels reset <issue>` | Reset the managed labels of one Issue |
+| `doctor [--json]` | Runtime environment health check |
 | `version-bump --worktree W --base B` | Deterministic `pyproject.toml` bump and CHANGELOG fold (see below) |
-| `resume <issue> --from <step>` / `resume <issue> --phase <phase>` / `resume <issue> --rebuild` | Resume a workflow; `--workflow`, `--handler`, `--mark-done STEP` (repeatable) and `--force` apply to `--from` |
-| `andon <subcommand>` | Andon commands (see [andon](#andon-subcommands)) |
+| `resume <issue> (--from STEP \| --phase PHASE \| --rebuild) [--workflow W] [--handler H] [--mark-done STEP] [--force]` | Resume a workflow; `--workflow`, `--handler`, `--mark-done` (repeatable) and `--force` apply to `--from` |
+| `andon list [--all] [--json]` | List open (unanswered) andons; `--json` adds `raised_at` and `notes` |
+| `andon answer <andon-id> <action> [--by human\|agent] [--via V] [--via-job J]` | Post the answer, remove the label and call the resume hook. An action that would resume from a step whose upstream has not succeeded is refused (non-zero exit, alternatives printed) and the andon stays open; `actions[]` of `andon list --json` offers `resume_from_<root failed step>` instead. For a `repair_limit` andon it recommends `resume_from_<nearest upstream step with a template>` (`implement` on the develop line) |
+| `andon auto-answer [--apply] [--json]` | Plan (or apply) the `andon.auto_answer` rules |
+| `andon diagnose [--apply] [--json]` | Plan (or apply) deterministic diagnosis bundling and triggers |
 | `convert-to-milestone <issue> [--dry-run]` | Move an Issue that entered the develop path back to the milestone path |
-| `milestone <subcommand>` | Milestone chain (see [milestone](#milestone-subcommands)) |
-| `config <subcommand>` | `config show`, `config schema`, `config extract-line` (see [Configuration](#configuration)) |
+| `milestone status <parent> [--json]` | Show the milestone chain status |
+| `milestone resume <parent>` | Resume milestone chain progress |
+| `milestone consolidate <child> --into <sibling>` | Mark a child as consolidated into a sibling so the chain treats it as merged when the sibling merges |
+| `config show` / `config schema` | Print the resolved configuration / its schema (see [Configuration](#configuration)) |
+| `config extract-line <line_name> <dest_dir>` | Extract a bundled line configuration into a directory |
 | `observe [--apply] [--json]` | Collect observe events; `--apply` also runs the policy actions |
-| `lanes check [--apply] [--json] [--out PATH]` | Lane ledger planning (see [lanes](#lanes-subcommands)) |
+| `lanes check [--apply] [--json] [--out PATH]` | Plan slots, candidates, enqueues and escalations per lane from the ledger at `paths.lanes` (an error when unset or invalid); `--apply` enqueues the plan (skipped while the GitHub API budget is low) |
 | `metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]` | Rework report from `paths.metrics` and an optional ghdag audit JSONL; `--since` uses `timezone` |
 | `metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]` | Lead-time and wait metrics from queue and execution logs for a period |
 | `preexisting-failures list [--json]` | Tests recorded as failing on the base branch (`issuesmith-preexisting-failures.jsonl` next to `paths.exec_jsonl`), newest first |
-| `main-health` | Run `observe.main_health.command` on the base branch; writes `issuesmith-main-health.json` and command log `issuesmith-main-health.log` next to queue state |
+| `main-health` | Run `observe.main_health.command` on the base branch; writes `issuesmith-main-health.json` and `issuesmith-main-health.log` next to queue state |
 | `tick --all` | One pass over the current line and every `line_configs` line: queue tick, observe --apply, andon auto-answer --apply, lanes check --apply (when `paths.lanes` is set) and main-health, each in a child process |
+| `rehearse check-steps [--config PATH] [--json]` | Rehearse the `check_of` step flows against a temporary forge and worktree with pass and fail scenarios; exits 1 when a scenario does not match |
 | `mcp` | Stdio MCP server with read-only tools (see [MCP tools](#mcp-read-only-tools)) |
 
-`version-bump` prints `VERSION_BUMP_TYPE` and `VERSION_BUMP_REASON`, then commits `chore: bump version to <new>`. It bumps Y (minor) when the diff adds or removes a public `def` / `class`, an `__all__` entry or a `[project.scripts]` / entry-point key, or when a commit carries a Conventional Commits breaking marker (`type!:` or `BREAKING CHANGE:`); otherwise it bumps Z (patch). It never changes X (major). When `CHANGELOG.md` has a non-empty `## Unreleased` section, the bump inserts the new release heading under it, so the Unreleased entries become the release notes of the bumped version (`ops.version_bump.fold_unreleased`).
+`version-bump` prints `VERSION_BUMP_TYPE` and `VERSION_BUMP_REASON`, then commits `chore: bump version to <new>`. It bumps Y (minor) for a public `def` / `class`, `__all__` or entry-point change, or a breaking commit marker (`type!:`, `BREAKING CHANGE:`); otherwise Z (patch); never X.
+A non-empty `## Unreleased` section in `CHANGELOG.md` becomes the release notes of the bumped version.
 
-Every top-level command accepts `--help` / `-h` and prints its usage without side effects. Help for nested subcommands (for example `metrics rework --help`) is not covered.
+Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow` (`issuesmith`). Any other key, a non-integer list item, a non-list `hold` / `backlog` / `high` / lane value or broken YAML makes `load_ledger` raise `ConfigError` naming the key path.
 
 ### MCP (read-only tools)
 
-`issuesmith mcp` speaks newline-delimited JSON-RPC on stdio. Tool names come from `issuesmith.operations.OPERATIONS`:
+`issuesmith mcp` speaks newline-delimited JSON-RPC on stdio. The tools are the entries of `issuesmith.operations.OPERATIONS` that declare an MCP tool:
 
 | Tool | CLI equivalent |
 |---|---|
@@ -255,72 +264,36 @@ Every top-level command accepts `--help` / `-h` and prints its usage without sid
 | `issuesmith_metrics_leadtime` | `metrics leadtime --since … --json` |
 | `issuesmith_preexisting_failures` | `preexisting-failures list --json` |
 
-### `andon` subcommands
-
-| Subcommand | Description |
-|---|---|
-| `andon list [--all] [--json]` | List open (unanswered) andons; `--json` adds `raised_at` and `notes` |
-| `andon answer <andon-id> <action> [--by human\|agent]` | Post the answer, remove the label and call the resume hook. If the action would resume from a step whose upstream has not succeeded, the answer is refused (non-zero exit, alternatives printed) and the andon stays open; `andon list --json` `actions[]` offers `resume_from_<root failed step>` instead. For a `repair_limit` andon, `actions[]` recommends `resume_from_<nearest upstream step with a template>` (`implement` on the develop line), because resuming the failed step re-checks unchanged code |
-| `andon auto-answer [--apply] [--json]` | Plan (or apply) the `andon.auto_answer` rules |
-| `andon diagnose [--apply] [--json]` | Plan (or apply) deterministic diagnosis bundling and triggers |
-
 ### `engine` subcommands
 
 | Subcommand | Description |
 |---|---|
 | `engine show [--json]` | Print the effective engine and model per role |
-| `engine check` | Validate commands, models and workflow drift |
+| `engine check [--json]` | Validate commands, models and workflow drift |
 | `engine clear <engine> [--kind {budget,failure,manual,drain}]` | Clear quota pause sources for an engine (all kinds when `--kind` is omitted) |
-| `engine switch <role> <engine> [--model M] [--light-model M]` | Switch one role (`design` or `implementation`) |
+| `engine switch <role> <engine> [--model M] [--light-model M]` | Switch one role (`design`, `implementation` or `review`) |
 | `engine run-guarded <role> <template> --failure-status S [--cwd D] [--tier T] [--success S] [--emit-status S] [--requires-step ID] [vars...]` | Run an LLM template, then evaluate the step's `requires` gates |
-| `engine run-verified <role> <template> --failure-status S --verify V --recover R [--max-loops N] [--recover-tier T] [--skip-verify-on S] ...` | Run with a verify / recover loop (`--max-loops` default 2, `--recover-tier` default `light`) |
-| `engine run` / `engine exec` / `engine resolve` | Internal dispatch helpers (hidden from `--help`) |
+| `engine run-verified <role> <template> --failure-status S --verify V --recover R [--max-loops N] [--recover-tier T] [--skip-verify-on S] [--cwd D] [--tier T] [--success S] [--emit-status S] [vars...]` | Run with a verify / recover loop (`--max-loops` default 2, `--recover-tier` default `light`) |
 
-`--tier` takes `light` or `heavy`. A step without a `module` runs as `engine run-guarded --requires-step <step_id>`. Pipeline stdout status uses ghdag reply blocks; see [Pipeline status (ghdag reply blocks)](#pipeline-status-ghdag-reply-blocks).
-
-The `implementation` role does not pass `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_REPOSITORIES`, or `GITHUB_REPOSITORY` into the LLM child process. Order templates may read the issue design from a file via `${issue_body_file}` when the engine supplies that variable.
+`engine run`, `engine exec` and `engine resolve` are internal dispatch helpers. `--tier` takes `light` or `heavy`. A step without a `module` runs as `engine run-guarded --requires-step <step_id>`; its stdout status uses ghdag reply blocks (see [Pipeline status](#pipeline-status-ghdag-reply-blocks)). The `implementation` role does not pass `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_REPOSITORIES` or `GITHUB_REPOSITORY` into the LLM child process. Order templates may read the issue design from `${issue_body_file}` when the engine supplies it.
 
 ### `queue` subcommands
 
-The queue files are located by `paths.queue`, `paths.queue_state` and `paths.queue_lock` in `issuesmith.yaml`; `ISSUESMITH_CONFIG` selects a different config file.
+The queue files are located by `paths.queue`, `paths.queue_state` and `paths.queue_lock`; `ISSUESMITH_CONFIG` selects a different config file.
 
 | Subcommand | Description |
 |---|---|
-| `queue enqueue --issue N --phase P --source S --actor-kind {human,automation} --priority {high,normal,low} --requested-by X [--force]` | Queue an Issue for a configured phase |
+| `queue enqueue --issue N --phase {design,split,develop} --source S --actor-kind {human,automation} --priority {high,normal,low} --requested-by X [--force]` | Queue an Issue for a configured phase |
 | `queue tick [--seed PATH]` | Triage and dispatch queued requests |
-| `queue status [--json]` | Show queue state including `blocks[]` (scope, kind, reason, until, set_by); `--json` also emits a dispatch `plan` snapshot; each active request line shows its recorded wait reason (`wait=<label>`), with the minutes left for the settle wait |
-| `queue doctor [--json]` | Report untracked in-flight Issues and stale in_flight entries of finished Issues; when the forge client cannot be built or the untracked check fails, it prints `error[FAILED]` with a hint and exits 1 without `doctor ok` |
+| `queue status [--json]` | Show queue state including `blocks[]` (scope, kind, reason, until, set_by); `--json` also emits a dispatch `plan` snapshot; each active request line shows its recorded wait reason (`wait=<label>`) |
+| `queue doctor [--json]` | Report untracked in-flight Issues and stale in_flight entries of finished Issues; if the forge client cannot be built it prints `error[FAILED]` and exits 1 |
 | `queue unblock [--kind K] [--scope S]` | Remove matching entries from `blocks[]` |
 | `queue dequeue --request-id ID [--reason R]` | Remove a request |
-| `queue audit` | Check queue store integrity |
-| `queue migrate [--dry-run]` | Convert the legacy `halt`, `halt_reason`, `halt_scope`, `halt_event` keys of the queue state file into one `blocks[]` entry and remove them; `--dry-run` prints the change and writes nothing |
-| `queue release --issue N [--json]` | Remove an in-flight entry of any role when its DAG is not running (recovery only). Running labels may remain; the next tick will not re-register the issue until its DAG is running again. |
+| `queue audit [--json]` | Check queue store integrity |
+| `queue migrate [--dry-run]` | Convert the legacy `halt*` keys of the queue state file into one `blocks[]` entry; `--dry-run` writes nothing |
+| `queue release --issue N [--json]` | Remove an in-flight entry of any role when its DAG is not running (recovery only); the next tick will not re-register the issue until its DAG is running again |
 
-During `queue tick`, dispatch respects configured `concurrency`, lane `in_flight` caps, and `pipeline_not_idle`; it does not block the next dispatch until a prior Issue reaches a terminal label.
-
-The night-queue seed file (`paths.seed`, default `configs/night-queue.yaml`) may set `window.start`, `window.end`, and `window.extra_sources`. Automation requests whose `source` is `night-queue`, `night-queue-seed`, or listed in `extra_sources` dispatch only inside that window; other automation sources are not window-gated unless listed there.
-
-### `lanes` subcommands
-
-`lanes` reads the ledger at `paths.lanes` and exits with an error when that key is not set or the ledger is invalid.
-
-| Subcommand | Description |
-|---|---|
-| `lanes check [--apply] [--json] [--out PATH]` | Plan slots, candidates, enqueues and escalations per lane; `--apply` enqueues the plan (skipped while the GitHub API budget is low) |
-
-Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow`. Any other top-level key makes `load_ledger` raise `ConfigError`.
-
-Integer values (list items, `queued_stale_minutes`, `api_min_remaining`) must be integers or decimal strings. `hold`, `backlog`, `high` and each lane value must be lists. A bad value, or broken YAML, makes `load_ledger` raise `ConfigError` naming the key path.
-
-`lanes check --json` top-level keys: `slots`, `candidates`, `enqueue`, `escalations`, `waits`, `halt`, `lane_status`, `in_flight`, `held`, `queued`, `queued_reasons`, `api_remaining`, `api_low`, `has_work`, `generated_at`. Each `candidates` row includes `lane`, `issue`, `phase`, `depth`, `priority`. Each `enqueue` row includes `lane`, `issue`, `phase`, `engine`, `priority`.
-
-### `milestone` subcommands
-
-| Subcommand | Description |
-|---|---|
-| `milestone status <parent>` | Show the milestone chain status |
-| `milestone resume <parent>` | Resume milestone chain progress |
-| `milestone consolidate <child> --into <sibling>` | Mark a child as consolidated into a sibling so the chain treats it as merged when the sibling merges |
+`queue tick` respects `concurrency`, lane `in_flight` caps and `pipeline_not_idle`. Automation requests whose `source` is `night-queue`, `night-queue-seed` or listed in the seed file's `window.extra_sources` (`paths.seed`, default `configs/night-queue.yaml`) dispatch only inside `window.start` / `window.end`; other automation sources are not window-gated.
 
 ## Public API
 
@@ -373,15 +346,24 @@ Gate ids in `GATE_REGISTRY` (usable in `steps.*.requires`). `input_kind` is the 
 
 ## Error Reference
 
+### Output contract
+
+Commands routed through `issuesmith.cli` print errors to **stderr** (or as `{"error": {"code", "message", "hint"}}` on stdout with `--json`). Invalid user input never prints a Python traceback.
+The first line is `error[<CODE>]: <message>`; when a fix is obvious, `hint: <text>` lines follow (for example the valid commands or options). `issuesmith --help` prints the usage on stdout and exits 0. `gh` forwards everything except its own ready-label and `--repo` checks to `ghdag.github_cli`, which keeps ghdag's stderr shapes.
+
+#### Pipeline status (ghdag reply blocks)
+
+LLM steps, `engine run-guarded`, `engine run-verified` and workflow `dispatch` finish **stdout** with one top-level ghdag reply block (fenced `ghdag` code): `status: ok` / `status: failed` with `code:` (for example `IMPL_DONE`, `CP2_FAIL`), or `status: wait_quota` with `engines:` and optional `after:`.
+
 ### CLI error codes
 
-Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes exit **2**, failures exit **1**. Runtime failures raised as `IssuesmithError` use the same `code` values where applicable. `GhdagError` failures from upstream keep ghdag's own `code`, and `fail()` exits **1** for any code not in `ERROR_EXIT`.
+Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps ghdag's own `code`; `fail()` takes the exit status from this table and exits 1 for a code not in it.
 
 | Code | Exit | When |
 |---|---|---|
 | `UNKNOWN_COMMAND` | 2 | Unknown command or subcommand name |
 | `UNKNOWN_ARGUMENT` | 2 | Undeclared option or extra positional argument |
-| `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted subcommand) |
+| `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted command or subcommand) |
 | `INVALID_VALUE` | 2 | Value shape is wrong (for example a non-integer Issue number) |
 | `NOT_FOUND` | 1 | Named object does not exist (andon, body file, config file, queue entry, …) |
 | `CONFIG_ERROR` | 1 | Resolved configuration fails validation |
@@ -393,89 +375,46 @@ Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes 
 
 ### Exception types
 
-| Type | Module | Base | Code | Exit | Raised when |
-|---|---|---|---|---|---|
-| `AcContractError` | `issuesmith.ac_contract` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The acceptance-criteria YAML contract exists but cannot be parsed as a mapping |
-| `AutoFixIncomplete` | `issuesmith.repair` | `IssuesmithError, Exception` | `FAILED` | 1 | A gate's `fix()` ran but violations remain |
-| `ChildPlanError` | `issuesmith.verbs.children` | `IssuesmithError, RuntimeError` | `INVALID_VALUE` | 2 | Child-plan validation or creation failed with structured violations |
-| `CommandStartError` | `issuesmith.gates.command` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The configured lint/tests command or `python_bin_command` launcher could not be started |
-| `ConfigError` | `issuesmith.config` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | Invalid `issuesmith.yaml` section, language pack, gate or predicate reference; missing `phases:` or `phases[].handler`; a step in two phases; `review` gate without `steps.<id>.review` |
-| `ContextHookError` | `issuesmith.context_hook` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | Issue YAML metadata failed security validation before ghdag context-hook template expansion |
-| `DerivedAllowPathsError` | `issuesmith.pr_scope` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | `derived_allow_paths_from_result` finds malformed entries |
-| `GateBuildError` | `issuesmith.gates` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | A gate cannot be built from its `GateBuildContext` |
-| `GateMaterializationError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The temporary `origin/<base>` worktree for gate checks could not be created |
-| `GrepError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | `git grep` for acceptance-contract `greps_must_be_empty` failed with a non-zero exit other than 1 (no matches) |
-| `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | User-facing input or CLI argument value is invalid; malformed metadata or acceptance criteria `targets` in an Issue body (`issuesmith.targets`) |
-| `IssuesmithError` | `issuesmith.errors` | `GhdagError` | `FAILED` (default; a `code=` argument overrides it) | from `code` | CLI or runtime failure with a structured `code`, `message`, and optional `hint` |
-| `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | Label projection failed after `project_issue(..., raise_on_error=True)` |
-| `LabelWriteForbidden` | `issuesmith.contract` | `IssuesmithError, RuntimeError` | `CONFLICT` | 1 | A step wrote labels while `label_write_guard` is `enforce` |
-| `MainHealthError` | `issuesmith.observe.main_health` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The base-branch health check could not run (git, worktree, timeout); state is not updated |
-| `ProposalError` | `issuesmith.diagnose` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The andon diagnosis proposal (LLM output) fails deterministic validation |
-| `QueueValidationError` | `issuesmith.queue_store` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | Invalid queue request input |
-| `QueueStateBrokenError` | `issuesmith.queue_store` | `ConfigError` | `CONFIG_ERROR` | 1 | The queue state file exists but cannot be read, is not UTF-8, is not JSON, or its top level is not an object; the file is not rewritten |
-| `QueueStateLegacyError` | `issuesmith.queue_store` | `ConfigError` | `CONFIG_ERROR` | 1 | Legacy `halt*` keys in the queue state file |
-| `RetrySignal` | `issuesmith.contract` | `RuntimeError` | - | - | Rate limit or quota pause: dispatch writes a `status: wait_quota` reply block and ghdag keeps the task pending; not a step failure |
-| `SplitPlanError` | `issuesmith.milestone` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The milestone split plan fails validation (carries `violations`) |
-| `TargetChecksError` | `issuesmith.target_checks` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | `.issuesmith/checks.yaml` in the target repository is invalid |
-| `TargetSetupError` | `issuesmith.target_checks` | `CommandStartError` | `FAILED` (inherited) | 1 | A declared setup command failed or its stamp file could not be resolved |
-| `WorktreeError` | `issuesmith.worktree` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | Worktree preparation failed |
+| Type | Module | Bases | Code | Raised when |
+|---|---|---|---|---|
+| `AcContractError` | `issuesmith.ac_contract` | `IssuesmithError, ValueError` | `INVALID_VALUE` | The acceptance-criteria YAML contract exists but cannot be parsed as a mapping |
+| `AndonNotFoundError` | `issuesmith.andon` | `IssuesmithError, KeyError` | `NOT_FOUND` | No unanswered andon has the given id |
+| `AutoFixIncomplete` | `issuesmith.repair` | `IssuesmithError, Exception` | `FAILED` | A gate's `fix()` ran but violations remain |
+| `ChildPlanError` | `issuesmith.verbs.children` | `IssuesmithError, RuntimeError` | `INVALID_VALUE` | Child-plan validation or creation failed with structured violations |
+| `CommandStartError` | `issuesmith.gates.command` | `IssuesmithError, RuntimeError` | `FAILED` | The configured lint/tests command or `python_bin_command` launcher could not be started |
+| `ConfigError` | `issuesmith.config` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | Invalid `issuesmith.yaml` section, language pack, gate or predicate reference; missing `phases:` or `phases[].handler`; a step in two phases; `review` gate without `steps.<id>.review`. A `code=` argument overrides the default (for example `CONFIG_UNKNOWN_GATE`) |
+| `ContextHookError` | `issuesmith.context_hook` | `IssuesmithError, ValueError` | `INVALID_VALUE` | Issue YAML metadata failed security validation before context-hook template expansion |
+| `DerivedAllowPathsError` | `issuesmith.pr_scope` | `IssuesmithError, ValueError` | `INVALID_VALUE` | `derived_allow_paths_from_result` finds malformed entries |
+| `GateBuildError` | `issuesmith.gates` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | A gate cannot be built from its `GateBuildContext` |
+| `GateMaterializationError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | The temporary `origin/<base>` worktree for gate checks could not be created |
+| `GrepError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | `git grep` for `greps_must_be_empty` failed with a non-zero exit other than 1 (no matches) |
+| `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | A user-facing input or CLI argument value is invalid; malformed metadata or `targets` in an Issue body |
+| `IssuesmithError` | `issuesmith.errors` | `GhdagError` | `FAILED` | CLI or runtime failure with a structured `code`, `message` and optional `hint`; a `code=` argument overrides the default |
+| `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | Label projection failed after `project_issue(..., raise_on_error=True)` |
+| `LabelWriteForbidden` | `issuesmith.contract` | `IssuesmithError, RuntimeError` | `CONFLICT` | A step wrote labels while `label_write_guard` is `enforce` |
+| `MainHealthError` | `issuesmith.observe.main_health` | `IssuesmithError, RuntimeError` | `FAILED` | The base-branch health check could not run (git, worktree, timeout); state is not updated |
+| `ProposalError` | `issuesmith.diagnose` | `IssuesmithError, ValueError` | `INVALID_VALUE` | The andon diagnosis proposal (LLM output) fails deterministic validation |
+| `QueueStateBrokenError` | `issuesmith.queue_store` | `ConfigError` | `CONFIG_ERROR` | The queue state file exists but is unreadable, not UTF-8, not JSON, or its top level is not an object; it is not rewritten |
+| `QueueStateLegacyError` | `issuesmith.queue_store` | `ConfigError` | `CONFIG_ERROR` | Legacy `halt*` keys in the queue state file |
+| `QueueValidationError` | `issuesmith.queue_store` | `IssuesmithError, ValueError` | `INVALID_VALUE` | Invalid queue request input |
+| `ResumeBlockedError` | `issuesmith.andon` | `IssuesmithError, ValueError` | `FAILED` | An andon answer would resume from a step whose upstream has not succeeded |
+| `RetrySignal` | `issuesmith.contract` | `RuntimeError` | - | Rate limit or quota pause: dispatch writes a `status: wait_quota` reply block and ghdag keeps the task pending |
+| `SplitPlanError` | `issuesmith.milestone` | `IssuesmithError, ValueError` | `INVALID_VALUE` | The milestone split plan fails validation (carries `violations`) |
+| `TargetChecksError` | `issuesmith.target_checks` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | `.issuesmith/checks.yaml` in the target repository is invalid |
+| `TargetSetupError` | `issuesmith.target_checks` | `CommandStartError` | `FAILED` | A declared setup command failed or its stamp file could not be resolved |
+| `WorktreeError` | `issuesmith.worktree` | `IssuesmithError, RuntimeError` | `FAILED` | Worktree preparation failed |
 
-Constructors may pass `code=` to override the class-default `code` shown above (for example `CONFIG_UNKNOWN_GATE` on `ConfigError`).
+### `--json` commands
 
-`TemplateVariableError` (`ghdag.pipeline.order`) can propagate from `issuesmith.engine` when a template variable is missing.
+- A list: `andon list` (records), `doctor` (`{name, ok, detail}` checks), `observe` (events), `labels reconcile`, `preexisting-failures list` (`recorded_at`, `target_repo`, `base_branch`, `issue`, `step`, `test_id`, `file`, `base_commit`, `command`).
+- `queue status`: `revision`, `active`, `blocks`, `in_flight`, `stopped`, `plan`, `waiting_deps`, `waiting_split`, `halted_chains`, `wait_reasons`; `blocks` is the only stop signal (an empty list means not blocked). `queue doctor`: `ok`, `orphan_active_order_ids`, `untracked_running_issues`, `stale_in_flight_issues`, `waiting_split_issues`, `halted_chain_parents`. `queue audit`: `ok`, `purged`, `errors`.
+- `engine show`: `state_source`, `roles` (`role`, `engine`, `model`); `engine check`: `ok`, `errors`; `andon auto-answer`: `answers`, `escalations`; `andon diagnose`: `bundled`, `requested`, `failures`; `milestone status`: `parent`, `state`, `stage`, `children`, `next`, …; `config show` always prints JSON. `metrics rework`, `metrics leadtime` and `queue release` print one report object.
+- `lanes check`: `slots`, `candidates` (`lane`, `issue`, `phase`, `depth`, `priority`), `enqueue` (`lane`, `issue`, `phase`, `engine`, `priority`), `escalations`, `waits`, `halt`, `lane_status`, `in_flight`, `held`, `queued`, `queued_reasons`, `api_remaining`, `api_low`, `has_work`, `generated_at`.
 
-### Output contract
+#### `paths.metrics` rows
 
-Commands routed through `issuesmith.cli` print usage errors to **stderr** in a machine-readable form:
-
-- The first line is `error[<CODE>]: <message>` where `<CODE>` is one of the [CLI error codes](#cli-error-codes), or a ghdag error code for upstream `GhdagError` failures.
-- When a fix is obvious, following lines use `hint: <text>` (for example a list of valid commands or options).
-- Invalid user input must not print a Python traceback.
-- `issuesmith --help` / `issuesmith -h` prints `_USAGE` on stdout and exits **0**. `issuesmith` with no arguments fails with `error[MISSING_ARGUMENT]` and a `hint:` listing the commands (exit **2**).
-
-`IssuesmithError` (`issuesmith.errors`) carries a `code` from the same vocabulary; handlers map it through `fail()` so stderr matches the [CLI error codes](#cli-error-codes) table. `GhdagError` failures that reach `issuesmith.cli.main` use the same `error[<CODE>]:` / `hint:` / `--json` shape with ghdag's own `code`.
-
-Module-level parsers under `issuesmith.cli` and dedicated modules (`queue`, `engine`, `metrics rework`, `metrics leadtime`, `publish`, `version-bump`, `labels`, `andon`, `config`, `lanes`, `observe`, `doctor`, …) use this contract on usage mistakes. `gh` runs its own ready-label and `--repo` checks through the contract, then forwards everything else to `ghdag.github_cli`, whose usage errors keep ghdag's stderr shapes. When `ISSUESMITH_READ_ONLY` is set, disallowed commands fail with `error[READ_ONLY]` (exit **1**).
-
-#### Pipeline status (ghdag reply blocks)
-
-LLM steps, `engine run-guarded`, `engine run-verified`, and workflow `dispatch` finish **stdout** with one top-level ghdag reply block (fenced `ghdag` code) instead of a bare `PIPELINE_STATUS:` line. Success and failure use `status: ok` / `status: failed` with `code:` (for example `IMPL_DONE`, `CP2_FAIL`); quota pauses use `status: wait_quota` with `engines:` and optional `after:`.
-
-#### `--json` commands
-
-| Command | JSON top-level shape |
-|---|---|
-| `andon list --json` | `list` of andon records (adds `raised_at` and `notes` vs plain list) |
-| `andon auto-answer --json` | plan object |
-| `andon diagnose --json` | `bundled`, `requested`, `failures` |
-| `config show` | resolved configuration object (always JSON on stdout) |
-| `doctor --json` | `list` of `{"name", "ok", "detail"}` checks |
-| `labels reconcile --json` | report object |
-| `lanes check --json` | keys listed under [lanes subcommands](#lanes-subcommands) |
-| `metrics rework --json` | rework report object |
-| `metrics leadtime --json` | lead-time report object |
-| `preexisting-failures list --json` | `list` of failure records (`recorded_at`, `target_repo`, `base_branch`, `issue`, `step`, `test_id`, `file`, `base_commit`, `command`) |
-| `milestone status <parent> --json` | `parent`, `state`, `stage`, `children`, `next`, … |
-| `observe --json` | `list` of observe events |
-| `queue status --json` | queue snapshot with `blocks` plus `plan` entries `waiting_split` (manual mode parents ready to split), `halted_chains`, and `wait_reasons` (recorded wait reason per active request, with `idle_remaining_minutes` for the settle wait). `blocks` is the only stop signal: an empty list means the queue is not blocked. |
-| `queue doctor --json` | `ok`, `orphan_active_order_ids`, `untracked_running_issues`, `stale_in_flight_issues`, `waiting_split_issues`, `halted_chain_parents` |
-| `queue release --issue N --json` | release result object |
-| `engine show --json` | `state_source`, `roles` (`role` / `engine` / `model` per row) |
-
-`paths.metrics` JSONL contracts (backward compatible additions):
-
-- `requires_repair` may include optional `violations`: a list of `{"rule_id", "location", "message"}` objects (same shape as `serialize_violations`).
-- `andon_on_raise_failed` is written when the `andon.on_raise` command cannot be started: `event`, `andon_id`, `issue`, `step`, `kind`, `error`. Rework aggregation ignores it (not in `metrics_rework` `_EVENT_NAMES`).
-- `verify_check` is written by design-doc verify (`issuesmith verify <step> <issue>`): `event`, `step`, `issue`, `rule_ids`, and `violations` (empty lists on PASS). Rework aggregation ignores `verify_check` rows.
-- `requires_waived` is written when requires evaluation reaches the auto-fix round limit (`_MAX_AUTO_FIX_ROUNDS`) and waives allowed violations at that cap: `event`, `step`, `issue`, `rule_ids` (waived rule ids), `origin` (`requires` or `accepts`), and `violations` (waived violations as `{"rule_id", "location", "message"}` objects, same shape as `serialize_violations`). Only `base_freshness.behind_base` is waivable (`_WAIVABLE_AT_AUTO_FIX_LIMIT`); other auto-fixable violations at the cap go to repair instead. Rework aggregation ignores `requires_waived` rows (not in `metrics_rework` `_EVENT_NAMES`).
-- `andon_answered` rows (from `andon.answer` / `andon answer`, `apply_auto_answers`, or `answer_if_open`) include `action` (the chosen action string) and `answered_by` (who answered). Vocabulary for `answered_by`:
-
-  | Value | Meaning | Written by |
-  |---|---|---|
-  | `human` | A person | `answer` default / `andon answer` default |
-  | `agent` | An agent | `answer(..., answered_by="agent")` / `andon answer ... --by agent` |
-  | `rule:<name>` | An `andon.auto_answer` rule (`<name>` is the rule name) | `apply_auto_answers` |
-  | `observe` | Observe auto-closed the andon when its condition cleared | `answer_if_open` only |
+- `requires_repair`: optional `violations`, a list of `{"rule_id", "location", "message"}`. `andon_on_raise_failed` (the `andon.on_raise` command could not be started): `event`, `andon_id`, `issue`, `step`, `kind`, `error`. `verify_check` (from `verify`): `event`, `step`, `issue`, `rule_ids`, `violations`.
+- `requires_waived` (the auto-fix round limit waived `base_freshness.behind_base`): `event`, `step`, `issue`, `rule_ids`, `origin` (`requires` or `accepts`), `violations`. `andon_answered`: `action` and `answered_by`, one of `human`, `agent`, `rule:<name>` (an `andon.auto_answer` rule) or `observe` (the condition cleared).
 
 ## Extending
 
