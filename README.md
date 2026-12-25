@@ -1,133 +1,72 @@
 # issuesmith
 
-issuesmith implements an **agent-first software factory**: a production line that moves a GitHub Issue from design through implementation, inspection, and merge. Deterministic Python gates judge what an LLM changed; **andons** pause the line with typed questions when progress cannot continue; after an answer, runs resume toward merge. Adopt the suite as a whole rather than cherry-picking pieces.
+issuesmith implements an **agent-first software factory**: a production line that moves a GitHub Issue from design through implementation, inspection, and merge. Deterministic Python gates judge what an LLM changed; **andons** pause the line with typed questions when progress cannot continue; after an answer, runs resume toward merge.
 
-The package bundles design and merge gates, a request queue with triage, lane planning, LLM role switching, label projection, andons, and the single CLI workflow templates call. [ghdag](https://github.com/sumipan/ghdag) runs DAGs, polls labels, and advances phases; issuesmith owns the Issue-side gates and verbs in that loop.
-
-**What it is not:** issuesmith is not a scheduler or DAG engine (use ghdag), and it does not call an LLM API. LLM steps run through engine CLIs (`claude`, `codex`, `cursor`) that ghdag dispatches. Production hosts still own wiring (`issuesmith.yaml`, `workflow.yml`); the wheel also ships a **reference develop line** (`issuesmith.lines.develop`) extractable with `config extract-line`.
+The package bundles gates, a request queue with triage, lane planning, LLM role switching, label projection, andons, and the single CLI workflow templates call. [ghdag](https://github.com/sumipan/ghdag) runs DAGs, polls labels, and advances phases. issuesmith is not a scheduler and does not call an LLM API: LLM steps run through engine CLIs (`claude`, `codex`, `cursor`) that ghdag dispatches. The wheel ships a reference develop line (`issuesmith.lines.develop`) that `config extract-line` writes to disk.
 
 ## Status
 
-![stability](https://img.shields.io/badge/stability-pre--1.0-orange)
-[![version](https://img.shields.io/github/v/tag/sumipan/issuesmith?sort=semver&label=version)](https://github.com/sumipan/issuesmith/releases)
-![ci](https://github.com/sumipan/issuesmith/actions/workflows/ci.yml/badge.svg?branch=main)
-![python](https://img.shields.io/badge/python-%3E%3D3.14-blue)
-![license](https://img.shields.io/badge/license-MIT-green)
+![stability](https://img.shields.io/badge/stability-pre--1.0-orange) [![version](https://img.shields.io/github/v/tag/sumipan/issuesmith?sort=semver&label=version)](https://github.com/sumipan/issuesmith/releases) ![ci](https://github.com/sumipan/issuesmith/actions/workflows/ci.yml/badge.svg?branch=main) ![python](https://img.shields.io/badge/python-%3E%3D3.14-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
 issuesmith is pre-1.0. Public interfaces can change in any `0.Y.0` release. Breaking changes are listed in [CHANGELOG.md](./CHANGELOG.md).
 
 To report a security vulnerability, see [SECURITY.md](./SECURITY.md).
+
 ## Installation
 
-Replace `<tag>` with a tag from [GitHub releases](https://github.com/sumipan/issuesmith/releases) (for example the latest one).
+Replace `<tag>` with a tag from [GitHub releases](https://github.com/sumipan/issuesmith/releases). Install ghdag first (it is not on PyPI), then issuesmith:
 
 ```bash
-# ghdag is not on PyPI either. Install it first from a git tag at or above
-# the lower bound in pyproject.toml (ghdag>=0.167.0), then install issuesmith.
 pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.167.0"
-
 pip install "issuesmith[ghdag] @ git+https://github.com/sumipan/issuesmith.git@<tag>"
-```
-
-Gates, forge access, `observe`, `andon`, `lanes`, and `metrics` import ghdag, so install the `ghdag` extra unless another dependency already provides ghdag. The base install alone is:
-
-```bash
-pip install "issuesmith @ git+https://github.com/sumipan/issuesmith.git@<tag>"
 ```
 
 | Item | Value |
 |---|---|
 | Python | `>=3.14` (tested on 3.14, 3.15) |
-| Runtime dependencies | `pyyaml`, `ruamel.yaml`, `packaging`, `python-dotenv` |
-| `[ghdag]` extra | `ghdag>=0.167.0` lower bound in this repo's `pyproject.toml` (`[project.optional-dependencies].ghdag` and `[dev]`); install ghdag from its git tag first, as above |
-| `[dev]` extra | `pytest`, `pytest-cov`, `mypy`, `ruff`, plus the same ghdag lower bound as `[ghdag]` |
+| Dependencies | `pyyaml`, `ruamel.yaml`, `packaging`, `python-dotenv` |
+| `[ghdag]` extra | `ghdag>=0.167.0` |
+| `[dev]` extra | `pytest>=7.0.0`, `pytest-timeout>=2.3.1`, `pytest-cov>=4.0.0`, `mypy>=1.10.0`, `ruff>=0.4.0`, `setuptools>=64`, `wheel`, `ghdag>=0.167.0`, `import-linter>=2.17` |
 | Console script | `issuesmith` (`issuesmith.cli:main`) |
 
 See [TESTING.md](./TESTING.md) for what tests should and should not pin.
 
 ## Quick Start
 
-### Reference develop line (packaged)
-
-The wheel ships a minimal **develop** phase. Step modules live under `issuesmith.lines.develop.*`; wiring files live in `issuesmith.lines.develop.files` and land on your host via `config extract-line`.
-
-Your host root need not be a checkout of the repository you change. Set `host_is_repo_checkout: false`, list every target in `supported_repos`, and point `paths.external_dir` at your clone root (default `.claude/external`). Pipeline work runs in `paths.external_dir/<repo-name>/worktrees/...`; pull requests target `target_repo`, while Issues on configured `repo` close after merge.
-
-| Piece | Role |
-|---|---|
-| `issuesmith.lines.develop.prepare` … `merge` | Step modules for `steps.<id>.module` |
-| `issuesmith.lines.develop.hooks` (`DevelopLineHooks`) | ghdag runner hooks that record failures on the Issue |
-| `config extract-line develop <dir>` | Materialize `issuesmith.yaml`, workflow, templates, and prompts under `<dir>` |
-| Extracted `workflows/issuesmith.yml` | ghdag workflow (`issuesmith:develop-ready` → prepare → implement → verify → review → merge) |
-| Extracted `workflows/develop/templates/*.md` | Shell templates calling `python3 -m issuesmith dispatch …` |
-| Extracted `workflows/develop/prompts/*.md` | LLM orders |
-
-**Host setup (summary):**
-
-1. Install issuesmith at the pinned tag ([Installation](#installation)); reference modules ship inside the wheel.
-2. Extract wiring once from the host repository root (fails if target paths already exist):
+Work in an empty directory. This walkthrough uses the local forge, so it needs no GitHub token and no engine CLI:
 
 ```bash
+export GHDAG_FORGE=local
+export GHDAG_FORGE_ROOT="$PWD/forge"
 python3 -m issuesmith config extract-line develop .
+python3 -m issuesmith doctor
+python3 -m issuesmith config show
+python3 -m issuesmith queue status
+python3 -m issuesmith andon list
+python3 -m issuesmith observe --json
+python3 -m issuesmith queue tick
 ```
 
-3. Edit extracted `issuesmith.yaml`: set `repo`, `supported_repos`, engines, and paths. Step `module` values already reference `issuesmith.lines.develop.*`. The bundled engines route design and review to `[[claude, claude-opus-5-5]]` and implementation to `[[cursor, composer-2.5]]`; `composer-2.5` needs a ghdag release whose `cursor` model list contains it.
+`config extract-line` fails if its target files exist. It writes:
 
-```yaml
-steps:
-  prepare:
-    module: issuesmith.lines.develop.prepare
-  implement:
-    module: issuesmith.lines.develop.implement
-  verify:
-    module: issuesmith.lines.develop.verify
-  review:
-    module: issuesmith.lines.develop.review
-  merge:
-    module: issuesmith.lines.develop.merge
-  repair:
-    module: issuesmith.lines.develop.repair
-```
+- `issuesmith.yaml`: eight steps (design, split, prepare, implement, verify, review, merge, repair) and three engine roles (design, implementation, review)
+- `workflows/develop/workflow.yml`: the ghdag workflow with entry labels `issuesmith:design-ready`, `issuesmith:split-ready` and `issuesmith:develop-ready`
+- `workflows/develop/templates/*.md` and `workflows/develop/prompts/*.md`: step shell templates and LLM orders
 
-4. Start the watcher from the host root:
+A real run needs:
+
+- a GitHub token (`GITHUB_TOKEN` or `GH_TOKEN`) instead of the local forge, and the engine CLIs named in `engines`;
+- the watcher and the runner, each in its own terminal (`mkdir -p jobs` first):
 
 ```bash
-mkdir -p jobs logs .pipeline-state
-export ISSUESMITH_CONFIG=$PWD/issuesmith.yaml
-python3 -m ghdag watch workflows --exec-jsonl jobs/exec.jsonl
+python3 -m ghdag watch workflows/develop --exec-jsonl jobs/exec.jsonl
+```
+
+```bash
 python3 -m ghdag run jobs/exec.jsonl --hooks issuesmith.lines.develop.hooks
 ```
 
-5. Label an Issue `issuesmith:develop-ready` with a fenced ```yaml block at the very top of the body (a `--- ... ---` block is not read) naming `target_repo`, `base_branch`, and change scope:
-
-```yaml
-target_repo: your-org/your-host
-base_branch: main
-allow_paths:
-  - src/**
-  - tests/**
-```
-
-`target_repo` must appear in `supported_repos`. The `## Changed Files` section uses a table whose header has the language pack's `change_table_columns` (default `| Repository | File path | Change type | Description |`); a table without the repository, path and type columns contributes no paths. An optional `## Acceptance Criteria` section with a fenced `yaml` block (`paths_must_exist`, `paths_must_not_exist`, `greps_must_be_empty`) lets `ac_format` and `ac_contract` enforce contract checks. The line calls `python3 -m issuesmith context`, then packaged prepare through merge.
-
-Validate configuration:
-
-```bash
-python3 -m issuesmith doctor
-python3 -m issuesmith config show
-```
-
-Custom pipelines define host `steps.<id>.module` implementations (see [Protocols and extension points](#protocols-and-extension-points)). Daily operations also use `python3 -m issuesmith andon list`, `python3 -m issuesmith observe --json`, and `python3 -m issuesmith queue tick`.
-
-### Agent-oriented entry points
-
-| Surface | Role |
-|---|---|
-| [llms.txt](./llms.txt) | Short index linking to this README, schemas, skills, and common CLI commands |
-| `issuesmith mcp` | Stdio MCP server exposing read-only tools (see [MCP tools](#mcp-read-only-tools)) |
-| [skills/file-issue/SKILL.md](skills/file-issue/SKILL.md) | Draft Issues the line accepts and enqueue them once |
-| [skills/operate-line/SKILL.md](skills/operate-line/SKILL.md) | Read queue state and pick the next action when work stalls |
-| [skills/report-line/SKILL.md](skills/report-line/SKILL.md) | Read line-wide state and report what needs human attention |
+Custom steps are described in [Protocols and extension points](#protocols-and-extension-points). Agent entry points: [llms.txt](./llms.txt), `issuesmith mcp` ([MCP tools](#mcp-read-only-tools)), and the skills [file-issue](skills/file-issue/SKILL.md), [operate-line](skills/operate-line/SKILL.md) and [report-line](skills/report-line/SKILL.md).
 
 ## Concepts
 
