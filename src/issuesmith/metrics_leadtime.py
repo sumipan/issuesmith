@@ -308,7 +308,11 @@ def compute(
 ) -> dict[str, Any]:
     if not config.metrics.done_step:
         raise ConfigError(
-            "metrics.done_step must be set in issuesmith.yaml metrics section"
+            "metrics.done_step must be set in issuesmith.yaml metrics section",
+            hint=(
+                "set metrics.done_step in issuesmith.yaml to the step "
+                "that marks an issue done"
+            ),
         )
     tz = ZoneInfo(config.timezone)
     since_dt: datetime | None = None
@@ -493,11 +497,16 @@ def payload(
         raise IssuesmithError(
             f"metrics file not found: {metrics_path}",
             code="NOT_FOUND",
+            hint=(
+                "check paths.metrics in issuesmith.yaml; "
+                "the file is created when steps record metrics"
+            ),
         )
     if not queue_path.exists():
         raise IssuesmithError(
             f"queue file not found: {queue_path}",
             code="NOT_FOUND",
+            hint="check paths.queue in issuesmith.yaml",
         )
 
     since_dt: datetime | None = None
@@ -505,7 +514,9 @@ def payload(
         try:
             since_dt = parse_since(since, ZoneInfo(cfg.timezone))
         except ValueError as exc:
-            raise IssuesmithError(str(exc), code="INVALID_VALUE") from exc
+            raise IssuesmithError(
+                str(exc), code="INVALID_VALUE", hint="use --since YYYY-MM-DD"
+            ) from exc
 
     try:
         return compute(
@@ -516,11 +527,13 @@ def payload(
             issue_filter=issue,
         )
     except ConfigError as exc:
-        raise IssuesmithError(str(exc), code="CONFIG_ERROR") from exc
+        raise IssuesmithError(
+            str(exc), code="CONFIG_ERROR", hint=exc.hint
+        ) from exc
 
 
 def main(argv: list[str] | None = None) -> int:
-    from issuesmith.cli_errors import ContractParser
+    from issuesmith.cli_errors import ContractParser, fail
     from issuesmith.errors import IssuesmithError
 
     parser = ContractParser(command="metrics leadtime")
@@ -532,8 +545,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = payload(args.since, issue=args.issue)
     except IssuesmithError as exc:
-        print(f"metrics leadtime: {exc.message}", file=sys.stderr)
-        return 1
+        return fail(exc.code, exc.message, exc.hint, output_json=args.as_json)
     if args.as_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:

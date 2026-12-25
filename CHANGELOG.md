@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - The bundled develop line now sets `metrics.done_step: merge`, so `metrics leadtime` and `metrics rework` run on a freshly extracted line.
+- `metrics rework` and `metrics leadtime` runtime errors now use `error[CODE]:` / `hint:` on stderr, or one `{"error": ...}` object on stdout with `--json`. Invalid `--since` now exits 2 instead of 1.
 
 ## 0.247.0 - 2026-12-25
 
