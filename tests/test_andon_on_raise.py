@@ -3,26 +3,13 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
-import time
 
 import pytest
 import yaml
 
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
 ANDON_ID = "issuesmith:7:design:0"
-SCRIPT = (
-    "import os, sys\n"
-    "open(sys.argv[1], 'a').write(os.environ['ISSUESMITH_ANDON_ID'] + '|' "
-    "+ os.environ['ISSUESMITH_ANDON_ISSUE'] + '\\n')\n"
-)
-BLOCKING = (
-    "import os, sys, time\n"
-    "open(sys.argv[1], 'w').write('x')\n"
-    "end = time.time() + 20\n"
-    "while not os.path.exists(sys.argv[2]) and time.time() < end:\n"
-    "    time.sleep(0.05)\n"
-)
+
 
 
 def _load(tmp_path, pytestconfig, monkeypatch, on_raise="unset", auto_answer=None):
@@ -73,15 +60,6 @@ def _andon(**kw):
     return AndonRecord(id=ANDON_ID, kind="blocked", issue=7, step="design", summary="s", **kw)
 
 
-def _wait(path):
-    end = time.time() + 10
-    while time.time() < end:
-        if path.exists() and path.read_text().endswith("\n"):
-            return
-        time.sleep(0.05)
-    raise AssertionError(f"{path} not written")
-
-
 def _rows(path):
     return [json.loads(l) for l in path.read_text().splitlines() if l.strip()]
 
@@ -115,34 +93,48 @@ def _raise_same_ns(tmp_path, monkeypatch):
     return client
 
 
+class FakePopen:
+    calls: list[tuple[list[str], dict]] = []
+
+    def __init__(self, argv, **kwargs):
+        type(self).calls.append((list(argv), kwargs))
+
+    def _no_wait(self, *a, **k):
+        raise AssertionError("on_raise must not wait for the command")
+
+    wait = communicate = poll = _no_wait
+
+
+@pytest.fixture
+def popen(monkeypatch):
+    FakePopen.calls = []
+    monkeypatch.setattr("issuesmith.andon.subprocess.Popen", FakePopen)
+    return FakePopen
+
+
+COMMAND = ["notify-tool", "--flag"]
+
+
 @pytest.mark.parametrize("path_kind", ["step", "other_ns", "same_ns"])
-def test_command_started_once_with_env(tmp_path, pytestconfig, monkeypatch, path_kind):
-    marker = tmp_path / "marker.txt"
-    _load(tmp_path, pytestconfig, monkeypatch, [sys.executable, "-c", SCRIPT, str(marker)])
+def test_command_started_once_with_env(tmp_path, pytestconfig, monkeypatch, popen, path_kind):
+    _load(tmp_path, pytestconfig, monkeypatch, COMMAND)
     if path_kind == "step":
         _raise_step(tmp_path)
     elif path_kind == "other_ns":
         _raise_other_ns(tmp_path)
     else:
         _raise_same_ns(tmp_path, monkeypatch)
-    _wait(marker)
-    time.sleep(0.3)
-    assert marker.read_text() == f"{ANDON_ID}|7\n"
+    assert len(popen.calls) == 1
+    argv, kwargs = popen.calls[0]
+    assert argv == COMMAND
+    assert kwargs["env"]["ISSUESMITH_ANDON_ID"] == ANDON_ID
+    assert kwargs["env"]["ISSUESMITH_ANDON_ISSUE"] == "7"
 
 
-def test_raise_does_not_block(tmp_path, pytestconfig, monkeypatch):
-    started, release = tmp_path / "started", tmp_path / "release"
-    _load(
-        tmp_path, pytestconfig, monkeypatch,
-        [sys.executable, "-c", BLOCKING, str(started), str(release)],
-    )
+def test_raise_does_not_block(tmp_path, pytestconfig, monkeypatch, popen):
+    _load(tmp_path, pytestconfig, monkeypatch, COMMAND)
     _raise_step(tmp_path)
-    assert not release.exists()
-    end = time.time() + 10
-    while not started.exists() and time.time() < end:
-        time.sleep(0.05)
-    assert started.exists()
-    release.write_text("go")
+    assert len(popen.calls) == 1
 
 
 def test_missing_executable(tmp_path, pytestconfig, monkeypatch, caplog):
