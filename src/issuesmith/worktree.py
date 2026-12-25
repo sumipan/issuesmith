@@ -11,7 +11,6 @@ import os
 import signal
 import subprocess
 import sys
-from collections.abc import Callable
 from pathlib import Path
 
 from ghdag.forge import ForgePort, get_forge
@@ -23,7 +22,6 @@ from issuesmith.contract import Andon, StepResult
 from issuesmith.errors import IssuesmithError
 
 _TRANSIENT_FETCH_MARKERS = ("cannot lock ref", "unable to update local ref")
-CALLER_STEP_ENV_VAR = env_vars.CALLER_STEP
 
 
 class WorktreeError(IssuesmithError, RuntimeError):
@@ -390,92 +388,9 @@ def clone_if_missing(clone_path: Path, target_repo: str, base_branch: str) -> No
         raise WorktreeError(f"failed to clone {target_repo}")
 
 
-def _assert_git_repository(repo_dir: Path) -> None:
-    git_dir = subprocess.run(
-        ["git", "-C", str(repo_dir), "rev-parse", "--git-dir"],
-        capture_output=True,
-        check=False,
-    )
-    if git_dir.returncode != 0:
-        _fail(f"target clone is not a git repository: {repo_dir}")
-
-
-def _assert_remote_base(repo_dir: Path, base: str) -> None:
-    remote_ok = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo_dir),
-            "show-ref",
-            "--verify",
-            "--quiet",
-            f"refs/remotes/origin/{base}",
-        ],
-        capture_output=True,
-        check=False,
-    )
-    if remote_ok.returncode != 0:
-        _fail(f"fetched base ref not found: origin/{base}")
-
-
-def prepare_local_worktree(
-    repo_dir: Path,
-    worktree_path: Path,
-    branch: str,
-    base_branch: str,
-) -> Path:
-    """Fetch base (when remote exists), prepare *worktree_path*, return its path."""
-    validate_branch(branch)
-    validate_branch(base_branch)
-    base_ref = resolve_base_ref(repo_dir, base_branch)
-    prepare_worktree(repo_dir, worktree_path, branch, base_ref)
-    return worktree_path
-
-
 def github_client() -> ForgePort:
     """Return the configured forge client for GitHub API calls."""
     return get_forge()
-
-
-def require_yaml_metadata(body: str) -> None:
-    """Require Issue body to start with a YAML metadata fenced block."""
-    first = body.split("\n", 1)[0] if body else ""
-    if not first.startswith("```yaml"):
-        _fail(
-            "issue body must start with a yaml metadata block "
-            "(base_branch / allow_paths / target_repo); see #2532"
-        )
-
-
-def handle_milestone(
-    client: ForgePort,
-    issue_number: int,
-    *,
-    comment: str,
-    on_transition: Callable[[int], None] | None = None,
-    stderr_error: str = "milestone parent cannot enter implementation",
-) -> StepResult:
-    """Block milestone-scoped issues from entering implementation.
-
-    *on_transition* and *comment* are supplied by the caller so this helper
-    stays free of workflow-specific defaults.
-    """
-    if on_transition is not None:
-        try:
-            on_transition(issue_number)
-        except Exception as exc:  # noqa: BLE001 — caller may use best-effort transition
-            print(f"P0 milestone transition failed: {exc}", file=sys.stderr)
-    try:
-        client.issue_comment(issue_number, comment)
-    except Exception as exc:  # noqa: BLE001
-        print(f"P0 milestone comment failed: {exc}", file=sys.stderr)
-    return StepResult.from_andon(
-        Andon(
-            kind="decision",
-            rule_id="prepare.milestone_parent",
-            summary=stderr_error,
-        )
-    )
 
 
 def _branch_on_remote(worktree_dir: Path, branch: str) -> bool | None:
@@ -738,25 +653,6 @@ def assert_jobs_clean(worktree_dir: Path, jobs_path: str) -> None:
         _fail(msg)
 
 
-def prepare_cross_repo_worktree(
-    clone_path: Path,
-    worktree_path: Path,
-    *,
-    target_repo: str,
-    base_branch: str,
-    branch: str,
-) -> Path:
-    """Clone-if-missing, fetch base, and prepare *worktree_path* for *branch*."""
-    validate_branch(branch)
-    validate_branch(base_branch)
-    clone_if_missing(clone_path, target_repo, base_branch)
-    _assert_git_repository(clone_path)
-    fetch_base_or_raise(clone_path, base_branch, remote=target_repo)
-    _assert_remote_base(clone_path, base_branch)
-    prepare_worktree(clone_path, worktree_path, branch, f"origin/{base_branch}")
-    return worktree_path
-
-
 __all__ = [
     "WorktreeError",
     "assert_jobs_clean",
@@ -765,11 +661,7 @@ __all__ = [
     "fetch_base_or_raise",
     "fetch_base_with_retry",
     "github_client",
-    "handle_milestone",
-    "prepare_cross_repo_worktree",
-    "prepare_local_worktree",
     "prepare_worktree",
-    "require_yaml_metadata",
     "resolve_base_ref",
     "validate_branch",
 ]

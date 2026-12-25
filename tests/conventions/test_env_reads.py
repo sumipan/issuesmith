@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from issuesmith import config, engine, env, worktree
+from issuesmith import config, engine, env
 
 PKG = Path(env.__file__).resolve().parent
 
@@ -113,7 +113,7 @@ def test_readme_parser_detects_one_sided_differences():
 
 def test_constants_agree():
     assert engine.TIMEOUT_ENV_VAR == env.TIMEOUT_SEC == "ISSUESMITH_TIMEOUT_SEC"
-    assert worktree.CALLER_STEP_ENV_VAR == env.CALLER_STEP == "ISSUESMITH_CALLER_STEP"
+    assert env.CALLER_STEP == "ISSUESMITH_CALLER_STEP"
     assert config._CONFIG_ENV == env.CONFIG
     import ghdag.dag as dag
 
