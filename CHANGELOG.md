@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A broken queue state file (unreadable, not UTF-8, not JSON, or not a JSON object) now fails queue commands with `CONFIG_ERROR` (`QueueStateBrokenError`) instead of being read as empty and overwritten.
 - `issuesmith comments` now reports `INVALID_VALUE` (with a hint, no traceback) for non-UTF-8 stdin, a `comments` value that is neither missing, `null` nor a list, and any item that is not an object with a string `body`. Falsy non-list values such as `""`, `0` and `false` are no longer treated as empty.
 - Fetching Issue comments now logs a warning when `get_issue_comments` fails and another when the `issue_get` fallback fails too, instead of failing silently.
 - The gate rules now share their metadata path readers (`_paths_from_metadata`, `_parse_allow_paths`) through `issuesmith.gate_rules.common` instead of keeping private copies in each rule module. No change in behavior.

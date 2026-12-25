@@ -155,6 +155,12 @@ class QueueStateLegacyError(ConfigError):
     code = "CONFIG_ERROR"
 
 
+class QueueStateBrokenError(ConfigError):
+    """The queue state file exists but cannot be read as a JSON object (exit 1)."""
+
+    code = "CONFIG_ERROR"
+
+
 _REPO_BLOCK_SCOPE_RE = re.compile(r"^repo:[^/]+/[^/]+$")
 
 
@@ -672,19 +678,35 @@ class QueueStore:
         state = default_state()
         if not self.state_path.exists():
             return state
+        def _broken(reason: str, exc: Exception | None = None) -> QueueStateBrokenError:
+            err = QueueStateBrokenError(
+                f"queue state file {self.state_path} {reason}",
+                hint=(
+                    f"repair {self.state_path} by hand or restore it from a backup; "
+                    "delete it only to start with an empty queue state"
+                ),
+            )
+            err.__cause__ = exc
+            return err
+
         try:
             payload = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return state
-        if isinstance(payload, dict):
-            found = [k for k in LEGACY_HALT_KEYS if k in payload]
-            if found:
-                raise QueueStateLegacyError(
-                    f"queue state file {self.state_path} has legacy keys: "
-                    f"{', '.join(found)} (no longer read)",
-                    hint="issuesmith queue migrate",
-                )
-            state.update(payload)
+        except UnicodeDecodeError as exc:
+            raise _broken(f"is not valid UTF-8: {exc}", exc) from exc
+        except OSError as exc:
+            raise _broken(f"cannot be read: {exc}", exc) from exc
+        except json.JSONDecodeError as exc:
+            raise _broken(f"is not valid JSON: {exc}", exc) from exc
+        if not isinstance(payload, dict):
+            raise _broken(f"top level is {type(payload).__name__}, expected an object")
+        found = [k for k in LEGACY_HALT_KEYS if k in payload]
+        if found:
+            raise QueueStateLegacyError(
+                f"queue state file {self.state_path} has legacy keys: "
+                f"{', '.join(found)} (no longer read)",
+                hint="issuesmith queue migrate",
+            )
+        state.update(payload)
         state.setdefault("schema_version", SCHEMA_VERSION)
         state.setdefault("revision", 0)
         state.setdefault("active_order", [])
