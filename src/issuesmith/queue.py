@@ -3033,6 +3033,12 @@ def _cmd_status(args: argparse.Namespace, *, now: datetime | None = None) -> int
 
 def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
     """Collect queue doctor findings and an exit code."""
+    code, payload, _check_ran = _queue_doctor_collect(args)
+    return code, payload
+
+
+def _queue_doctor_collect(args: argparse.Namespace) -> tuple[int, dict[str, Any], bool]:
+    """Collect doctor findings, an exit code and whether the check could run."""
     store = QueueStore()
     # Raw state may retain request_ids missing from the JSONL (snapshot filters them).
     state_path = store.state_path
@@ -3057,13 +3063,18 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "waiting_split_issues": [],
             "halted_chain_parents": [],
         }
-        return 1, payload
+        return 1, payload, True
 
     snap = store.snapshot()
     try:
         client = get_forge(repo=_setting("REPO"))
     except Exception as exc:
-        fail("FAILED", f"forge client unavailable: {exc}")
+        fail(
+            "FAILED",
+            f"forge client unavailable: {exc}",
+            "set GITHUB_TOKEN (or GH_TOKEN), or set GHDAG_FORGE=local with "
+            "GHDAG_FORGE_ROOT, then rerun 'issuesmith queue doctor'",
+        )
         return 1, {
             "ok": False,
             "orphan_active_order_ids": [],
@@ -3071,11 +3082,16 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "stale_in_flight_issues": [],
             "waiting_split_issues": [],
             "halted_chain_parents": [],
-        }
+        }, False
     try:
         untracked = _find_untracked_running(client, snap)
     except Exception as exc:
-        fail("FAILED", f"untracked check failed: {exc}")
+        fail(
+            "FAILED",
+            f"untracked check failed: {exc}",
+            "check that the exec log and done directory in the issuesmith config "
+            "are readable, then rerun 'issuesmith queue doctor'",
+        )
         return 1, {
             "ok": False,
             "orphan_active_order_ids": [],
@@ -3083,7 +3099,7 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
             "stale_in_flight_issues": [],
             "waiting_split_issues": [],
             "halted_chain_parents": [],
-        }
+        }, False
 
     stale: set[int] = set()
     for entry in snap.in_flight:
@@ -3113,15 +3129,17 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
         "waiting_split_issues": waiting_split_issues(client, snap, cfg),
         "halted_chain_parents": halted,
     }
-    return (0 if ok else 1), payload
+    return (0 if ok else 1), payload, True
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """Report queue health; flags orphan active_order ids, untracked running Issues
     and stale in_flight entries of finished Issues. Never writes queue state."""
-    code, payload = _queue_doctor_payload(args)
+    code, payload, check_ran = _queue_doctor_collect(args)
     if getattr(args, "json", False):
         print(json.dumps(payload, ensure_ascii=False))
+        return code
+    if not check_ran:
         return code
     orphan_ids = list(payload.get("orphan_active_order_ids") or [])
     if orphan_ids:

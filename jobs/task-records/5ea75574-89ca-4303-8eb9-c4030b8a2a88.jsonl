@@ -1,0 +1,4 @@
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T01:59:18.830093+00:00", "parent_uuid": "5ea75574-89ca-4303-8eb9-c4030b8a2a88"}
+{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-25T01:59:18.841943+00:00", "parent_uuid": "5ea75574-89ca-4303-8eb9-c4030b8a2a88"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T01:59:18.849536+00:00", "parent_uuid": "5ea75574-89ca-4303-8eb9-c4030b8a2a88"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T01:59:18.856815+00:00", "parent_uuid": "5ea75574-89ca-4303-8eb9-c4030b8a2a88"}

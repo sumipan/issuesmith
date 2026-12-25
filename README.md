@@ -225,7 +225,7 @@ The queue files are located by `paths.queue`, `paths.queue_state` and `paths.que
 | `queue enqueue --issue N --phase P --source S --actor-kind {human,automation} --priority {high,normal,low} --requested-by X [--force]` | Queue an Issue for a configured phase |
 | `queue tick [--seed PATH]` | Triage and dispatch queued requests |
 | `queue status [--json]` | Show queue state including `blocks[]` (scope, kind, reason, until, set_by); `--json` also emits a dispatch `plan` snapshot; each active request line shows its recorded wait reason (`wait=<label>`), with the minutes left for the settle wait |
-| `queue doctor [--json]` | Report untracked in-flight Issues and stale in_flight entries of finished Issues |
+| `queue doctor [--json]` | Report untracked in-flight Issues and stale in_flight entries of finished Issues; when the forge client cannot be built or the untracked check fails, it prints `error[FAILED]` with a hint and exits 1 without `doctor ok` |
 | `queue unblock [--kind K] [--scope S]` | Remove matching entries from `blocks[]` |
 | `queue dequeue --request-id ID [--reason R]` | Remove a request |
 | `queue audit` | Check queue store integrity |
