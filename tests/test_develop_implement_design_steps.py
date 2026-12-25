@@ -17,6 +17,7 @@ import io
 import os
 import stat
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -161,6 +162,10 @@ def test_order_is_rendered_and_body_file_is_removed_after_run(env, worktree, iss
     )
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv(_PATH, f"{bindir}{os.pathsep}{os.environ[_PATH]}")
+    tmpdir = env / "tmp"
+    tmpdir.mkdir()
+    monkeypatch.setenv("TMPDIR", str(tmpdir))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmpdir))
 
     result = implement.run(_ctx(worktree, issue), _step())
 
@@ -170,6 +175,7 @@ def test_order_is_rendered_and_body_file_is_removed_after_run(env, worktree, iss
     assert (env / "body-copy.txt").read_text() == _BODY
     named = order.split("BODYFILE=", 1)[1].strip()
     assert named
+    assert Path(named).parent == tmpdir
     assert not Path(named).exists()
 
 
