@@ -138,18 +138,6 @@ class ValidateChildrenResult:
     results: list[ChildValidation]
 
 
-def _issue_is_terminal(client: ForgePort, issue_number: int) -> bool:
-    return _classify_child_terminal(client, issue_number) != "open"
-
-
-def _closing_done_token() -> str:
-    cfg = get_config()
-    closing = cfg.closing_phase()
-    if closing is None:
-        return ""
-    return f"{closing.name}-done"
-
-
 def _classify_child_terminal(client: ForgePort, issue_number: int) -> str:
     """Classify a child Issue for C4: open | merged | closed_without_merge."""
     try:
@@ -244,11 +232,6 @@ def _plan_section(body: str) -> str | None:
         re.MULTILINE | re.DOTALL,
     )
     return match.group(1) if match else None
-
-
-def plan_section(body: str) -> str | None:
-    """Return the configured split-plan subsection body, or None."""
-    return _plan_section(body)
 
 
 def normalize_plan_title(title: str) -> str:
@@ -748,15 +731,6 @@ def _candidate_parents(
     return candidates
 
 
-def _list_open_milestones(client: ForgePort) -> list[dict[str, Any]]:
-    """Deprecated: prefer ``_list_scope_milestone_parents``.
-
-    Kept for fallback / external callers. ``advance_milestone_chains`` does not
-    call this; it uses ``_list_scope_milestone_parents`` directly.
-    """
-    return _list_scope_milestone_parents(client)
-
-
 def _halt_chain(store: QueueStore, parent: int, reason: str) -> None:
     before = store.get_milestone_chain(parent).get("stage")
     patch: dict[str, Any] = {"stage": "halted", "halted_reason": reason}
@@ -1246,7 +1220,6 @@ def milestone_consolidate(child: int, into: int, *, client: ForgePort | None = N
 # SUB1 split-plan parser, dependency resolution, child body, preflight (#4276)
 # ---------------------------------------------------------------------------
 
-_DEFAULT_SUB1_TEMPLATE = "_sub1-body-order.md"
 _SUB1_DEP_REF_RE = re.compile(r"#(\d+)")
 # Not a language pack field (#4469): an English literal, matched as a heading substring.
 _BREAKING_CHANGE_HEADING = "Breaking Change Impact"

@@ -39,16 +39,6 @@ _READ_ONLY_HELP_COMMANDS = frozenset(
     {"deps", "andon", "labels", "doctor", "milestone", "config", "lanes", "preexisting-failures"}
 )
 
-_ANDON_USAGE = """\
-usage: issuesmith andon <subcommand> ...
-
-subcommands:
-  list [--all] [--json]    list open (unanswered) andons (--json: records with raised_at / notes)
-  answer <andon-id> <action> [--by human|agent]  post answer, remove label, call resume hook
-  auto-answer [--apply] [--json]  plan (or apply) configured auto-answer rules
-  diagnose [--apply] [--json]     plan (or apply) deterministic diagnosis bundling / triggers
-"""
-
 _USAGE = """\
 usage: issuesmith <command> ...
 
@@ -339,13 +329,6 @@ def _cmd_publish(argv: list[str]) -> int:
     from issuesmith.ops.publish import main as publish_main
 
     return int(publish_main(argv))
-
-
-_LABELS_USAGE = (
-    "usage: issuesmith labels <subcommand> ...\n\n"
-    "subcommands:\n"
-    "  reconcile [--fix] [--json]   report (or fix) managed-label divergences\n"
-)
 
 
 def _andon_parser() -> ContractParser:

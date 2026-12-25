@@ -136,11 +136,6 @@ def resolve_step_config(step_id: str) -> StepConfig:
     return StepConfig()
 
 
-def step_id_to_module(step_id: str) -> str:
-    """Return importable module path for step_id (compat / short-name helpers)."""
-    return resolve_step_config(step_id).module
-
-
 def parse_context(args: list[str]) -> dict[str, str]:
     context: dict[str, str] = {}
     for arg in args:
@@ -743,25 +738,6 @@ def _build_requires_gates(
             ) from exc
 
     return gates
-
-
-def _get_issue_body(context: dict[str, str]) -> str:
-    """Return issue body for requires evaluation (from context cache or forge)."""
-    body = context.get("issue_body", "")
-    if body:
-        return body
-    raw_issue = context.get("issue_number", "")
-    if not raw_issue:
-        return ""
-    try:
-        issue_num = int(raw_issue)
-    except ValueError:
-        return ""
-    try:
-        data = get_forge().issue_get(issue_num, fields=["body"])
-        return str(data.get("body") or "")
-    except Exception:
-        return ""
 
 
 def _fetch_fresh_issue_body(context: dict[str, str]) -> str:

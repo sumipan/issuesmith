@@ -561,9 +561,6 @@ class ApiBrakeConfig:
     min_remaining: int = 800  # 16% of 5000/h: stop before the shared PAT budget runs out
 
 
-ApiBreakConfig = ApiBrakeConfig  # deprecated alias kept for existing imports
-
-
 @dataclass(frozen=True)
 class IssuesmithConfig:
     repo: str

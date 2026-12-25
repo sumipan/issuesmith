@@ -396,7 +396,6 @@ def _module_declared_step_ids() -> frozenset[str]:
 
 # Rate-limit pause lifetime; written as resume_at so the pause auto-releases.
 _DEFAULT_PAUSE_TTL_SEC = 3600
-DEFAULT_PAUSE_TTL_SEC = _DEFAULT_PAUSE_TTL_SEC
 TIMEOUT_ENV_VAR = env_vars.TIMEOUT_SEC
 
 # Host-side workaround until ghdag classify_common_failure has RATE_LIMIT.
@@ -417,22 +416,6 @@ _RATE_LIMIT_429_CONTEXT = re.compile(
 # Failure stderr diagnostic limits (#4239); tail-truncate by line count and bytes.
 _FAILURE_STDERR_MAX_LINES = 40
 _FAILURE_STDERR_MAX_BYTES = 4096
-
-_RETRY_WAIT_MAX_SECONDS: int = 1800
-_WAIT_MAX_SEC_DEFAULT: int = 21600  # 6h — default cap to wait past the budget brake 5h window (#3091)
-_WAIT_POLL_SEC_DEFAULT: int = 60  # re-check period while every engine is paused (#3256)
-_LLM_RESERVE_SEC: float = 300.0  # minimum time left for the LLM run after waiting (#3256)
-_WAIT_LOG_INTERVAL_SEC: float = 300.0  # interval of waiting progress logs (#3256)
-
-
-def _wait_max_sec() -> int:
-    return _WAIT_MAX_SEC_DEFAULT
-
-
-def _wait_poll_sec() -> int:
-    """Return the fixed snapshot re-check period (60 s) while every engine is paused."""
-    return _WAIT_POLL_SEC_DEFAULT
-
 
 def _rate_limit_line_matches(line: str) -> bool:
     for pattern in _RATE_LIMIT_LINE_PATTERNS:
@@ -484,11 +467,6 @@ def _yaml_loader() -> YAML:
     yaml.preserve_quotes = True
     yaml.indent(mapping=2, sequence=4, offset=2)
     return yaml
-
-
-def _default_engine_for_role(role: str) -> str:
-    engine, _model = _setting("HEAVY_ROUTES")[role][0]
-    return engine
 
 
 def _heavy_model_for(role: str, engine: str) -> str:
@@ -1051,16 +1029,6 @@ def _engine_paused(engine_name: str, *snapshots: Any) -> bool:
     return False
 
 
-def _paused_resume_ats(engine_name: str, *snapshots: Any) -> list[Any]:
-    """Collect resume_at values from gates where the engine is paused."""
-    values: list[Any] = []
-    for snap in snapshots:
-        state = snap.engines.get(engine_name)
-        if state is not None and state.status == "paused":
-            values.append(state.resume_at)
-    return values
-
-
 def _earliest_paused_resume_at(
     all_engines: list[str], *snapshots: Any
 ) -> datetime | None:
@@ -1127,22 +1095,6 @@ def _raise_engine_transient(
 
 def _guarded_transient_key(task_uuid: str, template: str) -> str:
     return f"{task_uuid}:{template}"
-
-
-def _load_guarded_transient_state() -> dict[str, int]:
-    path = _setting("_GUARDED_TRANSIENT_STATE_FILE")
-    if not path.is_file():
-        return {}
-    try:
-        return _parse_guarded_transient_file(path.read_text(encoding="utf-8"))
-    except OSError:
-        return {}
-
-
-def _guarded_transient_count(task_uuid: str, template: str) -> int:
-    return _load_guarded_transient_state().get(
-        _guarded_transient_key(task_uuid, template), 0
-    )
 
 
 def _parse_guarded_transient_file(raw: str) -> dict[str, int]:

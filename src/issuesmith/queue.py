@@ -340,15 +340,6 @@ def _issue_exec_all_done(issue_number: int) -> bool:
     return found
 
 
-def _latest_done_mtime() -> float | None:
-    if not _setting("DONE_DIR").exists():
-        return None
-    mtimes = [p.stat().st_mtime for p in _setting("DONE_DIR").iterdir() if p.is_file()]
-    if not mtimes:
-        return None
-    return max(mtimes)
-
-
 def _issuesmith_latest_done_mtime() -> float | None:
     uuids = _iter_issuesmith_exec_uuids()
     if not uuids:
@@ -361,19 +352,6 @@ def _issuesmith_latest_done_mtime() -> float | None:
     if not mtimes:
         return None
     return max(mtimes)
-
-
-def _pipeline_idle_enough(idle_minutes: int, now: datetime) -> bool:
-    """Legacy idle helper (no in-flight awareness). Prefer _pipeline_idle_enough_v2."""
-    uuids = _iter_issuesmith_exec_uuids()
-    for uuid in uuids:
-        if not (_setting("DONE_DIR") / uuid).exists():
-            return False
-    latest = _latest_done_mtime()
-    if latest is None:
-        return False
-    elapsed = now.timestamp() - latest
-    return elapsed >= idle_minutes * 60
 
 
 def _pipeline_idle_enough_v2(

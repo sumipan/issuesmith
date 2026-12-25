@@ -155,11 +155,9 @@ REMOVED_TUNING_ENV = [
 
 
 def _assert_defaults() -> None:
-    from issuesmith import engine, target_checks, worktree
+    from issuesmith import target_checks, worktree
     from issuesmith.gates import command
 
-    assert engine._wait_poll_sec() == 60
-    assert engine._wait_max_sec() == 21600
     assert worktree._lock_wait_seconds() == 30
     assert worktree._fetch_timeout_sec() == 300
     assert target_checks._setup_command_timeout_sec() == 1500
