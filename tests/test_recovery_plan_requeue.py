@@ -27,6 +27,13 @@ def _write_cfg(path, tmp_path, *, closing_pr=False):
             "exec_jsonl": str(tmp_path / "exec.jsonl"),
         }
     )
+    handlers = {
+        ph["handler"]: {"steps": [{"id": step} for step in ph.get("steps") or [ph["entry_step"]]]}
+        for ph in data["phases"]
+    }
+    workflow = tmp_path / "workflow.yml"
+    workflow.write_text(yaml.safe_dump({"handlers": handlers}))
+    data["paths"]["workflow"] = str(workflow)
     if closing_pr:
         for ph in data["phases"]:
             if ph.get("role") == "implementation" and ph.get("writes_files", True):
@@ -61,6 +68,14 @@ def _step_for(phase_name):
 
 def _closing():
     return get_config().closing_phase()
+
+
+def _labelled_phase():
+    """A phase whose preconditions name labels (the bundled ``split`` phase)."""
+    cfg = get_config()
+    name = cfg.split_phase().name
+    assert cfg.required_labels(name)
+    return name
 
 
 def _handler(step):
@@ -118,8 +133,9 @@ def test_plan_recover_when_key_free_and_prerequisites_intact(env):
 # 2
 def test_plan_redispatch_when_nothing_recorded(env):
     issue = _issue()
-    step = _step_for(get_config().phases[-1].name)
+    step = _step_for(_labelled_phase())
     phase = infer_redispatch_phase(step, None)
+    assert phase == _labelled_phase()
     p = recovery.plan(issue, step, set())
     assert p.action == "redispatch"
     assert p.reason == "prerequisites broken: frozen order not found"
@@ -181,9 +197,10 @@ def test_generation_keys_available_with_installed_ghdag():
 @pytest.mark.parametrize("suffix", [None, 1, 7, 15])
 def test_plan_redispatch_when_key_consumed(env, suffix):
     issue = _issue()
-    step = _step_for(get_config().phases[-1].name)
+    step = _step_for(_labelled_phase())
     handler = _handler(step)
     phase = infer_redispatch_phase(step, None)
+    assert phase == _labelled_phase()
     _setup_intact(env, handler, issue, consumed_key=_key(handler, issue, suffix))
     p = recovery.plan(issue, step, set())
     assert p.action == "redispatch"
@@ -343,6 +360,22 @@ def test_requeue_adds_high_priority_recovery_request(env, capsys):
         lab["name"] for lab in get_forge().issue_get(issue, fields=["labels"])["labels"]
     }
     assert get_config().required_labels(phase) <= labels
+
+
+def test_requeue_applies_required_labels_of_the_phase(env, capsys):
+    issue = _issue()
+    phase = _labelled_phase()
+    _exec(env, {"idempotency_key": _key(_handler(_step_for(phase)), issue), "command": "x"})
+    required = get_config().required_labels(phase)
+    before = {
+        lab["name"] for lab in get_forge().issue_get(issue, fields=["labels"])["labels"]
+    }
+    assert not required <= before
+    assert recovery.requeue_phase(issue, phase=phase) == 0
+    labels = {
+        lab["name"] for lab in get_forge().issue_get(issue, fields=["labels"])["labels"]
+    }
+    assert required <= labels
 
 
 def test_requeue_default_reason_is_recovery(env, capsys):
