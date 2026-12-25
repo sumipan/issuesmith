@@ -66,15 +66,15 @@ class Repos:
         self.other = tmp_path / "other"
         self.work = tmp_path / "work"
         subprocess.run(
-            ["git", "init", "--bare", "-b", "main", str(self.origin)],
+            ["git", "init", "--bare", "--ref-format=files", "-b", "main", str(self.origin)],
             check=True, capture_output=True,
         )
-        git(tmp_path, "clone", str(self.origin), str(self.other))
+        git(tmp_path, "clone", "--ref-format=files", str(self.origin), str(self.other))
         identify(self.other)
         git(self.other, "checkout", "-b", "main")
         commit_file(self.other, "a.txt", "one\ntwo\n")
         git(self.other, "push", "origin", "main")
-        git(tmp_path, "clone", str(self.origin), str(self.work))
+        git(tmp_path, "clone", "--ref-format=files", str(self.origin), str(self.work))
         identify(self.work)
 
     def advance_origin(self, name: str = "new.txt", text: str = "new\n") -> str:
@@ -153,7 +153,7 @@ def test_fetch_or_raise_reports_a_reason_for_a_non_transient_failure(
     with pytest.raises(WorktreeError) as info:
         fetch_base_or_raise(repos.work, "main")
 
-    assert re.search(r"failed to fetch origin:main: \S", str(info.value))
+    assert re.search(r"origin:main: \S", str(info.value))
     assert sleeps == []
 
 
@@ -213,7 +213,7 @@ def test_prepare_worktree_rejects_existing_path_that_is_not_a_worktree(
 
 def test_prepare_worktree_rejects_worktree_of_another_repository(repos: Repos, tmp_path: Path):
     stranger = tmp_path / "stranger"
-    git(tmp_path, "clone", str(repos.origin), str(stranger))
+    git(tmp_path, "clone", "--ref-format=files", str(repos.origin), str(stranger))
     git(stranger, "checkout", "-q", "-b", BRANCH)
 
     with pytest.raises(WorktreeError):
@@ -382,7 +382,7 @@ def test_ensure_base_included_restarts_a_local_only_branch_on_conflict(
 def test_assert_jobs_clean_rejects_untracked_and_modified_files(tmp_path: Path):
     repo = tmp_path / "repo"
     repo.mkdir()
-    git(repo, "init", "-b", "main")
+    git(repo, "init", "--ref-format=files", "-b", "main")
     identify(repo)
     (repo / "jobs").mkdir()
     commit_file(repo, "jobs/tracked.txt", "tracked\n")

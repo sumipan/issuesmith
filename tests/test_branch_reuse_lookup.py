@@ -59,9 +59,9 @@ def repo(tmp_path: Path) -> Path:
     origin = tmp_path / "origin.git"
     work = tmp_path / "work"
     subprocess.run(
-        ["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True
+        ["git", "init", "--bare", "--ref-format=files", "-b", "main", str(origin)], check=True, capture_output=True
     )
-    git(tmp_path, "clone", str(origin), str(work))
+    git(tmp_path, "clone", "--ref-format=files", str(origin), str(work))
     git(work, "config", "user.name", "tester")
     git(work, "config", "user.email", "tester@example.invalid")
     git(work, "checkout", "-b", "main")
