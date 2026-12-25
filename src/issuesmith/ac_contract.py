@@ -7,7 +7,6 @@ the repository.
 
 Callers:
 - scripts/milestone-postcheck.py (CLI, with schema validation)
-- issuesmith.ac_complete_entry (AC-complete close gate, fail-open)
 """
 from __future__ import annotations
 

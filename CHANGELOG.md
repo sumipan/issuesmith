@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Bare `issuesmith deps` now exits 2 with `error[MISSING_ARGUMENT]: subcommand required` instead of printing help and exiting 0. Callers that ran bare `deps` to get the help should use `deps --help`.
 - Malformed `targets` in an issue body (metadata or acceptance criteria) now raise `InvalidValueError` (code `INVALID_VALUE`, with a hint showing the expected form) instead of a plain `ValueError`. It is still a `ValueError`.
 
+### Removed
+
+- Removed the unused modules `issuesmith.ac_complete_entry` and `issuesmith.design_lint_entry`; the gate logic stays in `gate_rules/ac_complete_rules.py` and `gate_rules/design_lint_rules.py`.
+
 ### Fixed
 
 - `READ_ONLY` is now part of `issuesmith.cli_errors.ERROR_EXIT` without importing `issuesmith.cli`; a convention test checks that every literal `fail()` code and every `IssuesmithError` subclass code is in the table.

@@ -25,7 +25,7 @@ _ALLOWED_KEYS = frozenset({
     "paths_must_not_exist",
     "references_must_resolve",
     "greps_must_be_empty",
-    # scope:migration contract keys (required by migration_plan_rules, read by ac_contract / ac_complete_entry)
+    # scope:migration contract keys (required by migration_plan_rules, read by ac_contract)
     "post_merge",
     "removed_trees",
 })

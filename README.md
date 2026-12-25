@@ -352,7 +352,6 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 |---|---|
 | `issuesmith` | issuesmith — tools for ghdag workflows |
 | `issuesmith.__main__` | Entry point for ``python3 -m issuesmith``. |
-| `issuesmith.ac_complete_entry` | ac_complete_entry.py — acceptance-criteria completion gate entry point |
 | `issuesmith.ac_contract` | ac_contract.py — extract and run the AC YAML contract (paths_must_exist etc.). |
 | `issuesmith.andon` | Andon (paper lantern) — typed stop-the-line signals posted as Issue comment yaml blocks; the posted record class is `AndonRecord`. |
 | `issuesmith.body_editor` | Utilities for deterministically editing H2 sections of an Issue body. |
@@ -364,7 +363,6 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.contract` | Canonical contract types and extractors for issuesmith (#3487, #4272). |
 | `issuesmith.convert_to_milestone` | convert-to-milestone — move an Issue that wrongly entered the develop path back to the milestone path. |
 | `issuesmith.dep_extractor` | Deterministic dependency extraction and verification for issuesmith B1. |
-| `issuesmith.design_lint_entry` | design_lint_entry.py — design-lint pattern check gate entry point |
 | `issuesmith.design_snapshot` | Design fingerprint recorded per worktree; detects design edits before resume. |
 | `issuesmith.diagnose` | Deterministic diagnosis planning: bundle open andons or request one diagnose DAG run. |
 | `issuesmith.engine` | Switch and run issuesmith LLM roles. |
