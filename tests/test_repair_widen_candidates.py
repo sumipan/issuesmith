@@ -20,7 +20,9 @@ def _config(monkeypatch, pytestconfig, tmp_path):
         if name.startswith("ISSUESMITH_"):
             monkeypatch.delenv(name, raising=False)
     bundled = pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml"
-    monkeypatch.setenv(env.CONFIG, str(bundled))
+    cfg = tmp_path / "issuesmith.yaml"
+    cfg.write_text(bundled.read_text())
+    monkeypatch.setenv(env.CONFIG, str(cfg))
     reset_config_cache()
     yield
     reset_config_cache()
@@ -104,13 +106,13 @@ def test_unreadable_reply_keeps_context_candidates(monkeypatch, tmp_path):
 def test_allowed_paths_dropped_and_odd_entries_kept(monkeypatch, tmp_path):
     (tmp_path / "pkg").mkdir()
     stdout = (
-        "widen: src/ok.py\nwiden: README.md\nwiden: lib/*.py\nwiden: pkg\n"
+        "widen: src/ok.py\nwiden: README.md\nwiden: src/*.py\nwiden: pkg\n"
         "widen: tests/new.py\n" + FAILED
     )
-    andon = _run(monkeypatch, tmp_path, stdout)
+    andon = _run(monkeypatch, tmp_path, stdout, allow_paths="- src/ok.py\n- lib/*.py")
     cands = andon.facts["repair_widen_candidates"]
     assert "src/ok.py" not in cands
-    assert {"README.md", "pkg/", "tests/new.py"} <= set(cands)
+    assert {"src/*.py", "README.md", "pkg/", "tests/new.py"} <= set(cands)
 
 
 def test_option_leaves_out_unsafe_entries(tmp_path):
