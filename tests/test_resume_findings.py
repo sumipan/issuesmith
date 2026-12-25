@@ -1,5 +1,6 @@
 """Review findings carried into a resumed implement step."""
 
+# ruff: noqa: F811
 from __future__ import annotations
 
 import subprocess
@@ -8,18 +9,8 @@ from types import SimpleNamespace
 import pytest
 import yaml
 from ghdag.status import StepStatus
-from test_develop_implement_design_steps import (  # noqa: F401  (fixtures)
-    _KEY,
-    _commit,
-    _ctx,
-    _step,
-    _template,
-    env,
-    issue,
-    worktree,
-)
 
-from issuesmith import engine
+from issuesmith import engine, resume
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.lines.develop import implement
 from issuesmith.ops.redo_check import run_check
@@ -29,6 +20,16 @@ from issuesmith.resume_findings import (
     head_of,
     pending_findings,
     record_check_findings,
+)
+from test_develop_implement_design_steps import (  # noqa: F401  (fixtures)
+    _KEY,
+    _commit,
+    _ctx,
+    _step,
+    _template,
+    env,
+    issue,
+    worktree,
 )
 
 FINDINGS = [
@@ -211,3 +212,18 @@ def test_record_findings_false_writes_nothing(
         "review", get_config().steps["review"], _context(worktree, issue), record_findings=False
     )
     assert not (jobs / "resume-findings").exists()
+
+
+def test_resume_from_implement_arms_findings_for_the_order(with_check, worktree, issue, monkeypatch):
+    monkeypatch.setattr(resume, "_run_ghdag_recover", lambda *a, **k: 0)
+    monkeypatch.setattr(resume, "_restore_running_state", lambda *a, **k: None)
+    _template(worktree.parent, "Issue $issue_number\n")
+    _commit(worktree)
+    record_check_findings(issue, "review", "implement", _git_head(worktree), FINDINGS)
+    assert resume._recover_and_restore(issue, "develop", "implement", "w", _steps()) == 0
+    order, _, err = implement._render_order(
+        _ctx(worktree, issue), _step(), "b", pending_findings(issue, "implement")
+    )
+    assert err is None
+    for text in ("rev.one", "first problem", "rev.two", "second problem"):
+        assert text in order
