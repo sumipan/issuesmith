@@ -77,3 +77,19 @@ def test_tier_pr_diff_missing_gates_pass(capsys, pr_diff_step):
         tier_main("review", BASE_ARGS)
     assert exc.value.code == ERROR_EXIT["MISSING_ARGUMENT"]
     assert capsys.readouterr().err.startswith("error[MISSING_ARGUMENT]: ")
+
+
+def test_deps_without_subcommand_reports_missing_argument(capsys):
+    err = run_error(capsys, ["deps"], "MISSING_ARGUMENT")
+    hint = err.split("hint: ", 1)[1]
+    assert "check" in hint
+
+
+def test_deps_help_prints_help_and_exits_zero(capsys):
+    try:
+        code = main(["deps", "--help"])
+    except SystemExit as exc:
+        code = exc.code
+    assert code in (0, None)
+    captured = capsys.readouterr()
+    assert "check" in captured.out and "error[" not in captured.err

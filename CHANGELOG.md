@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- Bare `issuesmith deps` now exits 2 with `error[MISSING_ARGUMENT]: subcommand required` instead of printing help and exiting 0. Callers that ran bare `deps` to get the help should use `deps --help`.
+
 ### Fixed
 
 - The bundled develop line now sets `metrics.done_step: merge`, so `metrics leadtime` and `metrics rework` run on a freshly extracted line.

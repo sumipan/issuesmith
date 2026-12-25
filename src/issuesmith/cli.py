@@ -274,7 +274,9 @@ def _deps_parser() -> ContractParser:
 
 def _cmd_deps(argv: list[str]) -> int:
     parser = _deps_parser()
-    if not argv or argv[0] in {"-h", "--help"}:
+    if not argv:
+        return fail("MISSING_ARGUMENT", "subcommand required", "subcommands: check")
+    if argv[0] in {"-h", "--help"}:
         parser.print_help()
         return 0
     parsed = _parse_args(parser, argv)
