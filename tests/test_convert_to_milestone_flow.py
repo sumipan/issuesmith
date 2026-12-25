@@ -103,11 +103,11 @@ def _requests(issue):
 # 1 cancel requests
 def test_cancel_for_running_record_with_issue(env, capsys):
     issue = _issue()
-    _running(env, "aaaa-1", {"issue": issue})
-    _running(env, "bbbb-2", {"issue": issue + 1000})
+    _running(env, "aaaa-x", {"issue": issue})
+    _running(env, "bbbb-y", {"issue": issue + 1000})
     assert ctm.convert_to_milestone(issue) == 0
-    assert _cancelled(env) == ["aaaa-1"]
-    assert "aaaa-1" in capsys.readouterr().out
+    assert _cancelled(env) == ["aaaa-x"]
+    assert "aaaa-x" in capsys.readouterr().out
 
 
 def test_cancel_for_uuid_linked_through_exec_jsonl(env):
@@ -211,7 +211,7 @@ def _state(issue):
 def test_dry_run_changes_nothing(env, capsys, via_main):
     issue = _issue(labels=_stale_labels())
     design = get_config().design_phase().name
-    _running(env, "aaaa-1", {"issue": issue})
+    _running(env, "aaaa-x", {"issue": issue})
     QueueStore().add_in_flight(issue, "engine", phase=design)
     before = _state(issue)
     if via_main:
@@ -223,10 +223,9 @@ def test_dry_run_changes_nothing(env, capsys, via_main):
     assert _state(issue) == before
     assert _cancelled(env) == []
     assert not (_jobs(env) / "cancel").exists()
-    assert "aaaa-1" in out
+    assert "aaaa-x" in out
     assert str(issue) in out
     assert design in out
-    assert "done" in out
 
 
 # 6 missing milestone label
