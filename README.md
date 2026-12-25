@@ -693,7 +693,6 @@ Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes 
 | `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | Label projection failed after `project_issue(..., raise_on_error=True)` |
 | `LabelWriteForbidden` | `issuesmith.contract` | `IssuesmithError, RuntimeError` | `CONFLICT` | 1 | A step wrote labels while `label_write_guard` is `enforce` |
 | `MainHealthError` | `issuesmith.observe.main_health` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The base-branch health check could not run (git, worktree, timeout); state is not updated |
-| `MergeStateTimeoutError` | `issuesmith.merge` | `IssuesmithError, Exception` | `FAILED` | 1 | The PR merge state did not settle before the timeout |
 | `ProposalError` | `issuesmith.diagnose` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | The andon diagnosis proposal (LLM output) fails deterministic validation |
 | `QueueValidationError` | `issuesmith.queue_store` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | Invalid queue request input |
 | `RetrySignal` | `issuesmith.contract` | `RuntimeError` | - | - | Rate limit or quota pause: dispatch writes a `status: wait_quota` reply block and ghdag keeps the task pending; not a step failure |

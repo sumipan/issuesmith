@@ -14,7 +14,6 @@ PKG = Path(env.__file__).resolve().parent
 
 ALLOWED: dict[tuple[str, str], str] = {
     ("engine.py", "_engine_child_env"): "builds the LLM child environment with child_env(os.environ, ...)",
-    ("merge.py", "run_post_merge_pytest"): "copy for a child process",
     ("ops/publish.py", "continue_rebase_past_changelog"): "copy for a child process",
     ("target_checks.py", "_key_command_digest"): "copy for a child process",
     ("target_checks.py", "_run_setup_command"): "copy for a child process",
