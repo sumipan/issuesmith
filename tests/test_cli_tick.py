@@ -51,10 +51,10 @@ def test_all_success_runs_steps_in_order(lines):
     assert run_pass(rec) == 0
     paths = [p for p, _ in rec.calls]
     assert set(paths) == {cur.resolve(), second.resolve()}
-    for path in (cur.resolve(), second.resolve()):
-        got = [a for p, a in rec.calls if p == path]
-        assert got == [s for s in got if s in STEPS]
-        assert got == sorted(got, key=STEPS.index)
+    expected = _steps(False)
+    assert rec.calls == [(cur.resolve(), s) for s in expected] + [
+        (second.resolve(), s) for s in expected
+    ]
     assert all(p.is_absolute() for p in paths)
 
 
@@ -94,6 +94,12 @@ def test_duplicates_collapsed(lines):
     cur.write_text(yaml.safe_dump(data))
     reset_config_cache()
     assert [ln.config_path for ln in collect_lines()] == [cur.resolve(), second.resolve()]
+    rec = Recorder()
+    assert run_pass(rec) == 0
+    expected = _steps(False)
+    assert rec.calls == [(cur.resolve(), s) for s in expected] + [
+        (second.resolve(), s) for s in expected
+    ]
 
 
 def test_config_child_env_copies():
