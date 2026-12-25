@@ -2,7 +2,7 @@
 
 The state -> label rules live in :mod:`issuesmith.projection` (pure functions).
 :func:`project_issue` is the only writer that applies a state change to an Issue.
-``ExecRecord`` / :func:`project` / :func:`apply` / :func:`run_hygiene` keep their
+``ExecRecord`` / :func:`project` / :func:`apply` keep their
 signatures for existing callers and delegate to the projection.
 reconcile() scans all open Issues for divergences.
 """
@@ -15,7 +15,6 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 
 from issuesmith import projection
-from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.contract import ANDON_KINDS, ANDON_PREFIX, PHASE_STATUSES
 from issuesmith.errors import IssuesmithError
 from issuesmith.projection import IssueState
@@ -56,21 +55,6 @@ def _label_names(raw: Any) -> list[str]:
     return [
         lbl["name"] if isinstance(lbl, dict) else str(lbl)
         for lbl in (raw if isinstance(raw, list) else [])
-    ]
-
-
-def is_managed_label(label: str, ns: str) -> bool:
-    """True if this label is owned by the phase/attention axes."""
-    return projection.is_managed(label, _config(ns))
-
-
-def exec_records_from_labels(labels: set[str], ns: str) -> list[ExecRecord]:
-    """Derive ExecRecord list from the current phase labels on an issue."""
-    return [
-        ExecRecord(phase=phase.name, status=status)
-        for phase in _config(ns).phases
-        for status in PHASE_STATUSES
-        if f"{ns}:{phase.name}-{status}" in labels
     ]
 
 
@@ -399,68 +383,3 @@ def reconcile(
             print("  ".join(parts))
 
     return divergences
-
-
-def _hygiene_error(
-    code: str,
-    message: str,
-    *,
-    hint: str | None = None,
-    **extra: Any,
-) -> tuple[int, dict[str, Any]]:
-    payload: dict[str, Any] = {
-        "error": {
-            "code": code,
-            "message": message,
-            "hint": hint or message,
-        }
-    }
-    payload.update(extra)
-    return ERROR_EXIT[code], payload
-
-
-def run_hygiene(
-    issue_number: int,
-    dry_run: bool = False,
-    client: Any = None,
-) -> tuple[int, dict]:
-    """Remove stale phase labels from an issue (replaces ops/label_hygiene.py)."""
-    from ghdag.forge import GitHubApiError
-    from ghdag.forge import get_forge as _get_forge
-
-    if client is None:
-        client = _get_forge()
-    try:
-        data = client.issue_get(issue_number, fields=["labels"])
-    except GitHubApiError as exc:
-        if getattr(exc, "status_code", None) == 404:
-            return _hygiene_error(
-                "NOT_FOUND",
-                "issue not found",
-                hint=f"verify that issue #{issue_number} exists",
-            )
-        return _hygiene_error(
-            "FAILED",
-            str(exc),
-            hint="retry after confirming GitHub API access",
-        )
-
-    ns = _ns()
-    labels_set = {lbl["name"] for lbl in (data.get("labels") or [])}
-    exec_recs = exec_records_from_labels(labels_set, ns)
-    desired = project(0, queue_state=None, exec_records=exec_recs, andon_inbox=[])
-    managed_current = {lbl for lbl in labels_set if is_managed_label(lbl, ns)}
-    stale = sorted(managed_current - desired)
-
-    if stale and not dry_run:
-        try:
-            client.issue_update(issue_number, labels_remove=stale)
-        except GitHubApiError as exc:
-            return _hygiene_error(
-                "FAILED",
-                str(exc),
-                hint="retry label update after confirming GitHub API access",
-                stale=stale,
-            )
-
-    return 0, {"removed": [] if dry_run else stale, "stale": stale, "dry_run": dry_run}
