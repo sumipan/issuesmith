@@ -1,0 +1,249 @@
+"""``run`` and ``main`` of ``issuesmith.lines.develop.review``.
+
+Covered: the branch check that runs before review (``run``), and the
+``dispatch`` command that commits gate auto-fixes and hands over to
+``python -m issuesmith dispatch review`` (``main``), including its argument errors.
+
+Only the process boundary is replaced: ``os.execv`` records the command instead
+of replacing the test process. The forge is the local one under ``tmp_path`` and
+the worktrees are real git repositories with a bare ``origin``.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from ghdag.forge import get_forge
+
+from issuesmith.config import reset_config_cache
+from issuesmith.contract import StepContext
+from issuesmith.lines.develop import review as review_step
+
+_BRANCH = "feat/work"
+
+
+def _git(cwd: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    )
+    return proc.stdout.strip()
+
+
+@pytest.fixture
+def env(tmp_path, tmp_config, monkeypatch):
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+    reset_config_cache()
+    yield tmp_path
+    reset_config_cache()
+
+
+@pytest.fixture
+def work(env) -> Path:
+    """Worktree on ``feat/work``; ``origin`` has ``main`` and the same branch."""
+    origin = env / "origin.git"
+    path = env / "target"
+    path.mkdir()
+    _git(env, "init", "-q", "--bare", str(origin))
+    _git(path, "init", "-q", "-b", "main")
+    _git(path, "config", "user.email", "t@example.invalid")
+    _git(path, "config", "user.name", "t")
+    (path / "tracked.txt").write_text("one\n")
+    _git(path, "add", "-A")
+    _git(path, "commit", "-q", "-m", "init")
+    _git(path, "remote", "add", "origin", str(origin))
+    _git(path, "push", "-q", "origin", "main")
+    _git(path, "checkout", "-q", "-b", _BRANCH)
+    (path / "feature.txt").write_text("feature\n")
+    _git(path, "add", "-A")
+    _git(path, "commit", "-q", "-m", "feature")
+    _git(path, "push", "-q", "origin", _BRANCH)
+    _git(path, "fetch", "-q", "origin")
+    return path
+
+
+def _ctx(worktree: str, branch: str = _BRANCH) -> StepContext:
+    return StepContext(
+        issue_number="1",
+        base_branch="main",
+        handler_name="review",
+        is_cross_repo="false",
+        target_clone_path="",
+        source="",
+        workflow_name="develop",
+        worktree_path=worktree,
+        branch=branch,
+    )
+
+
+def _run(worktree: str, branch: str = _BRANCH):
+    return review_step.run(_ctx(worktree, branch), None)  # type: ignore[arg-type]
+
+
+def test_head_equal_to_origin_branch_is_ready(work):
+    result = _run(str(work))
+
+    assert result.status == "done"
+    assert result.markers == ["REVIEW_READY"]
+
+
+def test_branch_not_on_origin_yet_is_ready(work):
+    _git(work, "checkout", "-q", "-b", "feat/unpushed")
+
+    result = _run(str(work), "feat/unpushed")
+
+    assert result.status == "done"
+    assert result.markers == ["REVIEW_READY"]
+
+
+def test_empty_branch_is_ready_without_touching_git(env):
+    result = _run(str(env / "does-not-exist"), "")
+
+    assert result.status == "done"
+    assert result.markers == ["REVIEW_READY"]
+
+
+def test_head_differs_from_origin_branch_is_branch_moved_andon(work):
+    (work / "local.txt").write_text("local\n")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-q", "-m", "local only")
+
+    result = _run(str(work))
+
+    assert result.status == "andon"
+    assert result.markers == []
+    assert result.andon.rule_id == "review.branch_moved"
+    assert result.andon.kind == "blocked"
+    assert _BRANCH in result.andon.summary
+
+
+def test_missing_origin_remote_is_branch_check_failed(work):
+    _git(work, "remote", "remove", "origin")
+
+    result = _run(str(work))
+
+    assert result.status == "andon"
+    assert result.andon.rule_id == "review.branch_check_failed"
+    assert result.andon.kind == "broken"
+
+
+def test_invalid_branch_name_is_branch_check_failed(work):
+    result = _run(str(work), "bad..name")
+
+    assert result.status == "andon"
+    assert result.andon.rule_id == "review.branch_check_failed"
+    assert "bad..name" in result.andon.summary
+
+
+def test_empty_worktree_path_is_branch_check_failed(env):
+    result = _run("  ")
+
+    assert result.status == "andon"
+    assert result.andon.rule_id == "review.branch_check_failed"
+    assert "worktree_path" in result.andon.summary
+
+
+@pytest.fixture
+def execs(monkeypatch) -> list[list[str]]:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(os, "execv", lambda path, argv: calls.append(list(argv)))
+    return calls
+
+
+def _dispatch_args(work: Path, issue: int) -> list[str]:
+    return [
+        "dispatch",
+        f"issue_number={issue}",
+        "base_branch=main",
+        f"worktree_path={work}",
+        f"branch={_BRANCH}",
+    ]
+
+
+def test_dispatch_commits_tracked_changes_only_and_execs_review(work, execs):
+    body = "## Design\nbody with = sign\n"
+    issue = get_forge().issue_create("t", body)
+    (work / "tracked.txt").write_text("one\nfixed\n")
+    (work / "untracked.txt").write_text("stay\n")
+
+    rc = review_step.main(_dispatch_args(work, issue))
+
+    assert rc == 0
+    assert _git(work, "log", "-1", "--format=%s") == "Apply gate auto-fixes"
+    assert _git(work, "show", "--name-only", "--format=", "HEAD") == "tracked.txt"
+    assert _git(work, "status", "--porcelain") == "?? untracked.txt"
+    assert len(execs) == 1
+    argv = execs[0]
+    assert argv[:5] == [sys.executable, "-m", "issuesmith", "dispatch", "review"]
+    assert f"issue_number={issue}" in argv
+    assert f"issue_body={body}" in argv
+    diff = next(a for a in argv if a.startswith("diff="))
+    assert "+fixed" in diff
+    assert "+feature" in diff
+
+
+def test_dispatch_without_changes_makes_no_commit(work, execs):
+    issue = get_forge().issue_create("t", "body")
+    head = _git(work, "rev-parse", "HEAD")
+
+    rc = review_step.main(_dispatch_args(work, issue))
+
+    assert rc == 0
+    assert _git(work, "rev-parse", "HEAD") == head
+    assert len(execs) == 1
+
+
+@pytest.mark.parametrize(
+    ("argv", "code", "needle"),
+    [
+        ([], "MISSING_ARGUMENT", "subcommand required"),
+        (["bogus", "a=b"], "UNKNOWN_COMMAND", "bogus"),
+        (["dispatch"], "MISSING_ARGUMENT", "key=value"),
+        (["dispatch", "issue_number"], "INVALID_VALUE", "issue_number"),
+        (
+            ["dispatch", "issue_number=1", "base_branch=main"],
+            "MISSING_ARGUMENT",
+            "worktree_path",
+        ),
+        (
+            ["dispatch", "worktree_path=/x", "base_branch=main"],
+            "MISSING_ARGUMENT",
+            "issue_number",
+        ),
+        (
+            ["dispatch", "worktree_path=/x", "base_branch=main", "issue_number=abc"],
+            "INVALID_VALUE",
+            "integer",
+        ),
+        (
+            ["dispatch", "worktree_path=/x", "issue_number=1"],
+            "MISSING_ARGUMENT",
+            "base_branch",
+        ),
+    ],
+    ids=[
+        "no-args",
+        "unknown-subcommand",
+        "no-pairs",
+        "token-without-equals",
+        "missing-issue-number",
+        "missing-worktree-path",
+        "non-integer-issue-number",
+        "missing-base-branch",
+    ],
+)
+def test_main_argument_errors_return_nonzero_with_coded_message(
+    env, execs, capsys, argv, code, needle
+):
+    # Argument errors are reported before any git or forge access.
+    rc = review_step.main(argv)
+
+    err = capsys.readouterr().err
+    assert rc != 0
+    assert f"error[{code}]" in err
+    assert needle in err
+    assert execs == []
