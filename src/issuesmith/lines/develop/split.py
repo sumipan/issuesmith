@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
+from issuesmith.lines.develop._shared import resolve_step_id as _resolve_step_id
 from issuesmith.verbs import children as child_verbs
 
 if TYPE_CHECKING:
@@ -26,13 +27,6 @@ _ALLOWED_TEMPLATE_VARS = frozenset(
         "execution_constraints",
     }
 )
-
-
-def _resolve_step_id(step: StepConfig) -> str | None:
-    for step_id, configured in get_config().steps.items():
-        if configured is step:
-            return step_id
-    return None
 
 
 def _label_names(issue: dict[str, Any]) -> set[str]:

@@ -6,6 +6,7 @@ from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import VerifiedFailure
 from issuesmith.forge import get_forge
+from issuesmith.lines.develop._shared import resolve_step_id as _resolve_step_id
 from issuesmith.verbs import determine_tier, run_verified
 
 DESIGN_DONE = "DESIGN_DONE"
@@ -16,13 +17,6 @@ _BROKEN_SUMMARY = (
 )
 
 _SUMMARY_MAX_LEN = 1000
-
-
-def _resolve_step_id(step: StepConfig) -> str | None:
-    for step_id, configured in get_config().steps.items():
-        if configured is step:
-            return step_id
-    return None
 
 
 def _broken() -> StepResult:

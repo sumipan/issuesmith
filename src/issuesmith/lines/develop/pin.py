@@ -17,6 +17,7 @@ from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
 from issuesmith.gitcmd import run_git as _git
+from issuesmith.lines.develop._shared import worktree_path as _worktree
 
 _TITLE_RE = re.compile(r"^.+:\s+bump\s+(?P<package>[A-Za-z0-9_.-]+)\s+to\s+\S+$")
 _REQUIREMENT_NAME_RE = re.compile(r"^(?P<pkg>[A-Za-z0-9_.-]+)(?:\[[^\]]*\])?(?=\s*(?:@|[<>=!~;]|$))")
@@ -24,14 +25,6 @@ _GIT_PIN_PREFIX_RE = re.compile(r"^(?P<pkg>[A-Za-z0-9_.-]+)(?:\[[^\]]*\])?\s+@\s
 _STABLE_TAG_RE = re.compile(r"v?\d+\.\d+\.\d+")
 _TAG_LINE_RE = re.compile(r"^([0-9a-f]{40}|.+\^?)\trefs/tags/(v?\d+\.\d+\.\d+)(\^\{\})?$")
 _NON_LITERAL = object()
-
-
-def _worktree(ctx: StepContext) -> Path:
-    raw = ctx.worktree_path.strip()
-    path = Path(raw)
-    if path.is_absolute():
-        return path
-    return get_config().root / path
 
 
 def _andon(kind: str, rule_id: str, summary: str) -> StepResult:

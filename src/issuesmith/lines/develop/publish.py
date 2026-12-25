@@ -9,6 +9,8 @@ from typing import Literal
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.gitcmd import run_git as _git
+from issuesmith.lines.develop._shared import cross_repo as _cross_repo
+from issuesmith.lines.develop._shared import worktree_path as _worktree_path
 from issuesmith.verbs.publish import PublishResult, publish_pr
 
 _AUTO_FIX_COMMIT_MESSAGE = "Apply gate auto-fixes"
@@ -29,20 +31,6 @@ _PUBLISH_FAILURE_MAP: dict[str, tuple[Literal["blocked", "broken"], str]] = {
 
 def _repo_slug(ctx: StepContext) -> str:
     return (ctx.issue_repo.strip() or get_config().repo).strip()
-
-
-def _cross_repo(ctx: StepContext) -> bool:
-    if get_config().host_is_repo_checkout:
-        return ctx.is_cross_repo == "true"
-    return True
-
-
-def _worktree_path(ctx: StepContext) -> Path:
-    raw = ctx.worktree_path.strip()
-    path = Path(raw)
-    if path.is_absolute():
-        return path
-    return get_config().root / path
 
 
 def _commit_gate_autofixes(worktree: Path) -> bool:

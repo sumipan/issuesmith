@@ -14,6 +14,8 @@ from issuesmith.config import DEFAULT_MERGE_METHOD, StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
 from issuesmith.gitcmd import run_git as _git
+from issuesmith.lines.develop._shared import cross_repo as _cross_repo
+from issuesmith.lines.develop._shared import target_clone
 from issuesmith.merge import verify_local_merge
 from issuesmith.verbs.finalize import (
     cleanup_branches,
@@ -30,27 +32,11 @@ def _repo_slug(ctx: StepContext) -> str:
     return (ctx.issue_repo.strip() or get_config().repo).strip()
 
 
-def _abs_under_config(path: Path) -> Path:
-    if path.is_absolute():
-        return path
-    return get_config().root / path
-
-
-def _cross_repo(ctx: StepContext) -> bool:
-    if get_config().host_is_repo_checkout:
-        return ctx.is_cross_repo == "true"
-    return True
-
-
 def _target_clone(ctx: StepContext) -> Path:
-    if ctx.target_clone_path.strip():
-        return _abs_under_config(Path(ctx.target_clone_path))
-    target = ctx.target_repo.strip()
-    repo_tail = target.split("/")[-1] if target else ""
-    if not repo_tail:
-        raise RuntimeError("target_clone_path is missing for cross-repo merge cleanup")
-    external = get_config().paths.external_dir
-    return _abs_under_config(Path(external) / repo_tail)
+    return target_clone(
+        ctx,
+        RuntimeError("target_clone_path is missing for cross-repo merge cleanup"),
+    )
 
 
 _BLOCKED_MERGEABLE = frozenset({"false", "conflicting", "dirty"})
