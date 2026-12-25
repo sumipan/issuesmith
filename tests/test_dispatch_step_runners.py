@@ -9,7 +9,9 @@ code of each passed on.
 Already protected elsewhere: a valid refresh and a forge failure in ``main``
 (``tests/test_dispatch_scope_refresh.py``), the exit codes of
 ``map_step_result`` (``tests/test_dispatch_step_result_codes.py``) and the
-re-entry guard of the repair step (``tests/test_repair_reentry.py``).
+re-entry guard of the repair step (``tests/test_repair_reentry.py``) and the wait
+of a redo repair while the implementation role is paused
+(``tests/test_dispatch_redo_repair_wait.py``).
 
 Only process boundaries are faked. The forge is the local one under
 ``tmp_path`` and the step modules are small modules written under ``tmp_path``.

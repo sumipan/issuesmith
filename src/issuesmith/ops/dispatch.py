@@ -2143,7 +2143,11 @@ def main(argv: list[str]) -> int:
 
         return run_check(step_id, step_entry, context)
 
-    maker_rc = _maybe_redo_maker_repair(step_id, context)
+    try:
+        maker_rc = _maybe_redo_maker_repair(step_id, context)
+    except RetrySignal as sig:
+        _handle_retry_signal(sig, step_id, issue_number)
+        return 0
     if maker_rc is not None:
         return maker_rc
 
