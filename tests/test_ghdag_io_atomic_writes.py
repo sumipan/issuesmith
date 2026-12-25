@@ -9,12 +9,12 @@ from issuesmith.observe.main_health import MainHealthState, _write_log, _write_s
 
 def _state():
     return MainHealthState(
-        sha="abc123", status="red", reason="テスト失敗", failing=("t1", "t2"), checked_at="2026-01-01T00:00:00+00:00"
+        sha="abc123", status="red", reason="\u30c6\u30b9\u30c8\u5931\u6557", failing=("t1", "t2"), checked_at="2026-01-01T00:00:00+00:00"
     )
 
 
 def test_save_report_state_bytes(tmp_path):
-    state = {"since": "2026-01-01", "名前": [1, 2]}
+    state = {"since": "2026-01-01", "\u540d\u524d": [1, 2]}
     path = tmp_path / "sub" / "state.json"
     save_report_state(path, state)
     assert path.read_bytes() == (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
@@ -22,7 +22,7 @@ def test_save_report_state_bytes(tmp_path):
 
 
 def test_write_input_bytes(tmp_path):
-    payload = {"b": 1, "a": "日本語", "c": {"d": [1]}}
+    payload = {"b": 1, "a": "\u65e5\u672c\u8a9e", "c": {"d": [1]}}
     path = tmp_path / "in.json"
     _write_input(path, payload)
     assert path.read_bytes() == (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

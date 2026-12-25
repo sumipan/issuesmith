@@ -57,7 +57,7 @@ def test_dispatch_lock_excludes_other_process(tmp_path: Path) -> None:
 
 def test_save_state_writes_exact_bytes(tmp_path: Path) -> None:
     store = _store(tmp_path)
-    state = {"schema_version": 1, "revision": 3, "note": "日本語", "blocks": []}
+    state = {"schema_version": 1, "revision": 3, "note": "\u65e5\u672c\u8a9e", "blocks": []}
     store._save_state_unlocked(state)
     expected = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
     assert store.state_path.read_bytes() == expected.encode("utf-8")
