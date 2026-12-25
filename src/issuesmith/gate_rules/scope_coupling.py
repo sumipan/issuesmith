@@ -18,7 +18,8 @@ from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import change_paths_for_repo, extract_change_table_rows
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
-from issuesmith.scope_gate import parse_allow_paths_from_ctx, resolve_scope_root
+from issuesmith.gate_rules.common import _parse_allow_paths
+from issuesmith.scope_gate import resolve_scope_root
 
 # Python builtins and common verbs that generate too many false-positive grep hits.
 _DEFAULT_IGNORE_SYMBOLS: frozenset[str] = frozenset("""
@@ -71,17 +72,6 @@ def _contract_or_empty(body: str) -> dict:
         return extract_contract_from_body(body) or {}
     except AcContractError:
         return {}
-
-
-def _parse_allow_paths(metadata: dict) -> list[str]:
-    raw = metadata.get("allow_paths")
-    if raw is None:
-        return []
-    if isinstance(raw, list):
-        return [str(p) for p in raw if p is not None and str(p).strip()]
-    if isinstance(raw, str):
-        return parse_allow_paths_from_ctx(raw)
-    return []
 
 
 def _is_valid_key(key: str) -> bool:

@@ -8,25 +8,14 @@ from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import change_paths_for_repo
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
+from issuesmith.gate_rules.common import _parse_allow_paths
 from issuesmith.scope_gate import (
     ScopeMeasure,
     evaluate,
     measure_scope,
     override_from_metadata,
-    parse_allow_paths_from_ctx,
     resolve_scope_root,
 )
-
-
-def _parse_allow_paths(metadata: dict) -> list[str]:
-    raw = metadata.get("allow_paths")
-    if raw is None:
-        return []
-    if isinstance(raw, list):
-        return [str(p) for p in raw if p is not None and str(p).strip()]
-    if isinstance(raw, str):
-        return parse_allow_paths_from_ctx(raw)
-    return []
 
 
 def _autofix_candidate(body: str, target_repo: str) -> list[str]:

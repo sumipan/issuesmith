@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The gate rules now share their metadata path readers (`_paths_from_metadata`, `_parse_allow_paths`) through `issuesmith.gate_rules.common` instead of keeping private copies in each rule module. No change in behavior.
 - Removed unused `worktree.prepare_local_worktree`, `worktree.require_yaml_metadata`, `worktree.handle_milestone`, `worktree.prepare_cross_repo_worktree` and `worktree.CALLER_STEP_ENV_VAR`. None had a caller.
 - Removed unused functions `ops.preflight.check_post_merge`, `ops.preflight._check_post_merge_stable_install`, `ops.preflight._check_post_merge_tag`, `ops.preflight._check_post_merge_restart`, `ops.preflight._repo_to_pkg_name`, `ac_contract.contract_failures`, `ac_contract.pending_manual_checks` and `rule_ids.rule_id_matches`. None had a caller.
 - Removed unused functions `gates.worktree.line_has_cjk`, `quota_gate.read_github_api_notified`, `gate_rules.milestone_subdesign_rules.infer_sub_dependencies`, `gate_rules.scope_coupling.deletion_search_keys`, `gate_rules.scope_coupling.check_deletion_references` and `branch_reuse.record_base`. None had a caller.

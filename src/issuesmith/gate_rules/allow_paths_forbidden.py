@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import fnmatch
-import posixpath
 
 from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
-from issuesmith.scope_gate import parse_allow_paths_from_ctx
+from issuesmith.gate_rules.common import _paths_from_metadata
+from issuesmith.pr_scope import _strip_path
 
-# Match pr_scope path normalization / fixture skips (public API is normalize_allow_path only).
+# Same fixture globs as pr_scope._FIXTURE_EXCLUDES.
 _FIXTURE_EXCLUDES = (
     "tests/fixtures/**",
     "tests/*/fixtures/**",
@@ -19,26 +19,8 @@ _FIXTURE_EXCLUDES = (
 )
 
 
-def _strip_path(path: str) -> str:
-    stripped = path.strip()
-    while stripped.startswith("./"):
-        stripped = stripped[2:]
-    return posixpath.normpath(stripped) if stripped else stripped
-
-
 def _is_fixture_path(filename: str) -> bool:
     return any(fnmatch.fnmatch(filename, pat) for pat in _FIXTURE_EXCLUDES)
-
-
-def _paths_from_metadata(metadata: dict, key: str) -> list[str]:
-    raw = metadata.get(key)
-    if raw is None:
-        return []
-    if isinstance(raw, list):
-        return [str(p) for p in raw if p is not None and str(p).strip()]
-    if isinstance(raw, str):
-        return parse_allow_paths_from_ctx(raw)
-    return []
 
 
 def _patterns_overlap(allow_path: str, forbidden: str) -> bool:

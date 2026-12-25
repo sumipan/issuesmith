@@ -8,21 +8,10 @@ from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import extract_change_table_rows
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
+from issuesmith.gate_rules.common import _paths_from_metadata
 from issuesmith.pr_scope import normalize_allow_path
-from issuesmith.scope_gate import parse_allow_paths_from_ctx
 
 _RULE_ID = "change_table_scope.outside_allow_paths"
-
-
-def _paths_from_metadata(metadata: dict, key: str) -> list[str]:
-    raw = metadata.get(key)
-    if raw is None:
-        return []
-    if isinstance(raw, list):
-        return [str(p) for p in raw if p is not None and str(p).strip()]
-    if isinstance(raw, str):
-        return parse_allow_paths_from_ctx(raw)
-    return []
 
 
 def _normalized_allow_patterns(metadata: dict, key: str) -> list[str]:
