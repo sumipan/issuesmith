@@ -355,5 +355,5 @@ def test_failed_engine_records_failure(forge, cfg, tmp_path):
     reply = "engine blew up\n```ghdag\nstatus: failed\ncode: DIAGNOSIS_FAILED\n```\n"
     _done(_go(cfg, n, reply=reply))
     assert _record(forge, "a1")["notes"]["diagnosis"] == "failed"
-    assert any("Diagnosis failed:" in c for c in _comments(forge, n))
+    assert any("Diagnosis failed: engine blew up" in c for c in _comments(forge, n))
     assert not diagnoses_ledger_path(cfg.root).exists()
