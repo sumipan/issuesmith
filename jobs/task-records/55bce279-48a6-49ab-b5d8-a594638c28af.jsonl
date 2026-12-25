@@ -1,4 +1,0 @@
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:18:14.507116+00:00", "parent_uuid": "55bce279-48a6-49ab-b5d8-a594638c28af"}
-{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-25T02:18:14.518023+00:00", "parent_uuid": "55bce279-48a6-49ab-b5d8-a594638c28af"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:18:14.525160+00:00", "parent_uuid": "55bce279-48a6-49ab-b5d8-a594638c28af"}
-{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:18:14.532263+00:00", "parent_uuid": "55bce279-48a6-49ab-b5d8-a594638c28af"}
