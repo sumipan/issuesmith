@@ -34,8 +34,8 @@ _CC_SUBJECT = re.compile(
 )
 _SKIP_CHANGELOG_TYPES = frozenset({"test", "ci", "style", "wip"})
 _CHANGELOG_SECTION_ORDER = ("Added", "Changed", "Fixed")
-# Same ranges as issuesmith.gates.worktree._CJK_RANGES; kept local so this
-# module can run as a standalone script without importing gates.
+# CJK code point ranges; built from hex bytes so this module never contains a
+# CJK character and can run as a standalone script.
 _CJK_RE = re.compile(
     "["
     + "".join(
@@ -339,24 +339,6 @@ def _check_b2_b3(worktree: Path, base: str) -> BumpDecision | None:
                     f"B3 — incompatible signature ({path}::{name})",
                 )
     return None
-
-
-def _iter_pyproject_lines(diff: str) -> list[str]:
-    in_file = False
-    lines: list[str] = []
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            in_file = "pyproject.toml" in line
-            continue
-        if line.startswith("+++ b/"):
-            in_file = line[6:].endswith("pyproject.toml")
-            continue
-        if not in_file:
-            continue
-        if line.startswith("+++") or line.startswith("---") or line.startswith("@@"):
-            continue
-        lines.append(line)
-    return lines
 
 
 def _check_b4(diff: str) -> BumpDecision | None:

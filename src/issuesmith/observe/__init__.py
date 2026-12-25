@@ -430,19 +430,6 @@ def _main_workflow_heads(config: "IssuesmithConfig") -> frozenset[str]:
     return frozenset({config.label_namespace, config.workflow_name()})
 
 
-def _implementation_phase_or_none(
-    config: "IssuesmithConfig",
-):
-    from issuesmith.config import ConfigError
-
-    if not config.milestone_label:
-        return None
-    try:
-        return config.implementation_phase()
-    except ConfigError:
-        return None
-
-
 def _detect_orphan_exec(
     snapshot: "QueueSnapshot",
     config: "IssuesmithConfig",

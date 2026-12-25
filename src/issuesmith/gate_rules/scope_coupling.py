@@ -115,7 +115,6 @@ def _yaml_list(paths: list[str]) -> str:
 PATHS_MUST_NOT_EXIST_RULE_ID = "scope_coupling.paths_must_not_exist_unjustified"
 
 
-
 def _current_sub_re() -> re.Pattern[str]:
     """``<sub_header_prefix>N <derived_from_phrase>`` in a child body (group 1 = N)."""
     language = get_config().language
@@ -385,20 +384,6 @@ def _deletion_search_key_kinds(
                 add(stem_under, "stem")
 
     return kinds
-
-
-def deletion_search_keys(path: str, repo_path: Path | None = None) -> list[str]:
-    """Return grep keys for a deleted path (duplicates removed).
-
-    Always includes: file name (filtered by ``_is_valid_key``), plus module-path
-    (dot-separated, e.g. ``tools.mltgnt_bridge.progress``) and slash-path
-    (e.g. ``tools/mltgnt_bridge/progress.py``) when the file is in a subdirectory.
-
-    Adds bare stem and its dash→underscore variant only when ``repo_path`` is given,
-    the path is ``.py``, and the stem is unique across all tracked files (#4165).
-    Without ``repo_path`` the stem is omitted on the safe side.
-    """
-    return [key for key, _kind in _deletion_search_key_kinds(path, repo_path)]
 
 
 def _git_grep_lines(root: Path, pattern: str, pathspec: str) -> list[tuple[str, str]]:
@@ -726,16 +711,6 @@ def _deletion_violations(
             )
         )
     return violations
-
-
-def check_deletion_references(
-    body: str,
-    allow_paths: list[str],
-    repo_path: Path,
-) -> list[Violation]:
-    """``scope_coupling.deletion_reference_uncovered`` — one violation per deleted path."""
-    hits, sibling = _deletion_hits(body, allow_paths, repo_path)
-    return _deletion_violations(hits, sibling)
 
 
 def deletion_references_for_body(body: str) -> dict[str, list[str]]:

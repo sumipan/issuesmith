@@ -1,7 +1,6 @@
 """branch_reuse.py — locate and record reusable previous-generation branches.
 
 Public functions:
-  record_base      — write git config branch.<branch>.issuesmithbase
   is_base_recorded — check whether branch.<branch>.issuesmithbase is set
   record_base_moved — write git config branch.<branch>.issuesmithbasemoved
   base_moved_from  — read branch.<branch>.issuesmithbasemoved (old base SHA)
@@ -18,27 +17,6 @@ from pathlib import Path
 
 BASE_CONFIG_KEY = "issuesmithbase"
 BASE_MOVED_CONFIG_KEY = "issuesmithbasemoved"
-
-_BRANCH_RE = re.compile(r"^feat/issue-(\d+)-([a-f0-9]+)$")
-
-
-def record_base(repo_dir: Path, branch: str, base: str) -> None:
-    """Write git config branch.<branch>.issuesmithbase <base>. Silently ignores failures."""
-    proc = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(repo_dir),
-            "config",
-            f"branch.{branch}.{BASE_CONFIG_KEY}",
-            base,
-        ],
-        capture_output=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        stderr = (proc.stderr or b"").decode(errors="replace").strip()
-        print(f"branch_reuse.record_base warning: {stderr}", file=sys.stderr)
 
 
 def is_base_recorded(repo_dir: Path, branch: str) -> bool:

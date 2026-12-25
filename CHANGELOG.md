@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Removed unused functions `gates.worktree.line_has_cjk`, `quota_gate.read_github_api_notified`, `gate_rules.milestone_subdesign_rules.infer_sub_dependencies`, `gate_rules.scope_coupling.deletion_search_keys`, `gate_rules.scope_coupling.check_deletion_references` and `branch_reuse.record_base`. None had a caller.
 - Bare `issuesmith deps` now exits 2 with `error[MISSING_ARGUMENT]: subcommand required` instead of printing help and exiting 0. Callers that ran bare `deps` to get the help should use `deps --help`.
 - Malformed `targets` in an issue body (metadata or acceptance criteria) now raise `InvalidValueError` (code `INVALID_VALUE`, with a hint showing the expected form) instead of a plain `ValueError`. It is still a `ValueError`.
 

@@ -534,20 +534,6 @@ def _infer_dependency_evidence(
     return result
 
 
-def infer_sub_dependencies(
-    sub_blocks: list[tuple[int, str]],
-) -> dict[int, set[int]]:
-    """consumer sub number -> creator sub numbers.
-
-    A consumer depends on a creator when its design policy, change-content cells
-    or acceptance criteria reference a file the creator's change table adds (#4825).
-    """
-    return {
-        consumer: set(creators)
-        for consumer, creators in _infer_dependency_evidence(sub_blocks).items()
-    }
-
-
 def find_dependency_cycles(graph: dict[int, set[int]]) -> list[list[int]]:
     """Strongly connected components with a cycle (size >= 2 or a self loop), sorted."""
     nodes = sorted(set(graph) | {n for targets in graph.values() for n in targets})

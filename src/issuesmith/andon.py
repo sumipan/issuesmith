@@ -65,15 +65,6 @@ class AndonNotFoundError(IssuesmithError, KeyError):
 # Data model
 # ---------------------------------------------------------------------------
 
-_CAUSES = (
-    "transient",
-    "contention",
-    "environment",
-    "issue_design",
-    "line_defect",
-    "review_failed",
-    "unknown",
-)
 
 _CAUSE_STRENGTH: dict[str, int] = {
     "issue_design": 6,

@@ -120,21 +120,6 @@ def is_github_api_low(
     return state.remaining < min_remaining
 
 
-def read_github_api_notified(quota_state_path: Path) -> bool:
-    """Return ``resources.github_api_notified`` from quota-gate.json (False when absent)."""
-    from ghdag.quota import QuotaGate
-
-    gate = QuotaGate(state_path=quota_state_path)
-    try:
-        state = gate.read_state()
-    except (OSError, ValueError):
-        return False
-    resources = state.get("resources")
-    if not isinstance(resources, dict):
-        return False
-    return bool(resources.get(_NOTIFIED_KEY, False))
-
-
 def write_github_api_notified(quota_state_path: Path, value: bool) -> bool:
     """Read-modify-write ``resources.github_api_notified`` under the QuotaGate lock.
 

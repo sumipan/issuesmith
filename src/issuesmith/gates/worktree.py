@@ -528,27 +528,6 @@ def check_derived_test_guard(
                 fix_hint="Do not skip or xfail tests to make them pass",
             ))
     return violations
-# CJK detection used by repository tests. Inclusive code point ranges, compared
-# as integers so this module never assembles a CJK character.
-_CJK_RANGES: tuple[tuple[int, int], ...] = (
-    (0x3000, 0x30FF),
-    (0x3400, 0x9FFF),
-    (0xF900, 0xFAFF),
-    (0xFF00, 0xFFEF),
-    (0xAC00, 0xD7AF),
-)
-_UNICODE_ESC_RE = re.compile(r"\\[uU]([0-9a-fA-F]{4,8})")
-
-
-def _is_cjk_code_point(cp: int) -> bool:
-    return any(lo <= cp <= hi for lo, hi in _CJK_RANGES)
-
-
-def line_has_cjk(line: str) -> bool:
-    """True when ``line`` contains CJK, literally or as a ``\\uXXXX`` escape."""
-    if any(_is_cjk_code_point(ord(ch)) for ch in line):
-        return True
-    return any(_is_cjk_code_point(int(m.group(1), 16)) for m in _UNICODE_ESC_RE.finditer(line))
 
 
 def external_target_state(body: str) -> Literal["external", "host", "unknown"]:
@@ -874,7 +853,6 @@ def _build_publish_diff(
     return PublishDiffGate(worktree_path, base_branch)
 
 
-
 _CHECKS_RELPATH = ".issuesmith/checks.yaml"
 
 
@@ -1009,7 +987,6 @@ __all__ = [
     "derive_static_ledger_allow_paths",
     "check_derived_test_guard",
     "ExternalLeakGate",
-    "line_has_cjk",
     "external_target_state",
     "is_external_target",
     "BaseFreshnessGate",
