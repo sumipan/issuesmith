@@ -66,6 +66,7 @@ def test_command_usage_structure():
     [
         ("main-health", "issuesmith.observe.main_health.check"),
         ("dispatch", "issuesmith.ops.dispatch.main"),
+        ("tick", "issuesmith.ops.tick.run_pass"),
     ],
 )
 def test_help_has_no_side_effects(name, target, monkeypatch, capsys):

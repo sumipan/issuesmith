@@ -57,6 +57,7 @@ commands:
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]
   preexisting-failures list [--json]
+  tick --all  (one pass of the periodic commands over every line)
   main-health  (run observe.main_health.command on the base branch, write state)
   mcp  (stdio MCP server, read-only tools)
   andon list | answer | auto-answer | diagnose
@@ -912,6 +913,19 @@ def _cmd_metrics(argv: list[str]) -> int:
     )
 
 
+def _cmd_tick(argv: list[str]) -> int:
+    parser = ContractParser(command="tick")
+    parser.add_argument("--all", action="store_true", dest="all_lines")
+    args = _parse_args(parser, argv)
+    if isinstance(args, int):
+        return args
+    if not args.all_lines:
+        return fail("MISSING_ARGUMENT", "tick requires --all", "run: issuesmith tick --all")
+    from issuesmith.ops.tick import run_pass
+
+    return run_pass()
+
+
 def _cmd_main_health(_argv: list[str]) -> int:
     from issuesmith.config import get_config
     from issuesmith.observe.main_health import (
@@ -1260,6 +1274,7 @@ _HANDLERS = {
     "observe": _cmd_observe,
     "metrics": _cmd_metrics,
     "main-health": _cmd_main_health,
+    "tick": _cmd_tick,
     "lanes": _cmd_lanes,
     "preexisting-failures": _cmd_preexisting_failures,
     "rehearse": _cmd_rehearse,
@@ -1301,6 +1316,12 @@ usage: issuesmith metrics <subcommand> ...
 subcommands:
   rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   leadtime [--since YYYY-MM-DD] [--issue N] [--json]
+""",
+    "tick": """\
+usage: issuesmith tick --all
+
+Runs one pass over the current line and every line_configs line, each step in a
+child process, then exits.
 """,
     "tier": """\
 usage: issuesmith tier <step> ...

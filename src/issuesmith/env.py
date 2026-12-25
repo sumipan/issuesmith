@@ -10,6 +10,7 @@ import os
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 CONFIG = "ISSUESMITH_CONFIG"
 CALLER_STEP = "ISSUESMITH_CALLER_STEP"
@@ -108,6 +109,15 @@ def andon_hook_env(
     out = dict(_environ(environ))
     out[ANDON_ID] = andon_id
     out[ANDON_ISSUE] = str(issue)
+    return out
+
+
+def config_child_env(
+    config_path: Path, environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Copy of the environment with ``ISSUESMITH_CONFIG`` set to ``config_path``."""
+    out = dict(_environ(environ))
+    out[CONFIG] = str(config_path)
     return out
 
 

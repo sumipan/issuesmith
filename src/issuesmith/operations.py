@@ -153,6 +153,11 @@ OPERATIONS: tuple[Operation, ...] = (
         reason="undecided",
     ),
     Operation(
+        name="tick",
+        command=("tick",),
+        reason="runs mutating commands; no MCP tool",
+    ),
+    Operation(
         name="lanes_check",
         command=("lanes", "check"),
         mcp_tool="issuesmith_lanes_check",

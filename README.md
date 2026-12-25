@@ -143,7 +143,7 @@ Custom pipelines define host `steps.<id>.module` implementations (see [Protocols
 
 ## CLI Reference
 
-Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` console script. Top-level commands are exactly the keys of `issuesmith.cli._HANDLERS` (24 commands). With no arguments, `issuesmith` prints a hint listing command names and exits with a usage error.
+Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` console script. Top-level commands are exactly the keys of `issuesmith.cli._HANDLERS`. With no arguments, `issuesmith` prints a hint listing command names and exits with a usage error.
 
 | Command | Description |
 |---|---|
@@ -172,6 +172,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | `metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]` | Lead-time and wait metrics from queue and execution logs for a period |
 | `preexisting-failures list [--json]` | Tests recorded as failing on the base branch (`issuesmith-preexisting-failures.jsonl` next to `paths.exec_jsonl`), newest first |
 | `main-health` | Run `observe.main_health.command` on the base branch; writes `issuesmith-main-health.json` and command log `issuesmith-main-health.log` next to queue state |
+| `tick --all` | One pass over the current line and every `line_configs` line: queue tick, observe --apply, andon auto-answer --apply, lanes check --apply (when `paths.lanes` is set) and main-health, each in a child process |
 | `mcp` | Stdio MCP server with read-only tools (see [MCP tools](#mcp-read-only-tools)) |
 
 `version-bump` prints `VERSION_BUMP_TYPE` and `VERSION_BUMP_REASON`, then commits `chore: bump version to <new>`. It bumps Y (minor) when the diff adds or removes a public `def` / `class`, an `__all__` entry or a `[project.scripts]` / entry-point key, or when a commit carries a Conventional Commits breaking marker (`type!:` or `BREAKING CHANGE:`); otherwise it bumps Z (patch). It never changes X (major). When `CHANGELOG.md` has a non-empty `## Unreleased` section, the bump inserts the new release heading under it, so the Unreleased entries become the release notes of the bumped version (`ops.version_bump.fold_unreleased`).

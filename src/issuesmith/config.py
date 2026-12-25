@@ -738,6 +738,15 @@ def get_config() -> IssuesmithConfig:
     return _cached
 
 
+def current_config_path() -> Path:
+    """Absolute path of the config file ``load_config()`` would read."""
+    resolved = _resolve_config_path(None)
+    if resolved is None:
+        load_config()  # raises the NOT_FOUND ConfigError
+        raise AssertionError("unreachable")  # pragma: no cover
+    return resolved.resolve()
+
+
 def load_config(path: Path | None = None) -> IssuesmithConfig:
     """Load IssuesmithConfig.
 
