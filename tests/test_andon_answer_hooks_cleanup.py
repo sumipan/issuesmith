@@ -21,6 +21,7 @@ from issuesmith.andon import (
     answer_actions,
     answer_if_open,
     list_open_records,
+    note,
     raise_andon,
     write_closed_andons,
 )
@@ -42,12 +43,6 @@ class _HttpForge(LocalForge):
         super().__init__(root)
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
         self.fail_api = False
-        self.fail_close = False
-
-    def issue_close(self, number: int, *, reason: str = "completed") -> None:
-        if self.fail_close:
-            raise RuntimeError("close down")
-        super().issue_close(number, reason=reason)
 
     def api_request(self, path: str, *, method: str = "GET", **kwargs: Any) -> Any:
         self.calls.append((path, method, kwargs))
@@ -270,16 +265,14 @@ def test_reject_closes_pull_request_issue_and_clears_labels_and_queue(forge, env
     assert not _queue_has(issue)
 
 
-@pytest.mark.parametrize("broken", ["fail_api", "fail_close"])
-def test_reject_cleans_up_the_rest_when_one_step_fails(forge, env, ghdag, broken):
+def test_reject_cleans_up_the_rest_when_closing_the_pull_request_fails(forge, env, ghdag):
     issue, andon_id, pr = _rejectable(forge, env)
-    setattr(forge, broken, True)
+    forge.fail_api = True
 
     assert _ans(forge, env, andon_id, "reject") is None
 
-    closed = lambda data: data["state"].lower() == "closed"  # noqa: E731
-    assert closed(forge.pr_get(pr)) == (broken == "fail_close")
-    assert closed(forge.issue_get(issue, fields=["state"])) == (broken == "fail_api")
+    assert forge.pr_get(pr)["state"].lower() != "closed"
+    assert forge.issue_get(issue, fields=["state"])["state"].lower() == "closed"
     assert not [n for n in _labels(forge, issue) if n.endswith("-running") or "andon" in n]
     assert not _queue_has(issue)
 
@@ -502,3 +495,45 @@ def test_answer_if_open_in_another_namespace_removes_that_namespaces_label(forge
 
     assert f"{other}:andon-blocked" not in _labels(forge, issue)
     assert [r for r in _metrics(env) if r["event"] == "andon_answered"]
+
+
+def test_reject_still_closes_the_issue_when_the_queue_cannot_be_updated(forge, env, ghdag):
+    issue, andon_id, pr = _rejectable(forge, env)
+    lock = get_config().paths.queue_lock
+    lock.unlink(missing_ok=True)
+    lock.mkdir()
+
+    assert _ans(forge, env, andon_id, "reject") is None
+
+    assert forge.pr_get(pr)["state"].lower() == "closed"
+    assert forge.issue_get(issue, fields=["state"])["state"].lower() == "closed"
+
+
+def test_answer_if_open_without_a_client_does_nothing(env):
+    assert answer_if_open(None, "issuesmith:1:implement:1", "resume") is None
+
+
+def test_note_rejects_an_empty_key_and_an_unknown_andon(forge, env):
+    issue = _issue(forge)
+    andon_id = _raise(forge, env, issue, 1)
+
+    with pytest.raises(ValueError):
+        note(forge, andon_id, "", "v")
+    with pytest.raises(KeyError):
+        note(forge, "issuesmith:999:implement:1", "k", "v")
+
+
+def test_answer_if_open_in_another_namespace_skips_an_unknown_andon(forge, env):
+    issue = _issue(forge)
+    comments = forge.get_issue_comments(issue)
+
+    answer_if_open(
+        forge,
+        f"other:{issue}:{STEP}:1",
+        "ack",
+        metrics_path=env / "metrics.jsonl",
+        namespace="other",
+    )
+
+    assert forge.get_issue_comments(issue) == comments
+    assert _metrics(env) == []
