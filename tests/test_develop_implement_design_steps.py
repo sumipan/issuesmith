@@ -1,0 +1,323 @@
+"""Tests for ``lines.develop.implement.run`` and ``lines.develop.design.run``.
+
+Real git repositories under ``tmp_path`` (a bare ``origin`` and a clone as worktree)
+and the ``LocalForge`` under ``tmp_path``. Replies come from ``scripted_replies``; the
+one test that needs to see the order the engine receives uses a ``sh`` stand-in for
+the engine CLI on ``PATH``. The design step gets a ``verifier`` callable.
+
+Left out: ``implement.pre_llm_gate`` (the bundled ``implement`` step has no
+``requires``), a non-zero engine exit for implement and the misconfigured design
+step (``design.misconfigured``, no ``tier`` and no recover template).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import io
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+from ghdag.forge import LocalForge
+from ghdag.llm import ENGINE_SPECS
+
+from issuesmith import engine
+from issuesmith.config import get_config, reset_config_cache
+from issuesmith.contract import StepContext
+from issuesmith.engine import VerifiedFailure
+from issuesmith.lines.develop import design, implement
+
+_PATH = "".join(("P", "ATH"))
+_KEY = "implementation:implement.md"
+_BODY = "issue body line\nsecond line\n"
+
+
+def _git(cwd: Path, *args: str) -> str:
+    proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+    return proc.stdout.strip()
+
+
+def _identity(repo: Path) -> None:
+    _git(repo, "config", "user.name", "tester")
+    _git(repo, "config", "user.email", "tester@example.invalid")
+    _git(repo, "config", "commit.gpgsign", "false")
+
+
+def _block(status: str) -> str:
+    sink = io.StringIO()
+    engine.emit_pipeline_reply(status, sink=sink)
+    return sink.getvalue()
+
+
+@pytest.fixture
+def env(tmp_path, tmp_config, monkeypatch):
+    data = yaml.safe_load(tmp_config.read_text())
+    templates = tmp_path / "prompts"
+    templates.mkdir()
+    state = tmp_path / "state"
+    data["paths"] = {
+        **data["paths"],
+        "template_dir": str(templates),
+        "worktrees_dir": str(tmp_path / "worktrees"),
+        "queue": str(state / "q.jsonl"),
+        "queue_state": str(state / "s.json"),
+        "queue_lock": str(state / "q.lock"),
+        "metrics": str(state / "metrics.jsonl"),
+        "quota_state": str(state / "quota.json"),
+        "engine_state": str(state / "engine.yaml"),
+    }
+    tmp_config.write_text(yaml.safe_dump(data))
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    for name in (
+        "GHDAG_TASK_UUID",
+        "ISSUESMITH_TIMEOUT_SEC",
+        "ISSUESMITH_CALLER_STEP",
+        "ISSUESMITH_REPAIR_ACTIVE",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    reset_config_cache()
+    return tmp_path
+
+
+@pytest.fixture
+def issue(env) -> int:
+    return LocalForge(env / "forge").issue_create("title", _BODY)
+
+
+@pytest.fixture
+def worktree(env) -> Path:
+    """Clone of a bare origin on branch ``issue-1``, level with ``origin/main``."""
+    origin = env / "origin.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True, capture_output=True
+    )
+    seed = env / "seed"
+    subprocess.run(["git", "clone", "-q", str(origin), str(seed)], check=True, capture_output=True)
+    _identity(seed)
+    _git(seed, "checkout", "-q", "-B", "main")
+    (seed / "shared.txt").write_text("base\n")
+    _git(seed, "add", "shared.txt")
+    _git(seed, "commit", "-q", "-m", "base")
+    _git(seed, "push", "-q", "origin", "main")
+    wt = env / "wt"
+    subprocess.run(["git", "clone", "-q", str(origin), str(wt)], check=True, capture_output=True)
+    _identity(wt)
+    _git(wt, "checkout", "-q", "-b", "issue-1")
+    return wt
+
+
+def _ctx(wt: Path, issue: int) -> StepContext:
+    return StepContext(
+        issue_number=str(issue),
+        base_branch="main",
+        handler_name="develop",
+        is_cross_repo="false",
+        target_clone_path=str(wt),
+        source="t",
+        workflow_name="w",
+        worktree_path=str(wt),
+        branch="issue-1",
+        allow_paths="- own.txt",
+    )
+
+
+def _template(env: Path, text: str) -> None:
+    (env / "prompts" / "implement.md").write_text(text)
+
+
+def _commit(wt: Path) -> None:
+    (wt / "own.txt").write_text("own\n")
+    _git(wt, "add", "own.txt")
+    _git(wt, "commit", "-q", "-m", "own")
+
+
+def _step():
+    return get_config().steps["implement"]
+
+
+# --- I1: order rendering and issue body file -------------------------------
+
+
+def test_order_is_rendered_and_body_file_is_removed_after_run(env, worktree, issue, monkeypatch):
+    _template(env, "Issue: $issue_number\nBODYFILE=$issue_body_file\n")
+    _commit(worktree)
+    cli = ENGINE_SPECS[engine.resolve("implementation").engine].cli
+    bindir = env / "bin"
+    bindir.mkdir()
+    stub = bindir / cli
+    stub.write_text(
+        "#!/bin/sh\n"
+        f"cat > '{env}/order.txt'\n"
+        f"f=$(sed -n 's/^BODYFILE=//p' '{env}/order.txt')\n"
+        f"cp \"$f\" '{env}/body-copy.txt'\n"
+        "echo '{\"type\": \"result\", \"result\": \"finished\"}'\n"
+    )
+    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setenv(_PATH, f"{bindir}{os.pathsep}{os.environ[_PATH]}")
+
+    result = implement.run(_ctx(worktree, issue), _step())
+
+    assert result.status == "done"
+    order = (env / "order.txt").read_text()
+    assert f"Issue: {issue}" in order
+    assert (env / "body-copy.txt").read_text() == _BODY
+    named = order.split("BODYFILE=", 1)[1].strip()
+    assert named
+    assert not Path(named).exists()
+
+
+# --- I2: render failures ----------------------------------------------------
+
+
+def test_undefined_template_variable_gives_render_failed(env, worktree, issue):
+    _template(env, "Issue $issue_number $no_such_variable\n")
+
+    result = implement.run(_ctx(worktree, issue), _step())
+
+    assert result.status == "andon"
+    assert result.andon.kind == "broken"
+    assert result.andon.rule_id == "implement.render_failed"
+    assert "no_such_variable" in result.andon.summary
+
+
+def test_invalid_placeholder_gives_render_failed(env, worktree, issue):
+    _template(env, "Issue $issue_number costs $ 5\n")
+
+    result = implement.run(_ctx(worktree, issue), _step())
+
+    assert result.status == "andon"
+    assert result.andon.rule_id == "implement.render_failed"
+
+
+def test_step_without_template_gives_render_failed(env, worktree, issue):
+    step = dataclasses.replace(_step(), template=None)
+
+    result = implement.run(_ctx(worktree, issue), step)
+
+    assert result.status == "andon"
+    assert result.andon.rule_id == "implement.render_failed"
+
+
+# --- I3: reply and commits map to the result --------------------------------
+
+
+def test_reply_with_status_block_gives_order_reported(env, worktree, issue):
+    _template(env, "Issue $issue_number\n")
+    _commit(worktree)
+
+    with engine.scripted_replies({_KEY: _block("IMPL_REPORTED")}):
+        result = implement.run(_ctx(worktree, issue), _step())
+
+    assert result.status == "andon"
+    assert result.andon.rule_id == "implement.order_reported"
+    assert "IMPL_REPORTED" in result.andon.summary
+
+
+def test_exit_zero_without_commit_gives_no_commit(env, worktree, issue):
+    _template(env, "Issue $issue_number\n")
+
+    with engine.scripted_replies({_KEY: "nothing to do\n"}):
+        result = implement.run(_ctx(worktree, issue), _step())
+
+    assert result.status == "andon"
+    assert result.andon.kind == "blocked"
+    assert result.andon.rule_id == "implement.no_commit"
+
+
+def test_exit_zero_with_commit_is_done_with_marker(env, worktree, issue):
+    _template(env, "Issue $issue_number\n")
+    _commit(worktree)
+
+    with engine.scripted_replies({_KEY: "committed\n"}):
+        result = implement.run(_ctx(worktree, issue), _step())
+
+    assert result.status == "done"
+    assert result.markers == ["IMPL_DONE"]
+
+
+# --- D1: verified-run outcome maps to the result ----------------------------
+
+
+def _verifier(code: int, failure: VerifiedFailure | None = None):
+    def run_verified(*args, on_failure=None, **kwargs):
+        if failure is not None:
+            on_failure(failure)
+        return code
+
+    return run_verified
+
+
+def _design(env, worktree, issue, code: int, failure: VerifiedFailure | None = None):
+    step = get_config().steps["design"]
+    return design.run(_ctx(worktree, issue), step, verifier=_verifier(code, failure))
+
+
+def test_design_return_code_zero_is_done(env, worktree, issue):
+    assert _design(env, worktree, issue, 0).status == "done"
+
+
+def test_design_nonzero_without_failure_is_process_failed(env, worktree, issue):
+    result = _design(env, worktree, issue, 1)
+
+    assert result.status == "andon"
+    assert result.andon.kind == "blocked"
+    assert result.andon.rule_id == "engine.process_failed"
+    assert result.andon.options == ["resume_from_design"]
+
+
+def test_design_declined_with_reason_is_decision(env, worktree, issue):
+    result = _design(env, worktree, issue, 1, VerifiedFailure("declined", " too vague to design "))
+
+    assert result.andon.kind == "decision"
+    assert result.andon.rule_id == "design.declined"
+    assert "too vague to design" in result.andon.summary
+    assert result.andon.options == ["resume_from_design", "reject"]
+
+
+def test_design_declined_without_reason_uses_no_reason_message(env, worktree, issue):
+    result = _design(env, worktree, issue, 1, VerifiedFailure("declined", "  "))
+
+    assert result.andon.kind == "decision"
+    assert result.andon.rule_id == "design.declined"
+    assert result.andon.summary == get_config().language.message("design.declined_no_reason")
+    assert result.andon.options == ["resume_from_design", "reject"]
+
+
+def test_design_verify_failed_is_blocked(env, worktree, issue):
+    result = _design(env, worktree, issue, 1, VerifiedFailure("verify_failed", "missing section"))
+
+    assert result.andon.kind == "blocked"
+    assert result.andon.rule_id == "design.verify_failed"
+    assert "missing section" in result.andon.summary
+    assert result.andon.options == ["resume_from_design"]
+
+
+def test_design_other_failure_is_process_failed_with_detail(env, worktree, issue):
+    result = _design(env, worktree, issue, 1, VerifiedFailure("process_failed", "engine died"))
+
+    assert result.andon.kind == "blocked"
+    assert result.andon.rule_id == "engine.process_failed"
+    assert "engine died" in result.andon.summary
+    assert result.andon.options == ["resume_from_design"]
+
+
+def test_design_other_failure_without_detail_says_no_output(env, worktree, issue):
+    result = _design(env, worktree, issue, 1, VerifiedFailure("process_failed", " "))
+
+    assert result.andon.rule_id == "engine.process_failed"
+    assert "no output" in result.andon.summary
+
+
+def test_design_long_detail_is_cut(env, worktree, issue):
+    detail = "a" * 3000
+    result = _design(env, worktree, issue, 1, VerifiedFailure("verify_failed", detail))
+
+    assert "a" * 1000 in result.andon.summary
+    assert "a" * 1001 not in result.andon.summary
