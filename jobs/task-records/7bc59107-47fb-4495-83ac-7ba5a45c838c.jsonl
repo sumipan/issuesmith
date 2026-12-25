@@ -1,0 +1,12 @@
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:32.353728+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-25T02:30:32.364619+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:32.372974+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:32.380349+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:42.090453+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-25T02:30:42.099361+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:42.106548+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:42.113608+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:53.004089+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "prepare", "workflow": "", "ts": "2026-12-25T02:30:53.013006+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:53.020157+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}
+{"event": "step_started", "issue": 7, "step": "verify", "workflow": "", "ts": "2026-12-25T02:30:53.027142+00:00", "parent_uuid": "7bc59107-47fb-4495-83ac-7ba5a45c838c"}

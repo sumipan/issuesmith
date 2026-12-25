@@ -198,7 +198,12 @@ def parse_table_rows(section: str) -> list[list[str]]:
 
 
 def normalize_path(path: str) -> str:
-    path = path.strip().strip("`").strip()
+    path = path.strip()
+    first_end = path.find("`", 1) if path.startswith("`") else -1
+    if first_end != -1 and "`" not in path[first_end + 1 :]:
+        path = path[1:first_end].strip()
+    else:
+        path = path.strip("`").strip()
     # "src/x.py (new)" style annotations
     return re.sub(r"\([^)]*\)", "", path).strip()
 

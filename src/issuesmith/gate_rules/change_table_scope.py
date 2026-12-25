@@ -86,7 +86,7 @@ class ChangeTableScopeRules:
                         auto_fixable=True,
                         fix_hint=(
                             f"add {path!r} to allow_paths or remove the row from the"
-                            " change table"
+                            " change table; write only the path in the path cell"
                         ),
                     )
                 )
@@ -106,7 +106,7 @@ class ChangeTableScopeRules:
                         auto_fixable=True,
                         fix_hint=(
                             f"add {path!r} to host_allow_paths or remove the row from"
-                            " the change table"
+                            " the change table; write only the path in the path cell"
                         ),
                     )
                 )
