@@ -416,16 +416,10 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 
 - `module.path:attr` names an object in an importable module. `steps.*.requires` accepts it for a host gate (`attr` is a public `issuesmith.gates.GateEntry`; `GateEntry.build(GateBuildContext)` returns a `RequiresGate` whose `check(body: str, labels: list[str]) -> list` reports violations). `phases[].advance_when` accepts it for a predicate. Built-in predicates are `closing_pr_exists` and `deps_terminal`.
 - `steps.<id>.module` names a host-side Python module that implements `run(ctx: StepContext, step: StepConfig) -> StepResult` (types in `issuesmith.contract`). When `module` is omitted, the step is an LLM step executed via `engine run-guarded`.
-- Language packs replace the Issue-body vocabulary and posted text (see [Language packs](#language-packs)).
 
 ### Language packs
 
-A language pack holds the words issuesmith reads in Issue bodies and the text it posts to GitHub. `issuesmith.language.EN` is the default; another language sets:
-
-```yaml
-language_pack: configs/issuesmith-lang.xx.yaml
-```
-
+A language pack holds the words issuesmith reads in Issue bodies and the text it posts to GitHub. `issuesmith.language.EN` is the default; another language sets `language_pack: configs/issuesmith-lang.xx.yaml`.
 The pack file is a YAML mapping keyed by `LanguagePack` field names. Omitted fields and omitted `sections` / `messages` keys fall back to `EN`; unknown keys, wrong types and wrong list lengths raise `ConfigError`. The resolved pack is `get_config().language`.
 
 | Field | Type | `EN` value |
