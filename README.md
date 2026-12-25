@@ -70,7 +70,21 @@ Custom steps are described in [Protocols and extension points](#protocols-and-ex
 
 ## Concepts
 
-**When the line stops:** Every develop step re-reads `allow_paths` from the current Issue body when dispatch starts, so edits to the YAML `allow_paths` list (or a `widen:<files>` andon answer) take effect on the next resume; `target_repo` and `base_branch` keep the values from the first dispatch for the existing worktree. Issues labeled `scope:milestone` halt at `prepare` with a `decision` andon before any worktree exists. Issue-shaped gate violations on `prepare` (`design_lint`, `ac_format`, `scope_breadth`, …) are not auto-repaired. Dispatch raises a `decision` andon such as `non-repairable gate violation in step prepare: <message>`. Fix the Issue body, then `python3 -m issuesmith andon answer <id> resume`. On `verify`, repairable failures may run the repair step twice; persistent violations open a `decision` andon (`pr_scope` can offer `widen:<files>`). Andons raised in steps after the design phase also offer `redesign`: it clears the design and later phase labels, starts a new design generation, and `then` continues into a new develop run when design finishes. When `prepare` reuses an existing branch or worktree that is behind `origin/<base>`, it catches up before `implement` by rebasing the branch onto `origin/<base>` (`ensure_base_included` with `discard_local_only=False`, so commits are never discarded on `prepare`). If the branch moved, the old base is recorded in git config (`branch.<branch>.issuesmithbasemoved`) and the `implement` prompt adds a note that the design was written against an older base. A rebase conflict on `prepare` aborts the rebase, leaves the branch unchanged, and raises a `decision` andon (`prepare.stale_base_conflict`) offering a manual rebase followed by resume from `implement`. The repair step also rebases onto `origin/<base>` before it calls the LLM (`ensure_base_included` with `discard_local_only=False`); a conflict there raises `p0.base_rebase_conflict`, and with `repair.push: true` the repair push uses a lease on the remote commit seen before the rebase. When `prepare` creates a worktree it records a fingerprint of the Design and Acceptance Criteria sections in the worktree's git directory (`issuesmith-design.json`; ticked check boxes, whitespace, the YAML block and other sections do not count); a resume from `prepare` or a later step of its phase, or a resume of that phase, stops with exit code 1 when the Design or Acceptance Criteria changed since then (or the record is malformed) and names `python3 -m issuesmith resume <issue> --rebuild`. `resume <issue> --rebuild` deletes the issue's branch on `origin` when it exists (that exact branch only), removes the worktree and the local branch, and resumes from the prepare step (the step whose module is `issuesmith.lines.develop.prepare`) with `--force`, so `prepare` creates a new branch from `origin/<base>` and records the new design; when the remote branch cannot be read, nothing changes and it returns 1. While the recorded design does not match, andons on that Issue offer only `design_changed`, which runs the same rebuild; agents never answer it. `base_freshness` on `verify` still catches bases that move during `implement`. A failed catch-up on `verify` raises a `decision` andon (`base_freshness.rebase_conflict` lists the conflicting files) offering `resume_from_verify` after the conflict is resolved by hand.
+| Term | Meaning |
+|---|---|
+| phase | A group of steps in the line config (`phases`); the design phase comes first. |
+| step | One unit of work in a phase, such as `prepare`, `verify` or `review`; its gates are listed in `steps.<id>.requires`. |
+| gate | A check registered in `GATE_REGISTRY` that a step must pass before the Issue moves on. |
+| andon | A stop raised when the line cannot continue; answer it with `python3 -m issuesmith andon answer <id> <action>`. |
+| queue | The list of Issues waiting to be dispatched, managed with `queue` subcommands. |
+| lane | A named slot that limits how many Issues run at once, inspected with `lanes check`. |
+
+- design: the Issue body holds the design and Acceptance Criteria; `scope:milestone` Issues stop at `prepare`.
+- `prepare`: creates the worktree and branch, then runs the `prepare` gates; a stop raises an andon (see [Troubleshooting](#troubleshooting)).
+- `implement`: the agent edits files inside `allow_paths`, which is re-read from the Issue body on every dispatch; `target_repo` and `base_branch` keep their first-dispatch values.
+- `verify`: runs lint, tests and scope checks on the branch; failures are repaired up to `steps.verify.repair.max` times.
+- `review`: the `review` gate checks the pull request.
+- `merge`: the pull request is merged and the worktree and branch are cleaned up.
 
 ### Reference line gates by step
 
@@ -639,6 +653,17 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.verbs.publish` | publish_branch verb — public extraction from ops.publish. |
 | `issuesmith.verbs.worktree` | prepare_worktree verb — public worktree orchestration. |
 | `issuesmith.worktree` | Reusable git worktree helpers for issuesmith consumers (#4274). |
+
+## Troubleshooting
+
+| Symptom | Cause | Command to run |
+|---|---|---|
+| `non-repairable gate violation in step prepare` (`design_lint`, `ac_format`, `scope_breadth`, …) | The Issue text breaks a `prepare` gate; these are not repaired automatically | Fix the Issue body, then `python3 -m issuesmith andon answer <id> resume` |
+| `pr_scope` andon on `verify` | The change touches files outside `allow_paths` | `python3 -m issuesmith andon answer <id> widen:<files>`, or edit `allow_paths` in the Issue body and answer `resume` |
+| `requires evaluation failed after N repair(s) in step verify` | The repair limit on `verify` was reached (`steps.verify.repair.max`, `2` in the extracted config) | Fix by hand, then `python3 -m issuesmith andon answer <id> resume_from_verify` |
+| Rule `prepare.stale_base_conflict`, `p0.base_rebase_conflict` or `base_freshness.rebase_conflict` | Rebasing the branch onto `origin/<base>` conflicted on `prepare`, on repair or on `verify` | Rebase by hand in the worktree, then answer the offered `resume_from_<step>` |
+| Resume stops and names `resume <issue> --rebuild`; the only andon answer offered is `design_changed` | Design or Acceptance Criteria edited after `prepare` recorded them in `issuesmith-design.json` | `python3 -m issuesmith andon answer <id> design_changed` or `python3 -m issuesmith resume <issue> --rebuild`; deletes the worktree and the branch, local and remote |
+| The design itself is wrong | The design phase produced the wrong plan | `python3 -m issuesmith andon answer <id> redesign` (offered on steps after the design phase) |
 
 ## Versioning and compatibility
 
