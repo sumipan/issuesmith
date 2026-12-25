@@ -136,9 +136,9 @@ def dual_gate_roots(
 _PATH_SUFFIXES = (".py", ".yaml", ".yml", ".json", ".toml", ".md", ".sh")
 
 # post_merge kinds and the required keys per kind. Checked early by B1's
-# b1_migration.post_merge_schema. stable_install / tag / restart match the
-# ops/preflight.check_post_merge handlers; manual_check is a human verification
-# step that M2 lists as pending instead of failing.
+# b1_migration.post_merge_schema. The kinds and required keys are a schema that
+# migration_plan checks early (post_merge_schema); manual_check is a human
+# verification step.
 KNOWN_POST_MERGE_KINDS: frozenset[str] = frozenset(
     {"stable_install", "tag", "restart", "manual_check"}
 )
@@ -707,28 +707,3 @@ def run_checks(contract: dict, repo_root: Path, *, base_ref: str = "HEAD") -> li
         )
 
     return records
-
-
-def pending_manual_checks(records: list[dict]) -> list[str]:
-    """Return the descriptions of the post_merge manual_check items in run_checks records."""
-    return [r["detail"] for r in records if r["check"] == "post_merge_manual_check"]
-
-
-def contract_failures(body: str, repo_root: Path | None = None) -> list[str]:
-    """Run the Issue body's contract and return FAIL records as human-readable strings.
-
-    Returns an empty list when there is no contract block. A broken contract yields
-    a single ``ac_contract.yaml_invalid`` line without calling :func:`run_checks`.
-    """
-    try:
-        contract = extract_contract_from_body(body)
-    except AcContractError as exc:
-        return [f"ac_contract.yaml_invalid: {exc}"]
-    if contract is None:
-        return []
-    records = run_checks(contract, repo_root or get_config().root)
-    return [
-        f"{r['check']}: {r['path']} — {r['detail'] or 'FAIL'}"
-        for r in records
-        if r["result"] == "FAIL"
-    ]

@@ -29,9 +29,4 @@ def normalize_rule_id(rule_id: str) -> str:
     return rule_id
 
 
-def rule_id_matches(actual: str, expected: str) -> bool:
-    """True when ``actual`` and ``expected`` denote the same rule after normalization."""
-    return normalize_rule_id(actual) == normalize_rule_id(expected)
-
-
-__all__ = ["RULE_ID_ALIASES", "normalize_rule_id", "rule_id_matches"]
+__all__ = ["RULE_ID_ALIASES", "normalize_rule_id"]
