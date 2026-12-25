@@ -560,7 +560,7 @@ def _cmd_andon(argv: list[str]) -> int:
                 via_job=args.via_job,
             )
         except ResumeBlockedError as exc:
-            return fail("FAILED", str(exc), "answer with one of the options above")
+            return fail(exc.code, exc.message, exc.hint)
         except ValueError as exc:
             return fail("INVALID_VALUE", str(exc))
         if resume_failure is not None:

@@ -15,6 +15,7 @@ from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runti
 
 import yaml
 
+from issuesmith.errors import IssuesmithError
 from issuesmith.contract import ANDON_KINDS, _check_andon_kind
 from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
@@ -30,8 +31,32 @@ from issuesmith.resume import (
 logger = logging.getLogger(__name__)
 
 
-class ResumeBlockedError(ValueError):
+class ResumeBlockedError(IssuesmithError, ValueError):
     """Resume would fail upstream blocker checks; andon must stay open."""
+
+    code = "FAILED"
+
+    def __init__(self, message: str, *, hint: str | None = None) -> None:
+        super().__init__(
+            message,
+            hint=hint if hint is not None else "answer with one of the options above",
+        )
+
+
+class AndonNotFoundError(IssuesmithError, KeyError):
+    """No unanswered andon has the given id."""
+
+    code = "NOT_FOUND"
+
+    def __init__(self, andon_id: str) -> None:
+        super().__init__(
+            f"Andon not found: {andon_id}",
+            hint="run `issuesmith andon list` to see the open andon ids",
+        )
+        self.andon_id = andon_id
+
+    def __str__(self) -> str:
+        return self.message
 
 
 # ---------------------------------------------------------------------------
@@ -1537,13 +1562,13 @@ def note(client: Any, andon_id: str, key: str, value: str) -> None:
     """Post a note comment (``key=value``) on the Issue of the open andon ``andon_id``.
 
     Labels, metrics and resume are left untouched. Raises ValueError for an empty key
-    and KeyError when no unanswered andon has that id.
+    and AndonNotFoundError (a KeyError) when no unanswered andon has that id.
     """
     if not key:
         raise ValueError("note key must not be empty")
     target = next((e.andon for e in _iter_open_entries(client) if e.andon.id == andon_id), None)
     if target is None:
-        raise KeyError(f"Andon not found: {andon_id}")
+        raise AndonNotFoundError(andon_id)
     client.issue_comment(target.issue, _note_comment(andon_id, key, value))
 
 
@@ -1576,7 +1601,7 @@ def answer(
             break
 
     if target is None:
-        raise KeyError(f"Andon not found: {andon_id}")
+        raise AndonNotFoundError(andon_id)
 
     resume_target = _resume_target(andon_id, action)
     if resume_target is not None:

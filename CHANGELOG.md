@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `issuesmith andon answer <unknown-id>` now prints `error[NOT_FOUND]: Andon not found: <id>` with a hint and exits 1 instead of a traceback. `answer()` and `note()` raise `AndonNotFoundError` (an `IssuesmithError` and still a `KeyError`), and `ResumeBlockedError` is now an `IssuesmithError` (code `FAILED`) and still a `ValueError`.
 - `--help` / `-h` now prints usage for `comments`, `context`, `dispatch`, `gh`, `main-health`, `mcp`, `metrics`, `tier` and `verify` instead of running the command or failing.
 - `resume` failures (rebuild, changed design, no steps to reset, upstream blockers, missing `ghdag dag recover`) now print `error[CODE]:` and `hint:` on stderr instead of bare text.
 - Importing `issuesmith.ops.labels` (and `issuesmith.verbs.children` / `issuesmith.lines.develop.split`) no longer reads the config; it no longer fails with `ConfigError` when the config has no `phases`.
