@@ -553,6 +553,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.recovery` | Plan recover vs redispatch and execute operator commands. |
 | `issuesmith.repair` | Requires evaluation and repair orchestration for completed steps. |
 | `issuesmith.resume` | Central resume entry point. |
+| `issuesmith.resume_findings` | Review findings carried into a resumed `implement` step; redo count reset on resume. |
 | `issuesmith.rule_ids` | Normalize legacy host rule ids to concept names. |
 | `issuesmith.schemas` | Bundled JSON Schemas for issuesmith configuration files. |
 | `issuesmith.scope_gate` | Reusable allow_paths scope measurement for issuesmith consumers. |
@@ -578,6 +579,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `requires evaluation failed after N repair(s) in step verify` | The repair limit on `verify` was reached (`steps.verify.repair.max`, `2` in the extracted config) | Fix by hand, then `python3 -m issuesmith andon answer <id> resume_from_verify` |
 | Rule `prepare.stale_base_conflict`, `p0.base_rebase_conflict` or `base_freshness.rebase_conflict` | Rebasing the branch onto `origin/<base>` conflicted on `prepare`, on repair or on `verify` | Rebase by hand in the worktree, then answer the offered `resume_from_<step>` |
 | Resume stops and names `resume <issue> --rebuild`; the only andon answer offered is `design_changed` | Design or Acceptance Criteria edited after `prepare` recorded them in `issuesmith-design.json` | `python3 -m issuesmith andon answer <id> design_changed` or `python3 -m issuesmith resume <issue> --rebuild`; deletes the worktree and the branch, local and remote |
+| `implement.findings_unaddressed` after a resume | The resumed `implement` step left the head of the rejected review unchanged | Read the findings in the andon summary, fix them by hand or answer `resume_from_implement` again; a resume re-sends the findings and restarts the redo count |
 | The design itself is wrong | The design phase produced the wrong plan | `python3 -m issuesmith andon answer <id> redesign` (offered on steps after the design phase) |
 
 ## Versioning and compatibility

@@ -33,6 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A resume from `implement` after a `check_of` review rejection now carries the findings into the implement order (a section appended in code, so custom templates get it) and returns the andon `implement.findings_unaddressed` when the branch head is unchanged instead of reporting `IMPL_DONE`. `run_check` records its findings (also on `repair_oscillation` and `repair_limit`) under `<jobs>/resume-findings/<issue>/` and clears them on pass; rehearsals pass `record_findings=False`.
+- `resume` now sets the `used` count of the ghdag redo state of the re-run steps back to `0`, so the first rejection after a resume is sent back for repair instead of failing at once with the redo limit.
 - The review launcher no longer fails with `Argument list too long` on a large diff: `issue_body` and `diff` now go to `issuesmith dispatch review` in a temporary JSON file named by the new `context_file=PATH` argument (read and deleted by `dispatch`) instead of the command line. A file that cannot be written raises a `review.context_file_failed` andon.
 - A task that fails without being retried now raises a `broken` andon (`task.failed`) from the develop runner hook, so the issue stops showing `<phase>-running` and `andon list` and `queue status` show it, even when observe is not scheduled. No andon is raised for an `ENGINE_ERROR` that ghdag reruns or when the issue already has an andon.
 - `READ_ONLY` is now part of `issuesmith.cli_errors.ERROR_EXIT` without importing `issuesmith.cli`; a convention test checks that every literal `fail()` code and every `IssuesmithError` subclass code is in the table.

@@ -1091,6 +1091,10 @@ def _recover_and_restore(
     if steps:
         if force:
             _reset_done_markers(steps, from_step)
+        from issuesmith.resume_findings import arm_for_resume, reset_redo_counts
+
+        arm_for_resume(issue, steps, from_step)
+        reset_redo_counts(steps, from_step)
         _clear_stale_results(steps, from_step, force=force)
     rc = _run_ghdag_recover(issue, handler, from_step, workflow)
     if rc == 0 and steps:

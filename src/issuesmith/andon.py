@@ -117,6 +117,7 @@ _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("prepare.milestone_parent", "issue_design"),
     ("implement.pre_llm_gate", "issue_design"),
     ("implement.render_failed", "line_defect"),
+    ("implement.findings_unaddressed", "review_failed"),
     ("implement.engine_exit_nonzero", "transient"),
     ("merge.pr_checks_error", "transient"),
     ("merge.pr_checks_timeout", "transient"),

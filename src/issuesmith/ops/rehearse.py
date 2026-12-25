@@ -324,11 +324,11 @@ def _run_scenario(
     try:
         sys.stdout = buf
         if check_only:
-            exit_code = run_check(step_id, narrow, context)
+            exit_code = run_check(step_id, narrow, context, record_findings=False)
         else:
             scripted = {_scripted_key(step_cfg): _scripted_stdout(step_cfg, scenario)}
             with scripted_replies(scripted):
-                exit_code = run_check(step_id, narrow, context)
+                exit_code = run_check(step_id, narrow, context, record_findings=False)
     finally:
         sys.stdout = prior_stdout
     new_andons = [a for a in list_open(forge) if a.id not in andons_before]

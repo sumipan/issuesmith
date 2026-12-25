@@ -14,6 +14,12 @@ from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import pre_llm_violations, run_order
 from issuesmith.forge import get_forge
 from issuesmith.gates.worktree import count_commits_excluding_wip
+from issuesmith.resume_findings import (
+    PendingFindings,
+    clear_pending,
+    head_of,
+    pending_findings,
+)
 from issuesmith.verbs.worktree import base_moved_from
 
 
@@ -39,10 +45,25 @@ def _stale_design_note(ctx: StepContext) -> str:
     )
 
 
+def _findings_section(pending: PendingFindings) -> str:
+    lines = [
+        "## Review findings to fix",
+        "",
+        "A review rejected the current branch with the findings below. The branch already",
+        "holds earlier commits; change the code so each finding is resolved, then commit.",
+        "",
+    ]
+    for row in pending.findings:
+        location = f" ({row['location']})" if row["location"] else ""
+        lines.append(f"- `{row['rule_id']}`: {row['message']}{location}")
+    return "\n".join(lines) + "\n"
+
+
 def _render_order(
     ctx: StepContext,
     step: StepConfig,
     body: str,
+    pending: PendingFindings | None = None,
 ) -> tuple[str | None, str | None, str | None]:
     """Render the implement template. Returns (order, issue_body_path, error_summary)."""
     if not step.template:
@@ -71,6 +92,8 @@ def _render_order(
         order = template.substitute(variables)
     except Exception as exc:
         return None, issue_body_path, str(exc)
+    if pending is not None:
+        order = order.rstrip("\n") + "\n\n" + _findings_section(pending)
     return order, issue_body_path, None
 
 
@@ -97,7 +120,8 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
     issue = int(ctx.issue_number)
     body = str(get_forge().issue_get(issue, fields=["body"]).get("body") or "")
     worktree = Path(ctx.worktree_path)
-    order, issue_body_path, render_err = _render_order(ctx, step, body)
+    pending = pending_findings(issue, "implement")
+    order, issue_body_path, render_err = _render_order(ctx, step, body, pending)
     if render_err is not None:
         if issue_body_path is not None:
             Path(issue_body_path).unlink(missing_ok=True)
@@ -152,4 +176,16 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                 summary="implementation produced no commit",
             ),
         )
+    if pending is not None:
+        if head_of(str(worktree)) in pending.heads:
+            listing = "; ".join(f"{r['rule_id']}: {r['message']}" for r in pending.findings)
+            return StepResult(
+                status="andon",
+                andon=Andon(
+                    kind="blocked",
+                    rule_id="implement.findings_unaddressed",
+                    summary=f"implementation left the rejected head unchanged; findings: {listing}",
+                ),
+            )
+        clear_pending(issue, "implement")
     return StepResult(status="done", markers=["IMPL_DONE"])

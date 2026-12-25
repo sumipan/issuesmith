@@ -423,3 +423,57 @@ def test_read_redo_env_paths_are_optional(monkeypatch):
     assert redo is not None
     assert redo.reason_path is None and redo.previous_result is None
     assert read_redo_env({env_vars.REDO_ATTEMPT: "4"}).attempt == 4
+
+
+# 8. recorded findings --------------------------------------------------------
+
+
+def _findings_dir():
+    return get_config().paths.exec_jsonl.parent / "resume-findings"
+
+
+def _record_file(issue):
+    return _findings_dir() / str(issue) / f"{STEP}.json"
+
+
+def test_rejection_records_findings(make_env, worktree, capsys):
+    issue = make_env(["pr_scope"])
+    _commit(worktree, "ok.txt")
+    _commit(worktree, "stray.txt")
+    _run(capsys, issue, worktree)
+    record = json.loads(_record_file(issue).read_text())
+    assert record["check"] == STEP and record["check_of"] == "work"
+    assert record["head"]
+    assert record["findings"][0]["rule_id"] == "pr_scope.out_of_allow"
+
+
+def test_repair_limit_records_findings(make_env, worktree, capsys, tmp_path, monkeypatch):
+    issue = make_env(["pr_scope"], repair_max=2)
+    _commit(worktree, "ok.txt")
+    _commit(worktree, "stray.txt")
+    _previous(tmp_path, monkeypatch, _other_violation(), no_progress=1)
+    code, _ = _run(capsys, issue, worktree)
+    assert code == 1
+    assert json.loads(_record_file(issue).read_text())["findings"]
+
+
+def test_pass_deletes_the_record(make_env, worktree, capsys):
+    issue = make_env(["pr_scope"])
+    _commit(worktree, "ok.txt")
+    _commit(worktree, "stray.txt")
+    _run(capsys, issue, worktree)
+    assert _record_file(issue).exists()
+    (worktree / "stray.txt").unlink()
+    _git(worktree, "rm", "-q", "--cached", "stray.txt")
+    _git(worktree, "commit", "-q", "-m", "drop stray")
+    code, out = _run(capsys, issue, worktree)
+    assert _reply(out).status == "ok"
+    assert not _record_file(issue).exists()
+
+
+def test_record_findings_false_writes_nothing(make_env, worktree, capsys):
+    issue = make_env(["pr_scope"])
+    _commit(worktree, "ok.txt")
+    _commit(worktree, "stray.txt")
+    run_check(STEP, get_config().steps[STEP], _context(worktree, issue), record_findings=False)
+    assert not _findings_dir().exists()

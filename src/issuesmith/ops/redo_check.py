@@ -120,7 +120,13 @@ def fingerprint_triple(fp: tuple[str, str, str]) -> list[str]:
     return [fp[0], fp[1], fp[2]]
 
 
-def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> int:
+def run_check(
+    step_id: str,
+    step_cfg: StepConfig,
+    context: dict[str, str],
+    *,
+    record_findings: bool = True,
+) -> int:
     """Evaluate a check_of step once; reject for ghdag redo or raise andon."""
     from dataclasses import replace
 
@@ -186,6 +192,27 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
         raise_andon(get_forge(), full)
         return 1
 
+    from issuesmith.resume_findings import (
+        clear_check_findings,
+        head_of,
+        record_check_findings,
+    )
+
+    def _record(violations: list[Violation]) -> None:
+        if record_findings:
+            record_check_findings(
+                issue_num,
+                step_id,
+                step_cfg.check_of or "",
+                head_of(context.get("worktree_path", "")),
+                violations,
+            )
+
+    def _write_pass() -> None:
+        if record_findings:
+            clear_check_findings(issue_num, step_id)
+        write_reply_block(outcome="ok", code=f"{step_id.upper()}_PASS")
+
     blocking: list[Violation] = []
     gates_map: dict[str, object] = {}
     last_result = None
@@ -198,10 +225,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
     )
     has_accepts = bool(step_cfg.accepts)
     if not req_ids and not has_accepts:
-        write_reply_block(
-            outcome="ok",
-            code=f"{step_id.upper()}_PASS",
-        )
+        _write_pass()
         return 0
 
     def _on_gate_error(result) -> int:
@@ -304,10 +328,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
         blocking, _inp = _run_auto_fix_loop(blocking, inp=inp)
 
     if not blocking:
-        write_reply_block(
-            outcome="ok",
-            code=f"{step_id.upper()}_PASS",
-        )
+        _write_pass()
         return 0
 
     env_violation = next(
@@ -420,6 +441,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
                 rule_ids={v.rule_id for v in blocking},
             ),
         )
+        _record(blocking)
         raise_andon(get_forge(), full)
         return 1
 
@@ -445,6 +467,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
                 extra={"no_progress": verdict.no_progress},
             ),
         )
+        _record(blocking)
         raise_andon(get_forge(), full)
         return 1
 
@@ -463,6 +486,7 @@ def run_check(step_id: str, step_cfg: StepConfig, context: dict[str, str]) -> in
         "no_progress": verdict.no_progress,
         "lease": None,
     }
+    _record(blocking)
     write_redo_section(sys.stdout, payload)
     reason = ", ".join(v.rule_id for v in blocking)
     write_reply_block(outcome="rejected", reason=reason)
