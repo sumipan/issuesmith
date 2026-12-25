@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.247.0 - 2026-12-25
+
 ### Breaking
 
 - The MCP server is now served by `ghdag.mcp.McpServer`. A tool handler that raises an exception other than `IssuesmithError` now returns an `isError: true` result whose text is `{"error": {"code": "TOOL_FAILED", "message": "<Type>: <exc>", "hint": null}}` instead of a JSON-RPC `-32603` error. Migration: read the failure from the tool result instead of the JSON-RPC error.
