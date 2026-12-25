@@ -24,6 +24,10 @@ PATH_1 = "src/pkg/alpha_mod.py"
 PATH_2 = "src/pkg/beta_mod.py"
 
 
+def no_deps() -> str:
+    return get_config().language.no_deps_word
+
+
 def _cell(text: str) -> str:
     return f" {text} "
 
@@ -144,17 +148,17 @@ def test_non_milestone_labels_skip_every_rule():
 
 
 def test_bare_row_number_is_reported_and_fixed():
-    body = build_body(two_subs(), deps=["none", "1"])
+    body = build_body(two_subs(), deps=[no_deps(), "1"])
     assert FORMAT in ids(body)
     fixed, applied = apply_sub_plan_dep_format_fixes(body)
     assert applied == [FORMAT]
-    assert dep_cells(fixed) == ["none", "#1"]
+    assert dep_cells(fixed) == [no_deps(), "#1"]
     assert FORMAT not in ids(fixed)
     assert apply_sub_plan_dep_format_fixes(fixed) == (fixed, [])
 
 
 def test_hash_prefixed_and_no_deps_cells_are_not_format_violations():
-    body = build_body(two_subs(), deps=[get_config().language.no_deps_word, "#1"])
+    body = build_body(two_subs(), deps=[no_deps(), "#1"])
     assert FORMAT not in ids(body)
     assert apply_sub_plan_dep_format_fixes(body) == (body, [])
 
@@ -181,7 +185,7 @@ def test_inferred_dependency_fix_adds_row_and_clears_violation():
 
 def test_declared_dependency_satisfies_new_file_reference():
     body = build_body(
-        two_subs(policy_2=f"Import the helper from `{PATH_1}`."), deps=["none", "#1"]
+        two_subs(policy_2=f"Import the helper from `{PATH_1}`."), deps=[no_deps(), "#1"]
     )
     assert MISSING not in ids(body)
     assert apply_inferred_dependency_fixes(body) == (body, [])
@@ -199,17 +203,17 @@ def test_declared_cycle_is_reported():
 
 def test_cycle_from_declared_and_inferred_edge_is_reported_and_not_written():
     body = build_body(
-        two_subs(policy_2=f"Import the helper from `{PATH_1}`."), deps=["#2", "none"]
+        two_subs(policy_2=f"Import the helper from `{PATH_1}`."), deps=["#2", no_deps()]
     )
     found = ids(body)
     assert CYCLE in found
     assert MISSING not in found
     assert apply_inferred_dependency_fixes(body) == (body, [])
-    assert dep_cells(body) == ["#2", "none"]
+    assert dep_cells(body) == ["#2", no_deps()]
 
 
 def test_acyclic_dependencies_have_no_cycle():
-    body = build_body(two_subs(), deps=["none", "#1"])
+    body = build_body(two_subs(), deps=[no_deps(), "#1"])
     assert CYCLE not in ids(body)
 
 
@@ -225,17 +229,17 @@ def test_declared_dependency_clears_order_violation():
     prefix = get_config().language.sub_header_prefix
     after = get_config().language.order_after_words[0]
     policy = f"This runs {after} {prefix}1 lands."
-    body = build_body(two_subs(policy_2=policy), deps=["none", "#1"])
+    body = build_body(two_subs(policy_2=policy), deps=[no_deps(), "#1"])
     assert ORDER not in ids(body)
 
 
 def test_forward_dependency_is_reported():
-    body = build_body(two_subs(), deps=["#2", "none"])
+    body = build_body(two_subs(), deps=["#2", no_deps()])
     assert FORWARD in ids(body)
 
 
 def test_backward_dependency_is_not_forward():
-    body = build_body(two_subs(), deps=["none", "#1"])
+    body = build_body(two_subs(), deps=[no_deps(), "#1"])
     assert FORWARD not in ids(body)
 
 

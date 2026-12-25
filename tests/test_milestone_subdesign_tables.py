@@ -19,6 +19,10 @@ OLD = "src/pkg/legacy_mod.py"
 REFERRER = "scripts/run_legacy.sh"
 
 
+def no_deps() -> str:
+    return get_config().language.no_deps_word
+
+
 def _row(*cells: str) -> str:
     return "| " + " | ".join(cells) + " |"
 
@@ -129,7 +133,7 @@ def git_repo(root: Path, files: dict[str, str]) -> None:
 
 
 def test_clean_parent_has_no_table_violations():
-    assert run(build_body(split_subs(), deps=["none", "#1"])) == []
+    assert run(build_body(split_subs(), deps=[no_deps(), "#1"])) == []
 
 
 def test_mirror_test_in_sibling_sub_is_reported():
@@ -137,7 +141,7 @@ def test_mirror_test_in_sibling_sub_is_reported():
 
 
 def test_declared_dependency_allows_mirror_test_in_sibling():
-    body = build_body(split_subs(), deps=["none", "#1"])
+    body = build_body(split_subs(), deps=[no_deps(), "#1"])
     assert "milestone_subdesign.behavior_test_in_sibling" not in ids(body)
 
 
@@ -164,7 +168,7 @@ def test_referrer_owned_by_undeclared_sibling_is_reported(tmp_path: Path):
     subs = [{"files": [(OLD, delete)]}, {"files": [(REFERRER, "modify")]}]
     rule = "milestone_subdesign.deletion_referrer_in_sibling_without_dependency"
     assert rule in ids(build_body(subs, allow=[OLD]))
-    assert rule not in ids(build_body(subs, deps=["#2", "none"], allow=[OLD]))
+    assert rule not in ids(build_body(subs, deps=["#2", no_deps()], allow=[OLD]))
 
 
 def test_table_with_too_few_columns_violates_schema():
