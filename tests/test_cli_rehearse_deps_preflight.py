@@ -9,7 +9,6 @@ import pytest
 import yaml
 from ghdag.forge import get_forge
 
-from issuesmith import andon as andon_mod
 from issuesmith import env as env_vars
 from issuesmith import gates as gates_mod
 from issuesmith import resume as resume_mod
@@ -414,7 +413,6 @@ def test_auto_answer_skips_issues_with_active_work(env, auto_rule, capsys):
 
 def test_andon_answer_reports_failed_resume_with_manual_hint(env, monkeypatch, capsys):
     _client, record = raise_andon_on(step="implement", kind="blocked")
-    monkeypatch.setattr(andon_mod, "resume_blockers", lambda issue, step: [])
     real_run = subprocess.run
 
     class FailingGhdag:
