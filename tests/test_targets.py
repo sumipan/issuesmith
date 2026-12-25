@@ -62,7 +62,7 @@ IDS = [c[0] for c in CASES]
 
 @pytest.mark.parametrize(("meta", "body", "message", "hint"),
                          [c[1:] for c in CASES], ids=IDS)
-def test_malformed_targets_raise_invalid_value(meta, body, message, hint):
+def test_malformed_targets_raise_invalid_value(tmp_config, meta, body, message, hint):
     with pytest.raises(InvalidValueError) as info:
         targets_from_issue(meta, issue_repo=ISSUE_REPO, body=_body(body))
     exc = info.value
@@ -98,7 +98,7 @@ def test_metadata_targets_list_well_formed():
     ]
 
 
-def test_ac_targets_contract_well_formed():
+def test_ac_targets_contract_well_formed(tmp_config):
     body = _ac(
         "targets:\n"
         "  - repo: a/main\n"
