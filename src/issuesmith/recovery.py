@@ -7,7 +7,7 @@ import json
 import re
 import subprocess
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -23,7 +23,6 @@ from issuesmith.queue import (
 )
 from issuesmith.queue_store import QueueStore
 
-_STEP_FROM_DISPATCH_RE = re.compile(r"issuesmith dispatch ([\w-]+)")
 _ORDER_PATH_RE = re.compile(r"(?:bash -o pipefail )?(\S+jobs/\S+\.md)")
 _WORKTREE_RE = re.compile(r'worktree_path=([^\s"]+)')
 _TARGET_WORKTREE_RE = re.compile(r'target_worktree_path=([^\s"]+)')
@@ -48,10 +47,6 @@ def _repo_root() -> Path:
 
 def _exec_path() -> Path:
     return _cfg().paths.exec_jsonl
-
-
-def _done_dir() -> Path:
-    return _cfg().paths.done_dir
 
 
 def generation_keys_available() -> bool:
@@ -106,26 +101,6 @@ def _handler_records(handler: str, issue: int) -> list[dict[str, Any]]:
         if key == prefix or key.startswith(f"{prefix}:"):
             records.append(rec)
     return records
-
-
-def _step_from_record(rec: dict[str, Any]) -> str | None:
-    command = str(rec.get("command", ""))
-    m = _STEP_FROM_DISPATCH_RE.search(command)
-    if m:
-        step = m.group(1)
-        return step.replace("-conditional", "").replace("-role-dispatch", "")
-    order_match = _ORDER_PATH_RE.search(command)
-    if order_match:
-        order_path = Path(order_match.group(1))
-        if not order_path.is_absolute():
-            order_path = _repo_root() / order_path
-        if order_path.exists():
-            text = order_path.read_text(encoding="utf-8")
-            order_step_match = _STEP_FROM_DISPATCH_RE.search(text)
-            if order_step_match:
-                step = order_step_match.group(1)
-                return step.replace("-conditional", "").replace("-role-dispatch", "")
-    return None
 
 
 def _frozen_orders_for_issue(issue: int) -> list[Path]:
@@ -295,45 +270,6 @@ def plan(
         required_labels=required,
         blocked_by="idempotency key consumed; needs a ghdag generation-bumped key (#2876)",
     )
-
-
-def plan_to_json(plan_obj: Plan) -> str:
-    payload = asdict(plan_obj)
-    payload["required_labels"] = sorted(plan_obj.required_labels)
-    return json.dumps(payload, ensure_ascii=False)
-
-
-def list_recover_steps(
-    issue: int,
-    failed_step: str,
-    *,
-    from_step: str | None = None,
-) -> list[str]:
-    handler = handler_for_failed_step(failed_step)
-    records = _handler_records(handler, issue)
-    done_dir = _done_dir()
-    steps: list[str] = []
-    for rec in records:
-        uuid = rec.get("uuid")
-        if not isinstance(uuid, str) or not uuid:
-            continue
-        if (done_dir / uuid).exists():
-            continue
-        step = _step_from_record(rec)
-        if step:
-            steps.append(step)
-    if not steps and _frozen_orders_for_issue(issue):
-        step = failed_step
-        steps = [step]
-    if from_step:
-        if from_step in steps:
-            idx = steps.index(from_step)
-            steps = steps[idx:]
-        elif steps:
-            steps = [from_step] + [s for s in steps if s != from_step]
-        else:
-            steps = [from_step]
-    return steps
 
 
 def requeue_phase(

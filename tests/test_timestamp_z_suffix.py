@@ -10,7 +10,6 @@ import yaml
 
 from issuesmith import metrics_leadtime, metrics_rework
 from issuesmith.config import IssuesmithConfig, get_config, reset_config_cache
-from issuesmith.lanes import count_merge_done_since
 from issuesmith.observe import _parse_issue_time
 
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
@@ -117,41 +116,6 @@ def test_metrics_leadtime_z_equals_offset(tmp_path: Path) -> None:
         results.append(metrics_leadtime.compute(mpath, qpath, config=config))
     assert results[0] == results[1]
     assert len(results[0]["issues"]) >= 1
-
-
-class _Client:
-    def __init__(self, issues: list[dict[str, Any]]) -> None:
-        self.issues = issues
-
-    def api_request(self, path: str, paginate: bool = False) -> list[dict[str, Any]]:
-        return self.issues
-
-
-def _closed(number: int, closed_at: str, label: str) -> dict[str, Any]:
-    return {"number": number, "closed_at": closed_at, "labels": [{"name": label}]}
-
-
-def test_count_merge_done_since_z_equals_offset() -> None:
-    config = _config_obj()
-    label = config.terminal_labels[0]
-    since = "2026-01-01T00:00:00+00:00"
-    counts = []
-    for suffix in ("Z", "+00:00"):
-        client = _Client([_closed(10, f"2026-01-02T03:04:05{suffix}", label)])
-        counts.append(count_merge_done_since(client, since, config))
-    assert counts[0] == counts[1] == 1
-
-
-def test_count_merge_done_since_skips_bad_timestamp() -> None:
-    config = _config_obj()
-    label = config.terminal_labels[0]
-    client = _Client(
-        [
-            _closed(10, "not-a-time", label),
-            _closed(11, "2026-01-02T03:04:05Z", label),
-        ]
-    )
-    assert count_merge_done_since(client, "2026-01-01T00:00:00+00:00", config) == 1
 
 
 def test_parse_issue_time_z_equals_offset() -> None:

@@ -247,38 +247,6 @@ def apply_deterministic_order_constraints(
     return [r.request_id for r in sorted(reqs, key=full_key)]
 
 
-def apply_priority_bucket_order(
-    llm_order: list[str],
-    active: list[QueueRequest],
-) -> list[str]:
-    """Restrict reorder to within priority buckets (high → normal → low → other).
-
-    Relative order inside each priority bucket is preserved. Requests missing from
-    ``llm_order`` but present in ``active`` are appended at the end of their bucket
-    in the original active order.
-    """
-    req_map = {r.request_id: r for r in active}
-    seen: set[str] = set()
-    buckets: dict[int, list[str]] = {}
-    for rid in llm_order:
-        req = req_map.get(rid)
-        if req is None or rid in seen:
-            continue
-        rank = PRIORITY_RANK.get(req.priority, 99)
-        buckets.setdefault(rank, []).append(rid)
-        seen.add(rid)
-    for req in active:
-        if req.request_id in seen:
-            continue
-        rank = PRIORITY_RANK.get(req.priority, 99)
-        buckets.setdefault(rank, []).append(req.request_id)
-        seen.add(req.request_id)
-    result: list[str] = []
-    for rank in sorted(buckets.keys()):
-        result.extend(buckets[rank])
-    return result
-
-
 def load_seed_entries(path: Path | None = None) -> list[dict[str, Any]]:
     seed_path = path or get_config().paths.seed
     if not seed_path.exists():

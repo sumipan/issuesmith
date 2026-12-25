@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Mapping
 from zoneinfo import ZoneInfo
@@ -232,14 +232,6 @@ def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
     )
 
 
-def resolve_report_since(report_since: str, now: datetime, timezone: str) -> str:
-    if report_since.strip().lower() != "daily":
-        return report_since
-    tz = ZoneInfo(timezone)
-    midnight = now.astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    return midnight.isoformat()
-
-
 def save_report_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
@@ -253,58 +245,6 @@ def _progress_for_issue(
 ) -> IssueProgress:
     recorded = snapshot.issue_phases.get(issue) if issue in snapshot.issue_phases else None
     return issue_progress(labels, recorded, config)
-
-
-def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig) -> int | None:
-    """Count closed issues whose record shows final phase done since ``since_iso``."""
-    if not since_iso.strip():
-        return None
-    try:
-        since = datetime.fromisoformat(since_iso)
-    except ValueError:
-        return None
-    if not config.phases:
-        return 0
-    final_phase = config.phases[-1].name
-    from issuesmith.queue_store import QueueStore
-
-    snap = QueueStore().snapshot()
-    if since.tzinfo is None:
-        since = since.replace(tzinfo=timezone.utc)
-    since_param = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + "Z"
-    try:
-        issues = client.api_request(
-            "issues?state=closed&per_page=100&since=" + since_param, paginate=True
-        )
-    except Exception:
-        return None
-    count = 0
-    for item in issues or []:
-        if not isinstance(item, dict):
-            continue
-        if item.get("pull_request") is not None:
-            continue
-        closed_at = str(item.get("closed_at") or "")
-        if not closed_at:
-            continue
-        try:
-            closed = datetime.fromisoformat(closed_at)
-        except ValueError:
-            continue
-        if closed < since.astimezone(closed.tzinfo):
-            continue
-        num = item.get("number")
-        if not isinstance(num, int):
-            continue
-        labels = [
-            str(lab.get("name") if isinstance(lab, dict) else lab)
-            for lab in (item.get("labels") or [])
-        ]
-        recorded = snap.issue_phases.get(num) if num in snap.issue_phases else None
-        progress = issue_progress(labels, recorded, config)
-        if progress.status(final_phase) == "done":
-            count += 1
-    return count
 
 
 def classify(

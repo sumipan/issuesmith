@@ -4,8 +4,6 @@ Provides patterns and helpers to distinguish pipeline-generated comments
 from user comments when extracting constraints in B1/CP1 templates.
 """
 
-import re
-
 PIPELINE_COMMENT_PATTERNS = [
     "PIPELINE_STATUS:",
     "## B1 ",
@@ -25,11 +23,6 @@ def is_pipeline_comment(comment_body: str) -> bool:
 def extract_user_comments(comments: list[dict]) -> list[dict]:
     """Filter out pipeline-generated comments, returning only user comments."""
     return [c for c in comments if not is_pipeline_comment(c["body"])]
-
-
-_B1_DEP_HEADER = "## B1 dependency check failed:"
-_UNMERGED_LINE = "Unmerged:"
-_ISSUE_REF_RE = re.compile(r"#\d+")
 
 
 def main() -> int:
@@ -58,30 +51,6 @@ def main() -> int:
     json.dump(data, sys.stdout, ensure_ascii=False, indent=2)
     sys.stdout.write("\n")
     return 0
-
-
-def validate_b1_dep_comment(comment_body: str) -> list[str]:
-    """Validate B1 dependency-check comment against the §0.5 template.
-
-    Returns a list of violation messages (empty when valid).
-    """
-    violations: list[str] = []
-
-    if _B1_DEP_HEADER not in comment_body:
-        violations.append(f"missing header: {_B1_DEP_HEADER}")
-
-    unmerged_lines = [
-        line for line in comment_body.splitlines() if line.strip().startswith(_UNMERGED_LINE)
-    ]
-    if not unmerged_lines:
-        violations.append(f"missing line: {_UNMERGED_LINE}")
-    elif not any(_ISSUE_REF_RE.search(line) for line in unmerged_lines):
-        violations.append(f"{_UNMERGED_LINE} must contain at least one #<number>")
-
-    if "PIPELINE_STATUS:" not in comment_body:
-        violations.append("missing PIPELINE_STATUS: line")
-
-    return violations
 
 
 if __name__ == "__main__":
