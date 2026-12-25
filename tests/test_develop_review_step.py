@@ -22,6 +22,7 @@ from ghdag.forge import get_forge
 from issuesmith.config import reset_config_cache
 from issuesmith.contract import StepContext
 from issuesmith.lines.develop import review as review_step
+from issuesmith.ops.dispatch import expand_context_file, parse_context
 
 _BRANCH = "feat/work"
 
@@ -180,10 +181,33 @@ def test_dispatch_commits_tracked_changes_only_and_execs_review(work, execs):
     argv = execs[0]
     assert argv[:5] == [sys.executable, "-m", "issuesmith", "dispatch", "review"]
     assert f"issue_number={issue}" in argv
-    assert f"issue_body={body}" in argv
-    diff = next(a for a in argv if a.startswith("diff="))
-    assert "+fixed" in diff
-    assert "+feature" in diff
+    context = expand_context_file(parse_context(argv[5:]))
+    assert context["issue_body"] == body
+    assert "+fixed" in context["diff"]
+    assert "+feature" in context["diff"]
+
+
+def test_dispatch_carries_a_large_diff_in_the_context_file(work, execs):
+    body = "## Design\nbody\n"
+    issue = get_forge().issue_create("t", body)
+    (work / "big.txt").write_text("".join(f"line {i} {'x' * 60}\n" for i in range(5000)))
+    _git(work, "add", "-A")
+    _git(work, "commit", "-q", "-m", "big")
+    expected = subprocess.run(
+        ["git", "diff", "origin/main...HEAD"], cwd=work, check=True,
+        capture_output=True, text=True,
+    ).stdout
+    assert len(expected.encode()) >= 300 * 1024
+
+    rc = review_step.main(_dispatch_args(work, issue))
+
+    assert rc == 0
+    argv = execs[0]
+    assert all(len(a.encode()) <= 64 * 1024 for a in argv)
+    assert not any(a.startswith(("diff=", "issue_body=")) for a in argv)
+    context = expand_context_file(parse_context(argv[5:]))
+    assert context["diff"] == expected
+    assert context["issue_body"] == body
 
 
 def test_dispatch_without_changes_makes_no_commit(work, execs):

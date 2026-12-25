@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import functools
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -28,6 +30,7 @@ def _parse_context(args: list[str]) -> dict[str, str]:
     return context
 
 
+_CONTEXT_FILE_KEYS = ("issue_body", "diff")
 _AUTO_FIX_COMMIT_MESSAGE = "Apply gate auto-fixes"
 _BRANCH_CHECK_TIMEOUT_SEC = 30
 _OBJECT_ID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -312,9 +315,33 @@ def main(argv: list[str] | None = None) -> int:
             context=raw,
         )
     context = _enrich_review_context(raw)
+    small = {k: v for k, v in context.items() if k not in _CONTEXT_FILE_KEYS}
+    big = {k: v for k, v in context.items() if k in _CONTEXT_FILE_KEYS}
+    try:
+        fd, name = tempfile.mkstemp(prefix="issuesmith-review-context-", suffix=".json")
+        try:
+            data = memoryview(json.dumps(big, ensure_ascii=False).encode("utf-8"))
+            while data:
+                data = data[os.write(fd, data) :]
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        return map_step_result(
+            StepResult(
+                status="andon",
+                andon=Andon(
+                    kind="broken",
+                    rule_id="review.context_file_failed",
+                    summary=f"review: could not write the review context file: {exc}",
+                ),
+            ),
+            step_id="review",
+            context=raw,
+        )
     cmd = [sys.executable, "-m", "issuesmith", "dispatch", "review"]
-    for key, value in context.items():
+    for key, value in small.items():
         cmd.append(f"{key}={value}")
+    cmd.append(f"context_file={name}")
     os.execv(cmd[0], cmd)
     return 0  # unreachable
 

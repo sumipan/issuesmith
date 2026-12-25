@@ -13,7 +13,10 @@ undefined-variable check), then runs it. The dispatch body, LLM templates and
 scripts are therefore always read from the same tree at the same point in time.
 
 Usage:
-    python3 scripts/issuesmith-dispatch.py <step_id> [key=value ...]
+    python3 scripts/issuesmith-dispatch.py <step_id> [key=value ...] [context_file=PATH]
+
+``context_file=PATH`` names a UTF-8 JSON object of string pairs merged into the context
+(for text too large for one argv entry); the file is deleted after it is read.
 
 Exit code: the exit code of the rendered dispatch body (bash -o pipefail) as is;
 2 for an undefined variable or a missing template.
@@ -25,6 +28,7 @@ import contextvars
 import hashlib
 import importlib
 import inspect
+import json
 import logging
 import os
 import string
@@ -144,6 +148,28 @@ def parse_context(args: list[str]) -> dict[str, str]:
         key, value = arg.split("=", 1)
         context[key] = value
     return context
+
+
+def expand_context_file(context: dict[str, str]) -> dict[str, str]:
+    """Merge the JSON file named by ``context_file`` into ``context`` and delete it."""
+    if "context_file" not in context:
+        return context
+    path = Path(context["context_file"])
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read context file {str(path)!r}: {exc}") from exc
+    if not isinstance(data, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in data.items()
+    ):
+        raise ValueError(f"context file {str(path)!r} must be a JSON object of strings")
+    merged = {k: v for k, v in context.items() if k != "context_file"}
+    merged.update(data)
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    return merged
 
 
 def render(step_id: str, context: dict[str, str], template_dir: Path | None = None) -> tuple[str, str]:
@@ -2098,12 +2124,12 @@ def main(argv: list[str]) -> int:
     record_step_started(get_config().paths, step=step_id, issue=issue_for_metrics)
 
     try:
-        context = parse_context(raw_context)
+        context = expand_context_file(parse_context(raw_context))
     except ValueError as exc:
         return fail(
             "INVALID_VALUE",
             str(exc),
-            "check dispatch context key=value pairs passed on the command line",
+            "check dispatch context key=value pairs and the context_file passed on the command line",
         )
 
     _refresh_allow_paths(context)

@@ -213,6 +213,50 @@ def _dispatch_phase(cfg: IssuesmithConfig, issue: int, phase: PhaseConfig) -> bo
     return False
 
 
+def _failure_is_retried(cfg: IssuesmithConfig, uuid: str) -> bool:
+    """True when the ghdag done marker says the engine error is non-final (ghdag reruns)."""
+    try:
+        text = (cfg.paths.done_dir / uuid).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    return text.strip() == "ENGINE_ERROR"
+
+
+def _raise_task_failed_andon(
+    cfg: IssuesmithConfig,
+    issue: int,
+    handler: str,
+    step: str,
+    uuid: str,
+    failure_class: str | None,
+) -> None:
+    from issuesmith.andon import AndonRecord, raise_andon
+    from issuesmith.ops.dispatch import make_andon_facts, workflow_name
+
+    context = {"issue_number": str(issue), "workflow_name": cfg.workflow_name()}
+    workflow = workflow_name(context)
+    summary = (
+        f"task failed in step {step} ({failure_class or '-'}); resume: "
+        f"python3 -m issuesmith resume {issue} --from {step} --handler {handler}"
+    )
+    record = AndonRecord(
+        id=f"{workflow}:{issue}:{step}:0",
+        kind="broken",
+        issue=issue,
+        step=step,
+        summary=summary,
+        rule_id="task.failed",
+        facts=make_andon_facts(
+            step_id=step,
+            context=context,
+            trigger="task_failed",
+            rule_ids={"task.failed"},
+        ),
+        incident=f"task:{uuid}",
+    )
+    raise_andon(get_forge(), record)
+
+
 class DevelopLineHooks(AuditHooks):
     """Runner hooks for the reference develop line (phase records and failure comments)."""
 
@@ -432,6 +476,22 @@ class DevelopLineHooks(AuditHooks):
             get_forge().issue_comment(issue, body)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on forge errors
             print(f"[develop_hooks] failure comment failed for #{issue}: {exc}", file=sys.stderr)
+        try:
+            fields = self._task_fields(task)
+            if fields is None:
+                return
+            cfg, issue_num, andon_step = fields
+            if _failure_is_retried(cfg, uuid):
+                return
+            from issuesmith.queue_decision import label_names
+
+            data = get_forge().issue_get(issue_num, fields=["labels"])
+            prefix = f"{cfg.label_namespace}:andon-"
+            if any(n.startswith(prefix) for n in label_names(data)):
+                return
+            _raise_task_failed_andon(cfg, issue_num, handler, andon_step, uuid, failure_class)
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on andon errors
+            print(f"[develop_hooks] task failure andon failed: {exc}", file=sys.stderr)
 
     def on_task_rejected(
         self,

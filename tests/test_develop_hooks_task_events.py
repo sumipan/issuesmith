@@ -193,7 +193,7 @@ def test_failure_posts_comment_with_step_exit_code_class_and_stderr_tail(env):
 
     _fail(env, issue, "a2", rc=7, stderr=stderr, failure_class=FailureClass.PROCESS_ERROR)
 
-    (body,) = env.comments(issue)
+    (body,) = [c for c in env.comments(issue) if c.startswith(COMMENT_MARKER)]
     assert body.startswith(COMMENT_MARKER)
     assert "- step: `a2`" in body
     assert "- exit code: `7`" in body
@@ -242,7 +242,7 @@ def test_recovery_advice_matches_the_failure_class(env, failure_class, advice):
 
     _fail(env, issue, failure_class=failure_class)
 
-    (body,) = env.comments(issue)
+    (body,) = [c for c in env.comments(issue) if c.startswith(COMMENT_MARKER)]
     recovery = [x for x in body.splitlines() if x.startswith("RECOVERY:")]
     if advice is None:
         assert recovery == []
@@ -431,6 +431,47 @@ def test_final_rejection_without_a_redo_section_raises_nothing(env):
     assert env.comments(issue) == []
 
 
+# --- task.failed andon -------------------------------------------------------
+
+
+def test_failure_without_retry_raises_one_task_failed_andon(env):
+    from issuesmith.andon import list_open_records
+
+    issue = env.issue("issuesmith:alpha-running")
+
+    _fail(env, issue, "a1", failure_class=FailureClass.PROCESS_ERROR)
+
+    (andon,) = _andons(env, issue)
+    assert andon.kind == "broken" and andon.rule_id == "task.failed"
+    assert andon.step == "a1"
+    assert "a1" in andon.summary and "PROCESS_ERROR" in andon.summary
+    assert "python3 -m issuesmith resume" in andon.summary
+    assert any(r["issue"] == issue for r in list_open_records(get_forge()))
+    labels = env.labels(issue)
+    assert "issuesmith:alpha-running" not in labels
+    assert "issuesmith:andon-broken" in labels
+
+
+def test_failure_marked_engine_error_is_retried_and_raises_no_andon(env):
+    issue = env.issue("issuesmith:alpha-running")
+    done = env.cfg.paths.done_dir
+    done.mkdir(parents=True, exist_ok=True)
+    (done / "u1").write_text("ENGINE_ERROR\n")
+
+    _fail(env, issue, "a1", failure_class=FailureClass.ENGINE_ERROR)
+
+    assert _andons(env, issue) == []
+    assert not any(lb.startswith("issuesmith:andon-") for lb in env.labels(issue))
+
+
+def test_failure_on_an_issue_with_an_andon_label_raises_no_second_andon(env):
+    issue = env.issue("issuesmith:alpha-running", "issuesmith:andon-decision")
+
+    _fail(env, issue, "a1", failure_class=FailureClass.PROCESS_ERROR)
+
+    assert _andons(env, issue) == []
+
+
 # --- pre-existing failures ---------------------------------------------------
 
 
@@ -520,6 +561,7 @@ def _run_hook(env: Env, hook: str, task: Task) -> None:
         ("success", "issue_get", "[develop_hooks] then: issue read failed"),
         ("start", "issue_get", "label projection failed"),
         ("failure", "issue_get", "label projection failed"),
+        ("failure", "issue_get", "task failure andon failed"),
         ("start", "issue_update", "label projection failed"),
         ("success", "issue_update", "label projection failed"),
         ("rejected", "issue_update", "attention projection failed"),
