@@ -15,8 +15,8 @@ from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runti
 
 import yaml
 
-from issuesmith.errors import IssuesmithError
 from issuesmith.contract import ANDON_KINDS, _check_andon_kind
+from issuesmith.errors import IssuesmithError
 from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
