@@ -288,7 +288,7 @@ def count_merge_done_since(client: Any, since_iso: str, config: IssuesmithConfig
         if not closed_at:
             continue
         try:
-            closed = datetime.fromisoformat(closed_at.replace("Z", "+00:00"))
+            closed = datetime.fromisoformat(closed_at)
         except ValueError:
             continue
         if closed < since.astimezone(closed.tzinfo):

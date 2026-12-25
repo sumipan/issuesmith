@@ -643,7 +643,7 @@ def _parse_issue_time(raw: str | None) -> datetime | None:
     if not raw or not isinstance(raw, str):
         return None
     try:
-        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(raw)
     except ValueError:
         return None
     if dt.tzinfo is None:

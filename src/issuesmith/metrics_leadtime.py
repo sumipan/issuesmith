@@ -252,8 +252,8 @@ def _aggregate_week_wait_by_reason(
 ) -> list[dict[str, Any]]:
     totals: dict[str | None, float] = defaultdict(float)
     for row in issue_rows:
-        submitted = datetime.fromisoformat(row["submitted_at"].replace("Z", "+00:00"))
-        done_ts = datetime.fromisoformat(row["done_at"].replace("Z", "+00:00"))
+        submitted = datetime.fromisoformat(row["submitted_at"])
+        done_ts = datetime.fromisoformat(row["done_at"])
         by_reason = _recorded_wait_seconds_by_reason(
             events,
             issue=int(row["issue"]),
@@ -409,7 +409,7 @@ def compute(
         start_monday = None
         if rows:
             _, start_monday = week_info(
-                datetime.fromisoformat(rows[0]["done_at"].replace("Z", "+00:00")).astimezone(tz)
+                datetime.fromisoformat(rows[0]["done_at"]).astimezone(tz)
             )
         if start_monday is None:
             year, week_num = week_label.split("-W")
