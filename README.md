@@ -686,7 +686,7 @@ Codes and exit statuses from `issuesmith.cli_errors.ERROR_EXIT`: usage mistakes 
 | `GateBuildError` | `issuesmith.gates` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | 1 | A gate cannot be built from its `GateBuildContext` |
 | `GateMaterializationError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | The temporary `origin/<base>` worktree for gate checks could not be created |
 | `GrepError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | `git grep` for acceptance-contract `greps_must_be_empty` failed with a non-zero exit other than 1 (no matches) |
-| `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | User-facing input or CLI argument value is invalid |
+| `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | 2 | User-facing input or CLI argument value is invalid; malformed metadata or acceptance criteria `targets` in an Issue body (`issuesmith.targets`) |
 | `IssuesmithError` | `issuesmith.errors` | `GhdagError` | `FAILED` (default; a `code=` argument overrides it) | from `code` | CLI or runtime failure with a structured `code`, `message`, and optional `hint` |
 | `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | 1 | Label projection failed after `project_issue(..., raise_on_error=True)` |
 | `LabelWriteForbidden` | `issuesmith.contract` | `IssuesmithError, RuntimeError` | `CONFLICT` | 1 | A step wrote labels while `label_write_guard` is `enforce` |

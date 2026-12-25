@@ -6,8 +6,26 @@ from dataclasses import dataclass
 from typing import Any
 
 from issuesmith.ac_contract import AcContractError, extract_contract_from_body
+from issuesmith.errors import InvalidValueError
 
 ContractDict = dict[str, list[str]]
+
+AC_TARGETS_HINT = (
+    "acceptance criteria `targets` must be a list of mappings like "
+    "`- repo: owner/name` with an optional `contract:` mapping"
+)
+AC_CONTRACT_HINT = (
+    "each acceptance criteria `targets` entry's `contract` must be a mapping "
+    "of contract keys to path lists, e.g. `contract: {paths_must_exist: [src/x.py]}`"
+)
+METADATA_TARGETS_HINT = (
+    "metadata `targets` must be a non-empty list of mappings, each with "
+    "`repo` and `allow_paths`, and exactly one with `primary: true`"
+)
+METADATA_PRIMARY_HINT = (
+    "mark exactly one metadata `targets` entry with `primary: true`; "
+    "the other entries omit `primary` or set it to false"
+)
 
 
 @dataclass(frozen=True)
@@ -57,18 +75,18 @@ def _parse_ac_contracts(body: str | None) -> tuple[dict[str, ContractDict] | Non
 
     raw_targets = ac["targets"]
     if not isinstance(raw_targets, list):
-        raise ValueError("acceptance criteria targets must be a list")
+        raise InvalidValueError("acceptance criteria targets must be a list", hint=AC_TARGETS_HINT)
 
     per_repo: dict[str, ContractDict] = {}
     for item in raw_targets:
         if not isinstance(item, dict):
-            raise ValueError("each acceptance criteria targets entry must be a dict")
+            raise InvalidValueError("each acceptance criteria targets entry must be a dict", hint=AC_TARGETS_HINT)
         repo = item.get("repo")
         if not repo:
-            raise ValueError("each acceptance criteria targets entry needs a repo")
+            raise InvalidValueError("each acceptance criteria targets entry needs a repo", hint=AC_TARGETS_HINT)
         contract = item.get("contract", {})
         if not isinstance(contract, dict):
-            raise ValueError("contract must be a dict")
+            raise InvalidValueError("contract must be a dict", hint=AC_CONTRACT_HINT)
         per_repo[str(repo)] = {
             k: list(v) if isinstance(v, list) else v for k, v in contract.items()
         }
@@ -103,16 +121,16 @@ def _targets_from_metadata_list(
     legacy: ContractDict,
 ) -> list[Target]:
     if not raw_targets:
-        raise ValueError("metadata targets is empty")
+        raise InvalidValueError("metadata targets is empty", hint=METADATA_TARGETS_HINT)
 
     built: list[Target] = []
     primary_count = 0
     for item in raw_targets:
         if not isinstance(item, dict):
-            raise ValueError("each metadata targets entry must be a dict")
+            raise InvalidValueError("each metadata targets entry must be a dict", hint=METADATA_TARGETS_HINT)
         repo = str(item.get("repo", ""))
         if not repo:
-            raise ValueError("each metadata targets entry needs a repo")
+            raise InvalidValueError("each metadata targets entry needs a repo", hint=METADATA_TARGETS_HINT)
         primary = bool(item.get("primary", False))
         if primary:
             primary_count += 1
@@ -131,8 +149,9 @@ def _targets_from_metadata_list(
         )
 
     if primary_count != 1:
-        raise ValueError(
-            f"exactly one target must have primary=True (got {primary_count})"
+        raise InvalidValueError(
+            f"exactly one target must have primary=True (got {primary_count})",
+            hint=METADATA_PRIMARY_HINT,
         )
 
     built.sort(key=lambda t: (not t.primary, t.repo))
@@ -148,7 +167,7 @@ def targets_from_issue(
     """Build the Target list from the Issue body's YAML metadata.
 
     The primary=True target comes first, secondaries follow. len >= 1.
-    Exactly one target has primary=True; two or more raise ValueError.
+    Exactly one target has primary=True; zero or two or more raise InvalidValueError (a ValueError).
     """
     base = str(body_metadata.get("base_branch", "main"))
     per_repo, legacy = _parse_ac_contracts(body)
@@ -156,7 +175,7 @@ def targets_from_issue(
     if "targets" in body_metadata:
         raw = body_metadata["targets"]
         if not isinstance(raw, list):
-            raise ValueError("metadata targets must be a list")
+            raise InvalidValueError("metadata targets must be a list", hint=METADATA_TARGETS_HINT)
         return _targets_from_metadata_list(
             raw, base=base, per_repo=per_repo, legacy=legacy
         )

@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Bare `issuesmith deps` now exits 2 with `error[MISSING_ARGUMENT]: subcommand required` instead of printing help and exiting 0. Callers that ran bare `deps` to get the help should use `deps --help`.
+- Malformed `targets` in an issue body (metadata or acceptance criteria) now raise `InvalidValueError` (code `INVALID_VALUE`, with a hint showing the expected form) instead of a plain `ValueError`. It is still a `ValueError`.
 
 ### Fixed
 
