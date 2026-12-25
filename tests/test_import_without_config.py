@@ -9,7 +9,8 @@ from issuesmith.config import ConfigError, load_config, reset_config_cache
 
 MODULES = (
     "issuesmith.queue_store, issuesmith.lanes, issuesmith.queue, "
-    "issuesmith.engine, issuesmith.ops.dispatch, issuesmith.context_hook"
+    "issuesmith.engine, issuesmith.ops.dispatch, issuesmith.context_hook, "
+    "issuesmith.ops.labels, issuesmith.verbs.children, issuesmith.lines.develop.split"
 )
 
 
@@ -37,6 +38,23 @@ def test_import_without_config(tmp_path):
         [sys.executable, "-c", f"import {MODULES}"],
         cwd=tmp_path,
         env=_env(),
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_import_with_config_without_phases(tmp_path):
+    cfg = _no_phases(tmp_path)
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import issuesmith.ops.labels, issuesmith.verbs.children, "
+            "issuesmith.lines.develop.split",
+        ],
+        cwd=tmp_path,
+        env=_env(ISSUESMITH_CONFIG=str(cfg)),
         capture_output=True,
         text=True,
     )

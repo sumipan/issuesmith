@@ -36,15 +36,6 @@ class ExecRecord:
     status: str  # a PHASE_STATUSES item
 
 
-def _get_managed_phases() -> frozenset[str]:
-    from issuesmith.config import get_config
-    return frozenset(p.name for p in get_config().phases)
-
-
-# Phase names of the loaded config, kept for callers that read it (config-driven, #3484).
-_MANAGED_PHASES: frozenset[str] = _get_managed_phases()
-
-
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
