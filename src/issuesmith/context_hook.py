@@ -540,14 +540,21 @@ def _fetch_issue_comments_from_api(issue_number: int, issue_repo: str) -> list[d
     try:
         from ghdag.forge import get_forge
         return get_forge(repo=issue_repo).get_issue_comments(issue_number)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "Issue #%s (%s): get_issue_comments failed (%s); trying issue_get for comments",
+            issue_number, issue_repo, exc,
+        )
     try:
         from ghdag.forge import get_forge
         data = get_forge(repo=issue_repo).issue_get(issue_number, fields=["comments"])
         comments = data.get("comments")
         return comments if isinstance(comments, list) else []
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "Issue #%s (%s): issue_get for comments failed (%s); continuing without comments",
+            issue_number, issue_repo, exc,
+        )
         return []
 
 

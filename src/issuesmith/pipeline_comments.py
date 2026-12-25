@@ -40,13 +40,31 @@ def main() -> int:
         data = json.load(sys.stdin)
     except json.JSONDecodeError as exc:
         return fail("INVALID_VALUE", f"comments: stdin is not valid JSON: {exc}", hint)
+    except UnicodeDecodeError as exc:
+        return fail("INVALID_VALUE", f"comments: stdin is not valid UTF-8: {exc}", hint)
     if not isinstance(data, dict):
         return fail(
             "INVALID_VALUE",
             f"comments: stdin must be a JSON object, got {type(data).__name__}",
             hint,
         )
-    comments = data.get("comments") or []
+    raw = data.get("comments")
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list):
+        return fail(
+            "INVALID_VALUE",
+            f"comments: 'comments' must be a list, got {type(raw).__name__}",
+            hint,
+        )
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict) or not isinstance(item.get("body"), str):
+            return fail(
+                "INVALID_VALUE",
+                f"comments: comments[{index}] must be an object with a string 'body'",
+                hint,
+            )
+    comments = raw
     data["comments"] = extract_user_comments(comments)
     json.dump(data, sys.stdout, ensure_ascii=False, indent=2)
     sys.stdout.write("\n")
