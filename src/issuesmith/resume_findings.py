@@ -161,9 +161,13 @@ def reset_redo_counts(
     steps: list, from_step: str, *, downstream: Callable[[list, str], list] | None = None
 ) -> None:
     if downstream is None:
-        from issuesmith.resume import _downstream_steps as downstream
+        from issuesmith.resume import _downstream_steps
+
+        walk: Callable[[list, str], list] = _downstream_steps
+    else:
+        walk = downstream
     redo_dir = _jobs_dir() / "redo"
-    for step in downstream(steps, from_step):
+    for step in walk(steps, from_step):
         path = redo_dir / f"{step.uuid.lower()}.json"
         if not path.exists():
             continue
