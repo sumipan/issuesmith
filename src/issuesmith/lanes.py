@@ -73,20 +73,11 @@ class IssueView:
     state: str = "open"
 
 
-def _normalize_workflow_issue_list(values: Any) -> list[int]:
-    if not isinstance(values, list):
-        return []
+def _normalize_workflow_issue_list(name: str, values: list[Any]) -> list[int]:
     seen: set[int] = set()
     out: list[int] = []
-    for item in values:
-        if isinstance(item, bool):
-            continue
-        if not isinstance(item, (int, str)):
-            continue
-        try:
-            number = int(item)
-        except (TypeError, ValueError):
-            continue
+    for index, item in enumerate(values):
+        number = _as_int(item, f"workflows.{name}[{index}]")
         if number <= 0 or number in seen:
             continue
         seen.add(number)
@@ -95,14 +86,42 @@ def _normalize_workflow_issue_list(values: Any) -> list[int]:
 
 
 def _load_workflows(raw: Mapping[str, Any]) -> dict[str, list[int]]:
-    workflows_raw = raw.get("workflows") or {}
-    if not isinstance(workflows_raw, dict):
+    workflows_raw = raw.get("workflows")
+    if workflows_raw is None:
         return {}
-    return {
-        str(name): _normalize_workflow_issue_list(nums)
-        for name, nums in workflows_raw.items()
-        if isinstance(name, str) and isinstance(nums, list)
-    }
+    if not isinstance(workflows_raw, dict):
+        raise ConfigError(
+            "workflows must be a mapping of workflow name to issue numbers",
+            hint=f"expected mapping, got {type(workflows_raw).__name__}: {workflows_raw!r}",
+        )
+    out: dict[str, list[int]] = {}
+    for name, nums in workflows_raw.items():
+        if not isinstance(name, str):
+            raise ConfigError(
+                "workflows keys must be workflow names (strings)",
+                hint=f"expected str key, got {type(name).__name__}: {name!r}",
+            )
+        if nums is None:
+            continue
+        if not isinstance(nums, list):
+            raise ConfigError(
+                f"workflows.{name} must be a list of integers",
+                hint=f"expected list, got {type(nums).__name__}: {nums!r}",
+            )
+        out[name] = _normalize_workflow_issue_list(name, nums)
+    return out
+
+
+def _str_list(raw: Mapping[str, Any], key: str) -> tuple[str, ...]:
+    value = raw.get(key)
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ConfigError(
+            f"{key} must be a list of labels",
+            hint=f"expected list, got {type(value).__name__}: {value!r}",
+        )
+    return tuple(str(x) for x in value)
 
 
 def _validate_workflow_ownership(default_workflow: str, workflows: dict[str, list[int]]) -> None:
@@ -226,7 +245,7 @@ def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
         api_min_remaining=_int_value(raw, "api_min_remaining", default_api_min),
         report_since=str(raw.get("report_since") or ""),
         high=set(_int_list(raw, "high")),
-        high_labels=tuple(str(x) for x in (raw.get("high_labels") or [])),
+        high_labels=_str_list(raw, "high_labels"),
         workflows=workflows,
         default_workflow=default_workflow,
     )

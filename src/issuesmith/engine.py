@@ -562,7 +562,7 @@ def _reject_old_state_file() -> None:
             f"engine state lives at paths.engine_state ({_setting('STATE_FILE')})",
             hint=(
                 "note the roles set in the old file, delete it, then set each role "
-                "again with: issuesmith engine switch <role> <engine> [<model>]"
+                "again with: issuesmith engine switch <role> <engine> [--model M]"
             ),
         )
 

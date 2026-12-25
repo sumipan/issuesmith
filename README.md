@@ -249,7 +249,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 `version-bump` prints `VERSION_BUMP_TYPE` and `VERSION_BUMP_REASON`, then commits `chore: bump version to <new>`. It bumps Y (minor) for a public `def` / `class`, `__all__` or entry-point change, or a breaking commit marker (`type!:`, `BREAKING CHANGE:`); otherwise Z (patch); never X.
 A non-empty `## Unreleased` section in `CHANGELOG.md` becomes the release notes of the bumped version.
 
-Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow` (`issuesmith`). Any other key, a non-integer list item, a non-list `hold` / `backlog` / `high` / lane value or broken YAML makes `load_ledger` raise `ConfigError` naming the key path.
+Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow` (`issuesmith`). Any other key, a non-integer list item, a non-list `hold` / `backlog` / `high` / `high_labels` / lane value, a non-mapping `workflows`, a non-list `workflows.<name>` value, a non-integer item in a `workflows.<name>` list or broken YAML makes `load_ledger` raise `ConfigError` naming the key path.
 
 ### MCP (read-only tools)
 

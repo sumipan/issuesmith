@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- The lanes ledger now raises `ConfigError` (naming the key path, with the received value in the hint) for a non-mapping `workflows`, a non-string workflow name, a non-list `workflows.<name>`, a non-integer item in a workflow list (previously skipped) and a non-list `high_labels` (previously split into characters). The old-state-file hint now shows `issuesmith engine switch <role> <engine> [--model M]`, which the parser accepts.
 - Config validation is stricter: unknown keys in `observe.main_health`, each `observe.workflows` item, `andon.diagnose` and each `andon.auto_answer` rule now raise `CONFIG_UNKNOWN_KEY`; `supported_repos` must be a list and `concurrency.per_engine` a mapping; `engines.<role>.timeout_sec` must be a finite number >= 0. Each used to be accepted or end in a bare `TypeError`.
 - A broken queue state file (unreadable, not UTF-8, not JSON, or not a JSON object) now fails queue commands with `CONFIG_ERROR` (`QueueStateBrokenError`) instead of being read as empty and overwritten.
 - `issuesmith comments` now reports `INVALID_VALUE` (with a hint, no traceback) for non-UTF-8 stdin, a `comments` value that is neither missing, `null` nor a list, and any item that is not an object with a string `body`. Falsy non-list values such as `""`, `0` and `false` are no longer treated as empty.
