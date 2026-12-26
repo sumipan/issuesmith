@@ -708,7 +708,7 @@ def _answer_ending_task(
         if str(row.get("event", "")) != "andon_answered":
             continue
         try:
-            if int(row.get("issue")) != issue:
+            if int(row.get("issue", "")) != issue:
                 continue
         except (TypeError, ValueError):
             continue
