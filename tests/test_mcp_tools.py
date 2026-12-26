@@ -26,8 +26,8 @@ def test_tools_list_matches_operations_table():
         props = tool["inputSchema"].get("properties", {})
         required = tool["inputSchema"].get("required", [])
         assert set(required) == set(op.mcp_required_args)
-        for arg in op.mcp_required_args:
-            assert arg in props
+        assert set(props) == set(op.mcp_required_args) | set(op.mcp_optional_args)
+        assert tool["inputSchema"]["additionalProperties"] is False
 
 
 def test_tools_call_missing_required_arg_returns_invalid_params():

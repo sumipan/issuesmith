@@ -25,6 +25,45 @@ def extract_user_comments(comments: list[dict]) -> list[dict]:
     return [c for c in comments if not is_pipeline_comment(c["body"])]
 
 
+_HINT = 'pipe a JSON object of the form {"body": "...", "comments": [{"body": "..."}]}'
+
+
+def filter_payload(data: dict) -> dict:
+    """Validate ``{body, comments: [...]}`` and drop pipeline-generated comments."""
+    from issuesmith.errors import InvalidValueError
+
+    if not isinstance(data, dict):
+        raise InvalidValueError(
+            f"comments: stdin must be a JSON object, got {type(data).__name__}", hint=_HINT
+        )
+    raw = data.get("comments")
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list):
+        raise InvalidValueError(
+            f"comments: 'comments' must be a list, got {type(raw).__name__}", hint=_HINT
+        )
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict) or not isinstance(item.get("body"), str):
+            raise InvalidValueError(
+                f"comments: comments[{index}] must be an object with a string 'body'",
+                hint=_HINT,
+            )
+    out = dict(data)
+    out["comments"] = extract_user_comments(raw)
+    return out
+
+
+def comments_payload(comments: list[dict] | None = None, body: str | None = None) -> dict:
+    """Same result as the ``comments`` command given these fields on stdin."""
+    data: dict = {}
+    if body is not None:
+        data["body"] = body
+    if comments is not None:
+        data["comments"] = comments
+    return filter_payload(data)
+
+
 def main() -> int:
     """Drop pipeline-generated comments from the ``{body, comments: [...]}`` JSON on stdin.
 
@@ -34,39 +73,19 @@ def main() -> int:
     import sys
 
     from issuesmith.cli_errors import fail
+    from issuesmith.errors import IssuesmithError
 
-    hint = 'pipe a JSON object of the form {"body": "...", "comments": [{"body": "..."}]}'
     try:
         data = json.load(sys.stdin)
     except json.JSONDecodeError as exc:
-        return fail("INVALID_VALUE", f"comments: stdin is not valid JSON: {exc}", hint)
+        return fail("INVALID_VALUE", f"comments: stdin is not valid JSON: {exc}", _HINT)
     except UnicodeDecodeError as exc:
-        return fail("INVALID_VALUE", f"comments: stdin is not valid UTF-8: {exc}", hint)
-    if not isinstance(data, dict):
-        return fail(
-            "INVALID_VALUE",
-            f"comments: stdin must be a JSON object, got {type(data).__name__}",
-            hint,
-        )
-    raw = data.get("comments")
-    if raw is None:
-        raw = []
-    if not isinstance(raw, list):
-        return fail(
-            "INVALID_VALUE",
-            f"comments: 'comments' must be a list, got {type(raw).__name__}",
-            hint,
-        )
-    for index, item in enumerate(raw):
-        if not isinstance(item, dict) or not isinstance(item.get("body"), str):
-            return fail(
-                "INVALID_VALUE",
-                f"comments: comments[{index}] must be an object with a string 'body'",
-                hint,
-            )
-    comments = raw
-    data["comments"] = extract_user_comments(comments)
-    json.dump(data, sys.stdout, ensure_ascii=False, indent=2)
+        return fail("INVALID_VALUE", f"comments: stdin is not valid UTF-8: {exc}", _HINT)
+    try:
+        result = filter_payload(data)
+    except IssuesmithError as err:
+        return fail(err.code, err.message, err.hint)
+    json.dump(result, sys.stdout, ensure_ascii=False, indent=2)
     sys.stdout.write("\n")
     return 0
 

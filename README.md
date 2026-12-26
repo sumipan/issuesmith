@@ -98,7 +98,7 @@ Gate ids for each step's `requires` list appear in the extracted `issuesmith.yam
 
 ## Configuration
 ### Config file resolution
-`get_config()` loads the configuration once per process (`reset_config_cache()` clears it). `load_config(path)` looks for the file in this order: the `path` argument, `ISSUESMITH_CONFIG`, `issuesmith.yaml` in the current directory or a parent, then `issuesmith.yaml` at the root of the issuesmith source checkout. A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`); the bundled file is `src/issuesmith/schemas/issuesmith-config.schema.json`. Target repositories may supply `.issuesmith/checks.yaml` (keys `setup`, `lint`, `test`, `version`); the `lint` and `tests` worktree gates run them when it exists and are skipped otherwise.
+`get_config()` loads the configuration once per process (to read the file again, call `load_config(path)`, which reads it on every call). `load_config(path)` looks for the file in this order: the `path` argument, `ISSUESMITH_CONFIG`, `issuesmith.yaml` in the current directory or a parent, then `issuesmith.yaml` at the root of the issuesmith source checkout. A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`); the bundled file is `src/issuesmith/schemas/issuesmith-config.schema.json`. Target repositories may supply `.issuesmith/checks.yaml` (keys `setup`, `lint`, `test`, `version`); the `lint` and `tests` worktree gates run them when it exists and are skipped otherwise.
 ### Environment variables
 | Name | Default | Description |
 |---|---|---|
@@ -215,7 +215,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | `verify <step_id> [<issue>] [--body-file F] [--labels-file F] [--prev-report F] [--json]` | Deterministic verify for a step with `steps.<id>.verify: design_doc` (`VERIFY_RECOVERY:` markers; `--prev-report` adds oscillation detection) |
 | `queue <subcommand>` | Request queue (see [queue](#queue-subcommands)) |
 | `deps check <issue>` | Extract and check Issue dependencies |
-| `tier <step_id>` | Pick light or heavy model tier when `steps.<id>.tier` is set (`design_doc` or `pr_diff`) |
+| `tier <step_id> [--json]` | Pick light or heavy model tier when `steps.<id>.tier` is set (`design_doc` or `pr_diff`); `--json` prints `{"step_id", "tier"}` |
 | `comments` | Pipeline comment filter (reads a JSON object from stdin) |
 | `gh <gh-args...>` | Issue / PR helpers on the ghdag forge client, with label and target guards (does not shell out to the `gh` CLI) |
 | `engine <subcommand>` | LLM role switcher and runner (see [engine](#engine-subcommands)) |
@@ -263,6 +263,11 @@ Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `h
 | `issuesmith_metrics_rework` | `metrics rework --since … --json` |
 | `issuesmith_metrics_leadtime` | `metrics leadtime --since … --json` |
 | `issuesmith_preexisting_failures` | `preexisting-failures list --json` |
+| `issuesmith_deps_check` | `deps check N` |
+| `issuesmith_tier` | `tier <step> ... --json` |
+| `issuesmith_comments` | `comments` (body and comments as arguments instead of stdin) |
+| `issuesmith_doctor` | `doctor --json` |
+| `issuesmith_rehearse_check_steps` | `rehearse check-steps [--config PATH] --json` |
 
 ### `engine` subcommands
 

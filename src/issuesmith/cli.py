@@ -260,6 +260,12 @@ def _deps_parser() -> ContractParser:
     return parser
 
 
+def deps_check_payload(issue: int) -> dict[str, Any]:
+    from issuesmith.dep_extractor import check_issue, check_result_to_dict
+
+    return check_result_to_dict(check_issue(issue))
+
+
 def _cmd_deps(argv: list[str]) -> int:
     parser = _deps_parser()
     if not argv:
@@ -271,10 +277,8 @@ def _cmd_deps(argv: list[str]) -> int:
     if isinstance(parsed, int):
         return parsed
     args = parsed
-    from issuesmith.dep_extractor import check_issue, check_result_to_dict
-
     if args.cmd == "check":
-        print(json.dumps(check_result_to_dict(check_issue(args.issue))))
+        print(json.dumps(deps_check_payload(args.issue)))
         return 0
     return fail("UNKNOWN_COMMAND", f"unknown deps subcommand: {args.cmd}")
 
@@ -1157,6 +1161,45 @@ def _format_rehearse_line(result: object) -> str:
     return line
 
 
+def _rehearse_results_dict(results: Sequence[Any]) -> dict[str, Any]:
+    return {
+        "results": [
+            {
+                "step_id": r.step_id,
+                "scenario": r.scenario,
+                "expected": r.expected,
+                "actual": r.actual,
+                "matched": r.matched,
+                "skipped_gates": list(r.skipped_gates),
+                "detail": r.detail,
+            }
+            for r in results
+        ]
+    }
+
+
+def rehearse_check_steps_payload(config: str | None = None) -> dict[str, Any]:
+    from issuesmith.config import ConfigError, reset_config_cache
+    from issuesmith.ops import rehearse as rehearse_mod
+
+    # Rehearsal sets these variables; put them back so a long-lived server is unchanged.
+    names = (env_vars.CONFIG, env_vars.FORGE, env_vars.FORGE_ROOT)
+    current = env_vars.andon_hook_env("", 0)
+    try:
+        with env_vars.scoped({name: current.get(name) for name in names}):
+            try:
+                results = rehearse_mod.rehearse_check_steps(Path(config) if config else None)
+            except ConfigError:
+                raise
+            except Exception as exc:
+                raise IssuesmithError(
+                    f"rehearse check-steps failed: {exc}", code="FAILED"
+                ) from exc
+    finally:
+        reset_config_cache()
+    return _rehearse_results_dict(results)
+
+
 def _cmd_rehearse(argv: list[str]) -> int:
     if not argv:
         return fail(
@@ -1194,21 +1237,7 @@ def _cmd_rehearse(argv: list[str]) -> int:
         return 0
 
     if args.json:
-        payload = {
-            "results": [
-                {
-                    "step_id": r.step_id,
-                    "scenario": r.scenario,
-                    "expected": r.expected,
-                    "actual": r.actual,
-                    "matched": r.matched,
-                    "skipped_gates": list(r.skipped_gates),
-                    "detail": r.detail,
-                }
-                for r in results
-            ]
-        }
-        print(json.dumps(payload, ensure_ascii=False))
+        print(json.dumps(_rehearse_results_dict(results), ensure_ascii=False))
     else:
         for row in results:
             print(_format_rehearse_line(row))
@@ -1324,9 +1353,10 @@ Runs one pass over the current line and every line_configs line, each step in a
 child process, then exits.
 """,
     "tier": """\
-usage: issuesmith tier <step> ...
+usage: issuesmith tier <step> ... [--json]
 
-Arguments are passed on to the step's tier checker.
+Arguments are passed on to the step's tier checker. With --json, prints
+{"step_id": ..., "tier": ...} instead of the bare tier word.
 """,
     "verify": """\
 usage: issuesmith verify <step> <issue>

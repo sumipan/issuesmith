@@ -13,6 +13,7 @@ class Operation:
     reason: str = ""
     mcp_description: str = ""
     mcp_required_args: tuple[str, ...] = ()
+    mcp_optional_args: tuple[str, ...] = ()
     mcp_handler: str = ""
 
 
@@ -57,19 +58,34 @@ OPERATIONS: tuple[Operation, ...] = (
         reason="undecided",
     ),
     Operation(
+        name="deps_check",
+        command=("deps", "check"),
+        mcp_tool="issuesmith_deps_check",
+        mcp_description="Dependency check for an issue (same JSON as deps check N).",
+        mcp_required_args=("issue",),
+        mcp_handler="issuesmith.cli:deps_check_payload",
+    ),
+    Operation(
         name="deps",
         command=("deps",),
-        reason="read-only; no MCP tool yet",
+        reason="undecided",
     ),
     Operation(
         name="tier",
         command=("tier",),
-        reason="read-only; no MCP tool yet",
+        mcp_tool="issuesmith_tier",
+        mcp_description="Declared step tier (same JSON as tier STEP ... --json). design_doc steps take issue or body_file; pr_diff steps take diff_lines, unchecked_ac and gates_pass.",
+        mcp_required_args=("step_id",),
+        mcp_optional_args=("issue", "body_file", "diff_lines", "unchecked_ac", "gates_pass"),
+        mcp_handler="issuesmith.step_tier:tier_payload",
     ),
     Operation(
         name="comments",
         command=("comments",),
-        reason="read-only; no MCP tool yet",
+        mcp_tool="issuesmith_comments",
+        mcp_description="Drop pipeline-generated comments (same JSON as the comments command given body and comments on stdin).",
+        mcp_optional_args=("comments", "body"),
+        mcp_handler="issuesmith.pipeline_comments:comments_payload",
     ),
     Operation(
         name="gh",
@@ -99,7 +115,9 @@ OPERATIONS: tuple[Operation, ...] = (
     Operation(
         name="doctor",
         command=("doctor",),
-        reason="read-only; no MCP tool yet",
+        mcp_tool="issuesmith_doctor",
+        mcp_description="Preflight check rows (same JSON as doctor --json); a failing check is reported with ok false.",
+        mcp_handler="issuesmith.ops.preflight:payload",
     ),
     Operation(
         name="version_bump",
@@ -179,9 +197,17 @@ OPERATIONS: tuple[Operation, ...] = (
         mcp_handler="issuesmith.preexisting_failures:records_payload",
     ),
     Operation(
+        name="rehearse_check_steps",
+        command=("rehearse", "check-steps"),
+        mcp_tool="issuesmith_rehearse_check_steps",
+        mcp_description="Rehearse check steps (same JSON as rehearse check-steps --json); unmatched scenarios are a normal result.",
+        mcp_optional_args=("config",),
+        mcp_handler="issuesmith.cli:rehearse_check_steps_payload",
+    ),
+    Operation(
         name="rehearse",
         command=("rehearse",),
-        reason="read-only; no MCP tool yet",
+        reason="undecided",
     ),
     Operation(
         name="mcp",

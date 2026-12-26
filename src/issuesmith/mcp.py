@@ -33,24 +33,39 @@ _ARG_SCHEMAS: dict[str, dict[str, Any]] = {
         "type": "string",
         "description": "Inclusive start date (YYYY-MM-DD).",
     },
+    "issue": {"type": "integer", "description": "GitHub issue number."},
+    "step_id": {"type": "string", "description": "Step id declared in issuesmith.yaml."},
+    "body_file": {"type": "string", "description": "Path to an issue body text file."},
+    "diff_lines": {"type": "integer", "description": "Changed lines in the PR diff."},
+    "unchecked_ac": {"type": "integer", "description": "Count of unchecked acceptance criteria."},
+    "gates_pass": {"type": "boolean", "description": "Whether the gates pass."},
+    "comments": {
+        "type": "array",
+        "description": "Issue comments; each needs a string body.",
+        "items": {
+            "type": "object",
+            "properties": {"body": {"type": "string"}},
+            "required": ["body"],
+        },
+    },
+    "body": {"type": "string", "description": "Issue body text."},
+    "config": {"type": "string", "description": "Path to an issuesmith config file."},
 }
 
 _USER_TOOL_NAMES = frozenset(op.mcp_tool for op in mcp_operations())
 
 
-def _input_schema_for(op_required_args: tuple[str, ...]) -> dict[str, Any]:
-    if not op_required_args:
-        return {
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False,
-        }
-    return {
+def _input_schema_for(
+    required: tuple[str, ...], optional: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    schema: dict[str, Any] = {
         "type": "object",
-        "properties": {arg: _ARG_SCHEMAS[arg] for arg in op_required_args},
-        "required": list(op_required_args),
+        "properties": {arg: _ARG_SCHEMAS[arg] for arg in (*required, *optional)},
         "additionalProperties": False,
     }
+    if required:
+        schema["required"] = list(required)
+    return schema
 
 
 def _tool_definitions() -> list[dict[str, Any]]:
@@ -60,7 +75,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
             {
                 "name": op.mcp_tool,
                 "description": op.mcp_description,
-                "inputSchema": _input_schema_for(op.mcp_required_args),
+                "inputSchema": _input_schema_for(op.mcp_required_args, op.mcp_optional_args),
                 "annotations": {"readOnlyHint": True},
             }
         )
@@ -91,6 +106,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
         raise IssuesmithError(f"unknown tool: {name}", code="INVALID_VALUE")
     handler = _resolve_handler(op.mcp_handler)
     kwargs = {arg: arguments[arg] for arg in op.mcp_required_args}
+    kwargs.update({arg: arguments[arg] for arg in op.mcp_optional_args if arg in arguments})
     return handler(**kwargs), False
 
 
@@ -116,6 +132,31 @@ class _ToolRegistry:
         return _invoke_tool(name, arguments or {})[0]
 
 
+def _invalid_params(msg_id: Any, text: str) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": text}}
+
+
+def _valid_type(schema: dict[str, Any], value: Any) -> bool:
+    kind = schema["type"]
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind == "array":
+        return isinstance(value, list) and all(
+            isinstance(i, dict) and isinstance(i.get("body"), str) for i in value
+        )
+    return True
+
+
+def _valid_required(arg: str, value: Any) -> bool:
+    if not _valid_type(_ARG_SCHEMAS[arg], value):
+        return False
+    return not (isinstance(value, str) and not value)
+
+
 def _missing_argument_error(message: Any) -> dict[str, Any] | None:
     if not isinstance(message, dict):
         return None
@@ -138,13 +179,13 @@ def _missing_argument_error(message: Any) -> dict[str, Any] | None:
     if op is None:
         return None
     for arg in op.mcp_required_args:
-        value = arguments.get(arg)
-        if not isinstance(value, str) or not value:
-            return {
-                "jsonrpc": "2.0",
-                "id": message["id"],
-                "error": {"code": -32602, "message": f"Invalid params: {arg} is required"},
-            }
+        if not _valid_required(arg, arguments.get(arg)):
+            return _invalid_params(message["id"], f"Invalid params: {arg} is required")
+    for arg in op.mcp_optional_args:
+        if arg in arguments and not _valid_type(_ARG_SCHEMAS[arg], arguments[arg]):
+            return _invalid_params(
+                message["id"], f"Invalid params: {arg} must be {_ARG_SCHEMAS[arg]['type']}"
+            )
     return None
 
 

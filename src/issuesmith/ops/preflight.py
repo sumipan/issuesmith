@@ -223,15 +223,18 @@ def _check_item_name(fn: Callable[..., tuple[bool, str]]) -> str:
     return name
 
 
-def main(*, as_json: bool = False) -> int:
+def payload() -> list[dict[str, object]]:
+    """Run every preflight check and return one row per check."""
     rows: list[dict[str, object]] = []
-    failures: list[str] = []
-
     for fn in _PREFLIGHT_CHECKS:
         ok, msg = fn()
         rows.append({"name": _check_item_name(fn), "ok": ok, "detail": msg})
-        if not ok:
-            failures.append(msg)
+    return rows
+
+
+def main(*, as_json: bool = False) -> int:
+    rows = payload()
+    failures = [str(row["detail"]) for row in rows if not row["ok"]]
 
     if as_json:
         print(json.dumps(rows))

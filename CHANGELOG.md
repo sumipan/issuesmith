@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- MCP tools `issuesmith_deps_check`, `issuesmith_tier`, `issuesmith_comments`, `issuesmith_doctor` and `issuesmith_rehearse_check_steps`, returning the same JSON as the matching CLI commands. Tools can now declare optional arguments.
+- `issuesmith tier <step> --json` prints `{"step_id": ..., "tier": ...}`.
 - `issuesmith tick --all`: one pass of `queue tick`, `observe --apply`, `andon auto-answer --apply`, `lanes check --apply` (when `paths.lanes` is set) and `main-health` over the current config and every `line_configs` line, each step in a child process with `ISSUESMITH_CONFIG` set. A failed step or unloadable line config does not stop the pass; the exit code is `1` if any failed.
 - `andon.on_raise`: an optional command (argument vector, no shell) started once, detached, after an andon is posted, labeled and recorded. It receives `ISSUESMITH_ANDON_ID` and `ISSUESMITH_ANDON_ISSUE`. A command that cannot be started logs a warning and writes an `andon_on_raise_failed` metrics row.
 - `andon.auto_answer` rule action `widen_repair_candidates` answers a `repair.gave_up` andon with `widen:<files>` built from `facts.repair_widen_candidates`, and refuses the whole list (escalation `auto_answer_refused`) for an empty list, more than `max_files` (new rule key, default `5`) entries, or absolute, `..`, comma, directory, wildcard or `.md` entries. The repair step now writes the list from `widen: <path>` lines in its failed reply. A `widen:` answer on a repair andon resumes the failed step instead of `repair`.
@@ -35,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- README "Config file resolution" no longer sends readers to the private `reset_config_cache()`; it says to call `load_config(path)` to read the file again.
 - A resume from `implement` after a `check_of` review rejection now carries the findings into the implement order (a section appended in code, so custom templates get it) and returns the andon `implement.findings_unaddressed` when the branch head is unchanged instead of reporting `IMPL_DONE`. `run_check` records its findings (also on `repair_oscillation` and `repair_limit`) under `<jobs>/resume-findings/<issue>/` and clears them on pass; rehearsals pass `record_findings=False`.
 - `resume` now sets the `used` count of the ghdag redo state of the re-run steps back to `0`, so the first rejection after a resume is sent back for repair instead of failing at once with the redo limit.
 - The review launcher no longer fails with `Argument list too long` on a large diff: `issue_body` and `diff` now go to `issuesmith dispatch review` in a temporary JSON file named by the new `context_file=PATH` argument (read and deleted by `dispatch`) instead of the command line. A file that cannot be written raises a `review.context_file_failed` andon.

@@ -93,3 +93,25 @@ def test_deps_help_prints_help_and_exits_zero(capsys):
     assert code in (0, None)
     captured = capsys.readouterr()
     assert "check" in captured.out and "error[" not in captured.err
+
+
+def test_tier_pr_diff_json_prints_step_and_tier(capsys, pr_diff_step):
+    import json
+
+    from issuesmith.step_tier import main as tier_main
+
+    assert tier_main("review", BASE_ARGS + ["--gates-pass", "true", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"step_id": "review", "tier": "light"}
+
+
+def test_tier_design_doc_json_and_bare_word(capsys, tmp_path):
+    import json
+
+    body = tmp_path / "b.md"
+    body.write_text("plain text", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        main(["tier", "design", "--body-file", str(body)])
+    assert capsys.readouterr().out.strip() == "light"
+    with pytest.raises(SystemExit):
+        main(["tier", "design", "--body-file", str(body), "--json"])
+    assert json.loads(capsys.readouterr().out) == {"step_id": "design", "tier": "light"}
