@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import json
+import logging
 import subprocess
-import sys
 from collections.abc import Collection
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ghdag.dag import AuditHooks
+from ghdag.io import read_jsonl
 
 from issuesmith.config import IssuesmithConfig, PhaseConfig, get_config
 from issuesmith.forge import get_forge
@@ -21,6 +21,8 @@ from issuesmith.task_failure import COMMENT_MARKER, format_record
 if TYPE_CHECKING:
     from ghdag.dag import Task
     from ghdag.metrics import TaskMetrics
+
+logger = logging.getLogger(__name__)
 
 _FENCE = "`" * 3
 _STDERR_TAIL_CHARS = 1500
@@ -121,7 +123,7 @@ def _then_phase(cfg: IssuesmithConfig, issue: int, phase_name: str) -> PhaseConf
     try:
         data = client.issue_get(issue, fields=["state", "body", "labels"])
     except Exception as exc:  # noqa: BLE001 — runner must not crash on forge errors
-        print(f"[develop_hooks] then: issue read failed for #{issue}: {exc}", file=sys.stderr)
+        logger.warning("%s", f"[develop_hooks] then: issue read failed for #{issue}: {exc}")
         return None
     if not isinstance(data, dict):
         return None
@@ -131,7 +133,7 @@ def _then_phase(cfg: IssuesmithConfig, issue: int, phase_name: str) -> PhaseConf
     try:
         ok, _why = evaluate(nxt, ctx, cfg)
     except Exception as exc:  # noqa: BLE001 — runner must not crash on forge errors
-        print(f"[develop_hooks] then: {then} admission failed for #{issue}: {exc}", file=sys.stderr)
+        logger.warning("%s", f"[develop_hooks] then: {then} admission failed for #{issue}: {exc}")
         return None
     return nxt if ok else None
 
@@ -148,19 +150,13 @@ def _then_generation(cfg: IssuesmithConfig, issue: int, phase: PhaseConfig) -> s
     last_prev = -1
     last_then = -1
     path = cfg.paths.exec_jsonl
+    records: list[dict] = []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+        records, _skipped = read_jsonl(path)
     except OSError as exc:
-        print(f"[develop_hooks] then: exec.jsonl read failed: {exc}", file=sys.stderr)
-        lines = []
-    for index, line in enumerate(lines):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except ValueError:
-            continue
-        key = record.get("idempotency_key") if isinstance(record, dict) else None
+        logger.warning("%s", f"[develop_hooks] then: exec.jsonl read failed: {exc}")
+    for index, record in enumerate(records):
+        key = record.get("idempotency_key")
         parsed = parse_line_key(key, {workflow})
         if parsed is None or parsed[1] != issue:
             continue
@@ -206,10 +202,7 @@ def _dispatch_phase(cfg: IssuesmithConfig, issue: int, phase: PhaseConfig) -> bo
         if proc.returncode == 0:
             return True
         detail = _stderr_tail(proc.stderr or proc.stdout)
-    print(
-        f"[develop_hooks] then: could not start {phase.name} for #{issue}: {detail}",
-        file=sys.stderr,
-    )
+    logger.warning("%s", f"[develop_hooks] then: could not start {phase.name} for #{issue}: {detail}")
     return False
 
 
@@ -294,7 +287,7 @@ class DevelopLineHooks(AuditHooks):
 
             loaded = load_config(path)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors
-            print(f"[develop_hooks] line config {workflow!r} load failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] line config {workflow!r} load failed: {exc}")
             return None
         self._line_configs[workflow] = loaded
         return loaded
@@ -329,7 +322,7 @@ class DevelopLineHooks(AuditHooks):
         try:
             text = path.read_text(encoding="utf-8")
         except OSError as exc:
-            print(f"[develop_hooks] preexisting result read failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] preexisting result read failed: {exc}")
             return
         reports = parse_blocks(text)
         if not reports:
@@ -344,7 +337,7 @@ class DevelopLineHooks(AuditHooks):
                 recorded_at=datetime.now(timezone.utc),
             )
         except OSError as exc:
-            print(f"[develop_hooks] preexisting record append failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] preexisting record append failed: {exc}")
 
     def on_task_start(self, uuid: str, task: Task) -> None:
         super().on_task_start(uuid, task)
@@ -368,14 +361,14 @@ class DevelopLineHooks(AuditHooks):
 
             project_issue(get_forge(), issue, change, config=cfg)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors
-            print(f"[develop_hooks] on_task_start failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] on_task_start failed: {exc}")
 
     def on_task_success(self, uuid: str, task: Task, metrics: TaskMetrics) -> None:
         super().on_task_success(uuid, task, metrics)
         try:
             self._record_preexisting_from_task_result(task)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on record errors
-            print(f"[develop_hooks] preexisting success record failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] preexisting success record failed: {exc}")
         try:
             fields = self._task_fields(task)
             if fields is None:
@@ -410,7 +403,7 @@ class DevelopLineHooks(AuditHooks):
                 config=cfg,
             )
         except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors
-            print(f"[develop_hooks] on_task_success failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] on_task_success failed: {exc}")
 
     def on_task_failure(
         self,
@@ -424,11 +417,11 @@ class DevelopLineHooks(AuditHooks):
         try:
             self._record_preexisting_from_task_result(task)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on record errors
-            print(f"[develop_hooks] preexisting failure record failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] preexisting failure record failed: {exc}")
         try:
             runner = self._runner_config()
         except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors
-            print(f"[develop_hooks] config load failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] config load failed: {exc}")
             return
         try:
             record_fields = self._task_fields(task)
@@ -452,7 +445,7 @@ class DevelopLineHooks(AuditHooks):
 
                     project_issue(get_forge(), issue_num, change, config=cfg)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors
-            print(f"[develop_hooks] failure phase record failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] failure phase record failed: {exc}")
         namespaces = self._comment_namespaces(runner)
         parsed = parse_line_key(task.idempotency_key, namespaces)
         if parsed is None:
@@ -475,7 +468,7 @@ class DevelopLineHooks(AuditHooks):
         try:
             get_forge().issue_comment(issue, body)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on forge errors
-            print(f"[develop_hooks] failure comment failed for #{issue}: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] failure comment failed for #{issue}: {exc}")
         try:
             fields = self._task_fields(task)
             if fields is None:
@@ -491,7 +484,7 @@ class DevelopLineHooks(AuditHooks):
                 return
             _raise_task_failed_andon(cfg, issue_num, handler, andon_step, uuid, failure_class)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on andon errors
-            print(f"[develop_hooks] task failure andon failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] task failure andon failed: {exc}")
 
     def on_task_rejected(
         self,
@@ -571,7 +564,7 @@ class DevelopLineHooks(AuditHooks):
         try:
             raise_andon(get_forge(), full_andon)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on andon errors
-            print(f"[develop_hooks] on_task_rejected andon failed: {exc}", file=sys.stderr)
+            logger.warning("%s", f"[develop_hooks] on_task_rejected andon failed: {exc}")
 
 
 HOOKS_CLASS = DevelopLineHooks

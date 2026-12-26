@@ -28,7 +28,7 @@ _BACKTICK_PATH_RE = re.compile(r"`([^`]+)`")
 _FILE_REF_RE = re.compile(r"`([^`]+\.[a-zA-Z0-9]+)`|(?:^|[\s(/])([\w./-]+\.[a-zA-Z0-9]+)")
 
 # Sub design text announcing that the sub fails the tests on its own (#4518).
-# src/ must stay CJK-free (tests/test_no_cjk_src.py) and the language pack has no field for
+# src/ must stay CJK-free (tests/conventions/test_no_raw_cjk.py) and the language pack has no field for
 # these phrases yet, so only the EN wording is matched.
 _STANDALONE_FAIL_RES: tuple[re.Pattern[str], ...] = (
     re.compile(

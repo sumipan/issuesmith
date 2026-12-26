@@ -1,22 +1,17 @@
 #!/usr/bin/env python3
 """**Runtime environment** health check to run before driving the issuesmith pipeline.
 
-A **runtime check**, as opposed to the (static) template render tests. Exits 1
-unless all checks pass. Independently of template / yml changes, it verifies
-that the environment where ghdag actually runs (SHR / dag-runner / ghdag_runner)
-is not broken.
-
-Checks include: installed ghdag version, upstream API names issuesmith uses at
+Checks the installed ghdag version, the upstream API names issuesmith uses at
 runtime, shell command adapter registration, agent skill manifests, and config
 gate chains.
 
-Past incident: pip resolve read a stale egg-info and kept downgrading ghdag to
-v0.15.0; ShellAdapter disappeared and every SHR dispatch failed. Template render
-tests could never have caught it.
+It inspects the real Python environment that runs ghdag, as opposed to static
+template tests.
 
-After changing workflows/issuesmith/*, pyproject.toml, or the DAG hook of your
-deployment, run this script in the real Python environment and confirm exit 0
-before merging.
+Run it after changing workflow files, ``pyproject.toml`` or the DAG hook of the
+deployment, and before merging.
+
+Exits 0 when every check passes and 1 otherwise.
 """
 from __future__ import annotations
 
@@ -28,8 +23,7 @@ from typing import Any, Callable
 import yaml
 
 # ghdag names issuesmith reaches at runtime through getattr(..., None) or late imports, so a
-# missing name would not fail at import time. Kept in sync with
-# tests/conventions/test_required_upstream_apis_exist.py.
+# missing name would not fail at import time.
 REQUIRED_UPSTREAM_APIS: tuple[tuple[str, str, str | None], ...] = (
     ("ghdag.quota", "QuotaGate", "read_state"),
     ("ghdag.quota", "QuotaGate", "modify"),

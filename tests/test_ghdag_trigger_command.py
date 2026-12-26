@@ -175,8 +175,12 @@ def test_failure_handling(cfg, monkeypatch, caplog, capsys):
     capsys.readouterr()
     assert queue._trigger_ghdag_redispatch(7, "h", "r") == 3
     assert "[issuesmith-queue] ghdag redispatch failed" in capsys.readouterr().err
-    assert hooks._dispatch_phase(cfg, 7, _then_phase(cfg)) is False
-    assert "[develop_hooks] then: could not start" in capsys.readouterr().err
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert hooks._dispatch_phase(cfg, 7, _then_phase(cfg)) is False
+    assert any(
+        "[develop_hooks] then: could not start" in r.getMessage() for r in caplog.records
+    )
     plan = diagnose.apply_diagnose_plan(_Client(), _plan(cfg), exec_jsonl=cfg.paths.exec_jsonl)
     (fail,) = plan.failures
     assert fail["operation"] == "trigger"
@@ -185,14 +189,15 @@ def test_failure_handling(cfg, monkeypatch, caplog, capsys):
     assert "stdout_tail" in fail
 
 
-def test_oserror_handling(cfg, monkeypatch, capsys):
+def test_oserror_handling(cfg, monkeypatch, caplog):
     import issuesmith.diagnose as diagnose
     import issuesmith.lines.develop.hooks as hooks
 
     monkeypatch.setattr(subprocess, "run", _Recorder(exc=OSError("nope")))
     monkeypatch.setattr(hooks, "_then_generation", lambda *a, **k: "new")
-    assert hooks._dispatch_phase(cfg, 7, _then_phase(cfg)) is False
-    assert "could not start" in capsys.readouterr().err
+    with caplog.at_level(logging.WARNING):
+        assert hooks._dispatch_phase(cfg, 7, _then_phase(cfg)) is False
+    assert any("could not start" in r.getMessage() for r in caplog.records)
     plan = diagnose.apply_diagnose_plan(_Client(), _plan(cfg), exec_jsonl=cfg.paths.exec_jsonl)
     (fail,) = plan.failures
     assert fail["operation"] == "trigger" and fail["error"] == "nope"

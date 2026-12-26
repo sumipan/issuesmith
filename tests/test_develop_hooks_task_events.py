@@ -12,6 +12,7 @@ Only process boundaries are faked: the forge is the local one under ``tmp_path``
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from pathlib import Path
 
@@ -334,6 +335,26 @@ def test_then_phase_after_a_newer_previous_run_is_redispatched(env):
     assert "issuesmith:beta-running" in env.labels(issue)
 
 
+def test_then_generation_skips_a_broken_exec_line_and_warns_once(env, caplog):
+    issue = env.issue("issuesmith:alpha-running")
+    env.write_exec(f"issuesmith:alpha:{issue}", f"issuesmith:beta:{issue}")
+    with env.cfg.paths.exec_jsonl.open("a", encoding="utf-8") as fh:
+        fh.write("{not json\n")
+    env.write_exec(f"issuesmith:alpha:{issue}:1")
+
+    with caplog.at_level(logging.WARNING):
+        _succeed(env, issue, "a2")
+
+    argv = env.trigger_argv[0]
+    assert "--redispatch" in argv
+    assert argv[argv.index("--reason") + 1] == "then after alpha"
+    warnings = [
+        r for r in caplog.records
+        if r.levelno == logging.WARNING and "skipped 1 broken line" in r.getMessage()
+    ]
+    assert len(warnings) == 1
+
+
 def test_then_phase_already_started_for_this_run_is_not_started_again(env):
     issue = env.issue("issuesmith:alpha-running")
     other = issue + 100
@@ -568,7 +589,7 @@ def _run_hook(env: Env, hook: str, task: Task) -> None:
     ],
 )
 def test_hooks_do_not_raise_on_config_or_forge_failures(
-    env, monkeypatch, capsys, hook, breakage, logged
+    env, monkeypatch, caplog, capsys, hook, breakage, logged
 ):
     issue = env.issue()
     result = _redo_result(env, {"step": "b1", "violations": []})
@@ -582,9 +603,10 @@ def test_hooks_do_not_raise_on_config_or_forge_failures(
         monkeypatch.setattr(LocalForge, breakage, _boom)
     task = env.task(issue, "a2", workflow=workflow, result=result)
 
-    _run_hook(env, hook, task)
+    with caplog.at_level(logging.WARNING):
+        _run_hook(env, hook, task)
 
-    assert logged in capsys.readouterr().err
+    assert logged in caplog.text or logged in capsys.readouterr().err
 
 
 @pytest.mark.xfail(

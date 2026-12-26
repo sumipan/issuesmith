@@ -47,7 +47,7 @@ def _format_autofix_note(
 ) -> str:
     """Render the Issue comment announcing the narrowed allow_paths (language pack text)."""
     # Resolved through the config module: callers may stub this module's get_config
-    # with a scope-only config (tests/test_cp1_scope_autofix.py).
+    # with a scope-only config.
     language = config_module.get_config().language
     none = language.message("scope_breadth.none")
     return language.message(
