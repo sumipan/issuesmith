@@ -452,17 +452,27 @@ class StepResult:
         if self.status not in ("done", "retry", "andon"):
             raise InvalidValueError(
                 f"invalid status {self.status!r}",
-                hint='status must be "done", "retry" or "andon"; build the result with StepResult.done(), StepResult.from_andon(andon), or StepResult(status="retry", retry=RetrySignal(...))',
+                hint=(
+                    'status must be "done", "retry" or "andon"; build the result with StepResult.done(), '
+                    "StepResult.from_andon(andon), or "
+                    'StepResult(status="retry", retry=RetrySignal(...))'
+                ),
             )
         if self.retry is not None and self.status != "retry":
             raise InvalidValueError(
                 f"retry set but status is {self.status!r}",
-                hint='pass status="retry" together with a RetrySignal: StepResult(status="retry", retry=RetrySignal(...))',
+                hint=(
+                    'pass status="retry" together with a RetrySignal: '
+                    'StepResult(status="retry", retry=RetrySignal(...))'
+                ),
             )
         if self.status == "retry" and self.retry is None:
             raise InvalidValueError(
                 f"status is {self.status!r} but retry is not set",
-                hint='pass status="retry" together with a RetrySignal: StepResult(status="retry", retry=RetrySignal(...))',
+                hint=(
+                    'pass status="retry" together with a RetrySignal: '
+                    'StepResult(status="retry", retry=RetrySignal(...))'
+                ),
             )
         if self.andon is not None and self.status != "andon":
             raise InvalidValueError(
