@@ -301,16 +301,16 @@ The queue files are located by `paths.queue`, `paths.queue_state` and `paths.que
 
 ## Public API
 
-The seven modules below are the supported Python imports, and `issuesmith.__all__` is empty. Any other import path is internal and can change in any release. Hooks in `issuesmith.yaml` are described in [Extending](#extending).
+The seven modules below are the supported Python imports, and `issuesmith.__all__` is empty. Any other import path is internal and can change in any release. Hooks in `issuesmith.yaml` are described in [Extending](#extending). Names not listed in this table are internal, even when they are in a module's `__all__`, and may change in any release.
 
 | Module | Symbols |
 |---|---|
-| `issuesmith.andon` | `AndonRecord`, `AndonSink`, `ResumeBlockedError`, `answer`, `answer_if_open`, `apply_auto_answers`, `diagnosis_signature`, `from_comment`, `iter_open_andon_issues`, `list_open`, `list_open_records`, `note`, `plan_auto_answers`, `raise_andon`, `raise_step_andon`, `redesign_options`, `write_closed_andons` |
-| `issuesmith.config` | `AndonDiagnoseConfig`, `ApiBrakeConfig`, `ConfigError`, `IssuesmithConfig`, `MainHealthConfig`, `MilestoneChainConfig`, `ObserveConfig`, `PhaseConfig`, `ReviewConfig`, `ScopeGateConfig`, `ScopeSizeConfig`, `StepConfig`, `TierConfig`, `current_config_path`, `get_config`, `isolated_config_cache`, `load_config` |
-| `issuesmith.contract` | `ANDON_KINDS`, `ANDON_PREFIX`, `Andon`, `LabelWriteForbidden`, `MetadataViolation`, `PHASE_STATUSES`, `QUEUED`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `StepVerdict`, `WAITING`, `change_paths_for_repo`, `check_andon_kind`, `extract_change_table_rows`, `first_section`, `get_section`, `has_bare_plan_dep_ref`, `iter_sub_blocks`, `normalize_path`, `parse_allow_paths_from_ctx`, `parse_frontmatter_fields`, `parse_issue_metadata`, `parse_table_rows`, `plan_dep_refs`, `replace_plan_dep_refs`, `sub_block`, `sub_header_re`, `table_cell_spans`, `validate_frontmatter`, `validate_issue_metadata` |
+| `issuesmith.andon` | `AndonRecord`, `AndonSink`, `ResumeBlockedError`, `from_comment`, `raise_andon` |
+| `issuesmith.config` | `ConfigError`, `IssuesmithConfig`, `get_config`, `load_config` |
+| `issuesmith.contract` | `Andon`, `LabelWriteForbidden`, `MetadataViolation`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `get_section`, `parse_allow_paths_from_ctx`, `parse_issue_metadata`, `validate_issue_metadata` |
 | `issuesmith.forge` | `ForgePort`, `GitHubClient`, `get_forge` |
-| `issuesmith.gates` | `BASE_CATCH_UP_RULE_IDS`, `ENVIRONMENT_RULE_IDS`, `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Verdict`, `Violation`, `external_target_state`, `is_non_repairable_rule_id`, `normalize_allow_path`, `resolve_gate`, `validate_step_requires` |
-| `issuesmith.queue` | `QueueBlock`, `QueuePlan`, `QueueStore`, `apply_redispatch_labels`, `handler_for_failed_step`, `infer_redispatch_phase`, `issue_target_meta`, `main`, `open_pr_issue_refs`, `phase_deps_blocked`, `phase_preconditions`, `phase_role_map`, `plan`, `required_engines`, `resolve_engine`, `status_payload`, `step_before`, `sync_waiting_deps` |
+| `issuesmith.gates` | `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Violation`, `external_target_state`, `normalize_allow_path` |
+| `issuesmith.queue` | `QueueBlock`, `QueueStore` |
 | `issuesmith.verbs` | `close_issue`, `map_step_result`, `resolve`, `run_guarded`, `run_verified` |
 
 ## Gates
@@ -589,7 +589,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 
 ## Versioning and compatibility
 
-issuesmith follows `0.Y.Z`: a `Y` bump may change or remove public API, a `Z` bump does not. The modules in the [Public API](#public-api) table are the supported surface. Bundled reference-line step modules and the files under `issuesmith.lines.*/files/` may change in `0.Y.0` releases; breaking changes are listed in [CHANGELOG.md](./CHANGELOG.md).
+issuesmith follows `0.Y.Z`: a `Y` bump may change or remove public API, a `Z` bump does not. The names in the [Public API](#public-api) table are the supported surface. Bundled reference-line step modules and the files under `issuesmith.lines.*/files/` may change in `0.Y.0` releases; breaking changes are listed in [CHANGELOG.md](./CHANGELOG.md).
 
 No symbols are deprecated; retired interfaces are listed in [CHANGELOG.md](./CHANGELOG.md).
 

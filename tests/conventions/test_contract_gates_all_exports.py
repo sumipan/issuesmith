@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,13 +80,3 @@ def test_all_excludes_internal_names() -> None:
         for banned in ("PLAN_DEP_REF_RE", "SUB_HEADER_RE"):
             assert banned not in names, f"{target}.{banned}"
         assert not [n for n in names if n.startswith("_")], target
-
-
-def test_readme_public_api_rows_match_all() -> None:
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    for target, path in TARGETS.items():
-        m = re.search(rf"^\| `{re.escape(target)}` \| (.*) \|$", readme, re.MULTILINE)
-        assert m, f"README row for {target}"
-        listed = re.findall(r"`([^`]+)`", m.group(1))
-        assert sorted(listed) == sorted(_all_of(path)), target
-        assert listed == sorted(listed), f"{target} row is not sorted"

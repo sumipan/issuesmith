@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,16 +112,6 @@ def test_no_private_names_in_all() -> None:
         if n.startswith("_")
     ]
     assert not bad, "private names in __all__: " + ", ".join(bad)
-
-
-def test_readme_public_api_rows_match_all() -> None:
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    lists = _all_lists(SRC)
-    for target in ("issuesmith.andon", "issuesmith.queue", "issuesmith.verbs"):
-        m = re.search(rf"^\| `{re.escape(target)}` \| (.*) \|$", readme, re.MULTILINE)
-        assert m, f"README row for {target}"
-        listed = re.findall(r"`([^`]+)`", m.group(1))
-        assert listed == sorted(lists[target]), target
 
 
 def _sample(tmp_path: Path, files: dict[str, str]) -> Path:

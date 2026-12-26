@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import re
 from pathlib import Path
 
 import pytest
@@ -66,16 +65,6 @@ def test_all_has_no_private_or_excluded_names() -> None:
     assert not [n for n in config.__all__ if n.startswith("_")]
     for name in ("reset_config_cache", "DEFAULT_MERGE_METHOD", "DEFAULT_FORBIDDEN_PR_PATHS"):
         assert name not in config.__all__
-
-
-def test_readme_row_matches_all() -> None:
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    section = readme.split("## Public API", 1)[1]
-    row = next(
-        line for line in section.splitlines() if line.startswith("| `issuesmith.config` |")
-    )
-    names = set(re.findall(r"`([^`]+)`", row.split("|")[2]))
-    assert names == set(config.__all__)
 
 
 def test_reset_config_cache_still_importable() -> None:
