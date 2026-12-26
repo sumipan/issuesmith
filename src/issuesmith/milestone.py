@@ -45,6 +45,27 @@ from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue_decision import label_names
 from issuesmith.queue_store import QueueSnapshot, QueueStore
 
+__all__ = [
+    "SplitPlanError",
+    "Sub1State",
+    "advance_milestone_chains",
+    "allow_paths_for_row",
+    "build_child_body",
+    "ensure_sub1_binding",
+    "link_sub_issue",
+    "list_chain_children",
+    "list_scope_milestone_parents",
+    "milestone_consolidate",
+    "milestone_number",
+    "milestone_resume",
+    "milestone_status",
+    "parse_split_plan",
+    "prevalidate_child_body",
+    "resolve_dependencies",
+    "sub1_safe_metadata",
+    "validate_children",
+]
+
 logger = logging.getLogger(__name__)
 
 
@@ -299,7 +320,7 @@ def _target_repo_from_body(body: str) -> str | None:
     return str(repo).strip() if isinstance(repo, str) and repo.strip() else None
 
 
-def _milestone_number(issue: dict[str, Any]) -> int | None:
+def milestone_number(issue: dict[str, Any]) -> int | None:
     milestone = issue.get("milestone")
     if isinstance(milestone, dict):
         number = milestone.get("number")
@@ -361,7 +382,7 @@ def ensure_sub1_binding(client: ForgePort, parent_number: int, child_number: int
         parent = client.issue_get(parent_number, fields=["milestone", "number"])
     except Exception:
         parent = {}
-    if _milestone_number(parent) is not None:
+    if milestone_number(parent) is not None:
         return True
     if linked:
         return True
@@ -525,7 +546,7 @@ def validate_children(
     issue_phases: Mapping[int, Mapping[str, str]] | None = None,
 ) -> ValidateChildrenResult:
     parent_body = str(parent.get("body") or "")
-    parent_milestone = _milestone_number(parent)
+    parent_milestone = milestone_number(parent)
     supported = get_config().supported_repos
     results: list[ChildValidation] = []
 
@@ -567,7 +588,7 @@ def validate_children(
         if design and child_progress.status(design) != "done":
             ns = get_config().label_namespace
             failures.append(f"V5 missing {ns}:{design}-done")
-        child_milestone = _milestone_number(child)
+        child_milestone = milestone_number(child)
         if parent_milestone is not None and child_milestone != parent_milestone:
             failures.append(
                 f"V5 milestone mismatch: child={child_milestone} parent={parent_milestone}"
@@ -605,7 +626,7 @@ def _list_milestone_children(client: ForgePort, milestone_number: int) -> list[d
     return children
 
 
-def _list_chain_children(
+def list_chain_children(
     client: ForgePort,
     parent_number: int,
     parent: dict[str, Any],
@@ -627,9 +648,9 @@ def _list_chain_children(
             children = [item for item in raw if isinstance(item, dict)]
 
     if not children:
-        milestone_number = _milestone_number(parent)
-        if milestone_number is not None:
-            children = _list_milestone_children(client, milestone_number)
+        parent_milestone = milestone_number(parent)
+        if parent_milestone is not None:
+            children = _list_milestone_children(client, parent_milestone)
 
     return [child for child in children if child.get("number") != parent_number]
 
@@ -827,7 +848,7 @@ def advance_milestone_chains(
         if chain.get("stage") == "halted":
             continue
 
-        children = _list_chain_children(client, parent_num, parent)
+        children = list_chain_children(client, parent_num, parent)
 
         # C2: validate children and enqueue develop.
         if chain.get("stage") != "children_validated":
@@ -1022,7 +1043,7 @@ def _format_chain_waiting_line(
             )
         return f"chain: {stage} (no sub request yet, waiting to enqueue {split_phase})"
 
-    children = _list_chain_children(client, parent, parent_issue)
+    children = list_chain_children(client, parent, parent_issue)
     waiting_deps: list[int] = []
     pending_develop: list[int] = []
     for child in children:
@@ -1110,7 +1131,7 @@ def milestone_status(
         snap=snap,
         client=client,
     )
-    children_raw = _list_chain_children(client, parent, parent_issue)
+    children_raw = list_chain_children(client, parent, parent_issue)
 
     if as_json:
         children = [
@@ -1150,7 +1171,7 @@ def milestone_status(
         f"percent_completed={summary['percent_completed']}"
     )
 
-    if not children_raw and _milestone_number(parent_issue) is None:
+    if not children_raw and milestone_number(parent_issue) is None:
         print("  children: (none; no sub-issues and no milestone object on parent)")
         return 0
 
@@ -1260,7 +1281,7 @@ class Sub1State:
     created_children: list[dict[str, Any]] = field(default_factory=list)
 
 
-def _sub1_safe_metadata(body: str) -> dict[str, Any]:
+def sub1_safe_metadata(body: str) -> dict[str, Any]:
     try:
         return parse_issue_metadata(body)
     except ValueError:
@@ -1424,7 +1445,7 @@ def _sub1_build_dep_section(
             data = {"title": "?", "state": "UNKNOWN", "body": ""}
         title = str(data.get("title") or "?")
         state = str(data.get("state") or "?")
-        dep_repo = str(_sub1_safe_metadata(str(data.get("body") or "")).get("target_repo") or "")
+        dep_repo = str(sub1_safe_metadata(str(data.get("body") or "")).get("target_repo") or "")
         host_repo = get_config().repo
         if row_repo == host_repo and dep_repo and dep_repo != host_repo:
             cross_repo = True
@@ -1463,7 +1484,7 @@ def build_child_body(
     allow_paths: list[str] | None = None,
 ) -> str:
     """Build a child Issue body from parent design and a split-plan row."""
-    parent_meta = _sub1_safe_metadata(parent_body)
+    parent_meta = sub1_safe_metadata(parent_body)
     if allow_paths is None:
         allow_paths = allow_paths_for_row(parent_body, row)
     yaml_lines = [f"target_repo: {row.repo}"]
@@ -1574,7 +1595,7 @@ def prevalidate_child_body(
     supported: frozenset[str] | set[str],
 ) -> list[str]:
     """Pre-creation V1–V5. V1–V3 via shared milestone helpers."""
-    meta = _sub1_safe_metadata(body)
+    meta = sub1_safe_metadata(body)
     child_repo = str(meta.get("target_repo") or "").strip() or None
     failures = check_v1_target_repo(child_repo, row_repo, supported)
 

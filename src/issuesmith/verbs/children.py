@@ -18,12 +18,11 @@ from issuesmith.body_editor import (
     split_h2_sections,
 )
 from issuesmith.config import get_config
-from issuesmith.contract import parse_frontmatter_fields, parse_issue_metadata, plan_dep_refs
+from issuesmith.contract import plan_dep_refs
 from issuesmith.convert_to_milestone import ensure_milestone
 from issuesmith.dep_extractor import extract_dependencies
 from issuesmith.engine import run_order
 from issuesmith.errors import IssuesmithError
-from issuesmith.forge_api import api_request
 from issuesmith.gate_rules.milestone_subdesign_rules import find_dependency_cycles
 from issuesmith.milestone import (
     SplitPlanError,
@@ -32,9 +31,12 @@ from issuesmith.milestone import (
     build_child_body,
     ensure_sub1_binding,
     link_sub_issue,
+    list_chain_children,
+    milestone_number,
     parse_split_plan,
     prevalidate_child_body,
     resolve_dependencies,
+    sub1_safe_metadata,
 )
 from issuesmith.milestone import (
     validate_children as _validate_children,
@@ -91,71 +93,6 @@ class ChildPlanError(IssuesmithError, RuntimeError):
             message,
             hint=hint or "fix the parent milestone split plan and design sections",
         )
-
-
-def _safe_metadata(body: str) -> dict[str, Any]:
-    try:
-        return parse_issue_metadata(body)
-    except ValueError:
-        return parse_frontmatter_fields(body) or {}
-
-
-def _milestone_number(issue: dict[str, Any]) -> int | None:
-    milestone = issue.get("milestone")
-    if isinstance(milestone, dict):
-        number = milestone.get("number")
-        if isinstance(number, int):
-            return number
-    return None
-
-
-def _list_milestone_children(client: ForgePort, milestone_number: int) -> list[dict[str, Any]]:
-    try:
-        raw = api_request(
-            client,
-            f"issues?state=all&milestone={milestone_number}&per_page=100",
-            paginate=True,
-        )
-    except Exception:
-        try:
-            raw = api_request(
-                client, f"issues?state=all&milestone={milestone_number}&per_page=100"
-            )
-        except Exception:
-            return []
-    if not isinstance(raw, list):
-        return []
-    children: list[dict[str, Any]] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        if item.get("pull_request") is not None:
-            continue
-        children.append(item)
-    return children
-
-
-def _list_chain_children(
-    client: ForgePort,
-    parent_number: int,
-    parent: dict[str, Any],
-) -> list[dict[str, Any]]:
-    list_fn = getattr(client, "list_sub_issues", None)
-    children: list[dict[str, Any]] = []
-    if callable(list_fn):
-        try:
-            raw = list_fn(parent_number)
-        except Exception:
-            raw = []
-        if isinstance(raw, list):
-            children = [item for item in raw if isinstance(item, dict)]
-
-    if not children:
-        milestone_number = _milestone_number(parent)
-        if milestone_number is not None:
-            children = _list_milestone_children(client, milestone_number)
-
-    return [child for child in children if child.get("number") != parent_number]
 
 
 def _label_names(issue: dict[str, Any]) -> list[str]:
@@ -386,7 +323,7 @@ def plan_children(client: ForgePort, parent_number: int, *, repo: str) -> ChildP
     if violations:
         raise ChildPlanError(violations)
 
-    if _milestone_number(parent) is None:
+    if milestone_number(parent) is None:
         try:
             ensure_milestone(client, parent_number, dry_run=False)
             parent = client.issue_get(
@@ -396,8 +333,8 @@ def plan_children(client: ForgePort, parent_number: int, *, repo: str) -> ChildP
         except Exception as exc:
             raise ChildPlanError((f"milestone ensure failed: {exc}",)) from exc
 
-    milestone_number = _milestone_number(parent)
-    parent_meta = _safe_metadata(parent_body)
+    parent_milestone = milestone_number(parent)
+    parent_meta = sub1_safe_metadata(parent_body)
     parent_target_repo = str(parent_meta.get("target_repo") or repo or "").strip()
     try:
         plan_rows, has_repo_col = parse_split_plan(
@@ -416,7 +353,7 @@ def plan_children(client: ForgePort, parent_number: int, *, repo: str) -> ChildP
     supported = get_config().supported_repos
     labels = _label_names(parent)
     existing_by_title: dict[str, int] = {}
-    for item in _list_chain_children(client, parent_number, parent):
+    for item in list_chain_children(client, parent_number, parent):
         title = str(item.get("title") or "")
         number = item.get("number")
         if title and isinstance(number, int):
@@ -513,7 +450,7 @@ def plan_children(client: ForgePort, parent_number: int, *, repo: str) -> ChildP
     if row_violations:
         raise ChildPlanError(tuple(row_violations))
 
-    return ChildPlan(entries=tuple(entries), milestone_number=milestone_number)
+    return ChildPlan(entries=tuple(entries), milestone_number=parent_milestone)
 
 
 def _refresh_entry(
@@ -575,7 +512,7 @@ def create_child(
     if pre_fail:
         raise ChildPlanError(tuple(pre_fail))
 
-    milestone_number = _milestone_number(parent)
+    parent_milestone = milestone_number(parent)
     labels = _label_names(parent)
     create_labels = _design_done_labels(labels)
 
@@ -585,7 +522,7 @@ def create_child(
                 entry.title,
                 final_body,
                 labels=create_labels,
-                milestone=milestone_number,
+                milestone=parent_milestone,
             )
         )
     except Exception as exc:
@@ -636,7 +573,7 @@ def widen_allow_paths(
             seen.add(path)
             merged_new.append(path)
 
-    meta = _safe_metadata(body)
+    meta = sub1_safe_metadata(body)
     existing_raw = meta.get("allow_paths") or []
     existing = [str(p) for p in existing_raw if isinstance(p, str)]
     merged = list(existing)
