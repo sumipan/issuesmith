@@ -899,12 +899,12 @@ def _queue_from_step_resume(
     return 0
 
 
-def _park_from_step_resume_for_deps(
+def _park_request_for_deps(
     issue: int,
     phase: str,
     payload: ResumePayload,
     client: ForgePort,
-) -> int:
+) -> str:
     from issuesmith.queue import sync_waiting_deps
 
     store = QueueStore()
@@ -914,17 +914,43 @@ def _park_from_step_resume_for_deps(
         client,
         only={result.request_id},
     )
+    return result.request_id
+
+
+def _park_from_step_resume_for_deps(
+    issue: int,
+    phase: str,
+    payload: ResumePayload,
+    client: ForgePort,
+) -> int:
+    request_id = _park_request_for_deps(issue, phase, payload, client)
     print(
         json.dumps(
             {
                 "status": "parked",
-                "request_id": result.request_id,
+                "request_id": request_id,
                 "reason": "dependencies not satisfied",
             },
             ensure_ascii=False,
         )
     )
     return 0
+
+
+def park_for_deps(issue: int, phase: str, from_step: str) -> str:
+    """Park *issue* in ``waiting_deps`` with a resume payload from *from_step*.
+
+    Returns the request id. Nothing is printed.
+    """
+    handler = _resolve_resume_handler(issue, from_step, announce=False)
+    payload = ResumePayload(
+        from_step=from_step,
+        handler=handler,
+        workflow=_default_workflow_name(),
+        force=False,
+    )
+    client = get_forge(repo=get_config().repo)
+    return _park_request_for_deps(issue, phase, payload, client)
 
 
 def _reserve_in_flight_for_resume(
@@ -1125,6 +1151,12 @@ def _resume_from_step(
 
     from issuesmith.queue import issue_target_meta, phase_deps_blocked, phase_role_map, resolve_engine
 
+    def phase_deps_blocked_possible(name: str) -> bool:
+        try:
+            return "deps_terminal" in cfg.phase(name).advance_when
+        except KeyError:
+            return False
+
     engine = resolve_engine(phase)
     role = phase_role_map().get(phase, "implementation")
     cfg = get_config()
@@ -1147,7 +1179,10 @@ def _resume_from_step(
         force=force,
         mark_done=tuple(mark_done or ()),
     )
-    if issue_data is not None and phase_deps_blocked(phase, issue_data, client, issue):
+    if issue_data is None:
+        if phase_deps_blocked_possible(phase):
+            return _park_from_step_resume_for_deps(issue, phase, payload, client)
+    elif phase_deps_blocked(phase, issue_data, client, issue):
         return _park_from_step_resume_for_deps(issue, phase, payload, client)
 
     store = QueueStore()

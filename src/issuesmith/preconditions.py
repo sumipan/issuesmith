@@ -113,6 +113,15 @@ def evaluate(
     return True, "ok"
 
 
+DEPS_NOT_SATISFIED = "dependencies not satisfied"
+DEPS_UNDECLARED_PREFIX = "dependencies section mentions "
+
+
+def is_deps_terminal_block(reason: str) -> bool:
+    """True when *reason* is a ``deps_terminal`` failure reason."""
+    return reason == DEPS_NOT_SATISFIED or reason.startswith(DEPS_UNDECLARED_PREFIX)
+
+
 def _deps_terminal(ctx: PreconditionContext, config: IssuesmithConfig) -> tuple[bool, str]:
     from issuesmith.dep_extractor import (
         check_dependencies,
@@ -124,12 +133,12 @@ def _deps_terminal(ctx: PreconditionContext, config: IssuesmithConfig) -> tuple[
     unparsed = unparsed_dependency_refs(body, self_issue=ctx.issue_number)
     if unparsed:
         refs = ", ".join(f"#{n}" for n in unparsed)
-        return False, f"dependencies section mentions {refs} without declaring them"
+        return False, f"{DEPS_UNDECLARED_PREFIX}{refs} without declaring them"
     deps = extract_dependencies(body)
     if deps:
         result = check_dependencies(deps, client=ctx.client)
         if result.decision == "BLOCK":
-            return False, "dependencies not satisfied"
+            return False, DEPS_NOT_SATISFIED
     return True, "ok"
 
 

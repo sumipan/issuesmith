@@ -1073,7 +1073,11 @@ def phase_deps_blocked(
     client: ForgePort,
     issue_number: int,
 ) -> bool:
-    from issuesmith.preconditions import PreconditionContext, resolve_predicate
+    from issuesmith.preconditions import (
+        PreconditionContext,
+        is_deps_terminal_block,
+        resolve_predicate,
+    )
 
     cfg = get_config()
     try:
@@ -1091,7 +1095,7 @@ def phase_deps_blocked(
         issue_number=issue_number,
     )
     ok, why = fn(ctx, cfg)
-    return not ok and why == _DEPS_NOT_SATISFIED
+    return not ok and is_deps_terminal_block(why)
 
 
 def _waiting_deps_verdicts(
@@ -1148,11 +1152,7 @@ def _waiting_deps_verdicts(
                 exc,
             )
             continue
-        recorded = _recorded_phases(snap, req.issue)
-        ok, why = phase_preconditions(
-            req.phase, issue, client, req.issue, recorded=recorded
-        )
-        if not ok and why == _DEPS_NOT_SATISFIED:
+        if phase_deps_blocked(req.phase, issue, client, req.issue):
             blocked[rid] = True
         elif rid in waiting_ids:
             blocked[rid] = False

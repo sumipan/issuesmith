@@ -30,6 +30,7 @@ from issuesmith.contract import (
     parse_table_rows,
     replace_plan_dep_refs,
     sub_block,
+    sub_header_re,
 )
 from issuesmith.dep_extractor import (
     check_dependencies,
@@ -46,6 +47,7 @@ from issuesmith.queue_decision import label_names
 from issuesmith.queue_store import QueueSnapshot, QueueStore
 
 __all__ = [
+    "PARENT_SECTION_BLOCK_RE",
     "SplitPlanError",
     "Sub1State",
     "advance_milestone_chains",
@@ -57,6 +59,9 @@ __all__ = [
     "list_scope_milestone_parents",
     "milestone_consolidate",
     "milestone_number",
+    "parent_section_refs",
+    "parent_section_violations",
+    "resolve_parent_section",
     "milestone_resume",
     "milestone_resume_payload",
     "milestone_status",
@@ -183,7 +188,7 @@ def _child_deps_blocked(client: Any, child: dict[str, Any]) -> bool:
     num = child.get("number")
     try:
         body = child.get("body")
-        if body is None:
+        if not body:
             body = client.issue_get(num, fields=["body"]).get("body")
         body = str(body or "")
         unparsed = unparsed_dependency_refs(body, self_issue=num if isinstance(num, int) else None)
@@ -1528,6 +1533,120 @@ def _sub1_section_parts(parent_body: str, row_num: int) -> dict[str, str]:
     }
 
 
+PARENT_SECTION_BEGIN = "<!-- issuesmith:parent-section:begin -->"
+PARENT_SECTION_END = "<!-- issuesmith:parent-section:end -->"
+PARENT_SECTION_BLOCK_RE = re.compile(
+    re.escape(PARENT_SECTION_BEGIN) + r".*?" + re.escape(PARENT_SECTION_END) + r"\n?",
+    re.DOTALL,
+)
+_ATX_HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
+_FENCE_RE = re.compile(r"^\s*(```|~~~)")
+
+
+def _lines_outside_fences(text: str) -> list[tuple[str, bool]]:
+    """(line, in_fence) for each line of *text*; fence delimiter lines count as inside."""
+    result: list[tuple[str, bool]] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        m = _FENCE_RE.match(line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+                result.append((line, True))
+            else:
+                result.append((line, False))
+        else:
+            result.append((line, True))
+            if m and m.group(1) == fence:
+                fence = None
+    return result
+
+
+def parent_section_refs(block: str) -> list[str]:
+    """Headings named as ``<parent_issue_label> § "<heading>"`` in *block*.
+
+    In order of first appearance, without duplicates; fenced code is ignored.
+    """
+    pattern = re.compile(
+        re.escape(_lang().parent_issue_label) + r'\s*§\s*"([^"\n]+)"'
+    )
+    refs: list[str] = []
+    for line, in_fence in _lines_outside_fences(block):
+        if in_fence:
+            continue
+        for m in pattern.finditer(line):
+            heading = m.group(1).strip()
+            if heading and heading not in refs:
+                refs.append(heading)
+    return refs
+
+
+def resolve_parent_section(parent_body: str, heading: str) -> tuple[str | None, str]:
+    """Content of the parent's H2/H3 section named *heading*.
+
+    Returns ``(text, "")`` on success, else ``(None, reason)`` with reason one of
+    ``"not found"``, ``"is ambiguous"``, ``"contains sub blocks"``.
+    The text has heading lines demoted by one level.
+    """
+    lines = _lines_outside_fences(parent_body)
+    headings: list[tuple[int, int, str]] = []
+    for idx, (line, in_fence) in enumerate(lines):
+        if in_fence:
+            continue
+        m = _ATX_HEADING_RE.match(line)
+        if m:
+            headings.append((idx, len(m.group(1)), m.group(2).strip()))
+    wanted = heading.strip()
+    hits = [h for h in headings if h[1] in (2, 3) and h[2] == wanted]
+    if not hits:
+        return None, "not found"
+    if len(hits) > 1:
+        return None, "is ambiguous"
+    start, level, _text = hits[0]
+    end = len(lines)
+    for idx, lvl, _t in headings:
+        if idx > start and lvl <= level:
+            end = idx
+            break
+    content = lines[start + 1 : end]
+    sub_re = sub_header_re()
+    if any(not in_fence and sub_re.match(line) for line, in_fence in content):
+        return None, "contains sub blocks"
+    out: list[str] = []
+    for line, in_fence in content:
+        if not in_fence:
+            m = _ATX_HEADING_RE.match(line)
+            if m:
+                line = "#" * min(len(m.group(1)) + 1, 6) + line[len(m.group(1)) :]
+        out.append(line)
+    return "\n".join(out).strip("\n"), ""
+
+
+def parent_section_violations(parent_body: str, block: str) -> list[str]:
+    """``parent section "<heading>" <reason>`` for each unresolvable ref of *block*."""
+    problems: list[str] = []
+    for heading in parent_section_refs(block):
+        text, reason = resolve_parent_section(parent_body, heading)
+        if text is None:
+            problems.append(f'parent section "{heading}" {reason}')
+    return problems
+
+
+def parent_section_blocks(parent_body: str, block: str) -> list[str]:
+    """Marked blocks to append to a child's design section, one per resolvable ref."""
+    blocks: list[str] = []
+    for heading in parent_section_refs(block):
+        text, _reason = resolve_parent_section(parent_body, heading)
+        if text is None:
+            continue
+        blocks.append(
+            "\n".join(
+                [PARENT_SECTION_BEGIN, f"### {heading}", text, PARENT_SECTION_END]
+            )
+        )
+    return blocks
+
+
 def build_child_body(
     *,
     parent_body: str,
@@ -1586,6 +1705,11 @@ def build_child_body(
         parts.append("")
         if sub.get("design"):
             parts.append(sub["design"])
+            parts.append("")
+        for section_block in parent_section_blocks(
+            parent_body, sub_block(parent_body, row.row_num)
+        ):
+            parts.append(section_block)
             parts.append("")
         if sub.get("files"):
             parts.append(f"## {sections['changed_files']}")

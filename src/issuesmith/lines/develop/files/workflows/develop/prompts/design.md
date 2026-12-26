@@ -20,6 +20,8 @@ python3 -m issuesmith gh issue edit ${issue_number} --body-file <file>
 
 If the work is too large for one issue, either declare that you will not split it here or add a phased split plan.
 
+In a split plan, a child sees only its own `#### Sub N` block. When a block relies on a section of the parent issue, name it as `<parent issue label> § "<heading>"`, for example `Parent issue § "Shared contract"` (the label is `parent_issue_label` in the language pack). The heading must equal one H2 or H3 heading of the issue body exactly once, and the section must not contain a `#### Sub N:` block. The split step copies that section into the child; a heading that is missing or ambiguous makes the split plan invalid. Do not write "see section X of the parent issue" without this form.
+
 Do not write success status markers in the body; the engine emits those.
 
 ## Choosing allow_paths

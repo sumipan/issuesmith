@@ -978,6 +978,44 @@ def _deps_gated_by_admission(step_id: str) -> bool:
     return False
 
 
+def _deps_entry_phase(step_id: str) -> str | None:
+    """Phase whose entry step is *step_id* and which waits on deps_terminal."""
+    from issuesmith.config import get_config
+
+    for ph in get_config().phases:
+        if ph.entry_step == step_id and "deps_terminal" in (ph.advance_when or ()):
+            return ph.name
+    return None
+
+
+def _park_run_for_deps(
+    step_id: str, phase: str, issue_num: int, unmerged: list, *, origin: str
+) -> int:
+    """Park the run in waiting_deps at its entry step; return the exit code."""
+    from issuesmith.config import get_config
+    from issuesmith.resume import park_for_deps
+
+    request_id = park_for_deps(issue_num, phase, step_id)
+    deps = "\n".join(f"- {v.message}" for v in unmerged)
+    print(
+        f"[requires] {step_id} deps.unmerged: parked in waiting_deps "
+        f"(request={request_id}): {deps}",
+        file=sys.stderr,
+    )
+    try:
+        body = get_config().language.message("prepare.parked_for_deps", deps=deps)
+        get_forge().issue_comment(issue_num, body)
+    except Exception as exc:
+        logger.warning(
+            "parked_for_deps comment not posted step=%s issue=#%s: %s",
+            step_id,
+            issue_num,
+            exc,
+        )
+    _safe_record_metrics("requires_deps_deferred", step_id, issue_num, origin=origin)
+    return 1
+
+
 def _violation_gate_id(rule_id: str, gates: dict[str, object]) -> str | None:
     """Map a violation rule_id to its gate_id by prefix matching."""
     for gate_id in gates:
@@ -1012,7 +1050,7 @@ def _is_violation_repairable(
         return False
     if rule_id == "deps.unmerged":
         if step_id and _deps_gated_by_admission(step_id):
-            return True
+            return _deps_entry_phase(step_id) is None
         return False
     if step_id:
         step_cfg = get_config().steps.get(step_id)
@@ -1643,6 +1681,11 @@ def run_requires_loop(
 
     unmerged = [v for v in result.blocking if v.rule_id == "deps.unmerged"]
     if unmerged:
+        entry_phase = _deps_entry_phase(step_id)
+        if entry_phase is not None and issue_num:
+            return _park_run_for_deps(
+                step_id, entry_phase, issue_num, unmerged, origin=origin
+            )
         if _deps_gated_by_admission(step_id):
             for v in unmerged:
                 print(

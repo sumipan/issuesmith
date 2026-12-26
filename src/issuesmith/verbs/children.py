@@ -18,13 +18,14 @@ from issuesmith.body_editor import (
     split_h2_sections,
 )
 from issuesmith.config import get_config
-from issuesmith.contract import plan_dep_refs
+from issuesmith.contract import plan_dep_refs, sub_block
 from issuesmith.convert_to_milestone import ensure_milestone
 from issuesmith.dep_extractor import extract_dependencies
 from issuesmith.engine import run_order
 from issuesmith.errors import IssuesmithError
 from issuesmith.gate_rules.milestone_subdesign_rules import find_dependency_cycles
 from issuesmith.milestone import (
+    PARENT_SECTION_BLOCK_RE,
     SplitPlanError,
     Sub1State,
     allow_paths_for_row,
@@ -33,6 +34,7 @@ from issuesmith.milestone import (
     link_sub_issue,
     list_chain_children,
     milestone_number,
+    parent_section_violations,
     parse_split_plan,
     prevalidate_child_body,
     resolve_dependencies,
@@ -200,7 +202,7 @@ def _dependency_section(body: str, dep_heading: str) -> str | None:
 
 
 def _restore_deterministic_parts(original: str, polished: str, *, dep_heading: str) -> str:
-    """Align polished preamble and dependency section with *original* (post-LLM polish)."""
+    """Align polished preamble, dependency section and parent-section blocks with *original*."""
     polished_sections = split_h2_sections(polished)
     if not polished_sections:
         return original
@@ -212,6 +214,10 @@ def _restore_deterministic_parts(original: str, polished: str, *, dep_heading: s
         if heading.rstrip() != target
     ]
 
+    draft_blocks = [m.group(0).strip("\n") for m in PARENT_SECTION_BLOCK_RE.finditer(original)]
+    if draft_blocks:
+        kept_sections = _restore_parent_sections(original, kept_sections, draft_blocks)
+
     preamble = _extract_preamble(original)
     dep_section = _dependency_section(original, dep_heading)
 
@@ -221,6 +227,31 @@ def _restore_deterministic_parts(original: str, polished: str, *, dep_heading: s
     for _, section in kept_sections:
         parts.append(section)
     return "".join(parts)
+
+
+def _restore_parent_sections(
+    original: str,
+    sections: list[tuple[str, str]],
+    draft_blocks: list[str],
+) -> list[tuple[str, str]]:
+    """Drop every parent-section block of *sections*; put the draft's once in the design section."""
+    design_target = f"## {get_config().sections['design']}"
+    cleaned = [
+        (heading, PARENT_SECTION_BLOCK_RE.sub("", section))
+        for heading, section in sections
+    ]
+    inserted = "\n".join(draft_blocks) + "\n"
+    for idx, (heading, section) in enumerate(cleaned):
+        if heading.rstrip() == design_target:
+            cleaned[idx] = (heading, section.rstrip("\n") + "\n\n" + inserted)
+            return cleaned
+    for heading, section in split_h2_sections(original):
+        if heading.rstrip() == design_target:
+            if cleaned and not cleaned[-1][1].endswith("\n"):
+                cleaned[-1] = (cleaned[-1][0], cleaned[-1][1] + "\n")
+            cleaned.append((heading, section))
+            return cleaned
+    return cleaned
 
 
 def _depends_on_rows_by_row(
@@ -416,6 +447,16 @@ def plan_children(client: ForgePort, parent_number: int, *, repo: str) -> ChildP
         if not paths:
             row_violations.append(
                 f"row {row.row_num} ({row.title}): no allow_paths from change table"
+            )
+            continue
+
+        section_problems = parent_section_violations(
+            parent_body, sub_block(parent_body, row.row_num)
+        )
+        if section_problems:
+            row_violations.extend(
+                f"row {row.row_num} ({row.title}): {problem}"
+                for problem in section_problems
             )
             continue
 

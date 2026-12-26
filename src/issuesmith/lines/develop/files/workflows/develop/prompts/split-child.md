@@ -10,6 +10,8 @@ Read the draft at `${child_body_file}` and polish it for readability in place. D
 
 Do not add new design. Do not change the leading YAML block, the dependencies section, the change-target table, or the acceptance-criteria checklist.
 
+Do not change the text between `<!-- issuesmith:parent-section:begin -->` and `<!-- issuesmith:parent-section:end -->`; those blocks are copied from the parent and are restored after polish.
+
 Do not create, edit, or label Issues.
 
 Do not emit success status markers in your output; the step uses the draft when markers appear.

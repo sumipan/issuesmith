@@ -409,6 +409,30 @@ def test_resume_with_open_dependency_is_parked_with_its_payload(env, capsys):
     assert env.calls.recovers == []
 
 
+def test_resume_does_not_start_phase_when_issue_cannot_be_read(env, capsys, monkeypatch):
+    from ghdag.forge import LocalForge
+
+    real = LocalForge.issue_get
+    seen = {"n": 0}
+
+    def flaky(self, number, fields=None):
+        if fields and "state" in fields and number == env.issue:
+            seen["n"] += 1
+            raise RuntimeError("forge down")
+        return real(self, number, fields=fields)
+
+    monkeypatch.setattr(LocalForge, "issue_get", flaky)
+    capsys.readouterr()
+
+    assert resume(env, force=True) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert out["status"] == "parked"
+    assert seen["n"] >= 1
+    assert env.calls.recovers == []
+    payload = stored_payload(snapshot(), out["request_id"])
+    assert payload["from_step"] == "implement"
+
+
 def test_resume_without_free_engine_slot_is_queued_with_its_payload(env, capsys):
     from issuesmith.queue_store import QueueStore
 

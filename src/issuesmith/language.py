@@ -183,6 +183,10 @@ _EN_MESSAGES: dict[str, str] = {
         "The reference develop line does not run implementation on milestone parents; "
         "use the SUB phase and child Issues instead."
     ),
+    "prepare.parked_for_deps": (
+        "This Issue was started before its dependencies were terminal, "
+        "so it is parked until they are. Open dependencies:\n{deps}"
+    ),
     # lines/develop/design (#9643)
     "design.declined": "Design LLM stopped: {reason}",
     "design.declined_no_reason": (

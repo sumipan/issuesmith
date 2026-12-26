@@ -306,6 +306,38 @@ class DevelopLineHooks(AuditHooks):
             return None
         return cfg, issue, step
 
+    def _release_if_parked_for_deps(self, task: Task) -> bool:
+        """True when the failed run was parked in waiting_deps (not a failure).
+
+        Removes the phase's running/ready status so the labels show the wait.
+        """
+        fields = self._task_fields(task)
+        if fields is None:
+            return False
+        cfg, issue_num, step = fields
+        from issuesmith.projection import phase_for_step
+        from issuesmith.queue_store import QueueStore
+
+        phase = phase_for_step(step, cfg)
+        if phase is None:
+            return False
+        snap = QueueStore().snapshot()
+        if not any(e.issue == issue_num and e.phase == phase for e in snap.waiting_deps):
+            return False
+        from dataclasses import replace
+
+        from issuesmith.ops.labels import project_issue
+
+        def change(st):
+            if st.phases.get(phase) not in ("running", "ready"):
+                return st
+            return replace(
+                st, phases={k: v for k, v in st.phases.items() if k != phase}
+            )
+
+        project_issue(get_forge(), issue_num, change, config=cfg)
+        return True
+
     def _record_preexisting_from_task_result(self, task: Task) -> None:
         from issuesmith.preexisting_failures import append_records, parse_blocks, record_path
 
@@ -423,6 +455,11 @@ class DevelopLineHooks(AuditHooks):
         except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors
             logger.warning("%s", f"[develop_hooks] config load failed: {exc}")
             return
+        try:
+            if self._release_if_parked_for_deps(task):
+                return
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on queue errors
+            logger.warning("%s", f"[develop_hooks] parked-for-deps check failed: {exc}")
         try:
             record_fields = self._task_fields(task)
             if record_fields is not None:

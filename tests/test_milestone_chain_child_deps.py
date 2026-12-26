@@ -195,3 +195,16 @@ def test_prepare_branches_from_base_at_run_time(cfg, tmp_path, monkeypatch):
     assert calls[0] == ("prepare", "main")
     ensure = [c for c in calls if c[0] == "ensure"]
     assert ensure and "main" in (*ensure[0][1], *ensure[0][2].values())
+
+
+def test_empty_listed_body_is_reread_before_deps_are_judged(cfg, store):
+    client = _forge({A: "", B: DEPS_BODY})
+    real_get = client.issue_get
+    listed = client.list_sub_issues
+
+    client.list_sub_issues = lambda num: [
+        {**c, "body": ""} if c["number"] == B else c for c in listed(num)
+    ]
+    assert real_get(B)["body"] == DEPS_BODY
+    _tick(store, client, cfg)
+    assert _develop_issues(store) == {A}

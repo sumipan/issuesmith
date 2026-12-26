@@ -185,6 +185,47 @@ def _succeed(env: Env, issue: int, step: str, **kw) -> None:
     DevelopLineHooks().on_task_success("u1", env.task(issue, step, **kw), _metrics())
 
 
+def _park(env: Env, issue: int, phase: str) -> None:
+    from datetime import datetime, timezone
+
+    from issuesmith.queue_store import QueueStore, ResumePayload, waiting_deps_transition
+
+    store = QueueStore()
+    rid = store.enqueue(
+        issue=issue, phase=phase, source="resume", actor_kind="human",
+        priority="high", requested_by=["resume"],
+        resume_payload=ResumePayload(
+            from_step="a1", handler="alpha", workflow="issuesmith", force=False,
+        ),
+    ).request_id
+    store.apply_waiting_deps(
+        waiting_deps_transition(store.snapshot(), {rid: True}, now=datetime.now(timezone.utc))
+    )
+    assert [e.issue for e in store.snapshot().waiting_deps] == [issue]
+
+
+def test_failure_of_run_parked_for_deps_posts_no_comment_and_no_andon(env):
+    issue = env.issue("issuesmith:alpha-running")
+    _park(env, issue, "alpha")
+
+    _fail(env, issue, "a1", rc=1)
+
+    assert env.comments(issue) == []
+    labels = env.labels(issue)
+    assert not any(x.startswith("issuesmith:andon") for x in labels)
+    assert "issuesmith:alpha-running" not in labels
+    assert "issuesmith:alpha-ready" not in labels
+
+
+def test_failure_with_other_phase_parked_still_posts_comment(env):
+    issue = env.issue()
+    _park(env, issue, "beta")
+
+    _fail(env, issue, "a1", rc=1)
+
+    assert any(c.startswith(COMMENT_MARKER) for c in env.comments(issue))
+
+
 # --- failure comment ---------------------------------------------------------
 
 

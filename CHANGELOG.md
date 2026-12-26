@@ -25,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A run that reaches `prepare` with an open dependency no longer goes on to `implement` when the queue did not admit it. `dispatch prepare` parks the Issue in `waiting_deps` with a resume payload from `prepare`, posts a `prepare.parked_for_deps` comment and exits `1`; `on_task_failure` posts no failure comment and raises no andon for such a parked run. `resume` parks instead of starting the phase when it cannot read the Issue. `phase_deps_blocked` and the queue's waiting-deps check treat every `deps_terminal` failure (also dependency references that are not declared) as blocked, and the milestone chain reads the child body from the forge when the listed body is empty.
+- A child Issue created by the split step now carries the parent sections its `#### Sub N` block names as `Parent issue § "<heading>"`. The text is copied into the child's design section between `issuesmith:parent-section` markers, survives the polish step unchanged, and a heading that is missing, ambiguous or contains sub blocks makes the split plan invalid (`split.plan_invalid`).
 - The `widen_repair_candidates` restriction (test files or same package only, `facts.widen_allowed_paths` required) now applies to every `implement.no_commit` andon, not only to andons whose step is named `implement`.
 - `resume` and `recovery.plan` now use the configured workflow name and the directory of `paths.exec_jsonl` for exec records and frozen orders, instead of `issuesmith` and `<root>/jobs`.
 
