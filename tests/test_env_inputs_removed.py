@@ -70,8 +70,10 @@ def test_import_context_hook_does_not_load_dotenv(tmp_path):
         if k != "PYTHONPATH" and not k.startswith("ISSUESMITH_")
     }
     env["PYTHONPATH"] = str(root / "lib" / "pkg")
+    script = tmp_path / "probe.py"
+    script.write_text(code)
     proc = subprocess.run(
-        [sys.executable, "-c", code],
+        [sys.executable, str(script)],
         cwd=tmp_path, env=env, capture_output=True, text=True,
     )
     assert proc.returncode == 0, proc.stderr
