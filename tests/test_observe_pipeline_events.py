@@ -355,6 +355,7 @@ def _write_rate_limit(config: IssuesmithConfig, remaining: int) -> None:
     record = {
         "event_type": "github_rate_limit",
         "remaining": remaining,
+        "limit": 5000,
         "reset": int((NOW + timedelta(hours=1)).timestamp()),
         "timestamp": NOW.isoformat(),
     }

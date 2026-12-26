@@ -334,6 +334,7 @@ def test_low_github_api_allowance_stops_dispatch(env):
     record = {
         "event_type": "github_rate_limit",
         "remaining": 10,
+        "limit": 5000,
         "reset": int(datetime(2026, 1, 1, 13, 0, tzinfo=timezone.utc).timestamp()),
         "timestamp": env.now.isoformat(),
     }
