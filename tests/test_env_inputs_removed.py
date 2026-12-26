@@ -15,7 +15,21 @@ import issuesmith
 from issuesmith import engine
 from issuesmith.config import reset_config_cache
 
-from tests.test_engine_execute_guarded_paths import _write_config
+
+def _write_config(path: Path, root: Path) -> None:
+    data = yaml.safe_load(path.read_text())
+    state = root / "state"
+    data["paths"] = {
+        **(data.get("paths") or {}),
+        "queue": str(state / "q.jsonl"),
+        "queue_state": str(state / "s.json"),
+        "queue_lock": str(state / "q.lock"),
+        "metrics": str(state / "metrics.jsonl"),
+        "quota_state": str(state / "quota.json"),
+        "engine_state": str(state / "engine.yaml"),
+        "worktrees_dir": str(root / "worktrees"),
+    }
+    path.write_text(yaml.safe_dump(data))
 
 
 @pytest.fixture
