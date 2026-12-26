@@ -112,7 +112,6 @@ def test_readme_parser_detects_one_sided_differences():
 
 
 def test_constants_agree():
-    assert engine.TIMEOUT_ENV_VAR == env.TIMEOUT_SEC == "ISSUESMITH_TIMEOUT_SEC"
     assert env.CALLER_STEP == "ISSUESMITH_CALLER_STEP"
     assert config._CONFIG_ENV == env.CONFIG
     import ghdag.dag as dag

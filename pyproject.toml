@@ -13,7 +13,6 @@ dependencies = [
     "pyyaml",
     "ruamel.yaml",
     "packaging",
-    "python-dotenv",
 ]
 classifiers = [
   "Programming Language :: Python :: 3.14",

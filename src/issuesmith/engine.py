@@ -396,7 +396,6 @@ def _module_declared_step_ids() -> frozenset[str]:
 
 # Rate-limit pause lifetime; written as resume_at so the pause auto-releases.
 _DEFAULT_PAUSE_TTL_SEC = 3600
-TIMEOUT_ENV_VAR = env_vars.TIMEOUT_SEC
 
 # Host-side workaround until ghdag classify_common_failure has RATE_LIMIT.
 _RATE_LIMIT_EVIDENCE_MAX_LEN = 200
@@ -957,15 +956,6 @@ def _resolve_timeout_sec(role: str) -> float:
     timeout = state[role].get("timeout_sec")
     if timeout:
         return float(timeout)
-    override = env_vars.timeout_override()
-    if override:
-        try:
-            return float(override)
-        except ValueError:
-            print(
-                f"[issuesmith-engine] ignoring invalid {TIMEOUT_ENV_VAR}={override}",
-                file=sys.stderr,
-            )
     return _setting("DEFAULT_TIMEOUTS")[role]
 
 

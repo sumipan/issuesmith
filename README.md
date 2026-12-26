@@ -24,7 +24,7 @@ pip install "issuesmith[ghdag] @ git+https://github.com/sumipan/issuesmith.git@<
 | Item | Value |
 |---|---|
 | Python | `>=3.14` (tested on 3.14, 3.15) |
-| Dependencies | `pyyaml`, `ruamel.yaml`, `packaging`, `python-dotenv` |
+| Dependencies | `pyyaml`, `ruamel.yaml`, `packaging` |
 | `[ghdag]` extra | `ghdag>=0.167.0` |
 | `[dev]` extra | `pytest>=7.0.0`, `pytest-timeout>=2.3.1`, `pytest-cov>=4.0.0`, `mypy>=1.10.0`, `ruff>=0.4.0`, `setuptools>=64`, `wheel`, `ghdag>=0.167.0`, `import-linter>=2.17` |
 | Console script | `issuesmith` (`issuesmith.cli:main`) |
@@ -105,7 +105,6 @@ Gate ids for each step's `requires` list appear in the extracted `issuesmith.yam
 | `ISSUESMITH_CONFIG` | (unset) | Path to `issuesmith.yaml` |
 | `ISSUESMITH_CALLER_STEP` | (unset) | Set for the duration of `dispatch` to the dispatched step id; `ensure_base_included` reads it when reconciling the base branch |
 | `ISSUESMITH_READ_ONLY` | (unset) | When set, only read-only CLI fragments are allowed (`andon list`, `queue status`, …); other commands exit with `READ_ONLY` |
-| `ISSUESMITH_TIMEOUT_SEC` | (unset) | LLM run timeout used when the engine state has no `timeout_sec` for the role; falls back to `engines.<role>.timeout_sec` |
 | `ISSUESMITH_REPAIR_ACTIVE` | (unset) | Set internally during a repair run to stop nested repairs |
 | `ISSUESMITH_ANDON_ID` | (set for `andon.on_raise`) | Andon id; set by issuesmith for the `andon.on_raise` command |
 | `ISSUESMITH_ANDON_ISSUE` | (set for `andon.on_raise`) | Issue number of the andon; set by issuesmith for the `andon.on_raise` command |

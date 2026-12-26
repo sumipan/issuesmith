@@ -435,20 +435,6 @@ def parse_issue_metadata_blocks(body: str) -> list[dict]:
     return blocks
 
 
-# When the ghdag dispatcher starts this as a subprocess, the parent process
-# (ghdag_runner etc.) has not sourced .env, so GITHUB_TOKEN etc. are not visible.
-# Load it ourselves. find_dotenv walks up from __file__, so the host repository's
-# .env is found even when started from a worktree.
-# (override=False is the default, so explicitly exported values are not overwritten)
-try:
-    from dotenv import find_dotenv, load_dotenv
-    _env_path = find_dotenv(usecwd=False)
-    if _env_path:
-        load_dotenv(_env_path)
-except ImportError:
-    pass
-
-
 def _fetch_issue_body_from_api(issue_number: int) -> str | None:
     """Fetch the latest Issue body via the GitHub API. Return None on failure."""
     try:
@@ -592,7 +578,11 @@ def build_context(
             raise IssuesmithError(
                 f"failed to fetch the body of Issue #{issue_number} via the GitHub API.",
                 code="NOT_FOUND",
-                hint="verify the issue number and GitHub API credentials",
+                hint=(
+                    "verify the issue number, and set GITHUB_TOKEN in the environment "
+                    "of the process that starts the runner and the watcher; "
+                    ".env is not loaded automatically"
+                ),
             )
 
     # Extract the YAML metadata

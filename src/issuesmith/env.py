@@ -15,7 +15,6 @@ from pathlib import Path
 CONFIG = "ISSUESMITH_CONFIG"
 CALLER_STEP = "ISSUESMITH_CALLER_STEP"
 READ_ONLY = "ISSUESMITH_READ_ONLY"
-TIMEOUT_SEC = "ISSUESMITH_TIMEOUT_SEC"
 REPAIR_ACTIVE = "ISSUESMITH_REPAIR_ACTIVE"
 TASK_UUID = "GHDAG_TASK_UUID"
 # Equal to ghdag.dag.ENV_ATTEMPT / ENV_REASON_PATH / ENV_PREVIOUS_RESULT (a test checks this).
@@ -39,7 +38,6 @@ ENV_VARS: tuple[EnvVar, ...] = (
     EnvVar(CONFIG, "Path to issuesmith.yaml"),
     EnvVar(CALLER_STEP, "Step id of the running dispatch; read when reconciling the base branch"),
     EnvVar(READ_ONLY, "When non-empty, only read-only CLI fragments are allowed"),
-    EnvVar(TIMEOUT_SEC, "LLM run timeout used when the engine state has no timeout_sec"),
     EnvVar(REPAIR_ACTIVE, "Set during a repair run to stop nested repairs"),
     EnvVar(TASK_UUID, "Current DAG task UUID, recorded as parent_uuid"),
     EnvVar(REDO_ATTEMPT, "Redo attempt number, set by ghdag when a step is redone"),
@@ -78,11 +76,6 @@ def caller_step(environ: Mapping[str, str] | None = None) -> str:
 
 def task_uuid(environ: Mapping[str, str] | None = None) -> str:
     return _stripped(TASK_UUID, environ)
-
-
-def timeout_override(environ: Mapping[str, str] | None = None) -> str | None:
-    """Raw ``ISSUESMITH_TIMEOUT_SEC``, or None when unset or empty."""
-    return _environ(environ).get(TIMEOUT_SEC) or None
 
 
 def repair_active(environ: Mapping[str, str] | None = None) -> bool:

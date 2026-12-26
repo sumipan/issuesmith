@@ -221,3 +221,19 @@ def test_validate_issue_metadata_target_repo_violations(env):
     assert [(v.code, v.field) for v in unsupported] == [
         ("unsupported_repo", "target_repo")
     ]
+
+
+def test_fetch_failure_hint_names_token_and_dotenv(env, monkeypatch):
+    from issuesmith import context_hook
+    from issuesmith.errors import IssuesmithError
+
+    monkeypatch.setattr(context_hook, "_fetch_issue_body_from_api", lambda n: None)
+
+    with pytest.raises(IssuesmithError) as caught:
+        build_context(7)
+
+    assert caught.value.code == "NOT_FOUND"
+    hint = caught.value.hint
+    assert "GITHUB_TOKEN" in hint
+    assert "the runner and the watcher" in hint
+    assert ".env is not loaded automatically" in hint

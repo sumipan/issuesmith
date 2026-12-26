@@ -577,7 +577,11 @@ def test_engine_timeout_gives_exit_124(env, monkeypatch, capsys):
     _stub_engines(
         env, monkeypatch, {n: "sleep 30" for n in ENGINE_SPECS}
     )
-    monkeypatch.setenv("ISSUESMITH_TIMEOUT_SEC", "2")
+    state = engine._default_state()
+    state[role]["timeout_sec"] = 2
+    state_file = env / "state" / "engine.yaml"
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(yaml.safe_dump(state))
     order = _template(env)
 
     rc = engine.exec_file(role, str(order))

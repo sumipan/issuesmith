@@ -29,13 +29,6 @@ def test_task_uuid():
     assert env.task_uuid({env.TASK_UUID: " abc "}) == "abc"
 
 
-def test_timeout_override():
-    assert env.timeout_override({}) is None
-    assert env.timeout_override({env.TIMEOUT_SEC: ""}) is None
-    assert env.timeout_override({env.TIMEOUT_SEC: "12"}) == "12"
-    assert env.timeout_override({env.TIMEOUT_SEC: "  "}) == "  "
-
-
 def test_is_set():
     assert env.is_set("X", {}) is False
     assert env.is_set("X", {"X": "  "}) is False
@@ -51,7 +44,7 @@ def test_default_reads_os_environ(monkeypatch: pytest.MonkeyPatch):
 
 def test_env_vars_names_unique():
     names = [v.name for v in env.ENV_VARS]
-    assert len(names) == len(set(names)) == 11
+    assert len(names) == len(set(names)) == 10
 
 
 def test_repair_active():

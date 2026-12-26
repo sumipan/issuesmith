@@ -299,6 +299,7 @@ _REMOVED_ENV_VARS: dict[str, str] = {
     "ISSUESMITH_FETCH_LOCK_WAIT": "the built-in default 30 s applies; unset it",
     "ISSUESMITH_FETCH_TIMEOUT_SEC": "the built-in default 300 s applies; unset it",
     "ISSUESMITH_PYTEST_TIMEOUT_SEC": "the built-in default 1500 s applies; unset it",
+    "ISSUESMITH_TIMEOUT_SEC": "set engines.<role>.timeout_sec in issuesmith.yaml",
 }
 
 

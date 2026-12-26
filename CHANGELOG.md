@@ -7,6 +7,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Breaking
+
+- `ISSUESMITH_TIMEOUT_SEC` is no longer read. It used to override the LLM run timeout of every role that had no `timeout_sec` in the engine state; `load_config` now raises `ConfigError` when it is set. Set `engines.<role>.timeout_sec` in `issuesmith.yaml` instead.
+- Importing `issuesmith.context_hook` no longer loads a `.env` file into the process environment, and `python-dotenv` is no longer a dependency. Before, the first `.env` found above the installed module was loaded. Export `GITHUB_TOKEN` and other variables in the environment of the process that starts the runner and the watcher.
+
 ### Added
 
 - `implement` can ask to widen `allow_paths`: when it makes no commit and its reply has `widen: <path>` lines for files outside the allowed paths, the `implement.no_commit` andon is a `decision` with a `widen:<files>` option and `facts.repair_widen_candidates` / `facts.widen_allowed_paths`. The `widen_repair_candidates` auto-answer action accepts such an andon only for test files or files in the same package as an allowed path (`outside_package`, `missing: widen_allowed_paths`). The parser moved to `issuesmith.lines.develop._shared`.
