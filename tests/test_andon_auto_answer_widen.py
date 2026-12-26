@@ -209,3 +209,85 @@ def test_facts_roundtrip(load):
     load()
     rec = from_comment(to_comment(_andon(["a.py", "b/"])))
     assert rec.facts["repair_widen_candidates"] == ["a.py", "b/"]
+
+
+IMPL_ID = f"issuesmith:{ISSUE}:implement:0"
+
+
+def _impl_andon(candidates, allowed="unset"):
+    facts = {"repair_widen_candidates": candidates}
+    if allowed != "unset":
+        facts["widen_allowed_paths"] = allowed
+    return AndonRecord(
+        id=IMPL_ID,
+        kind="decision",
+        issue=ISSUE,
+        step="implement",
+        rule_id="implement.no_commit",
+        summary="no commit",
+        facts=facts,
+    )
+
+
+def _plan(load, andon):
+    cfg = load({"match": {"rule_id": "implement.no_commit"}})
+    client = _Client(andon)
+    return client, plan_auto_answers(client, _rule(cfg))
+
+
+def test_implement_answers_same_package(load):
+    _, plan = _plan(load, _impl_andon(["src/pkg/b.py"], ["src/pkg/a.py"]))
+    assert [a["action"] for a in plan.answers] == ["widen:src/pkg/b.py"]
+
+
+def test_implement_refuses_outside_package_as_whole(load):
+    _, plan = _plan(load, _impl_andon(["tests/test_a.py", "src/other/c.py"], ["src/pkg/a.py"]))
+    assert plan.answers == []
+    assert "outside_package: src/other/c.py" in json.dumps(plan.escalations)
+
+
+def test_implement_refuses_missing_allowed_paths(load):
+    _, plan = _plan(load, _impl_andon(["tests/test_a.py"]))
+    assert plan.answers == []
+    assert "missing: widen_allowed_paths" in json.dumps(plan.escalations)
+
+
+def test_implement_widen_resumes_implement(load):
+    load()
+    assert andon_mod._widen_resume_step("implement", _impl_andon(["x.py"], [])) == "implement"
+
+
+def test_bundled_example_rule_widens_tests_and_resumes_implement(
+    tmp_path, pytestconfig, monkeypatch
+):
+    base = pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml"
+    text = base.read_text(encoding="utf-8")
+    marker = "# andon:\n"
+    tail = text[text.rindex(marker) :]
+    block = "\n".join(
+        ln[2:] if ln.startswith("# ") else ln[1:] for ln in tail.splitlines()
+    )
+    data = yaml.safe_load(text)
+    data.update(yaml.safe_load(block))
+    data.setdefault("paths", {})["metrics"] = str(tmp_path / "metrics.jsonl")
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    monkeypatch.delenv("GHDAG_TASK_RECORDS", raising=False)
+    reset_config_cache()
+    try:
+        cfg = get_config()
+        client = _Client(_impl_andon(["tests/test_a.py", "tests/test_b.py"], ["src/a.py"]))
+        resume_calls: list[tuple] = []
+        monkeypatch.setattr(andon_mod, "resume_blockers", lambda *a, **k: [])
+        monkeypatch.setattr(andon_mod, "project_issue", lambda *a, **k: ([], []))
+        monkeypatch.setattr(
+            andon_mod, "resume", lambda issue, **k: resume_calls.append((issue, k)) or 0
+        )
+        plan = plan_auto_answers(client, _rule(cfg))
+        assert [a["action"] for a in plan.answers] == ["widen:tests/test_a.py,tests/test_b.py"]
+        apply_auto_answers(client, plan)
+        assert "tests/test_a.py" in client.body
+        assert resume_calls == [(ISSUE, {"from_step": "implement"})]
+    finally:
+        reset_config_cache()

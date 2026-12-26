@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `implement` can ask to widen `allow_paths`: when it makes no commit and its reply has `widen: <path>` lines for files outside the allowed paths, the `implement.no_commit` andon is a `decision` with a `widen:<files>` option and `facts.repair_widen_candidates` / `facts.widen_allowed_paths`. The `widen_repair_candidates` auto-answer action accepts such an andon only for test files or files in the same package as an allowed path (`outside_package`, `missing: widen_allowed_paths`). The parser moved to `issuesmith.lines.develop._shared`.
 - MCP tools `issuesmith_deps_check`, `issuesmith_tier`, `issuesmith_comments`, `issuesmith_doctor` and `issuesmith_rehearse_check_steps`, returning the same JSON as the matching CLI commands. Tools can now declare optional arguments.
 - `issuesmith tier <step> --json` prints `{"step_id": ..., "tier": ...}`.
 - `issuesmith tick --all`: one pass of `queue tick`, `observe --apply`, `andon auto-answer --apply`, `lanes check --apply` (when `paths.lanes` is set) and `main-health` over the current config and every `line_configs` line, each step in a child process with `ISSUESMITH_CONFIG` set. A failed step or unloadable line config does not stop the pass; the exit code is `1` if any failed.

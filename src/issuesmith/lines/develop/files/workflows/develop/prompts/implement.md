@@ -10,6 +10,8 @@ ${allow_paths}
 
 Do not edit files outside this list.
 
+If the change cannot be finished without files outside the allowed paths, make no commit, explain why in one or two sentences, and write one line per file as `widen: <repository-relative path>` (one path per line, no globs, no directories).
+
 ${stale_design_note}
 ## Issue body
 

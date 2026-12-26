@@ -6,8 +6,6 @@ non-auto-fixable violations.
 
 from __future__ import annotations
 
-import fnmatch
-import re
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -21,6 +19,13 @@ from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import run_guarded_output
 from issuesmith.forge import get_forge
+from issuesmith.lines.develop._shared import (
+    parse_path_patterns,
+    path_allowed,
+    reply_widen_paths,
+    widen_candidates,
+    widen_option,
+)
 from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.verbs.publish import publish_branch
 from issuesmith.verbs.worktree import ensure_base_included
@@ -46,14 +51,8 @@ def _get_previous_commits(worktree_path: str, base_branch: str) -> str:
         return ""
 
 
-def _parse_path_patterns(raw: str) -> list[str]:
-    return [p.lstrip("- ").strip() for p in raw.splitlines() if p.strip()]
-
-
-def _path_allowed(path: str, patterns: list[str]) -> bool:
-    if not patterns:
-        return False
-    return any(fnmatch.fnmatch(path, pat) for pat in patterns)
+_parse_path_patterns = parse_path_patterns
+_path_allowed = path_allowed
 
 
 def _reply_tail(stdout: str) -> list[str]:
@@ -385,42 +384,13 @@ def _build_gave_up_summary(
     return text
 
 
-_WIDEN_LINE = re.compile(r"^\s*widen:\s*(\S+)\s*$")
-
-
-def _reply_widen_paths(stdout: str) -> list[str]:
-    """Paths from ``widen: <path>`` lines of the reply; prose is never parsed."""
-    out: list[str] = []
-    for line in engine.text_without_reply_block(stdout).splitlines():
-        m = _WIDEN_LINE.match(line)
-        if m is None:
-            continue
-        path = m.group(1).strip("`")
-        if path:
-            out.append(path)
-    return out
+_reply_widen_paths = reply_widen_paths
 
 
 def _widen_fact_candidates(ctx: StepContext, reply_paths: Sequence[str]) -> list[str]:
-    allow_patterns = _parse_path_patterns(ctx.allow_paths)
-    derived_patterns = _parse_path_patterns(ctx.derived_allow_paths)
     structured = {p.strip() for p in ctx.repair_widen_candidates.splitlines() if p.strip()}
     structured.update(p for p in reply_paths if p)
-    worktree_path = ctx.worktree_path or ctx.target_worktree_path or ""
-    out: list[str] = []
-    for path in sorted(structured):
-        if _path_allowed(path, allow_patterns) or _path_allowed(path, derived_patterns):
-            continue
-        if (
-            worktree_path
-            and not path.endswith("/")
-            and not path.startswith("/")
-            and ".." not in path.split("/")
-            and (Path(worktree_path) / path).is_dir()
-        ):
-            path = f"{path}/"
-        out.append(path)
-    return out
+    return widen_candidates(ctx, structured)
 
 
 def _repair_gave_up_andon(
@@ -444,12 +414,10 @@ def _repair_gave_up_andon(
 
 
 def _decision_options(ctx: StepContext, candidates: Sequence[str]) -> list[str]:
-    widen_paths = [
-        p for p in candidates if not p.startswith("/") and ".." not in p.split("/") and "," not in p
-    ]
     options: list[str] = []
-    if widen_paths:
-        options.append(f"widen:{','.join(widen_paths)}")
+    widen = widen_option(candidates)
+    if widen is not None:
+        options.append(widen)
     options.extend([*redesign_options(ctx.repair_step_origin), "split", "reject"])
     return options
 

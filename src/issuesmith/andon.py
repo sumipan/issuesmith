@@ -1784,7 +1784,50 @@ def _widen_candidates_action(andon: AndonRecord, max_files: int) -> tuple[str | 
         for entry in entries:
             if bad(entry):
                 return None, f"{name}: {entry}"
+    if andon.step == "implement":
+        allowed = (andon.facts or {}).get("widen_allowed_paths")
+        if not isinstance(allowed, list):
+            return None, "missing: widen_allowed_paths"
+        refusal = _implement_widen_refusal(entries, [str(a) for a in allowed])
+        if refusal:
+            return None, refusal
     return "widen:" + ",".join(entries), ""
+
+
+def _implement_widen_refusal(entries: list[str], allowed: list[str]) -> str:
+    """Return ``""`` when every entry may be widened for an ``implement`` andon.
+
+    A test file is a path with a directory part named ``tests`` or ``test``, or
+    whose file name matches ``test_*.py``, ``*_test.py`` or ``conftest.py``.
+    A file is in the same package as an allowed path when its parent directory
+    equals the parent directory of an allowed entry (for an entry ending in
+    ``/``, the entry itself without the slash; glob characters in the file-name
+    part of an entry are allowed, the directory part is compared as written).
+    Otherwise the result is ``outside_package: <first refused entry>``.
+    """
+    import fnmatch
+    import posixpath
+
+    allowed_dirs = set()
+    for a in allowed:
+        a = a.strip()
+        if a.endswith("/"):
+            allowed_dirs.add(a.rstrip("/"))
+        else:
+            allowed_dirs.add(posixpath.dirname(a))
+    for entry in entries:
+        parts = entry.split("/")
+        name = parts[-1]
+        is_test = (
+            any(p in ("tests", "test") for p in parts[:-1])
+            or fnmatch.fnmatchcase(name, "test_*.py")
+            or fnmatch.fnmatchcase(name, "*_test.py")
+            or name == "conftest.py"
+        )
+        if is_test or posixpath.dirname(entry) in allowed_dirs:
+            continue
+        return f"outside_package: {entry}"
+    return ""
 
 
 def plan_auto_answers(

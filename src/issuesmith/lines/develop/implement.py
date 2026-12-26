@@ -11,7 +11,7 @@ from string import Template
 from issuesmith.andon import redesign_options
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
-from issuesmith.engine import pre_llm_violations, run_order
+from issuesmith.engine import pre_llm_violations, run_order, text_without_reply_block
 from issuesmith.forge import get_forge
 from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.resume_findings import (
@@ -19,6 +19,13 @@ from issuesmith.resume_findings import (
     clear_pending,
     head_of,
     pending_findings,
+)
+from issuesmith.lines.develop._shared import (
+    parse_path_patterns,
+    WIDEN_LINE,
+    reply_widen_paths,
+    widen_candidates,
+    widen_option,
 )
 from issuesmith.verbs.worktree import base_moved_from
 
@@ -97,6 +104,34 @@ def _render_order(
     return order, issue_body_path, None
 
 
+def _no_commit_widen_andon(ctx: StepContext, stdout: str, candidates: list[str]) -> Andon:
+    reason = ""
+    for line in reversed(text_without_reply_block(stdout).splitlines()):
+        text = line.strip()
+        if text and not WIDEN_LINE.match(line):
+            reason = text[:500]
+            break
+    summary = "implementation produced no commit; files outside allow_paths requested"
+    if reason:
+        summary += f": {reason}"
+    options: list[str] = []
+    widen = widen_option(candidates)
+    if widen is not None:
+        options.append(widen)
+    options.extend([*redesign_options("implement"), "split", "reject"])
+    return Andon(
+        kind="decision",
+        rule_id="implement.no_commit",
+        summary=summary,
+        options=options,
+        facts={
+            "repair_widen_candidates": candidates,
+            "widen_allowed_paths": parse_path_patterns(ctx.allow_paths)
+            + parse_path_patterns(ctx.derived_allow_paths),
+        },
+    )
+
+
 def run(ctx: StepContext, step: StepConfig) -> StepResult:
     """Invoke the implementation engine with the same guards as run-guarded --requires-step."""
     context = _context_from_step(ctx)
@@ -168,6 +203,9 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
         )
     commits = _commits_since_base(worktree, ctx.base_branch)
     if run_result.returncode == 0 and commits < 1:
+        candidates = widen_candidates(ctx, reply_widen_paths(run_result.stdout))
+        if candidates:
+            return StepResult(status="andon", andon=_no_commit_widen_andon(ctx, run_result.stdout, candidates))
         return StepResult(
             status="andon",
             andon=Andon(

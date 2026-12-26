@@ -233,6 +233,39 @@ def test_exit_zero_without_commit_gives_no_commit(env, worktree, issue):
     assert result.status == "andon"
     assert result.andon.kind == "blocked"
     assert result.andon.rule_id == "implement.no_commit"
+    assert result.andon.summary == "implementation produced no commit"
+    assert result.andon.options == []
+    assert result.andon.facts == {}
+
+
+def test_no_commit_with_widen_lines_gives_decision(env, worktree, issue):
+    _template(env, "Issue $issue_number\n")
+    reply = "some reason\nwiden: tests/test_x.py\nwiden: src/other.py\n"
+
+    with engine.scripted_replies({_KEY: reply}):
+        result = implement.run(_ctx(worktree, issue), _step())
+
+    andon = result.andon
+    assert andon.rule_id == "implement.no_commit"
+    assert andon.kind == "decision"
+    assert andon.facts["repair_widen_candidates"] == ["src/other.py", "tests/test_x.py"]
+    assert andon.facts["widen_allowed_paths"] == ["own.txt"]
+    assert "widen:src/other.py,tests/test_x.py" in andon.options
+    assert "some reason" in andon.summary
+
+
+def test_no_commit_with_only_allowed_widen_paths_stays_blocked(env, worktree, issue):
+    _template(env, "Issue $issue_number\n")
+    ctx = dataclasses.replace(_ctx(worktree, issue), derived_allow_paths="- gen/*.txt")
+    reply = "reason\nwiden: own.txt\nwiden: gen/a.txt\n"
+
+    with engine.scripted_replies({_KEY: reply}):
+        result = implement.run(ctx, _step())
+
+    assert result.andon.kind == "blocked"
+    assert result.andon.summary == "implementation produced no commit"
+    assert result.andon.options == []
+    assert result.andon.facts == {}
 
 
 def test_exit_zero_with_commit_is_done_with_marker(env, worktree, issue):
