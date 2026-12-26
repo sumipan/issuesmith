@@ -312,7 +312,7 @@ def test_bundled_example_rule_widens_tests_and_resumes_implement(
 
 
 def test_rule_matches_oscillation_by_rule_id(load):
-    cfg = load({"match": {"rule_id": "repair.oscillation"}})
+    cfg = load({"match": {"rule_id": "repair.oscillation"}, "action": "reject"})
     osc = AndonRecord(
         id=ANDON_ID,
         kind="decision",
@@ -324,5 +324,8 @@ def test_rule_matches_oscillation_by_rule_id(load):
         facts={"trigger": "repair_oscillation", "rule_ids": ["lint.x"], "failed_step": "implement"},
     )
     client = _Client(osc)
+    plan = plan_auto_answers(client, _rule(cfg))
+    assert [(a["andon_id"], a["action"]) for a in plan.answers] == [(ANDON_ID, "reject")]
+    assert plan.escalations == []
     assert andon_mod._andon_matches_rule(osc, _rule(cfg)[0])
     assert not andon_mod._andon_matches_rule(_andon(["a.py"]), _rule(cfg)[0])
