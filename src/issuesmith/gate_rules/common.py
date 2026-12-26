@@ -12,7 +12,7 @@ def strip_code_regions(body: str) -> str:
     return body
 
 
-def _paths_from_metadata(metadata: dict, key: str) -> list[str]:
+def paths_from_metadata(metadata: dict, key: str) -> list[str]:
     raw = metadata.get(key)
     if raw is None:
         return []
@@ -23,5 +23,5 @@ def _paths_from_metadata(metadata: dict, key: str) -> list[str]:
     return []
 
 
-def _parse_allow_paths(metadata: dict) -> list[str]:
-    return _paths_from_metadata(metadata, "allow_paths")
+def parse_allow_paths(metadata: dict) -> list[str]:
+    return paths_from_metadata(metadata, "allow_paths")

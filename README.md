@@ -306,12 +306,12 @@ The seven modules below are the supported Python imports, and `issuesmith.__all_
 
 | Module | Symbols |
 |---|---|
-| `issuesmith.andon` | `AndonRecord`, `raise_andon` |
+| `issuesmith.andon` | `AndonRecord`, `AndonSink`, `ResumeBlockedError`, `answer`, `answer_if_open`, `apply_auto_answers`, `diagnosis_signature`, `from_comment`, `iter_open_andon_issues`, `list_open`, `list_open_records`, `note`, `plan_auto_answers`, `raise_andon`, `raise_step_andon`, `redesign_options`, `write_closed_andons` |
 | `issuesmith.config` | `AndonDiagnoseConfig`, `ApiBrakeConfig`, `ConfigError`, `IssuesmithConfig`, `MainHealthConfig`, `MilestoneChainConfig`, `ObserveConfig`, `PhaseConfig`, `ReviewConfig`, `ScopeGateConfig`, `ScopeSizeConfig`, `StepConfig`, `TierConfig`, `current_config_path`, `get_config`, `isolated_config_cache`, `load_config` |
 | `issuesmith.contract` | `ANDON_KINDS`, `ANDON_PREFIX`, `Andon`, `LabelWriteForbidden`, `MetadataViolation`, `PHASE_STATUSES`, `QUEUED`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `StepVerdict`, `WAITING`, `change_paths_for_repo`, `check_andon_kind`, `extract_change_table_rows`, `first_section`, `get_section`, `has_bare_plan_dep_ref`, `iter_sub_blocks`, `normalize_path`, `parse_allow_paths_from_ctx`, `parse_frontmatter_fields`, `parse_issue_metadata`, `parse_table_rows`, `plan_dep_refs`, `replace_plan_dep_refs`, `sub_block`, `sub_header_re`, `table_cell_spans`, `validate_frontmatter`, `validate_issue_metadata` |
 | `issuesmith.forge` | `ForgePort`, `GitHubClient`, `get_forge` |
 | `issuesmith.gates` | `BASE_CATCH_UP_RULE_IDS`, `ENVIRONMENT_RULE_IDS`, `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Verdict`, `Violation`, `external_target_state`, `is_non_repairable_rule_id`, `normalize_allow_path`, `resolve_gate`, `validate_step_requires` |
-| `issuesmith.queue` | `QueueBlock`, `QueueStore` |
+| `issuesmith.queue` | `QueueBlock`, `QueuePlan`, `QueueStore`, `apply_redispatch_labels`, `handler_for_failed_step`, `infer_redispatch_phase`, `issue_target_meta`, `main`, `open_pr_issue_refs`, `phase_deps_blocked`, `phase_preconditions`, `phase_role_map`, `plan`, `required_engines`, `resolve_engine`, `status_payload`, `step_before`, `sync_waiting_deps` |
 | `issuesmith.verbs` | `close_issue`, `map_step_result`, `resolve`, `run_guarded`, `run_verified` |
 
 ## Gates
@@ -457,7 +457,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith` | Package root for the ghdag workflow tools. |
 | `issuesmith.__main__` | Entry point for `python3 -m issuesmith`. |
 | `issuesmith.ac_contract` | Extract and run the acceptance-criteria YAML contract (`paths_must_exist` and the other keys). |
-| `issuesmith.andon` | Typed stop-the-line signals posted as Issue comment yaml blocks; the posted record class is `AndonRecord`. |
+| `issuesmith.andon` | `AndonRecord`, `AndonSink`, `ResumeBlockedError`, `answer`, `answer_if_open`, `apply_auto_answers`, `diagnosis_signature`, `from_comment`, `iter_open_andon_issues`, `list_open`, `list_open_records`, `note`, `plan_auto_answers`, `raise_andon`, `raise_step_andon`, `redesign_options`, `write_closed_andons` |
 | `issuesmith.body_editor` | Utilities for deterministically editing H2 sections of an Issue body. |
 | `issuesmith.branch_reuse` | Locate and record reusable branches from earlier generations. |
 | `issuesmith.cli` | Unified CLI behind `python3 -m issuesmith <subcommand>`. |
@@ -551,7 +551,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.preconditions` | Config-driven phase advance predicates. |
 | `issuesmith.preexisting_failures` | Stdout blocks and JSONL records for tests failing on the base branch. |
 | `issuesmith.projection` | Pure label projection: issue state to managed label set. |
-| `issuesmith.queue` | Queue CLI: enqueue, triage and dispatch. |
+| `issuesmith.queue` | `QueueBlock`, `QueuePlan`, `QueueStore`, `apply_redispatch_labels`, `handler_for_failed_step`, `infer_redispatch_phase`, `issue_target_meta`, `main`, `open_pr_issue_refs`, `phase_deps_blocked`, `phase_preconditions`, `phase_role_map`, `plan`, `required_engines`, `resolve_engine`, `status_payload`, `step_before`, `sync_waiting_deps` |
 | `issuesmith.queue_decision` | Deterministic gates and ordering for issuesmith queue. |
 | `issuesmith.queue_store` | Queue store: JSONL requests, state and exclusive lock. |
 | `issuesmith.quota_gate` | GitHub API rate-limit brake. |

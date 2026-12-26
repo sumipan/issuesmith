@@ -1083,6 +1083,7 @@ __all__ = [
     "ProposalError",
     "append_diagnosis_ledger",
     "apply_diagnose_plan",
+    "diagnoses_ledger_path",
     "invoke_on_proposal_hook",
     "issue_state",
     "parse_proposal",

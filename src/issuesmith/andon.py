@@ -23,7 +23,7 @@ from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
 from issuesmith.resume import (
-    _format_blockers_message,
+    format_blockers_message,
     design_state,
     rebuild_from_p0,
     resume,
@@ -1642,7 +1642,7 @@ def answer(
         blockers = resume_blockers(issue_num, from_step)
         if blockers:
             raise ResumeBlockedError(
-                _format_blockers_message(issue_num, from_step, blockers)
+                format_blockers_message(issue_num, from_step, blockers)
             )
 
     reply = _answer_comment(andon_id, action, answered_by)
@@ -1930,5 +1930,20 @@ def write_closed_andons(
 
 __all__ = [
     "AndonRecord",
+    "AndonSink",
+    "ResumeBlockedError",
+    "answer",
+    "answer_if_open",
+    "apply_auto_answers",
+    "diagnosis_signature",
+    "from_comment",
+    "iter_open_andon_issues",
+    "list_open",
+    "list_open_records",
+    "note",
+    "plan_auto_answers",
     "raise_andon",
+    "raise_step_andon",
+    "redesign_options",
+    "write_closed_andons",
 ]

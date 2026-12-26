@@ -8,7 +8,7 @@ from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import change_paths_for_repo
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
-from issuesmith.gate_rules.common import _parse_allow_paths
+from issuesmith.gate_rules.common import parse_allow_paths
 from issuesmith.scope_gate import (
     ScopeMeasure,
     evaluate,
@@ -81,7 +81,7 @@ class ScopeBreadthRules:
         except Exception:
             return []
 
-        allow_paths = _parse_allow_paths(metadata)
+        allow_paths = parse_allow_paths(metadata)
         if not allow_paths:
             return []
 

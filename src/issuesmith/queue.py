@@ -35,7 +35,7 @@ from issuesmith.gate_rules.scope_coupling import (
 from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.ghdag_trigger import ghdag_trigger_command
 from issuesmith.issue_outcome import issue_outcome
-from issuesmith.milestone import _list_scope_milestone_parents, advance_milestone_chains
+from issuesmith.milestone import list_scope_milestone_parents, advance_milestone_chains
 from issuesmith.projection import issue_progress
 from issuesmith.queue_decision import (
     apply_deterministic_order_constraints,
@@ -1351,7 +1351,7 @@ def waiting_split_issues(
     required = cfg.required_labels(split.name)
     phase_lbls = set(cfg.phase_labels(split.name))
     waiting: list[int] = []
-    for item in _list_scope_milestone_parents(client):
+    for item in list_scope_milestone_parents(client):
         number = item.get("number")
         if not isinstance(number, int):
             continue
@@ -3430,4 +3430,23 @@ def required_engines() -> dict[str, str]:
     return _required_engines()
 
 
-__all__ = ["QueueStore", "QueueBlock"]
+__all__ = [
+    "QueueBlock",
+    "QueuePlan",
+    "QueueStore",
+    "apply_redispatch_labels",
+    "handler_for_failed_step",
+    "infer_redispatch_phase",
+    "issue_target_meta",
+    "main",
+    "open_pr_issue_refs",
+    "phase_deps_blocked",
+    "phase_preconditions",
+    "phase_role_map",
+    "plan",
+    "required_engines",
+    "resolve_engine",
+    "status_payload",
+    "step_before",
+    "sync_waiting_deps",
+]

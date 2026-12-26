@@ -17,7 +17,9 @@ try:
 except PackageNotFoundError:
     _PKG_VERSION = "unknown"
 
-__all__: list[str] = []
+__all__ = [
+    "serve",
+]
 
 SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
 

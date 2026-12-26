@@ -18,7 +18,7 @@ from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import change_paths_for_repo, extract_change_table_rows
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
-from issuesmith.gate_rules.common import _parse_allow_paths
+from issuesmith.gate_rules.common import parse_allow_paths
 from issuesmith.scope_gate import resolve_scope_root
 
 # Python builtins and common verbs that generate too many false-positive grep hits.
@@ -714,7 +714,7 @@ def deletion_references_for_body(body: str) -> dict[str, list[str]]:
         metadata = parse_issue_metadata(body)
     except Exception:
         return {}
-    allow_paths = _parse_allow_paths(metadata)
+    allow_paths = parse_allow_paths(metadata)
     if not allow_paths:
         return {}
     root = resolve_scope_root(metadata, cfg)
@@ -742,7 +742,7 @@ class ScopeCouplingRules:
         except Exception:
             return []
 
-        allow_paths = _parse_allow_paths(metadata)
+        allow_paths = parse_allow_paths(metadata)
         if not allow_paths:
             return []
 

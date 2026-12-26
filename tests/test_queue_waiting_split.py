@@ -68,7 +68,7 @@ def store(tmp_path, manual_cfg):
 def ready_parent(manual_cfg, monkeypatch):
     issue = _issue(42, ["issuesmith:design-done", "scope:milestone"])
     monkeypatch.setattr(
-        "issuesmith.queue._list_scope_milestone_parents",
+        "issuesmith.queue.list_scope_milestone_parents",
         lambda _client: [issue],
     )
     return issue
@@ -97,7 +97,7 @@ def test_waiting_split_in_status_and_doctor(manual_cfg, store, ready_parent):
 
 def test_waiting_split_excludes_split_ready_label(manual_cfg, store, monkeypatch):
     issue = _issue(42, ["issuesmith:design-done", "scope:milestone", "issuesmith:split-ready"])
-    monkeypatch.setattr("issuesmith.queue._list_scope_milestone_parents", lambda _c: [issue])
+    monkeypatch.setattr("issuesmith.queue.list_scope_milestone_parents", lambda _c: [issue])
     snap = store.snapshot()
     assert waiting_split_issues(SimpleNamespace(), snap, manual_cfg) == []
 
@@ -141,7 +141,7 @@ def test_waiting_split_empty_in_auto_mode(pytestconfig, tmp_path, monkeypatch, s
     monkeypatch.setattr("issuesmith.queue.get_config", _get)
     monkeypatch.setattr("issuesmith.queue.get_forge", lambda **k: SimpleNamespace())
     monkeypatch.setattr(
-        "issuesmith.queue._list_scope_milestone_parents",
+        "issuesmith.queue.list_scope_milestone_parents",
         lambda _c: [_issue(42, ["issuesmith:design-done", "scope:milestone"])],
     )
     snap = store.snapshot()

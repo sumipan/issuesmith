@@ -254,7 +254,7 @@ def _rebuild_git(
 
 def rebuild_from_p0(issue: int) -> int:
     """Delete the issue's worktree and branch (local and remote), then resume from prepare."""
-    from issuesmith.worktree import _branch_on_remote
+    from issuesmith.worktree import branch_on_remote
 
     prepare = _prepare_step()
     RBA = f"run python3 -m issuesmith resume {issue} --rebuild again"
@@ -308,7 +308,7 @@ def rebuild_from_p0(issue: int) -> int:
         return 1
 
     try:
-        on_remote = _branch_on_remote(worktree, branch)
+        on_remote = branch_on_remote(worktree, branch)
     except OSError as exc:
         fail(
             "FAILED",
@@ -686,7 +686,7 @@ def _upstream_blockers(
     return [s for s in topo if s.status not in _non_blocking]
 
 
-def _format_blockers_message(
+def format_blockers_message(
     issue: int, from_step: str, blockers: list[StepStatus]
 ) -> str:
     blocker_list = ", ".join(f"{b.step_name} ({b.status})" for b in blockers)
@@ -722,7 +722,7 @@ def _blockers_error(
     issue: int, from_step: str, blockers: list[StepStatus]
 ) -> tuple[str, str]:
     """Split the blockers text into an error message and a hint."""
-    first, *rest = _format_blockers_message(issue, from_step, blockers).split("\n")
+    first, *rest = format_blockers_message(issue, from_step, blockers).split("\n")
     return first, "; ".join(line.strip() for line in rest)
 
 
@@ -751,7 +751,7 @@ def _phase_for_handler(handler: str) -> str | None:
     return get_config().phase_for_handler(handler)
 
 
-def _downstream_steps(steps: "list[StepStatus]", from_step: str) -> "list[StepStatus]":
+def downstream_steps(steps: "list[StepStatus]", from_step: str) -> "list[StepStatus]":
     """``from_step`` and every step that (transitively) depends on it."""
     by_name = {s.step_name: s for s in steps}
     start = by_name.get(from_step)
@@ -779,7 +779,7 @@ def _clear_stale_results(steps: "list[StepStatus]", from_step: str, *, force: bo
     results (downstream steps read them) unless ``force`` also resets their done markers.
     """
     cfg = get_config()
-    for step in _downstream_steps(steps, from_step):
+    for step in downstream_steps(steps, from_step):
         if step.status == "success" and not force:
             continue
         if not step.result_path:
@@ -839,7 +839,7 @@ def _restore_running_state(issue: int, handler: str) -> None:
 def _reset_done_markers(steps: "list[StepStatus]", from_step: str) -> None:
     """``--force``: forget the success of from_step and everything downstream."""
     done_dir = get_config().paths.done_dir
-    for step in _downstream_steps(steps, from_step):
+    for step in downstream_steps(steps, from_step):
         marker = Path(done_dir) / step.uuid
         if marker.exists():
             marker.unlink()

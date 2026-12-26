@@ -95,13 +95,13 @@ def clear_check_findings(issue: int, check_step: str) -> None:
 
 
 def arm_for_resume(issue: int, steps: list, from_step: str) -> None:
-    from issuesmith.resume import _downstream_steps
+    from issuesmith.resume import downstream_steps
 
     cfg_steps = get_config().steps
     heads: list[str] = []
     findings: list[dict[str, str]] = []
     seen: set[tuple[str, str, str]] = set()
-    for step in _downstream_steps(steps, from_step):
+    for step in downstream_steps(steps, from_step):
         if step.status == "success":
             continue
         step_cfg = cfg_steps.get(step.step_name)
@@ -161,9 +161,9 @@ def reset_redo_counts(
     steps: list, from_step: str, *, downstream: Callable[[list, str], list] | None = None
 ) -> None:
     if downstream is None:
-        from issuesmith.resume import _downstream_steps
+        from issuesmith.resume import downstream_steps
 
-        walk: Callable[[list, str], list] = _downstream_steps
+        walk: Callable[[list, str], list] = downstream_steps
     else:
         walk = downstream
     redo_dir = _jobs_dir() / "redo"

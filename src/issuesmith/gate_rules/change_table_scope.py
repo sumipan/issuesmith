@@ -8,7 +8,7 @@ from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import extract_change_table_rows
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
-from issuesmith.gate_rules.common import _paths_from_metadata
+from issuesmith.gate_rules.common import paths_from_metadata
 from issuesmith.pr_scope import normalize_allow_path
 
 _RULE_ID = "change_table_scope.outside_allow_paths"
@@ -16,7 +16,7 @@ _RULE_ID = "change_table_scope.outside_allow_paths"
 
 def _normalized_allow_patterns(metadata: dict, key: str) -> list[str]:
     patterns: list[str] = []
-    for raw in _paths_from_metadata(metadata, key):
+    for raw in paths_from_metadata(metadata, key):
         try:
             patterns.append(normalize_allow_path(raw))
         except ValueError:

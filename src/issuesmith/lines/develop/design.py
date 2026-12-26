@@ -7,7 +7,8 @@ from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import VerifiedFailure
 from issuesmith.forge import get_forge
 from issuesmith.lines.develop._shared import resolve_step_id as _resolve_step_id
-from issuesmith.verbs import determine_tier, run_verified
+from issuesmith.step_tier import determine_tier
+from issuesmith.verbs import run_verified
 
 DESIGN_DONE = "DESIGN_DONE"
 DESIGN_FAILED = "DESIGN_FAILED"

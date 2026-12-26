@@ -678,7 +678,7 @@ def _enqueue_chain(
     )
 
 
-def _list_scope_milestone_parents(client: ForgePort) -> list[dict[str, Any]]:
+def list_scope_milestone_parents(client: ForgePort) -> list[dict[str, Any]]:
     """Open issues labeled with the configured milestone label (candidate chain parents)."""
     milestone = get_config().milestone_label
     if not milestone:
@@ -724,7 +724,7 @@ def _candidate_parents(
         issue = entry.get("issue")
         if isinstance(issue, int):
             candidates.add(issue)
-    for item in _list_scope_milestone_parents(client):
+    for item in list_scope_milestone_parents(client):
         number = item.get("number")
         if isinstance(number, int):
             candidates.add(number)

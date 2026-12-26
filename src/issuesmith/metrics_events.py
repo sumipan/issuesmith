@@ -166,4 +166,12 @@ def record_step_started(
         return
 
 
-__all__ = ["append_event", "record_step_started", "running_step", "serialize_violations"]
+__all__ = [
+    "append_event",
+    "metrics_sink",
+    "parent_uuid",
+    "record_step_started",
+    "running_step",
+    "serialize_violations",
+    "utc_ts",
+]

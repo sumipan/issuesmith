@@ -393,7 +393,7 @@ def github_client() -> ForgePort:
     return get_forge()
 
 
-def _branch_on_remote(worktree_dir: Path, branch: str) -> bool | None:
+def branch_on_remote(worktree_dir: Path, branch: str) -> bool | None:
     """Return whether *branch* exists on ``origin``, or ``None`` if unknown."""
     if not branch:
         return None
@@ -535,7 +535,7 @@ def ensure_base_included(
         )
         return None
 
-    on_remote = _branch_on_remote(worktree_dir, current_branch) if discard_local_only else None
+    on_remote = branch_on_remote(worktree_dir, current_branch) if discard_local_only else None
     if on_remote is False:
         subprocess.run(
             ["git", "-C", str(worktree_dir), "rebase", "--abort"],
@@ -656,8 +656,10 @@ def assert_jobs_clean(worktree_dir: Path, jobs_path: str) -> None:
 __all__ = [
     "WorktreeError",
     "assert_jobs_clean",
+    "branch_on_remote",
     "clone_if_missing",
     "ensure_base_included",
+    "fetch_base_gate_result",
     "fetch_base_or_raise",
     "fetch_base_with_retry",
     "github_client",

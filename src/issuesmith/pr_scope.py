@@ -38,7 +38,7 @@ class DerivedAllowPathsError(IssuesmithError, ValueError):
         )
 
 
-def _strip_path(path: str) -> str:
+def strip_path(path: str) -> str:
     """Strip leading ``./`` and apply ``posixpath.normpath`` (no validation)."""
     stripped = path.strip()
     while stripped.startswith("./"):
@@ -48,7 +48,7 @@ def _strip_path(path: str) -> str:
 
 def normalize_allow_path(path: str) -> str:
     """Normalize a repo-relative allow path; reject empty, ``.``, absolute or ``..`` paths (#4813)."""
-    normalized = _strip_path(path)
+    normalized = strip_path(path)
     if (
         not normalized
         or normalized == "."
@@ -131,11 +131,11 @@ def check_pr_diff_scope(
 
     # Normalize both sides before matching so ``./CHANGELOG.md`` matches
     # ``CHANGELOG.md`` (#4813). Violations keep the original diff filename.
-    allow_paths = [_strip_path(p) for p in allow_paths]
+    allow_paths = [strip_path(p) for p in allow_paths]
     by_name = _entries_by_filename(file_entries)
     violations: list[Violation] = []
     for filename in filenames:
-        name = _strip_path(filename)
+        name = strip_path(filename)
         if _is_publish_only_change(name, by_name.get(filename)):
             continue
 
@@ -469,4 +469,5 @@ __all__ = [
     "find_pr_for_branch",
     "normalize_allow_path",
     "pr_diff_lines",
+    "strip_path",
 ]
