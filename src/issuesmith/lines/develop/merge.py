@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from issuesmith import env as env_vars
-from issuesmith.config import DEFAULT_MERGE_METHOD, StepConfig, get_config
+from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.forge import get_forge
 from issuesmith.gitcmd import run_git as _git
@@ -504,7 +504,7 @@ def _resolve_unknown_merge_state(worktree: Path, base: str, branch: str) -> tupl
 
 
 def _configured_merge_method() -> str:
-    return str(getattr(get_config(), "merge_method", DEFAULT_MERGE_METHOD) or DEFAULT_MERGE_METHOD)
+    return get_config().merge_method
 
 
 def _merge_via_pr(

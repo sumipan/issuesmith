@@ -12,7 +12,8 @@ import pytest
 import yaml
 
 from issuesmith import env as env_vars
-from issuesmith.config import ConfigError, reset_config_cache
+from issuesmith.config import ConfigError, get_config, reset_config_cache
+from issuesmith.ops import rehearse as rehearse_module
 from issuesmith.ops.rehearse import rehearse_check_steps
 
 _REVIEW = {
@@ -186,3 +187,44 @@ def test_review_gate_without_review_config_is_rejected_by_config(write_config):
     with pytest.raises(ConfigError) as info:
         rehearse_check_steps(path)
     assert "review" in info.value.message
+
+
+def _two_configs(write_config, tmp_path, monkeypatch):
+    """Return (path_a, path_b); env points at A, A has no check_of step, B has one."""
+    path_a = write_config({})
+    a = tmp_path / "a.yaml"
+    a.write_text(path_a.read_text(encoding="utf-8"), encoding="utf-8")
+    path_b = write_config({"chk": {"module": "x.y", "check_of": "work", "requires": ["pr_scope"]}})
+    b = tmp_path / "b.yaml"
+    b.write_text(path_b.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv(env_vars.CONFIG, str(a))
+    reset_config_cache()
+    return a, b
+
+
+def test_steps_come_from_config_path_not_ambient_env(write_config, tmp_path, monkeypatch):
+    a, b = _two_configs(write_config, tmp_path, monkeypatch)
+    results = rehearse_check_steps(b)
+    assert [(r.step_id, r.scenario) for r in results] == [("chk", "pass"), ("chk", "fail")]
+    assert rehearse_check_steps(a) == ()
+
+
+def test_config_cache_restored_after_success(write_config, tmp_path, monkeypatch):
+    a, b = _two_configs(write_config, tmp_path, monkeypatch)
+    cfg_a = get_config()
+    assert "chk" not in cfg_a.steps
+    assert rehearse_check_steps(b)
+    assert get_config() is cfg_a
+
+
+def test_config_cache_restored_after_raise(write_config, tmp_path, monkeypatch):
+    a, b = _two_configs(write_config, tmp_path, monkeypatch)
+    cfg_a = get_config()
+
+    def boom(*args, **kwargs):
+        raise KeyError("boom")
+
+    monkeypatch.setattr(rehearse_module, "_init_repo", boom)
+    with pytest.raises(KeyError):
+        rehearse_check_steps(b)
+    assert get_config() is cfg_a

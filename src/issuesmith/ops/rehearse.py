@@ -18,7 +18,13 @@ from ghdag.forge import get_forge
 
 from issuesmith import env as env_vars
 from issuesmith.andon import AndonRecord, list_open
-from issuesmith.config import StepConfig, get_config, load_config, reset_config_cache
+from issuesmith.config import (
+    IssuesmithConfig,
+    StepConfig,
+    get_config,
+    isolated_config_cache,
+    load_config,
+)
 from issuesmith.engine import scripted_replies
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules.ac_complete_rules import get_unchecked_count
@@ -76,8 +82,7 @@ class ScenarioResult:
     detail: str
 
 
-def _check_of_step_ids() -> tuple[str, ...]:
-    cfg = get_config()
+def _check_of_step_ids(cfg: IssuesmithConfig) -> tuple[str, ...]:
     return tuple(step_id for step_id, conf in cfg.steps.items() if conf.check_of)
 
 
@@ -264,12 +269,8 @@ def _env_overlay(
     }
     if config_path is not None:
         values[env_vars.CONFIG] = str(config_path)
-    try:
-        with env_vars.scoped(values):
-            reset_config_cache()
-            yield
-    finally:
-        reset_config_cache()
+    with env_vars.scoped(values), isolated_config_cache():
+        yield
 
 
 def _run_scenario(
@@ -354,10 +355,7 @@ def _run_scenario(
 
 def rehearse_check_steps(config_path: Path | None) -> tuple[ScenarioResult, ...]:
     """Evaluate PASS/FAIL scenarios for each configured check_of step."""
-    reset_config_cache()
-    load_config(config_path)
-    reset_config_cache()
-    targets = _check_of_step_ids()
+    targets = _check_of_step_ids(load_config(config_path))
     if not targets:
         return ()
 

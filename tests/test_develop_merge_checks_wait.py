@@ -433,3 +433,22 @@ def test_failed_pr_creation_raises_andon(setup):
         pulls.chmod(0o700)
 
     assert result.andon.rule_id == "merge.pr_create_failed"
+
+
+class _RecordingClient:
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def pr_merge(self, pr, **kwargs) -> None:
+        self.calls.append({"pr": pr, **kwargs})
+
+
+def test_merge_pr_without_method_uses_configured_merge_method(setup):
+    from issuesmith.verbs.merge import merge_pr
+
+    edit_config(setup.tmp_config, merge_method="squash")
+    client = _RecordingClient()
+    merge_pr(client, REPO, 7)
+    assert client.calls[0]["method"] == "squash"
+    merge_pr(client, REPO, 7, method="rebase")
+    assert client.calls[1]["method"] == "rebase"

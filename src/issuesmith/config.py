@@ -10,7 +10,8 @@ import math
 import re
 import shlex
 import warnings
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Mapping, get_args
@@ -747,6 +748,18 @@ def reset_config_cache() -> None:
     """Clear the get_config() cache (for tests)."""
     global _cached
     _cached = None
+
+
+@contextmanager
+def isolated_config_cache() -> Iterator[None]:
+    """Run with an empty ``get_config()`` cache; restore the previous one on exit."""
+    global _cached
+    saved = _cached
+    _cached = None
+    try:
+        yield
+    finally:
+        _cached = saved
 
 
 def get_config() -> IssuesmithConfig:
@@ -2334,4 +2347,22 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     return cfg
 
 
-__all__ = ["get_config", "load_config", "IssuesmithConfig"]
+__all__ = [
+    "AndonDiagnoseConfig",
+    "ApiBrakeConfig",
+    "ConfigError",
+    "IssuesmithConfig",
+    "MainHealthConfig",
+    "MilestoneChainConfig",
+    "ObserveConfig",
+    "PhaseConfig",
+    "ReviewConfig",
+    "ScopeGateConfig",
+    "ScopeSizeConfig",
+    "StepConfig",
+    "TierConfig",
+    "current_config_path",
+    "get_config",
+    "isolated_config_cache",
+    "load_config",
+]

@@ -1179,20 +1179,17 @@ def _rehearse_results_dict(results: Sequence[Any]) -> dict[str, Any]:
 
 
 def rehearse_check_steps_payload(config: str | None = None) -> dict[str, Any]:
-    from issuesmith.config import ConfigError, reset_config_cache
+    from issuesmith.config import ConfigError
     from issuesmith.ops import rehearse as rehearse_mod
 
     # Rehearsal mutates the environment; restore it exactly so a long-lived server is unchanged.
     try:
-        try:
-            with env_vars.snapshot():
-                results = rehearse_mod.rehearse_check_steps(Path(config) if config else None)
-        except ConfigError:
-            raise
-        except Exception as exc:
-            raise IssuesmithError(f"rehearse check-steps failed: {exc}", code="FAILED") from exc
-    finally:
-        reset_config_cache()
+        with env_vars.snapshot():
+            results = rehearse_mod.rehearse_check_steps(Path(config) if config else None)
+    except ConfigError:
+        raise
+    except Exception as exc:
+        raise IssuesmithError(f"rehearse check-steps failed: {exc}", code="FAILED") from exc
     return _rehearse_results_dict(results)
 
 

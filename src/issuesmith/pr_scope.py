@@ -12,7 +12,7 @@ from typing import Sequence
 
 from ghdag.forge import ForgePort
 
-from issuesmith.config import DEFAULT_FORBIDDEN_PR_PATHS, get_config
+from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.errors import IssuesmithError
 from issuesmith.forge_api import api_request
@@ -459,7 +459,6 @@ def check_pr_scope_with_derived(
 
 
 __all__ = [
-    "DEFAULT_FORBIDDEN_PR_PATHS",
     "DIFF_LINES_FALLBACK",
     "DerivedAllowPathsError",
     "allow_paths_from_issue_body",

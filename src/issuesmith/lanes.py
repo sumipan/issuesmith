@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 from ghdag.forge import ForgePort
 from ghdag.io import atomic_write_text
 
-from issuesmith.config import ConfigError, IssuesmithConfig, _as_int
+from issuesmith.config import ConfigError, IssuesmithConfig
 from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue import phase_preconditions
 from issuesmith.queue_store import QueueSnapshot, in_flight_by_engine
@@ -73,11 +73,31 @@ class IssueView:
     state: str = "open"
 
 
+def _ledger_int(value: Any, key_path: str) -> int:
+    if isinstance(value, bool):
+        raise ConfigError(
+            f"{key_path} must be an integer",
+            hint=f"expected integer, got bool: {value!r}",
+        )
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isdigit():
+            return int(stripped, 10)
+        if stripped.startswith("-") and stripped[1:].isdigit():
+            return int(stripped, 10)
+    raise ConfigError(
+        f"{key_path} must be an integer",
+        hint=f"expected integer, got {type(value).__name__}: {value!r}",
+    )
+
+
 def _normalize_workflow_issue_list(name: str, values: list[Any]) -> list[int]:
     seen: set[int] = set()
     out: list[int] = []
     for index, item in enumerate(values):
-        number = _as_int(item, f"workflows.{name}[{index}]")
+        number = _ledger_int(item, f"workflows.{name}[{index}]")
         if number <= 0 or number in seen:
             continue
         seen.add(number)
@@ -186,14 +206,14 @@ def _int_list(raw: Mapping[str, Any], key: str) -> list[int]:
             f"{key} must be a list of integers",
             hint=f"expected list, got {type(value).__name__}: {value!r}",
         )
-    return [_as_int(x, f"{key}[{i}]") for i, x in enumerate(value)]
+    return [_ledger_int(x, f"{key}[{i}]") for i, x in enumerate(value)]
 
 
 def _int_value(raw: Mapping[str, Any], key: str, default: int) -> int:
     value = raw.get(key)
     if value is None:
         return default
-    return _as_int(value, key)
+    return _ledger_int(value, key)
 
 
 def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
@@ -233,7 +253,7 @@ def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
                 f"lanes.{name} must be a list of integers",
                 hint=f"expected list, got {type(nums).__name__}: {nums!r}",
             )
-        lanes[str(name)] = [_as_int(x, f"lanes.{name}[{i}]") for i, x in enumerate(nums)]
+        lanes[str(name)] = [_ledger_int(x, f"lanes.{name}[{i}]") for i, x in enumerate(nums)]
     default_workflow = str(raw.get("default_workflow") or "").strip() or "issuesmith"
     workflows = _load_workflows(raw)
     _validate_workflow_ownership(default_workflow, workflows)

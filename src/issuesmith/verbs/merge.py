@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ghdag.forge import ForgePort
 
-from issuesmith.config import DEFAULT_MERGE_METHOD
+from issuesmith.config import get_config
 from issuesmith.merge import find_pr as _find_pr_result
 from issuesmith.merge import get_merge_state as _get_merge_state_result
 
@@ -43,9 +43,11 @@ def merge_pr(
     pr: int,
     *,
     delete_branch: bool = True,
-    method: str = DEFAULT_MERGE_METHOD,
+    method: str | None = None,
 ) -> None:
-    """Merge PR *pr* in *repo* using *method*."""
+    """Merge PR *pr* in *repo* using *method* (default: configured ``merge_method``)."""
+    if method is None:
+        method = get_config().merge_method
     client.pr_merge(pr, method=method, delete_branch=delete_branch, repo=repo or None)
 
 
