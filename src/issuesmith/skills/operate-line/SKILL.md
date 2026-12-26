@@ -5,12 +5,22 @@ description: Read queue and Issue state and choose the next action when work is 
 
 # Operate the production line
 
-Observe with commands; let their JSON/text answer what is blocked and what you may do. Default: read and report. Answer an andon only when your operator allows it **and** `issuesmith andon list --json` shows `actions[].agent_may_answer` true for that action—then use `issuesmith andon answer <andon_id> <action> --by agent`.
+Observe with commands; let their JSON/text answer what is blocked and what you may do. Default: read and report. Answer an andon only when your operator allows it **and** `issuesmith andon list --json` (MCP: `issuesmith_andon_list`) shows `actions[].agent_may_answer` true for that action—then use `issuesmith andon answer <andon_id> <action> --by agent` (MCP: `issuesmith_andon_answer`, which accepts only actions with `agent_may_answer` true).
+
+Where a step names an MCP tool, an agent that has only MCP uses the tool; it returns the same JSON as the command. Tools that change state act on the real queue and forge.
+
+## Read first
+
+Before changing anything, read the queue status (`issuesmith queue status --json`, MCP `issuesmith_queue_status`) and the open andons (`issuesmith andon list --json`, MCP `issuesmith_andon_list`). Choose the action from what they say.
+
+## What has no MCP tool
+
+Operations that are one-off or cannot be undone have no MCP tool; a person runs them with the CLI. Examples: `queue migrate`, `labels reset`, `milestone consolidate`, `convert-to-milestone`, `engine switch`, `engine clear`. The `reason` column of `OPERATIONS` in `src/issuesmith/operations.py` gives the reason for each; do not copy the list here. If one of them is needed, report it and stop.
 
 ## Read state
 
-- `issuesmith queue status --json` — `in_flight`, `plan[]` (`decision`, `reason`, `detail` = why dispatch skipped), `wait_reasons[]` (`wait_reason`, `wait_label`, `idle_remaining_minutes`), `blocks`
-- `issuesmith milestone status <parent> [--json]` — milestone parents
+- `issuesmith queue status --json` (MCP: `issuesmith_queue_status`) — `in_flight`, `plan[]` (`decision`, `reason`, `detail` = why dispatch skipped), `wait_reasons[]` (`wait_reason`, `wait_label`, `idle_remaining_minutes`), `blocks`
+- `issuesmith milestone status <parent> [--json]` (MCP: `issuesmith_milestone_status`) — milestone parents
 - Issue labels — `<phase>-ready` → `<phase>-running` → `<phase>-done`; andon kinds appear as `andon-<kind>`
 
 ## Label → next move
@@ -28,6 +38,16 @@ Observe with commands; let their JSON/text answer what is blocked and what you m
 issuesmith andon list --json    # add --all for answered items
 ```
 
+MCP: `issuesmith_andon_list`.
+
+Before answering, read the diagnosis:
+
+```bash
+issuesmith andon diagnose --json
+```
+
+MCP: `issuesmith_andon_diagnose` without `apply`. Read-only use only; do not apply a fix before you have read the diagnosis.
+
 **Kinds**: `decision` (human judgment), `blocked` (preconditions), `broken` (step failed).
 
 **Options** (action strings): `resume`, `resume_from_<step>`, `widen:<files>`, `redesign`, `split`, `reject`, `design_changed`, `premise_confirmed`.
@@ -43,6 +63,8 @@ Read each item's `cause`, `fix_kinds`, and `actions[]` before answering.
 issuesmith andon answer <andon_id> <action> [--by human|agent]
 ```
 
+MCP: `issuesmith_andon_answer` (recorded as `agent`; only actions with `agent_may_answer` true).
+
 If the chosen action would resume from a step while an upstream step has not succeeded, the CLI refuses the answer (non-zero exit, prints valid alternatives) and leaves the andon open. In that case `actions[]` from `andon list --json` names `resume_from_<root failed step>` instead of the blocked target.
 
 A `repair_limit` andon on `verify` or `review` has two sources: the check step's own limit (`run_check`: no progress for `repair.max` attempts, or `repair.max` plus the initial blocking violations in total) and ghdag's `redo.max` in the workflow (summary `requires evaluation failed after redo limit in step <step>`). Each attempt is a separate ghdag task with its own result file, so read the `issuesmith-redo` sections of the attempts to see how the violations changed.
@@ -57,16 +79,20 @@ The exception is cause `review_failed` (the review still rejects after the last 
 - New generation: `issuesmith resume N --phase <phase>`
 - Rebuild the worktree after a design change: `issuesmith resume N --rebuild`
 
+MCP: `issuesmith_resume` takes `from_step` or `phase` and never forces or rebuilds; `--force` and `--rebuild` are CLI only. For a milestone parent use `issuesmith_milestone_resume`.
+
 ## Engines
 
 ```bash
 issuesmith engine show [--json]
 issuesmith engine check [--json]
-issuesmith engine switch {design|implementation} <engine> [--model …]
+issuesmith engine switch {design|implementation|review} <engine> [--model …]
 issuesmith engine clear <engine> [--kind budget|failure|manual|drain]
 ```
 
-Never edit engine state files by hand. When `queue status` `plan[].detail` mentions a paused engine, use `engine show` then `clear` or `switch`.
+MCP: `issuesmith_engine_show`, `issuesmith_engine_check`. `engine switch` and `engine clear` have no MCP tool; a person runs them.
+
+Never edit engine state files by hand. When `queue status` `plan[].detail` mentions a paused engine, read `engine show`, then ask a person to run `clear` or `switch`.
 
 ## Queue maintenance
 
@@ -77,19 +103,23 @@ issuesmith queue release --issue N
 issuesmith queue migrate [--dry-run]
 ```
 
+MCP: `issuesmith_queue_unblock` (needs `kind` or `scope`), `issuesmith_queue_dequeue` (needs a non-empty `reason`), `issuesmith_queue_release`, `issuesmith_queue_doctor`. `queue migrate` has no MCP tool.
+
 Read `queue status` reasons before any of these. Run `queue migrate` when a queue command fails with `CONFIG_ERROR` naming legacy keys.
 
 ## Other commands
 
 - `issuesmith convert-to-milestone N [--dry-run]` — turn a single Issue into a milestone parent
-- `issuesmith doctor --json` — environment and config checks
+- `issuesmith doctor --json` (MCP: `issuesmith_doctor`) — environment and config checks
 
 ## Enqueue (when labels allow)
 
 ```bash
-issuesmith queue enqueue --issue N --phase {draft|sub|develop} \
+issuesmith queue enqueue --issue N --phase <phase> \
   --source <source> --actor-kind {human|automation} \
   --priority {high|normal|low} --requested-by <name>
 ```
+
+MCP: `issuesmith_queue_enqueue` always enqueues as automation and never forces. Take `<phase>` from `issuesmith config show` → `phases` (MCP `issuesmith_config_show`).
 
 One enqueue per invocation; do not poll for completion.

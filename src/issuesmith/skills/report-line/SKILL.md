@@ -5,19 +5,19 @@ description: Read line-wide state and report only what needs human attention. Us
 
 # Report the production line
 
-Read the line end to end; report only what needs a human. Change nothing—no andon answers, enqueue, label edits, or file writes. You may name a next step; do not run it. For operations, use the operate-line skill (by name); do not copy its command tables or label→action matrix here.
+Read the line end to end; report only what needs a human. Read before you say anything: use the commands below first. Change nothing—no andon answers, enqueue, label edits, or file writes. You may name a next step; do not run it. For operations, use the operate-line skill (by name); do not copy its command tables or label→action matrix here.
 
 ## What to read
 
 Use `--json` on every command below. Keys are those observed in live output on your issuesmith version; do not invent fields.
 
-- `issuesmith andon list --json` — unanswered andons only (do not pass `--all`). Each item: `issue`, `kind`, `summary`, `cause`, `actions[].action`
-- `issuesmith queue status --json` — `blocks[]` (`scope`, `kind`, `reason`), `stopped`, `in_flight`, `plan[]` (`decision`, `reason`, `detail`)
-- `issuesmith lanes check --json` — only when a lane ledger is configured (`paths.lanes`). If lanes are unset and the command errors, skip this item. Read `escalations[]` (`kind`, `summary`), `lane_status`, `halt`, `api_low`. Do not pass `--apply` or `--out`
-- When the caller asks for period numbers: `issuesmith metrics rework --since <YYYY-MM-DD> --json`, `issuesmith metrics leadtime --since <YYYY-MM-DD> --json`
-- Engine pauses: do not run `issuesmith engine …` here. If `queue status` `plan[].detail` mentions a paused engine, quote that text; use operate-line for engine commands
+- `issuesmith andon list --json` (MCP: `issuesmith_andon_list`) — unanswered andons only (do not pass `--all`). Each item: `issue`, `kind`, `summary`, `cause`, `actions[].action`
+- `issuesmith queue status --json` (MCP: `issuesmith_queue_status`) — `blocks[]` (`scope`, `kind`, `reason`), `stopped`, `in_flight`, `plan[]` (`decision`, `reason`, `detail`)
+- `issuesmith lanes check --json` (MCP: `issuesmith_lanes_check`) — only when a lane ledger is configured (`paths.lanes`). If lanes are unset and the command errors, skip this item. Read `escalations[]` (`kind`, `summary`), `lane_status`, `halt`, `api_low`. Do not pass `--apply` or `--out`
+- When the caller asks for period numbers: `issuesmith metrics rework --since <YYYY-MM-DD> --json` (MCP: `issuesmith_metrics_rework`), `issuesmith metrics leadtime --since <YYYY-MM-DD> --json` (MCP: `issuesmith_metrics_leadtime`)
+- Engine pauses: do not run the engine commands here. If `queue status` `plan[].detail` mentions a paused engine, quote that text; use operate-line for engine commands
 
-Do not run state-changing commands: `issuesmith andon answer`, `issuesmith queue enqueue`, `issuesmith lanes check --apply`, `issuesmith lanes check --out`, or manual label changes.
+Do not run state-changing commands or tools: `issuesmith andon answer` (`issuesmith_andon_answer`), `issuesmith queue enqueue` (`issuesmith_queue_enqueue`), the `--apply` and `--out` options of `lanes check`, or manual label changes.
 
 ## Report order
 

@@ -7,7 +7,7 @@ description: Write Issues the production line accepts and enqueue them. Use when
 
 Covers drafting through a single enqueue. Read command output for which gates apply and what the queue will do—do not copy gate names, step order, or label rules into this file.
 
-Section titles follow the host language pack. Default English headings include **Background**, **Dependencies**, **Design**, **Changed Files**, **Acceptance Criteria**, **Milestone**, **Sub-issue Plan**, **Migration Steps**, and **Impact Survey**. Confirm live names with `issuesmith config show` (`language.sections`, `language.no_deps_word`, `language.sub_plan_columns`, `language.change_table_columns`).
+Section titles follow the host language pack. Default English headings include **Background**, **Dependencies**, **Design**, **Changed Files**, **Acceptance Criteria**, **Milestone**, **Sub-issue Plan**, **Migration Steps**, and **Impact Survey**. Confirm live names with `issuesmith config show` (MCP: `issuesmith_config_show`) (`language.sections`, `language.no_deps_word`, `language.sub_plan_columns`, `language.change_table_columns`).
 
 ## Issue kind
 
@@ -50,9 +50,11 @@ Always pass `--body-file` when the body contains code fences. For `issuesmith gh
 ## Enqueue
 
 ```bash
-issuesmith queue enqueue --issue N --phase {draft|sub|develop} \
+issuesmith queue enqueue --issue N --phase <phase> \
   --source <source> --actor-kind {human|automation} \
   --priority {high|normal|low} --requested-by <name>
 ```
+
+MCP: `issuesmith_queue_enqueue`. The tool always enqueues as automation and never forces. Take `<phase>` from `issuesmith config show` → `phases` (MCP `issuesmith_config_show`); the accepted names come from `phases[].name` in the config, so this file lists none.
 
 Do not add or remove `issuesmith:*` labels manually. After one enqueue, stop—use the operate-line skill to observe progress later.

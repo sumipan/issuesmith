@@ -34,8 +34,11 @@ state acts on the real queue and forge, like the CLI. issuesmith_andon_answer ac
 an action an agent may take; a person answers the others with `issuesmith andon answer`.
 Enqueue is always as automation and never forced; resume takes a step or a phase and never
 forces or rebuilds. Steps that run inside the line, timers, one-off migrations and engine
-switches have no tool; use the CLI. For what to read and how to report, follow
-skills/report-line in this repository.
+switches have no tool; use the CLI. Three skills say how to use issuesmith: file-issue
+(draft and enqueue an Issue), operate-line (read state and choose the next action) and
+report-line (read state and report what needs a person). They ship inside the installed
+package at issuesmith/skills/<name>/SKILL.md, and in a source checkout at
+src/issuesmith/skills/<name>/SKILL.md.
 """
 
 _ARG_SCHEMAS: dict[str, dict[str, Any]] = {

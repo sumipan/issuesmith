@@ -66,7 +66,7 @@ python3 -m ghdag watch workflows/develop --exec-jsonl jobs/exec.jsonl
 python3 -m ghdag run jobs/exec.jsonl --hooks issuesmith.lines.develop.hooks
 ```
 
-Custom steps are described in [Protocols and extension points](#protocols-and-extension-points). Agent entry points: [llms.txt](./llms.txt), `issuesmith mcp` ([MCP tools](#mcp-tools)), and the skills [file-issue](skills/file-issue/SKILL.md), [operate-line](skills/operate-line/SKILL.md) and [report-line](skills/report-line/SKILL.md).
+Custom steps are described in [Protocols and extension points](#protocols-and-extension-points). Agent entry points: [llms.txt](./llms.txt), `issuesmith mcp` ([MCP tools](#mcp-tools)), and the skills [file-issue](src/issuesmith/skills/file-issue/SKILL.md), [operate-line](src/issuesmith/skills/operate-line/SKILL.md) and [report-line](src/issuesmith/skills/report-line/SKILL.md). Installed users find the skills at `issuesmith/skills/<name>/SKILL.md` inside the package.
 
 ## Concepts
 

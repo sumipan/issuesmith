@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - A `repair_limit` andon with cause `review_failed` no longer has a default resume. `andon answer` lists its resumes with `source: repeated`, and `fix_kinds` recommends `edit_issue` first.
+- The three skills (`file-issue`, `operate-line`, `report-line`) moved into the package and ship at `issuesmith/skills/<name>/SKILL.md` (source checkout: `src/issuesmith/skills/<name>/SKILL.md`). They now name the MCP tool next to each command, no longer list `--phase` or `engine switch` choices that drifted from the CLI, and the MCP instructions name all three. A convention test checks the tool and command names in the skills.
 
 ### Fixed
 
