@@ -457,7 +457,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith` | Package root for the ghdag workflow tools. |
 | `issuesmith.__main__` | Entry point for `python3 -m issuesmith`. |
 | `issuesmith.ac_contract` | Extract and run the acceptance-criteria YAML contract (`paths_must_exist` and the other keys). |
-| `issuesmith.andon` | `AndonRecord`, `AndonSink`, `ResumeBlockedError`, `answer`, `answer_if_open`, `apply_auto_answers`, `diagnosis_signature`, `from_comment`, `iter_open_andon_issues`, `list_open`, `list_open_records`, `note`, `plan_auto_answers`, `raise_andon`, `raise_step_andon`, `redesign_options`, `write_closed_andons` |
+| `issuesmith.andon` | Typed stop-the-line signals posted as Issue comment yaml blocks; the posted record class is `AndonRecord`. |
 | `issuesmith.body_editor` | Utilities for deterministically editing H2 sections of an Issue body. |
 | `issuesmith.branch_reuse` | Locate and record reusable branches from earlier generations. |
 | `issuesmith.cli` | Unified CLI behind `python3 -m issuesmith <subcommand>`. |
@@ -551,7 +551,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.preconditions` | Config-driven phase advance predicates. |
 | `issuesmith.preexisting_failures` | Stdout blocks and JSONL records for tests failing on the base branch. |
 | `issuesmith.projection` | Pure label projection: issue state to managed label set. |
-| `issuesmith.queue` | `QueueBlock`, `QueuePlan`, `QueueStore`, `apply_redispatch_labels`, `handler_for_failed_step`, `infer_redispatch_phase`, `issue_target_meta`, `main`, `open_pr_issue_refs`, `phase_deps_blocked`, `phase_preconditions`, `phase_role_map`, `plan`, `required_engines`, `resolve_engine`, `status_payload`, `step_before`, `sync_waiting_deps` |
+| `issuesmith.queue` | Queue CLI: enqueue, triage and dispatch. |
 | `issuesmith.queue_decision` | Deterministic gates and ordering for issuesmith queue. |
 | `issuesmith.queue_store` | Queue store: JSONL requests, state and exclusive lock. |
 | `issuesmith.quota_gate` | GitHub API rate-limit brake. |
