@@ -5,6 +5,12 @@ setup:
   path: [.venv/bin]
 lint:
   command: [sh, -c, "ruff check src/ && lint-imports && mypy src/issuesmith/"]
+# Differences from CI that remain, kept to make the stage fast:
+# - only the affected tests run (plus one collection of the whole suite),
+#   in one environment;
+# - CI runs the whole suite on each Python version in its matrix, with
+#   coverage, and against the lowest supported ghdag (lowest-ghdag job);
+# - the stage passes --assert=plain, and CI does not.
 test:
   command:
     [python3, .issuesmith/affected_tests.py, -q, --junitxml=.issuesmith/junit.xml, -o, junit_family=xunit1]

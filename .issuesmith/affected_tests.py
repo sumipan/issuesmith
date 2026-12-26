@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -218,8 +219,20 @@ def _junit_path_from_argv(argv: list[str]) -> Path | None:
     return None
 
 
+def pytest_script() -> str | None:
+    """Return the pytest console script next to the running interpreter."""
+    return shutil.which("pytest", path=str(Path(sys.executable).parent))
+
+
 def run_pytest(args: list[str]) -> int:
-    cmd = [sys.executable, "-m", "pytest", "--assert=plain", *args]
+    script = pytest_script()
+    if script is None:
+        print(
+            f"affected tests: pytest console script not found next to {sys.executable}",
+            file=sys.stderr,
+        )
+        return 2
+    cmd = [script, "--assert=plain", *args]
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     try:
         proc = subprocess.run(cmd, timeout=TIMEOUT_SECONDS, env=env)
@@ -251,6 +264,10 @@ def main(argv: list[str]) -> int:
             )
             return 2
         selected = select_tests(root, changed)
+        # Collect the whole suite as CI does, so errors in unselected files show.
+        collect_rc = run_pytest(["--collect-only", *argv])
+        if collect_rc not in (0, 5):
+            return collect_rc
     if not selected:
         junit = _junit_path_from_argv(argv)
         if junit is not None:
