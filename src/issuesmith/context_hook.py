@@ -37,7 +37,7 @@ from issuesmith.branch_reuse import is_base_recorded as _is_base_recorded
 from issuesmith.branch_reuse import previous_commits as _prev_commits
 from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
-from issuesmith.errors import IssuesmithError
+from issuesmith.errors import InvalidValueError, IssuesmithError
 
 logger = logging.getLogger(__name__)
 
@@ -388,6 +388,17 @@ def _raise_metadata_andon(
         )
 
 
+_METADATA_SHAPE_HINT = (
+    "start the Issue body with a fenced yaml block that holds a mapping, "
+    "for example:\n"
+    "```yaml\n"
+    "target_repo: owner/repo\n"
+    "base_branch: main\n"
+    "allow_paths: [src/**]\n"
+    "```"
+)
+
+
 def parse_issue_metadata(body: str) -> dict:
     """Extract and return the YAML metadata from the leading ```yaml ... ``` block of an Issue body.
 
@@ -396,23 +407,30 @@ def parse_issue_metadata(body: str) -> dict:
     the metadata is read only when the first code block starts with ```yaml.
 
     Raises:
-        ValueError: no code block / first block is not yaml / YAML is empty /
-            the parse result is not a dict (list / scalar etc.)
+        InvalidValueError: no code block / first block is not yaml / YAML is empty /
+            the parse result is not a dict (list / scalar etc.). It is still a
+            ValueError, has the code INVALID_VALUE and carries a hint.
     """
     m = re.search(r"^```(\w*)\n(.*?)\n```", body, re.DOTALL | re.MULTILINE)
     if not m:
-        raise ValueError("Issue body has no code block")
+        raise InvalidValueError(
+            "Issue body has no code block", hint=_METADATA_SHAPE_HINT
+        )
     lang, raw = m.group(1), m.group(2)
     if lang != "yaml":
-        raise ValueError(
-            f"leading code block of the Issue body is not yaml (lang={lang!r})"
+        raise InvalidValueError(
+            f"leading code block of the Issue body is not yaml (lang={lang!r})",
+            hint=_METADATA_SHAPE_HINT,
         )
     result = yaml.safe_load(raw)
     if result is None:
-        raise ValueError("YAML metadata block of the Issue body is empty")
+        raise InvalidValueError(
+            "YAML metadata block of the Issue body is empty", hint=_METADATA_SHAPE_HINT
+        )
     if not isinstance(result, dict):
-        raise ValueError(
-            f"YAML metadata of the Issue body must be a dict (got {type(result).__name__})"
+        raise InvalidValueError(
+            f"YAML metadata of the Issue body must be a dict (got {type(result).__name__})",
+            hint=_METADATA_SHAPE_HINT,
         )
     return result
 

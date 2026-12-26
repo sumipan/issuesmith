@@ -450,17 +450,35 @@ class StepResult:
 
     def __post_init__(self) -> None:
         if self.status not in ("done", "retry", "andon"):
-            raise ValueError(f"invalid status {self.status!r}")
+            raise InvalidValueError(
+                f"invalid status {self.status!r}",
+                hint='status must be "done", "retry" or "andon"; build the result with StepResult.done(), StepResult.from_andon(andon), or StepResult(status="retry", retry=RetrySignal(...))',
+            )
         if self.retry is not None and self.status != "retry":
-            raise ValueError(f"retry set but status is {self.status!r}")
+            raise InvalidValueError(
+                f"retry set but status is {self.status!r}",
+                hint='pass status="retry" together with a RetrySignal: StepResult(status="retry", retry=RetrySignal(...))',
+            )
         if self.status == "retry" and self.retry is None:
-            raise ValueError(f"status is {self.status!r} but retry is not set")
+            raise InvalidValueError(
+                f"status is {self.status!r} but retry is not set",
+                hint='pass status="retry" together with a RetrySignal: StepResult(status="retry", retry=RetrySignal(...))',
+            )
         if self.andon is not None and self.status != "andon":
-            raise ValueError(f"andon set but status is {self.status!r}")
+            raise InvalidValueError(
+                f"andon set but status is {self.status!r}",
+                hint='build the result with StepResult.from_andon(andon)',
+            )
         if self.status == "andon" and self.andon is None:
-            raise ValueError(f"status is {self.status!r} but andon is not set")
+            raise InvalidValueError(
+                f"status is {self.status!r} but andon is not set",
+                hint='build the result with StepResult.from_andon(andon)',
+            )
         if self.markers and self.status != "done":
-            raise ValueError(f"markers set but status is {self.status!r}")
+            raise InvalidValueError(
+                f"markers set but status is {self.status!r}",
+                hint='markers are only allowed on done results; use StepResult.done(markers)',
+            )
 
     @classmethod
     def done(cls, markers: Iterable[str] = ()) -> StepResult:

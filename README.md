@@ -402,7 +402,7 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 | `GateBuildError` | `issuesmith.gates` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | A gate cannot be built from its `GateBuildContext` |
 | `GateMaterializationError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | The temporary `origin/<base>` worktree for gate checks could not be created |
 | `GrepError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | `git grep` for `greps_must_be_empty` failed with a non-zero exit other than 1 (no matches) |
-| `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | A user-facing input or CLI argument value is invalid; malformed metadata or `targets` in an Issue body |
+| `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | A user-facing input or CLI argument value is invalid; malformed metadata or `targets` in an Issue body; an invalid `StepResult` combination of `status`, `retry`, `andon` and `markers`; a missing or malformed leading yaml metadata block |
 | `IssuesmithError` | `issuesmith.errors` | `GhdagError` | `FAILED` | CLI or runtime failure with a structured `code`, `message` and optional `hint`; a `code=` argument overrides the default |
 | `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | Label projection failed after `project_issue(..., raise_on_error=True)` |
 | `LabelWriteForbidden` | `issuesmith.contract` | `IssuesmithError, RuntimeError` | `CONFLICT` | A step wrote labels while `label_write_guard` is `enforce` |
