@@ -84,11 +84,74 @@ jobs:
       - name: Pytest
         run: pytest -q || test $? -eq 5
 
+  lowest-deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Read runtime dependency bounds from pyproject.toml
+        id: bounds
+        run: |
+          python -c "
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          data = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))
+          deps = data['project'].get('dependencies', [])
+          if not deps:
+              raise SystemExit('project.dependencies is empty')
+          lines = []
+          for dep in deps:
+              m = re.fullmatch(r'([A-Za-z0-9._-]+)>=([0-9][0-9A-Za-z.]*)', dep)
+              if not m:
+                  raise SystemExit(f'dependency {dep!r} does not match name>=version')
+              lines.append(f'{m.group(1)}=={m.group(2)}')
+          out_path = Path(os.environ['RUNNER_TEMP']) / 'lowest-deps.txt'
+          out_path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write(f'file={out_path}\n')
+          "
+
+      - name: Install ghdag from main
+        run: pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@main"
+
+      - name: Install package at the lower bounds
+        run: pip install -e ".[dev]" -r "${{ steps.bounds.outputs.file }}"
+
+      - name: Verify installed versions match the bounds
+        run: |
+          python -c "
+          import importlib.metadata as md
+          import sys
+          from pathlib import Path
+
+          bad = False
+          for line in Path(sys.argv[1]).read_text(encoding='utf-8').splitlines():
+              name, bound = line.split('==')
+              installed = md.version(name)
+              if installed != bound:
+                  print(f'installed {name} {installed} != bound {bound}')
+                  bad = True
+          raise SystemExit(1 if bad else 0)
+          " "${{ steps.bounds.outputs.file }}"
+
+      - name: Mypy
+        run: mypy src/issuesmith/
+
+      - name: Pytest
+        run: pytest -q || test $? -eq 5
+
   ok:
     name: ok
-    needs: [lint-and-test, lowest-ghdag]
+    needs: [lint-and-test, lowest-ghdag, lowest-deps]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Aggregate job results
-        run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.lint-and-test.result == 'success' && (needs.lowest-ghdag.result == 'success' || (needs.lowest-ghdag.result == 'skipped' && github.event_name == 'pull_request')) }}" = "true"
+        run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.lint-and-test.result == 'success' && (needs.lowest-ghdag.result == 'success' || (needs.lowest-ghdag.result == 'skipped' && github.event_name == 'pull_request')) && needs.lowest-deps.result == 'success' }}" = "true"

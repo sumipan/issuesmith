@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - An invalid `StepResult` combination and a missing or malformed leading yaml metadata block in an Issue body (`parse_issue_metadata`) now raise `InvalidValueError` with the code `INVALID_VALUE` and a hint that names the next step. The messages are unchanged and the errors are still `ValueError`. A host step that returns an invalid `StepResult` now exits with code 2 instead of an uncaught traceback.
+- The runtime dependencies now have lower bounds: `pyyaml>=6.0.3`, `ruamel.yaml>=0.17.22` and `packaging>=20.0`. CI tests them at exactly these versions in the `lowest-deps` job.
+- `TESTING.md` T12 now states that there is no coverage floor and that CI only reports coverage.
 - A `repair_limit` andon with cause `review_failed` no longer has a default resume. `andon answer` lists its resumes with `source: repeated`, and `fix_kinds` recommends `edit_issue` first.
 - The three skills (`file-issue`, `operate-line`, `report-line`) moved into the package and ship at `issuesmith/skills/<name>/SKILL.md` (source checkout: `src/issuesmith/skills/<name>/SKILL.md`). They now name the MCP tool next to each command, no longer list `--phase` or `engine switch` choices that drifted from the CLI, and the MCP instructions name all three. A convention test checks the tool and command names in the skills.
 

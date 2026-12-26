@@ -41,7 +41,7 @@ order, source text, bytecode, or documentation wording.
 | T9 | Do not add characterization tests that freeze current behaviour before a change; write one test per acceptance criterion. |
 | T10 | Do not copy complete string constants from external packages; import a public constant or check only a stable distinguishing fragment. |
 | T11 | When removing behaviour, list the tests that pin it and remove or rewrite them in the same PR. |
-| T12 | Keep `--cov-fail-under=72` unchanged and do not add tests only to satisfy coverage. |
+| T12 | There is no coverage floor. CI only reports coverage. Do not add tests only to raise the coverage number. |
 | T13 | Do not wait on real time (`sleep`, positive timeouts on `join`/`wait`/`result` used as the pass condition, or wall-clock deltas) in tests. |
 | T17 | Do not fix flaky tests by extending waits, adding retries, or looser timeouts; delete or rewrite with fakes. |
 

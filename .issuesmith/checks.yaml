@@ -9,7 +9,8 @@ lint:
 # - only the affected tests run (plus one collection of the whole suite),
 #   in one environment;
 # - CI runs the whole suite on each Python version in its matrix, with
-#   coverage, and against the lowest supported ghdag (lowest-ghdag job);
+#   coverage, against the lowest supported ghdag (lowest-ghdag job) and
+#   against the lowest declared runtime dependencies (lowest-deps job);
 # - the stage passes --assert=plain, and CI does not.
 test:
   command:

@@ -14,6 +14,13 @@ def test_ok_job_needs_every_other_job(pytestconfig):
     assert actual == expected, f"ok.needs missing jobs: {', '.join(sorted(missing))}"
 
 
+def test_ok_expression_checks_every_needed_job(pytestconfig):
+    ok = _ci_jobs(pytestconfig)["ok"]
+    text = "\n".join(step.get("run", "") for step in ok["steps"])
+    missing = [j for j in ok["needs"] if f"needs.{j}.result" not in text]
+    assert not missing, f"ok expression does not check: {', '.join(missing)}"
+
+
 def test_no_step_name_mentions_a_coverage_floor(pytestconfig):
     jobs = _ci_jobs(pytestconfig)
     offenders = []
