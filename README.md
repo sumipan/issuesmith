@@ -66,7 +66,7 @@ python3 -m ghdag watch workflows/develop --exec-jsonl jobs/exec.jsonl
 python3 -m ghdag run jobs/exec.jsonl --hooks issuesmith.lines.develop.hooks
 ```
 
-Custom steps are described in [Protocols and extension points](#protocols-and-extension-points). Agent entry points: [llms.txt](./llms.txt), `issuesmith mcp` ([MCP tools](#mcp-read-only-tools)), and the skills [file-issue](skills/file-issue/SKILL.md), [operate-line](skills/operate-line/SKILL.md) and [report-line](skills/report-line/SKILL.md).
+Custom steps are described in [Protocols and extension points](#protocols-and-extension-points). Agent entry points: [llms.txt](./llms.txt), `issuesmith mcp` ([MCP tools](#mcp-tools)), and the skills [file-issue](skills/file-issue/SKILL.md), [operate-line](skills/operate-line/SKILL.md) and [report-line](skills/report-line/SKILL.md).
 
 ## Concepts
 
@@ -243,30 +243,46 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | `main-health` | Run `observe.main_health.command` on the base branch; writes `issuesmith-main-health.json` and `issuesmith-main-health.log` next to queue state |
 | `tick --all` | One pass over the current line and every `line_configs` line: queue tick, observe --apply, andon auto-answer --apply, lanes check --apply (when `paths.lanes` is set) and main-health, each in a child process |
 | `rehearse check-steps [--config PATH] [--json]` | Rehearse the `check_of` step flows against a temporary forge and worktree with pass and fail scenarios; exits 1 when a scenario does not match |
-| `mcp` | Stdio MCP server with read-only tools (see [MCP tools](#mcp-read-only-tools)) |
+| `mcp` | Stdio MCP server with read-only and state-changing tools (see [MCP tools](#mcp-tools)) |
 
 `version-bump` prints `VERSION_BUMP_TYPE` and `VERSION_BUMP_REASON`, then commits `chore: bump version to <new>`. It bumps Y (minor) for a public `def` / `class`, `__all__` or entry-point change, or a breaking commit marker (`type!:`, `BREAKING CHANGE:`); otherwise Z (patch); never X.
 A non-empty `## Unreleased` section in `CHANGELOG.md` becomes the release notes of the bumped version.
 
 Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow` (`issuesmith`). Any other key, a non-integer list item, a non-list `hold` / `backlog` / `high` / `high_labels` / lane value, a non-mapping `workflows`, a non-list `workflows.<name>` value, a non-integer item in a `workflows.<name>` list or broken YAML makes `load_ledger` raise `ConfigError` naming the key path.
 
-### MCP (read-only tools)
+### MCP tools
 
-`issuesmith mcp` speaks newline-delimited JSON-RPC on stdio. The tools are the entries of `issuesmith.operations.OPERATIONS` that declare an MCP tool:
+`issuesmith mcp` speaks newline-delimited JSON-RPC on stdio. The tools are the entries of `issuesmith.operations.OPERATIONS` that declare an MCP tool; each returns the same data as its CLI command. A tool that changes state acts on the real queue and forge, and its description starts with `Changes state: ` (the others start with `Read-only: `). Commands without a tool carry the reason in `OPERATIONS`. Anything a tool prints, or a child process it starts prints, goes to stderr, never into the JSON-RPC stream.
 
-| Tool | CLI equivalent |
-|---|---|
-| `issuesmith_andon_list` | `andon list --json` |
-| `issuesmith_queue_status` | `queue status --json` |
-| `issuesmith_lanes_check` | `lanes check --json` (no `--apply` / `--out`) |
-| `issuesmith_metrics_rework` | `metrics rework --since … --json` |
-| `issuesmith_metrics_leadtime` | `metrics leadtime --since … --json` |
-| `issuesmith_preexisting_failures` | `preexisting-failures list --json` |
-| `issuesmith_deps_check` | `deps check N` |
-| `issuesmith_tier` | `tier <step> ... --json` |
-| `issuesmith_comments` | `comments` (body and comments as arguments instead of stdin) |
-| `issuesmith_doctor` | `doctor --json` |
-| `issuesmith_rehearse_check_steps` | `rehearse check-steps [--config PATH] --json` |
+| Tool | Changes state | CLI equivalent |
+|---|---|---|
+| `issuesmith_andon_answer` | yes | `andon answer ID ACTION` (as agent, only actions with `agent_may_answer`) |
+| `issuesmith_andon_diagnose` | yes | `andon diagnose [--apply] --json` |
+| `issuesmith_andon_list` | no | `andon list --json` |
+| `issuesmith_comments` | no | `comments` (body and comments as arguments instead of stdin) |
+| `issuesmith_config_schema` | no | `config schema` |
+| `issuesmith_config_show` | no | `config show` |
+| `issuesmith_deps_check` | no | `deps check N` |
+| `issuesmith_doctor` | no | `doctor --json` |
+| `issuesmith_engine_check` | no | `engine check --json` |
+| `issuesmith_engine_show` | no | `engine show --json` |
+| `issuesmith_labels_reconcile` | yes | `labels reconcile [--fix] --json` |
+| `issuesmith_lanes_check` | no | `lanes check --json` (no `--apply` / `--out`) |
+| `issuesmith_metrics_leadtime` | no | `metrics leadtime --since … --json` |
+| `issuesmith_metrics_rework` | no | `metrics rework --since … --json` |
+| `issuesmith_milestone_resume` | yes | `milestone resume N` |
+| `issuesmith_milestone_status` | no | `milestone status N --json` |
+| `issuesmith_preexisting_failures` | no | `preexisting-failures list --json` |
+| `issuesmith_queue_audit` | yes | `queue audit --json` (purges orphan `active_order` ids) |
+| `issuesmith_queue_dequeue` | yes | `queue dequeue --request-id ID --reason R` (reason required) |
+| `issuesmith_queue_doctor` | no | `queue doctor --json` |
+| `issuesmith_queue_enqueue` | yes | `queue enqueue` (always `--actor-kind automation`, no `--force`) |
+| `issuesmith_queue_release` | yes | `queue release --issue N --json` |
+| `issuesmith_queue_status` | no | `queue status --json` |
+| `issuesmith_queue_unblock` | yes | `queue unblock` (needs `kind` or `scope`) |
+| `issuesmith_rehearse_check_steps` | no | `rehearse check-steps [--config PATH] --json` |
+| `issuesmith_resume` | yes | `resume N` with exactly one of `--from` / `--phase` (no `--force`, no `--rebuild`) |
+| `issuesmith_tier` | no | `tier <step> ... --json` |
 
 ### `engine` subcommands
 

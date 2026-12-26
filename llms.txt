@@ -30,7 +30,7 @@
 
 Agent-oriented entry points (full command list: `issuesmith` with no args prints hints):
 
-- `issuesmith mcp` — stdio MCP server, read-only tools: `issuesmith_andon_list`, `issuesmith_queue_status`, `issuesmith_lanes_check`, `issuesmith_metrics_rework`, `issuesmith_metrics_leadtime`, `issuesmith_preexisting_failures`, `issuesmith_deps_check`, `issuesmith_tier`, `issuesmith_comments`, `issuesmith_doctor`, `issuesmith_rehearse_check_steps`
+- `issuesmith mcp` — stdio MCP server; tools that change state say so in their description: `issuesmith_andon_answer`, `issuesmith_andon_diagnose`, `issuesmith_andon_list`, `issuesmith_comments`, `issuesmith_config_schema`, `issuesmith_config_show`, `issuesmith_deps_check`, `issuesmith_doctor`, `issuesmith_engine_check`, `issuesmith_engine_show`, `issuesmith_labels_reconcile`, `issuesmith_lanes_check`, `issuesmith_metrics_leadtime`, `issuesmith_metrics_rework`, `issuesmith_milestone_resume`, `issuesmith_milestone_status`, `issuesmith_preexisting_failures`, `issuesmith_queue_audit`, `issuesmith_queue_dequeue`, `issuesmith_queue_doctor`, `issuesmith_queue_enqueue`, `issuesmith_queue_release`, `issuesmith_queue_status`, `issuesmith_queue_unblock`, `issuesmith_rehearse_check_steps`, `issuesmith_resume`, `issuesmith_tier`
 - `issuesmith queue status --json`
 - `issuesmith andon list --json`
 - `issuesmith milestone status <parent> --json`

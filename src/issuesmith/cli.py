@@ -1345,6 +1345,7 @@ def leaf_commands() -> set[tuple[str, ...]]:
         "queue": queue_module.build_parser,
         "engine": engine_module.build_parser,
         "andon": _andon_parser,
+        "deps": _deps_parser,
         "labels": _labels_parser,
         "milestone": _milestone_parser,
         "config": _config_parser,
