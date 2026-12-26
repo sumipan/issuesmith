@@ -74,7 +74,11 @@ OPERATIONS: tuple[Operation, ...] = (
         name="tier",
         command=("tier",),
         mcp_tool="issuesmith_tier",
-        mcp_description="Declared step tier (same JSON as tier STEP ... --json). design_doc steps take issue or body_file; pr_diff steps take diff_lines, unchecked_ac and gates_pass.",
+        mcp_description=(
+            "Declared step tier (same JSON as tier STEP ... --json). "
+            "design_doc steps take issue or body_file; "
+            "pr_diff steps take diff_lines, unchecked_ac and gates_pass."
+        ),
         mcp_required_args=("step_id",),
         mcp_optional_args=("issue", "body_file", "diff_lines", "unchecked_ac", "gates_pass"),
         mcp_handler="issuesmith.step_tier:tier_payload",
@@ -83,7 +87,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="comments",
         command=("comments",),
         mcp_tool="issuesmith_comments",
-        mcp_description="Drop pipeline-generated comments (same JSON as the comments command given body and comments on stdin).",
+        mcp_description=(
+            "Drop pipeline-generated comments "
+            "(same JSON as the comments command given body and comments on stdin)."
+        ),
         mcp_optional_args=("comments", "body"),
         mcp_handler="issuesmith.pipeline_comments:comments_payload",
     ),
@@ -200,7 +207,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="rehearse_check_steps",
         command=("rehearse", "check-steps"),
         mcp_tool="issuesmith_rehearse_check_steps",
-        mcp_description="Rehearse check steps (same JSON as rehearse check-steps --json); unmatched scenarios are a normal result.",
+        mcp_description=(
+            "Rehearse check steps (same JSON as rehearse check-steps --json); "
+            "unmatched scenarios are a normal result."
+        ),
         mcp_optional_args=("config",),
         mcp_handler="issuesmith.cli:rehearse_check_steps_payload",
     ),
