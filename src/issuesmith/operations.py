@@ -30,7 +30,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="andon_answer",
         command=("andon", "answer"),
         mcp_tool="issuesmith_andon_answer",
-        mcp_description="Changes state: Answer an open andon as an agent (answered_by agent, via mcp). Only an action whose agent_may_answer is true is accepted; returns {andon_id, action}.",
+        mcp_description=(
+            "Changes state: Answer an open andon as an agent (answered_by agent, via mcp). Only an "
+            "action whose agent_may_answer is true is accepted; returns {andon_id, action}."
+        ),
         mcp_required_args=("andon_id", "action"),
         mcp_handler="issuesmith.mcp:andon_answer_tool",
         mcp_changes_state=True,
@@ -44,7 +47,9 @@ OPERATIONS: tuple[Operation, ...] = (
         name="andon_diagnose",
         command=("andon", "diagnose"),
         mcp_tool="issuesmith_andon_diagnose",
-        mcp_description="Changes state: Plan andon diagnoses (same JSON as andon diagnose --json); with apply true, also run them.",
+        mcp_description=(
+            "Changes state: Plan andon diagnoses (same JSON as andon diagnose --json); with apply true, also run them."
+        ),
         mcp_optional_args=("apply",),
         mcp_handler="issuesmith.cli:andon_diagnose_payload",
         mcp_changes_state=True,
@@ -53,7 +58,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="comments",
         command=("comments",),
         mcp_tool="issuesmith_comments",
-        mcp_description="Read-only: Drop pipeline-generated comments (same JSON as the comments command given body and comments on stdin).",
+        mcp_description=(
+            "Read-only: Drop pipeline-generated comments (same JSON as the comments command given "
+            "body and comments on stdin)."
+        ),
         mcp_optional_args=("comments", "body"),
         mcp_handler="issuesmith.pipeline_comments:comments_payload",
     ),
@@ -103,14 +111,18 @@ OPERATIONS: tuple[Operation, ...] = (
         name="doctor",
         command=("doctor",),
         mcp_tool="issuesmith_doctor",
-        mcp_description="Read-only: Preflight check rows (same JSON as doctor --json); a failing check is reported with ok false.",
+        mcp_description=(
+            "Read-only: Preflight check rows (same JSON as doctor --json); a failing check is reported with ok false."
+        ),
         mcp_handler="issuesmith.ops.preflight:payload",
     ),
     Operation(
         name="engine_check",
         command=("engine", "check"),
         mcp_tool="issuesmith_engine_check",
-        mcp_description="Read-only: Engine state validation (same JSON as engine check --json); errors are returned as data.",
+        mcp_description=(
+            "Read-only: Engine state validation (same JSON as engine check --json); errors are returned as data."
+        ),
         mcp_handler="issuesmith.engine:check_payload",
     ),
     Operation(
@@ -169,7 +181,9 @@ OPERATIONS: tuple[Operation, ...] = (
         name="labels_reconcile",
         command=("labels", "reconcile"),
         mcp_tool="issuesmith_labels_reconcile",
-        mcp_description="Changes state: Label divergences (same JSON as labels reconcile --json); with fix true, also repair them.",
+        mcp_description=(
+            "Changes state: Label divergences (same JSON as labels reconcile --json); with fix true, also repair them."
+        ),
         mcp_optional_args=("fix",),
         mcp_handler="issuesmith.cli:labels_reconcile_payload",
         mcp_changes_state=True,
@@ -255,7 +269,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="queue_audit",
         command=("queue", "audit"),
         mcp_tool="issuesmith_queue_audit",
-        mcp_description="Changes state: Queue integrity audit (same JSON as queue audit --json); purges orphan active_order ids like the CLI.",
+        mcp_description=(
+            "Changes state: Queue integrity audit (same JSON as queue audit --json); purges orphan "
+            "active_order ids like the CLI."
+        ),
         mcp_handler="issuesmith.queue:audit_payload",
         mcp_changes_state=True,
     ),
@@ -272,14 +289,19 @@ OPERATIONS: tuple[Operation, ...] = (
         name="queue_doctor",
         command=("queue", "doctor"),
         mcp_tool="issuesmith_queue_doctor",
-        mcp_description="Read-only: Queue health findings (same JSON as queue doctor --json); findings are returned as data.",
+        mcp_description=(
+            "Read-only: Queue health findings (same JSON as queue doctor --json); findings are returned as data."
+        ),
         mcp_handler="issuesmith.queue:doctor_payload",
     ),
     Operation(
         name="queue_enqueue",
         command=("queue", "enqueue"),
         mcp_tool="issuesmith_queue_enqueue",
-        mcp_description="Changes state: Queue an issue for a configured phase as automation (same JSON as queue enqueue); force is not accepted. priority is high, normal or low.",
+        mcp_description=(
+            "Changes state: Queue an issue for a configured phase as automation (same JSON as queue "
+            "enqueue); force is not accepted. priority is high, normal or low."
+        ),
         mcp_required_args=("issue", "phase", "source", "priority", "requested_by"),
         mcp_handler="issuesmith.mcp:queue_enqueue_tool",
         mcp_changes_state=True,
@@ -293,7 +315,9 @@ OPERATIONS: tuple[Operation, ...] = (
         name="queue_release",
         command=("queue", "release"),
         mcp_tool="issuesmith_queue_release",
-        mcp_description="Changes state: Remove an in-flight entry when its DAG is not running (same JSON as queue release --json).",
+        mcp_description=(
+            "Changes state: Remove an in-flight entry when its DAG is not running (same JSON as queue release --json)."
+        ),
         mcp_required_args=("issue",),
         mcp_handler="issuesmith.queue:release_payload",
         mcp_changes_state=True,
@@ -314,7 +338,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="queue_unblock",
         command=("queue", "unblock"),
         mcp_tool="issuesmith_queue_unblock",
-        mcp_description="Changes state: Remove matching queue blocks; returns {removed}. At least one of kind and scope is required.",
+        mcp_description=(
+            "Changes state: Remove matching queue blocks; returns {removed}. At least one of kind and"
+            " scope is required."
+        ),
         mcp_optional_args=("kind", "scope"),
         mcp_handler="issuesmith.mcp:queue_unblock_tool",
         mcp_changes_state=True,
@@ -323,7 +350,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="rehearse_check_steps",
         command=("rehearse", "check-steps"),
         mcp_tool="issuesmith_rehearse_check_steps",
-        mcp_description="Read-only: Rehearse check steps (same JSON as rehearse check-steps --json); unmatched scenarios are a normal result.",
+        mcp_description=(
+            "Read-only: Rehearse check steps (same JSON as rehearse check-steps --json); unmatched "
+            "scenarios are a normal result."
+        ),
         mcp_optional_args=("config",),
         mcp_handler="issuesmith.cli:rehearse_check_steps_payload",
     ),
@@ -331,7 +361,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="resume",
         command=("resume",),
         mcp_tool="issuesmith_resume",
-        mcp_description="Changes state: Resume an issue from a step or phase (same result as resume); exactly one of from_step and phase is required; force and rebuild are not accepted.",
+        mcp_description=(
+            "Changes state: Resume an issue from a step or phase (same result as resume); exactly one"
+            " of from_step and phase is required; force and rebuild are not accepted."
+        ),
         mcp_required_args=("issue",),
         mcp_optional_args=("from_step", "phase"),
         mcp_handler="issuesmith.mcp:resume_tool",
@@ -346,7 +379,10 @@ OPERATIONS: tuple[Operation, ...] = (
         name="tier",
         command=("tier",),
         mcp_tool="issuesmith_tier",
-        mcp_description="Read-only: Declared step tier (same JSON as tier STEP ... --json). design_doc steps take issue or body_file; pr_diff steps take diff_lines, unchecked_ac and gates_pass.",
+        mcp_description=(
+            "Read-only: Declared step tier (same JSON as tier STEP ... --json). design_doc steps take"
+            " issue or body_file; pr_diff steps take diff_lines, unchecked_ac and gates_pass."
+        ),
         mcp_required_args=("step_id",),
         mcp_optional_args=("issue", "body_file", "diff_lines", "unchecked_ac", "gates_pass"),
         mcp_handler="issuesmith.step_tier:tier_payload",
