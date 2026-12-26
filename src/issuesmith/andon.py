@@ -560,6 +560,14 @@ def answer_actions(
 
     actions = _actions_after_resume_blockers(andon, actions)
 
+    # A review that still rejects after the last repair means the implementer and
+    # the reviewer disagree about the Issue, so no resume is the default.
+    no_default_resume = andon.facts.get("trigger") == "repair_limit" and cause == "review_failed"
+    if no_default_resume:
+        for entry in actions:
+            if entry.get("op") == "resume" and entry.get("source") == "default":
+                entry["source"] = "repeated"
+
     for entry in actions:
         op = entry.get("op")
         from_step = entry.get("from_step")
@@ -573,6 +581,8 @@ def answer_actions(
         entry["agent_may_answer"] = bool(may) if step_s else False
         # redesign discards an accepted design, so agents never answer it.
         if op == "redesign":
+            entry["agent_may_answer"] = False
+        if no_default_resume:
             entry["agent_may_answer"] = False
 
     from issuesmith.config import get_config

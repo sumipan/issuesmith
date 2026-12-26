@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- A `repair_limit` andon with cause `review_failed` no longer has a default resume. `andon answer` lists its resumes with `source: repeated`, and `fix_kinds` recommends `edit_issue` first.
+
 ### Fixed
 
 - The `repair.gave_up` andon no longer offers untracked or git-ignored files (such as a generated `.coverage`) in `facts.repair_widen_candidates` or in the `widen:` option. The `widen:` option of the andons raised by the requires loop and the oscillation check leaves them out too.

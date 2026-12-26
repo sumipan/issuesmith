@@ -49,6 +49,8 @@ A `repair_limit` andon on `verify` or `review` has two sources: the check step's
 
 For a `repair_limit` andon, `actions[]` recommends `resume_from_<nearest upstream step with a template>` (`implement` on the develop line), because resuming the failed step re-checks unchanged code. The resume carries the review findings into the `implement` order and restarts the redo count of the steps that run again; if `implement` leaves the rejected head unchanged it raises `implement.findings_unaddressed` instead of reporting success.
 
+The exception is cause `review_failed` (the review still rejects after the last repair): no resume is the default, because the implementer and the reviewer disagree about the Issue and a rerun ends in another reject. The resumes stay listed with `source: repeated`. Edit the Issue (or override the review) before choosing a resume.
+
 ## Resume generations
 
 - Same generation from a step: `issuesmith resume N --from <step>` (add `--force` to redo succeeded steps)

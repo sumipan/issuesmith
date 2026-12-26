@@ -108,3 +108,62 @@ def test_to_comment_actions():
     defaults = [a["action"] for a in data["actions"] if a["source"] == "default" and a["op"] == "resume"]
     assert defaults[0] == "resume_from_implement"
     assert from_comment(body) is not None
+
+
+def _review_failed_andon():
+    from issuesmith.andon import AndonRecord
+
+    return AndonRecord(
+        id="issuesmith:7:review:0",
+        kind="decision",
+        issue=7,
+        step="review",
+        summary="s",
+        rule_id="review.review",
+        facts={"failed_step": "review", "trigger": "repair_limit"},
+    )
+
+
+@pytest.mark.parametrize("repeats", [0, 1])
+def test_review_failed_has_no_default_resume(repeats):
+    actions = answer_actions(_review_failed_andon(), repeats=repeats)
+    assert _defaults(actions) == []
+    assert all(not a["agent_may_answer"] for a in actions)
+
+
+def test_review_failed_keeps_resume_as_repeated():
+    actions = answer_actions(_review_failed_andon(), repeats=0)
+    entry = [a for a in actions if a["action"] == "resume_from_implement"]
+    assert entry and entry[0]["source"] == "repeated"
+    assert entry[0]["agent_may_answer"] is False
+
+
+def test_review_failed_blocker_replacement_is_not_default(monkeypatch):
+    from ghdag.status import StepStatus
+
+    def blockers(issue, step):
+        if step != "implement":
+            return []
+        return [
+            StepStatus(
+                uuid="u", step_name="prepare", depends=[], status="failed",
+                started_at=None, elapsed_sec=None, result_path=None,
+                done_value=None, failure_class=None, cause=None,
+            )
+        ]
+
+    from issuesmith import andon as andon_mod
+
+    monkeypatch.setattr(andon_mod, "resume_blockers", blockers)
+    actions = answer_actions(_review_failed_andon())
+    assert _defaults(actions) == []
+    assert any(a["action"] == "resume_from_prepare" for a in actions)
+
+
+def test_review_failed_comment_recommends_edit_issue():
+    body = to_comment(_review_failed_andon())
+    start = body.index("```andon")
+    inner = body[body.index("\n", start) + 1 : body.index("```", start + 3)]
+    data = yaml.safe_load(inner)
+    assert data["cause"] == "review_failed"
+    assert data["fix_kinds"] == ["edit_issue", "review_override"]
