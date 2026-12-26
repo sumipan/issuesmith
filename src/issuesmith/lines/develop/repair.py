@@ -19,8 +19,9 @@ from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import run_guarded_output
 from issuesmith.forge import get_forge
-from issuesmith.gates.worktree import count_commits_excluding_wip
+from issuesmith.gates.worktree import count_commits_excluding_wip, untracked_or_ignored
 from issuesmith.lines.develop._shared import (
+    abs_under_config,
     parse_path_patterns,
     path_allowed,
     reply_widen_paths,
@@ -390,6 +391,9 @@ _reply_widen_paths = reply_widen_paths
 def _widen_fact_candidates(ctx: StepContext, reply_paths: Sequence[str]) -> list[str]:
     structured = {p.strip() for p in ctx.repair_widen_candidates.splitlines() if p.strip()}
     structured.update(p for p in reply_paths if p)
+    worktree = ctx.worktree_path or ctx.target_worktree_path
+    if worktree and structured:
+        structured -= untracked_or_ignored(abs_under_config(Path(worktree)), structured)
     return widen_candidates(ctx, structured)
 
 

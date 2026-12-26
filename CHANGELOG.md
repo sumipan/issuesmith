@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- The `repair.gave_up` andon no longer offers untracked or git-ignored files (such as a generated `.coverage`) in `facts.repair_widen_candidates` or in the `widen:` option. The `widen:` option of the andons raised by the requires loop and the oscillation check leaves them out too.
+
 ### Breaking
 
 - `ISSUESMITH_TIMEOUT_SEC` is no longer read. It used to override the LLM run timeout of every role that had no `timeout_sec` in the engine state; `load_config` now raises `ConfigError` when it is set. Set `engines.<role>.timeout_sec` in `issuesmith.yaml` instead.

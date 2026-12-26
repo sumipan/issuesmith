@@ -12,7 +12,7 @@ import posixpath
 import re
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Sequence
+from typing import TYPE_CHECKING, Iterable, Literal, Sequence
 
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
@@ -93,6 +93,33 @@ def untracked_files(worktree_path: Path) -> set[str]:
         if fname:
             found.add(fname)
     return found
+def untracked_or_ignored(worktree_path: Path, paths: Iterable[str]) -> set[str]:
+    """Return the subset of ``paths`` that is untracked or ignored by git.
+
+    Untracked paths come from :func:`untracked_files`; ignored paths from one
+    ``git check-ignore -z --stdin`` run (no ``--no-index``, so tracked files stay).
+    Git failures keep every path out of the result.
+    """
+    wanted = {p for p in paths if p}
+    if not wanted:
+        return set()
+    result = wanted & untracked_files(worktree_path)
+    try:
+        proc = subprocess.run(
+            ["git", "check-ignore", "-z", "--stdin"],
+            input="\0".join(sorted(wanted)) + "\0",
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=str(worktree_path),
+        )
+    except OSError:
+        return result
+    if proc.returncode == 0:
+        result.update(e for e in proc.stdout.split("\0") if e in wanted)
+    return result
+
+
 def count_commits_excluding_wip(worktree: Path, rev_range: str) -> int:
     """Count commits in ``rev_range``, excluding wip preservation commits."""
     proc = subprocess.run(
@@ -982,6 +1009,7 @@ WORKTREE_GATES: dict[str, object] = {
 __all__ = [
     "changed_files",
     "untracked_files",
+    "untracked_or_ignored",
     "count_commits_excluding_wip",
     "derive_static_test_allow_paths",
     "derive_static_ledger_allow_paths",

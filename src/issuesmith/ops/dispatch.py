@@ -1083,11 +1083,16 @@ def _design_step_id() -> str | None:
     return None
 
 
+def _andon_worktree(context: dict[str, str]) -> str:
+    return context.get("worktree_path") or context.get("target_worktree_path") or ""
+
+
 def _build_andon_options(
     blocking: list,
     step_id: str,
     *,
     resume_step: str | None = None,
+    worktree_path: str = "",
 ) -> list[str]:
     """Build andon decision options from blocking violations.
 
@@ -1103,6 +1108,11 @@ def _build_andon_options(
         for v in blocking
         if v.rule_id == "pr_scope.out_of_allow" and v.location
     })
+    if worktree_path and pr_scope_files:
+        from issuesmith.gates.worktree import untracked_or_ignored
+
+        skip = untracked_or_ignored(_abs_under_config(Path(worktree_path)), pr_scope_files)
+        pr_scope_files = [f for f in pr_scope_files if f not in skip]
     options: list[str] = []
     catch_up = any(v.rule_id in BASE_CATCH_UP_RULE_IDS for v in blocking)
     if catch_up:
@@ -1290,7 +1300,9 @@ def _raise_oscillation_andon(
     repairs: int,
     no_progress: int,
 ) -> None:
-    options = _build_andon_options(blocking, step_id)
+    options = _build_andon_options(
+        blocking, step_id, worktree_path=_andon_worktree(eval_context)
+    )
     current_rule_ids = frozenset(v.rule_id for v in blocking)
     full_andon = AndonRecord(
         id=f"{workflow}:{issue_num}:{step_id}:0",
@@ -1783,7 +1795,9 @@ def run_requires_loop(
                 f"{catch_up_violation.message}"
             ),
             rule_id=catch_up_violation.rule_id,
-            options=_build_andon_options(result.blocking, step_id),
+            options=_build_andon_options(
+                result.blocking, step_id, worktree_path=_andon_worktree(eval_context)
+            ),
             facts=_make_andon_facts(
                 step_id=step_id,
                 context=eval_context,
@@ -1865,7 +1879,10 @@ def run_requires_loop(
                 )
                 continue
         options = _build_andon_options(
-            result.blocking, step_id, resume_step=resume_step
+            result.blocking,
+            step_id,
+            resume_step=resume_step,
+            worktree_path=_andon_worktree(eval_context),
         )
         summary = (
             f"non-repairable gate violation in step {step_id}: "
@@ -1895,7 +1912,9 @@ def run_requires_loop(
     blocking_messages = [v.message for v in result.blocking]
 
     if progress.outcome == "limit":
-        options = _build_andon_options(result.blocking, step_id)
+        options = _build_andon_options(
+            result.blocking, step_id, worktree_path=_andon_worktree(eval_context)
+        )
         summary = _repair_limit_summary(
             step_id,
             repairs=_total_repair_count,
@@ -1922,7 +1941,9 @@ def run_requires_loop(
 
     safety_limit = step_cfg.repair.max + _initial_blocking_count
     if _total_repair_count >= safety_limit:
-        options = _build_andon_options(result.blocking, step_id)
+        options = _build_andon_options(
+            result.blocking, step_id, worktree_path=_andon_worktree(eval_context)
+        )
         summary = _repair_limit_summary(
             step_id,
             repairs=_total_repair_count,

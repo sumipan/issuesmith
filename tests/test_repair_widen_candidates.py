@@ -126,3 +126,52 @@ def test_option_leaves_out_unsafe_entries(tmp_path):
 def test_no_widen_option_without_safe_candidates(tmp_path):
     opts = repair._decision_options(_ctx(tmp_path), ["/abs/x.py"])
     assert not any(o.startswith("widen:") for o in opts)
+
+
+def _git_repo(path):
+    import subprocess
+
+    def git(*a):
+        subprocess.run(["git", *a], cwd=path, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@example.com")
+    git("config", "user.name", "t")
+    (path / "tests").mkdir()
+    (path / "tests" / "test_a.py").write_text("x = 1\n")
+    (path / ".gitignore").write_text("*.log\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "init")
+    (path / ".coverage").write_text("data")
+
+
+def test_untracked_candidate_is_dropped_next_to_tracked_reply_path(monkeypatch, tmp_path):
+    _git_repo(tmp_path)
+    andon = _run(
+        monkeypatch, tmp_path, FAILED + "widen: tests/test_a.py\n",
+        repair_widen_candidates=".coverage",
+    )
+    assert andon.facts["repair_widen_candidates"] == ["tests/test_a.py"]
+
+
+def test_only_untracked_candidate_leaves_no_widen_option(monkeypatch, tmp_path):
+    _git_repo(tmp_path)
+    andon = _run(monkeypatch, tmp_path, FAILED, repair_widen_candidates=".coverage")
+    assert andon.facts["repair_widen_candidates"] == []
+    assert not any(o.startswith("widen:") for o in andon.options)
+
+
+def test_ignored_candidate_is_dropped_whether_it_exists_or_not(monkeypatch, tmp_path):
+    _git_repo(tmp_path)
+    (tmp_path / "run.log").write_text("x")
+    andon = _run(
+        monkeypatch, tmp_path, FAILED + "widen: other.log\n",
+        repair_widen_candidates="run.log",
+    )
+    assert andon.facts["repair_widen_candidates"] == []
+
+
+def test_missing_reply_path_stays_a_candidate(monkeypatch, tmp_path):
+    _git_repo(tmp_path)
+    andon = _run(monkeypatch, tmp_path, FAILED + "widen: tests/test_new.py\n")
+    assert andon.facts["repair_widen_candidates"] == ["tests/test_new.py"]
