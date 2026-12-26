@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `observe` no longer raises a `dag_terminated` andon for a task that ended because of an answer. When an andon of the Issue was answered with `reject`, `resume`, `resume_from_<step>`, `widen:<files>`, `redesign` or `design_changed` during the task (or up to five minutes after it failed), the failure is marked as seen and raises no andon, on later ticks and in the reduced low-API mode as well. A task that started after the answer still raises. Answers posted by `observe` itself do not count.
 - The `repair.gave_up` andon no longer offers untracked or git-ignored files (such as a generated `.coverage`) in `facts.repair_widen_candidates` or in the `widen:` option. The `widen:` option of the andons raised by the requires loop and the oscillation check leaves them out too.
 
 ### Breaking

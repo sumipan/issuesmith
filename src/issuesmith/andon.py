@@ -826,6 +826,23 @@ def _parse_answer_comment(body: str) -> tuple[str, str | None] | None:
     return andon_id, action
 
 
+def answer_from_comment(text: str) -> tuple[str, str | None] | None:
+    """Return ``(andon_id, action)`` when ``text`` is an andon answer comment."""
+    return _parse_answer_comment(text)
+
+
+def answer_ends_run(action: str | None) -> bool:
+    """True when answering with ``action`` ends the Issue's DAG or starts a new run."""
+    if not action:
+        return False
+    return (
+        action
+        in ("reject", "resume", "redesign", "design_changed")
+        or action.startswith("resume_from_")
+        or action.startswith("widen:")
+    )
+
+
 def premise_confirmed(comments: list[dict], issue: int, step: str) -> bool:
     """True when the last answer for this issue's ``step`` andon is ``premise_confirmed``."""
     last: str | None = None
@@ -2026,6 +2043,8 @@ __all__ = [
     "AndonSink",
     "ResumeBlockedError",
     "answer",
+    "answer_ends_run",
+    "answer_from_comment",
     "answer_if_open",
     "apply_auto_answers",
     "diagnosis_signature",

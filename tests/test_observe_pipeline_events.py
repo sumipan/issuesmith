@@ -346,6 +346,43 @@ def test_seen_failure_is_held_after_a_later_redispatch_only(
     assert len(_sync_events(config, forge, in_flight=[earlier])) == 1
 
 
+def _write_reject_answer(config: IssuesmithConfig, marker: Path) -> None:
+    failed_at = datetime.fromtimestamp(marker.stat().st_mtime, tz=timezone.utc)
+    row = {
+        "event": "andon_answered",
+        "andon_id": "andon:12:impl:1",
+        "issue": 12,
+        "action": "reject",
+        "ts": (failed_at - timedelta(minutes=1)).isoformat(),
+    }
+    config.paths.metrics.parent.mkdir(parents=True, exist_ok=True)
+    config.paths.metrics.write_text(json.dumps(row) + "\n")
+
+
+def test_seen_failure_after_a_reject_answer_is_suppressed(
+    config: IssuesmithConfig, forge: LocalForge
+) -> None:
+    _write_reject_answer(config, _write_failed_dag(config))
+
+    (event,) = _sync_events(config, forge)
+
+    assert event.suppress_andon is True
+    assert event.suppressed_by == "andon:12:impl:1"
+
+
+def test_reduced_mode_failure_after_a_reject_answer_is_suppressed(
+    config: IssuesmithConfig, forge: LocalForge
+) -> None:
+    _write_reject_answer(config, _write_failed_dag(config))
+    snap = _snapshot(in_flight=[{"issue": 12, "dispatched_at": NOW.isoformat()}])
+
+    events = observe(snap, forge, config, now=NOW, github_api_low=True)
+
+    (event,) = _events(events, DagTerminatedEvent)
+    assert event.suppress_andon is True
+    assert event.suppressed_by == "andon:12:impl:1"
+
+
 # --- GitHub API brake -------------------------------------------------------
 
 

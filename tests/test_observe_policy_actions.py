@@ -187,6 +187,10 @@ def test_dag_terminated_suppressed_without_mark_seen_is_empty(flag):
     assert _eval(_dag(**{flag: True})) == []
 
 
+def test_dag_terminated_sync_only_suppressed_gives_no_andon():
+    assert _eval(_dag(sync_only=True, suppress_andon=True, suppressed_by="a-1")) == []
+
+
 def test_dag_terminated_sync_only_open_removes_label():
     actions = _eval(_dag(sync_only=True))
     assert _types(actions) == [RemoveRunningLabelAction, AndonAction]

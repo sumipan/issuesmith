@@ -249,9 +249,15 @@ def observe(
         config.paths.done_dir.parent / "running",
     )
 
+    from issuesmith.metrics_rework import load_jsonl
+
+    answer_rows = load_jsonl(metrics_path or config.paths.metrics)
+
     if github_api_low:
         reduced: list[ObserveEvent] = []
-        reduced.extend(_detect_dag_terminated_local(snapshot, config, dag_states))
+        reduced.extend(
+            _detect_dag_terminated_local(snapshot, config, dag_states, answer_rows)
+        )
         reduced.extend(_detect_orphan_exec(snapshot, config, dag_states))
         reduced.extend(_detect_main_health(snapshot, config))
         reduced.extend(transition_events)
@@ -283,7 +289,7 @@ def observe(
         _detect_unstarted_tasks(snapshot, client, config, obs_snapshot, now),
     )
     _prefetch_into(snapshot, client, obs_snapshot)
-    events.extend(_detect_dag_terminated_sync(snapshot, config, dag_states))
+    events.extend(_detect_dag_terminated_sync(snapshot, config, dag_states, answer_rows))
     events.extend(_detect_label_drift(snapshot, client, config, obs_snapshot))
     events.extend(_detect_chain_halted(snapshot))
     events.extend(_detect_systemic_failure(
@@ -683,6 +689,48 @@ def _pipeline_andon_during_task(
     return None
 
 
+def _answer_ending_task(
+    issue: int,
+    metrics_rows: list[dict],
+    comments: list[dict] | None,
+    started_at: datetime | None,
+    failed_at: datetime,
+    timeout_minutes: int,
+) -> str | None:
+    from issuesmith.andon import answer_ends_run, answer_from_comment
+
+    if started_at is not None:
+        window_start = started_at
+    else:
+        window_start = failed_at - timedelta(minutes=timeout_minutes)
+    window_end = failed_at + timedelta(minutes=5)
+    for row in metrics_rows:
+        if str(row.get("event", "")) != "andon_answered":
+            continue
+        try:
+            if int(row.get("issue")) != issue:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if not answer_ends_run(row.get("action")):
+            continue
+        ts = _parse_issue_time(row.get("ts"))
+        if ts is None or not (window_start <= ts <= window_end):
+            continue
+        andon_id = str(row.get("andon_id") or "")
+        if andon_id:
+            return andon_id
+    for comment in comments or []:
+        parsed = answer_from_comment(str(comment.get("body") or ""))
+        if parsed is None or not answer_ends_run(parsed[1]):
+            continue
+        created = _parse_issue_time(comment.get("created_at"))
+        if created is None or not (window_start <= created <= window_end):
+            continue
+        return parsed[0]
+    return None
+
+
 def _closed_reason(issue_data: dict | None) -> str | None:
     if issue_data is None:
         return None
@@ -819,6 +867,22 @@ def _detect_failure_marks(
             events.append(event)
             continue
 
+        answered_by = _answer_ending_task(
+            issue,
+            metrics_rows,
+            comments,
+            started_at,
+            mtime,
+            config.observe.task_timeout_minutes,
+        )
+        if answered_by is not None:
+            events.append(
+                dataclass_replace(
+                    event, suppress_andon=True, suppressed_by=answered_by
+                )
+            )
+            continue
+
         if state_upper == "CLOSED":
             reason = _closed_reason(issue_data)
             guard_key = f"{issue}:{st.failed_step}"
@@ -847,28 +911,59 @@ def _detect_dag_terminated_sync(
     snapshot: "QueueSnapshot",
     config: "IssuesmithConfig",
     dag_states: dict,
+    metrics_rows: list[dict],
 ) -> list[ObserveEvent]:
     seen = set(snapshot.observe_failure_seen)
     if not seen:
         return []
+    done_dir, _, _ = _done_dir_paths(config)
     events: list[ObserveEvent] = []
     for _wf_ns, issue, st in _collect_failed_by_namespace(config):
         if st.failed_uuid not in seen or st.status != "failed":
             continue
         namespace = _namespace_for_key(st.key, config)
-        events.append(
-            DagTerminatedEvent(
-                issue=issue,
-                key=st.key,
-                phase="",
-                failed_step=st.failed_step,
-                failed_uuid=st.failed_uuid,
-                result_path=st.failed_result_path,
-                namespace=namespace,
-                sync_only=True,
-            )
+        event = DagTerminatedEvent(
+            issue=issue,
+            key=st.key,
+            phase="",
+            failed_step=st.failed_step,
+            failed_uuid=st.failed_uuid,
+            result_path=st.failed_result_path,
+            namespace=namespace,
+            sync_only=True,
         )
+        answered_by = _answer_for_failed_task(
+            issue, st.failed_uuid, done_dir, metrics_rows, config
+        )
+        if answered_by is not None:
+            event = dataclass_replace(
+                event, suppress_andon=True, suppressed_by=answered_by
+            )
+        events.append(event)
     return events
+
+
+def _answer_for_failed_task(
+    issue: int,
+    failed_uuid: str,
+    done_dir: Path,
+    metrics_rows: list[dict],
+    config: "IssuesmithConfig",
+) -> str | None:
+    if not failed_uuid:
+        return None
+    failed_at = _marker_mtime(done_dir / failed_uuid)
+    if failed_at is None:
+        return None
+    started_at = _task_started_at(metrics_rows, failed_uuid, failed_at)
+    return _answer_ending_task(
+        issue,
+        metrics_rows,
+        None,
+        started_at,
+        failed_at,
+        config.observe.task_timeout_minutes,
+    )
 
 
 def _row_step(row: dict) -> str:
@@ -1017,6 +1112,7 @@ def _detect_dag_terminated_local(
     snapshot: "QueueSnapshot",
     config: "IssuesmithConfig",
     dag_states: "dict",
+    metrics_rows: list[dict],
 ) -> list[ObserveEvent]:
     """API-free dag_terminated detection for the github_api_low reduced mode (#3769).
 
@@ -1030,19 +1126,28 @@ def _detect_dag_terminated_local(
         for entry in snapshot.in_flight
         if isinstance(entry, dict) and isinstance(entry.get("issue"), int)
     })
+    done_dir, _, _ = _done_dir_paths(config)
     events: list[ObserveEvent] = []
     for issue_num in candidates:
         state = dag_states.get(issue_num)
         if not isinstance(state, DagState) or state.status != "failed":
             continue
-        events.append(DagTerminatedEvent(
+        event = DagTerminatedEvent(
             issue=issue_num,
             key=state.key,
             phase="",
             failed_step=state.failed_step,
             failed_uuid=state.failed_uuid,
             result_path=state.failed_result_path,
-        ))
+        )
+        answered_by = _answer_for_failed_task(
+            issue_num, state.failed_uuid, done_dir, metrics_rows, config
+        )
+        if answered_by is not None:
+            event = dataclass_replace(
+                event, suppress_andon=True, suppressed_by=answered_by
+            )
+        events.append(event)
     return events
 
 

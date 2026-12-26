@@ -17,7 +17,7 @@ import yaml
 from ghdag.io import mark_done
 
 from issuesmith import config as config_mod
-from issuesmith.andon import AndonRecord, to_comment
+from issuesmith.andon import AndonRecord, _answer_comment, to_comment
 from issuesmith.observe import observe
 from issuesmith.observe.events import (
     DagTerminatedEvent,
@@ -27,6 +27,7 @@ from issuesmith.observe.events import (
     TaskTimeoutEvent,
     UnstartedTaskEvent,
 )
+from issuesmith.observe.policy import evaluate
 from issuesmith.queue_store import QueueRequest, QueueSnapshot
 from issuesmith.task_failure import format_record
 
@@ -323,6 +324,91 @@ def test_andon_outside_task_window_does_not_suppress(env):
     assert len(found) == 1
     assert found[0].suppress_andon is False
     assert found[0].suppressed_by == ""
+
+
+# 3b. Answer that ended the task -------------------------------------------
+
+ANSWERED_ID = "andon:645:implement:1"
+
+
+def _answered_row(env, minutes_ago: float, action: str) -> None:
+    row = {
+        "event": "andon_answered",
+        "andon_id": ANSWERED_ID,
+        "issue": env.issue,
+        "action": action,
+        "ts": _minutes_ago(minutes_ago).isoformat(),
+    }
+    with env.config.paths.metrics.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
+
+
+def _step_started_row(env, minutes_ago: float) -> None:
+    row = {
+        "event": "step_started",
+        "parent_uuid": FAILED_UUID,
+        "ts": _minutes_ago(minutes_ago).isoformat(),
+    }
+    with env.config.paths.metrics.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
+
+
+@pytest.mark.parametrize("action", ["reject", "resume", "widen:a.py"])
+def test_answer_ending_the_task_suppresses(env, action):
+    _failed_dag(env, finished=_minutes_ago(30))
+    _answered_row(env, 31, action)
+
+    found = _new_failures(_run(env, _snapshot(watch_since=_watching(env))))
+
+    assert len(found) == 1
+    assert found[0].suppress_andon is True
+    assert found[0].suppressed_by == ANSWERED_ID
+    actions = evaluate(found, env.config.observe)
+    assert [a.seen_add for a in actions] == [(FAILED_UUID,)]
+
+
+def test_answer_comment_alone_suppresses(env):
+    _failed_dag(env, finished=_minutes_ago(30))
+    env.monkeypatch.setattr(
+        "ghdag.forge.local._utcnow", lambda: _stamp(_minutes_ago(31))
+    )
+    env.forge.issue_comment(
+        env.issue, _answer_comment(ANSWERED_ID, "resume_from_implement", "someone")
+    )
+
+    found = _new_failures(_run(env, _snapshot(watch_since=_watching(env))))
+
+    assert len(found) == 1
+    assert found[0].suppress_andon is True
+    assert found[0].suppressed_by == ANSWERED_ID
+
+
+def test_task_started_after_the_answer_still_raises(env):
+    _failed_dag(env, finished=_minutes_ago(30))
+    _answered_row(env, 40, "reject")
+    _step_started_row(env, 35)
+
+    found = _new_failures(_run(env, _snapshot(watch_since=_watching(env))))
+
+    assert len(found) == 1
+    assert found[0].suppress_andon is False
+
+
+def test_no_answer_still_raises(env):
+    _failed_dag(env, finished=_minutes_ago(30))
+
+    found = _new_failures(_run(env, _snapshot(watch_since=_watching(env))))
+
+    assert found[0].suppress_andon is False
+
+
+def test_auto_resolve_answer_does_not_suppress(env):
+    _failed_dag(env, finished=_minutes_ago(30))
+    _answered_row(env, 31, "auto-resolved: condition cleared")
+
+    found = _new_failures(_run(env, _snapshot(watch_since=_watching(env))))
+
+    assert found[0].suppress_andon is False
 
 
 # 4. Unstarted task --------------------------------------------------------
