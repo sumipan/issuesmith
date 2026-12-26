@@ -1784,7 +1784,7 @@ def _widen_candidates_action(andon: AndonRecord, max_files: int) -> tuple[str | 
         for entry in entries:
             if bad(entry):
                 return None, f"{name}: {entry}"
-    if andon.step == "implement":
+    if andon.rule_id == "implement.no_commit":
         allowed = (andon.facts or {}).get("widen_allowed_paths")
         if not isinstance(allowed, list):
             return None, "missing: widen_allowed_paths"
@@ -1795,7 +1795,7 @@ def _widen_candidates_action(andon: AndonRecord, max_files: int) -> tuple[str | 
 
 
 def _implement_widen_refusal(entries: list[str], allowed: list[str]) -> str:
-    """Return ``""`` when every entry may be widened for an ``implement`` andon.
+    """Return ``""`` when every entry may be widened for an ``implement.no_commit`` andon (whatever the step is called).
 
     A test file is a path with a directory part named ``tests`` or ``test``, or
     whose file name matches ``test_*.py``, ``*_test.py`` or ``conftest.py``.

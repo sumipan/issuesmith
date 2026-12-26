@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The `widen_repair_candidates` restriction (test files or same package only, `facts.widen_allowed_paths` required) now applies to every `implement.no_commit` andon, not only to andons whose step is named `implement`.
 - `resume` and `recovery.plan` now use the configured workflow name and the directory of `paths.exec_jsonl` for exec records and frozen orders, instead of `issuesmith` and `<root>/jobs`.
 
 ### Changed

@@ -214,7 +214,7 @@ def test_facts_roundtrip(load):
 IMPL_ID = f"issuesmith:{ISSUE}:implement:0"
 
 
-def _impl_andon(candidates, allowed="unset"):
+def _impl_andon(candidates, allowed="unset", step="implement"):
     facts = {"repair_widen_candidates": candidates}
     if allowed != "unset":
         facts["widen_allowed_paths"] = allowed
@@ -222,7 +222,7 @@ def _impl_andon(candidates, allowed="unset"):
         id=IMPL_ID,
         kind="decision",
         issue=ISSUE,
-        step="implement",
+        step=step,
         rule_id="implement.no_commit",
         summary="no commit",
         facts=facts,
@@ -248,6 +248,24 @@ def test_implement_refuses_outside_package_as_whole(load):
 
 def test_implement_refuses_missing_allowed_paths(load):
     _, plan = _plan(load, _impl_andon(["tests/test_a.py"]))
+    assert plan.answers == []
+    assert "missing: widen_allowed_paths" in json.dumps(plan.escalations)
+
+
+def test_renamed_step_refuses_outside_package(load):
+    andon = _impl_andon(["tests/test_a.py", "src/other/c.py"], ["src/pkg/a.py"], step="p1")
+    _, plan = _plan(load, andon)
+    assert plan.answers == []
+    assert "outside_package: src/other/c.py" in json.dumps(plan.escalations)
+
+
+def test_renamed_step_answers_same_package(load):
+    _, plan = _plan(load, _impl_andon(["src/pkg/b.py"], ["src/pkg/a.py"], step="p1"))
+    assert [a["action"] for a in plan.answers] == ["widen:src/pkg/b.py"]
+
+
+def test_renamed_step_refuses_missing_allowed_paths(load):
+    _, plan = _plan(load, _impl_andon(["tests/test_a.py"], step="p1"))
     assert plan.answers == []
     assert "missing: widen_allowed_paths" in json.dumps(plan.escalations)
 
