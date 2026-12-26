@@ -23,8 +23,8 @@ from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
 from issuesmith.resume import (
-    format_blockers_message,
     design_state,
+    format_blockers_message,
     rebuild_from_p0,
     resume,
     resume_blockers,

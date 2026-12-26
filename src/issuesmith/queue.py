@@ -35,7 +35,7 @@ from issuesmith.gate_rules.scope_coupling import (
 from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.ghdag_trigger import ghdag_trigger_command
 from issuesmith.issue_outcome import issue_outcome
-from issuesmith.milestone import list_scope_milestone_parents, advance_milestone_chains
+from issuesmith.milestone import advance_milestone_chains, list_scope_milestone_parents
 from issuesmith.projection import issue_progress
 from issuesmith.queue_decision import (
     apply_deterministic_order_constraints,
