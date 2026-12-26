@@ -120,6 +120,31 @@ def fingerprint_triple(fp: tuple[str, str, str]) -> list[str]:
     return [fp[0], fp[1], fp[2]]
 
 
+def _fingerprint_set(rows: object) -> frozenset[tuple[str, str, str]]:
+    out = [
+        (str(row[0]), str(row[1]), str(row[2]))
+        for row in (rows if isinstance(rows, (list, tuple)) else [])
+        if isinstance(row, (list, tuple)) and len(row) == 3
+    ]
+    return frozenset(out)
+
+
+def _payload_int(payload: dict, key: str) -> int:
+    try:
+        return max(0, int(payload.get(key) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _read_previous_payload() -> dict | None:
+    redo = read_redo_env()
+    if redo is None or redo.previous_result is None:
+        return None
+    if not redo.previous_result.is_file():
+        return None
+    return read_redo_section(redo.previous_result)
+
+
 def run_check(
     step_id: str,
     step_cfg: StepConfig,
@@ -142,6 +167,15 @@ def run_check(
         WAIVABLE_AT_AUTO_FIX_LIMIT,
         build_andon_options,
         build_requires_gates,
+        collect_flaky_test_cases,
+        emit_preexisting_failure_blocks,
+        fingerprints_oscillate,
+        merge_findings,
+        print_derived_allow_paths,
+        record_flaky_from_gates,
+        record_preexisting_violations,
+        record_requires_metrics,
+        record_review_reverts,
         fetch_fresh_issue_body,
         get_issue_labels,
         get_preexisting_rule_ids,
@@ -176,6 +210,12 @@ def run_check(
     workflow = workflow_name(eval_context)
     labels = get_issue_labels(context)
 
+    prev_payload = _read_previous_payload()
+    if prev_payload is not None:
+        carried = str(prev_payload.get("previous_findings") or "")
+        if carried:
+            eval_context["previous_findings"] = carried
+
     def _raise_broken(summary: str, *, trigger: str = "gate_error") -> int:
         full = AndonRecord(
             id=f"{workflow}:{issue_num}:{step_id}:0",
@@ -208,9 +248,12 @@ def run_check(
                 violations,
             )
 
-    def _write_pass() -> None:
+    def _write_pass(*, evaluated: bool = False) -> None:
         if record_findings:
             clear_check_findings(issue_num, step_id)
+            if evaluated:
+                record_requires_metrics("requires_check", step_id, issue_num)
+                print_derived_allow_paths(context)
         write_reply_block(outcome="ok", code=f"{step_id.upper()}_PASS")
 
     blocking: list[Violation] = []
@@ -303,9 +346,19 @@ def run_check(
         )
         last_result = result
         merge_derived_allow_paths(context, gates)
+        if record_findings:
+            flaky_cases = collect_flaky_test_cases(gates)
+            if flaky_cases:
+                record_flaky_from_gates(flaky_cases, eval_context, step_id)
+            emit_preexisting_failure_blocks(gates, eval_context)
+            record_review_reverts(gates, step_id, issue_num)
 
         if result.gate_error is not None:
             return _on_gate_error(result)
+        if record_findings and result.preexisting:
+            record_preexisting_violations(
+                result.preexisting, step_id, eval_context, issue_num
+            )
         return None
 
     if req_ids:
@@ -328,7 +381,7 @@ def run_check(
         blocking, _inp = _run_auto_fix_loop(blocking, inp=inp)
 
     if not blocking:
-        _write_pass()
+        _write_pass(evaluated=True)
         return 0
 
     env_violation = next(
@@ -394,26 +447,33 @@ def run_check(
         return 1
 
     cur_fps = frozenset(violation_fingerprint(v) for v in blocking)
-    redo = read_redo_env()
     prev_no_progress = 0
     prev_fps: frozenset[tuple[str, str, str]] | None = None
-    if (
-        redo is not None
-        and redo.previous_result is not None
-        and redo.previous_result.is_file()
-    ):
-        prev_payload = read_redo_section(redo.previous_result)
-        if prev_payload is not None:
-            prev_no_progress = int(prev_payload.get("no_progress") or 0)
-            prev_rows = [
-                (str(row[0]), str(row[1]), str(row[2]))
+    earlier_fps: tuple[frozenset[tuple[str, str, str]], ...] = ()
+    repairs_done = 0
+    initial_blocking = len(cur_fps)
+    prev_findings = ""
+    if prev_payload is not None:
+        prev_no_progress = _payload_int(prev_payload, "no_progress")
+        prev_set = _fingerprint_set(
+            [
+                item.get("fingerprint")
                 for item in prev_payload.get("violations") or []
                 if isinstance(item, dict)
-                for row in [item.get("fingerprint")]
-                if isinstance(row, (list, tuple)) and len(row) == 3
             ]
-            if prev_rows:
-                prev_fps = frozenset(prev_rows)
+        )
+        if prev_set:
+            prev_fps = prev_set
+        raw_history = prev_payload.get("history")
+        if isinstance(raw_history, list):
+            earlier_fps = tuple(
+                fps for fps in (_fingerprint_set(h) for h in raw_history) if fps
+            )
+        repairs_done = _payload_int(prev_payload, "repairs")
+        initial_blocking = _payload_int(prev_payload, "initial_blocking") or len(
+            cur_fps
+        )
+        prev_findings = str(prev_payload.get("previous_findings") or "")
 
     verdict = judge_progress(
         prev_fps,
@@ -421,6 +481,15 @@ def run_check(
         prev_no_progress,
         step_cfg.repair.max,
     )
+    if verdict.outcome != "oscillation" and fingerprints_oscillate(
+        cur_fps, earlier=earlier_fps, prev=prev_fps
+    ):
+        verdict = ProgressVerdict("oscillation", verdict.no_progress)
+    if verdict.outcome == "continue" and (
+        repairs_done >= step_cfg.repair.max + initial_blocking
+    ):
+        verdict = ProgressVerdict("limit", verdict.no_progress)
+
     if verdict.outcome == "oscillation":
         options = build_andon_options(blocking, step_id)
         summary = (
@@ -464,7 +533,10 @@ def run_check(
                 context=eval_context,
                 trigger="repair_limit",
                 rule_ids={v.rule_id for v in blocking},
-                extra={"no_progress": verdict.no_progress},
+                extra={
+                    "repairs": repairs_done,
+                    "no_progress": verdict.no_progress,
+                },
             ),
         )
         _record(blocking)
@@ -480,12 +552,31 @@ def run_check(
         }
         for v in blocking
     ]
+    from issuesmith.gates.review import previous_findings
+
+    history = [*earlier_fps, *([prev_fps] if prev_fps is not None else [])]
     payload = {
         "step": step_id,
         "violations": violation_payload,
         "no_progress": verdict.no_progress,
         "lease": None,
+        "repairs": repairs_done + 1,
+        "initial_blocking": initial_blocking,
+        "history": [
+            [fingerprint_triple(fp) for fp in sorted(fps)] for fps in history
+        ],
+        "previous_findings": merge_findings(
+            prev_findings, previous_findings(blocking, step_id)
+        ),
     }
+    if record_findings:
+        record_requires_metrics(
+            "requires_repair",
+            step_id,
+            issue_num,
+            rule_ids=list(dict.fromkeys(v.rule_id for v in blocking)),
+            violations=blocking,
+        )
     _record(blocking)
     write_redo_section(sys.stdout, payload)
     reason = ", ".join(v.rule_id for v in blocking)

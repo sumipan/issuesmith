@@ -54,6 +54,7 @@ def _clear_redo_env(monkeypatch):
         env_vars.REDO_PREVIOUS_RESULT,
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("GHDAG_TASK_RECORDS", raising=False)
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -84,6 +85,7 @@ def make_env(tmp_path, monkeypatch):
                 {"name": "p", "role": "implementation", "entry_step": "work", "handler": "develop"}
             ],
             "forbidden_pr_paths": list(forbidden),
+            "paths": {"metrics": str(tmp_path / "metrics.jsonl")},
             "steps": {
                 "work": {"module": "x.y"},
                 STEP: _step(requires, repair_max=repair_max, accepts=accepts),
@@ -477,3 +479,192 @@ def test_record_findings_false_writes_nothing(make_env, worktree, capsys):
     _commit(worktree, "stray.txt")
     run_check(STEP, get_config().steps[STEP], _context(worktree, issue), record_findings=False)
     assert not _findings_dir().exists()
+
+
+# 9. bookkeeping shared with the in-step loop ---------------------------------
+
+
+def _metrics_events(tmp_path: Path) -> list[str]:
+    path = tmp_path / "metrics.jsonl"
+    if not path.exists():
+        return []
+    return [json.loads(line)["event"] for line in path.read_text().splitlines() if line]
+
+
+def _previous_payload(tmp_path, monkeypatch, payload):
+    path = tmp_path / "previous.md"
+    buf = io.StringIO()
+    write_redo_section(buf, payload)
+    path.write_text(buf.getvalue(), encoding="utf-8")
+    monkeypatch.setenv(env_vars.REDO_ATTEMPT, "2")
+    monkeypatch.setenv(env_vars.REDO_PREVIOUS_RESULT, str(path))
+
+
+def _stray_branch(worktree):
+    _commit(worktree, "ok.txt")
+    _commit(worktree, "stray.txt")
+
+
+def test_rejection_payload_carries_loop_state(make_env, worktree, capsys, tmp_path):
+    issue = make_env(["pr_scope"])
+    _stray_branch(worktree)
+    _, out = _run(capsys, issue, worktree)
+    payload = _redo_payload(out, tmp_path)
+    assert payload["repairs"] == 1
+    assert payload["initial_blocking"] == 1
+    assert payload["history"] == []
+    assert payload["previous_findings"] == ""
+    assert payload["lease"] is None
+
+
+def test_second_rejection_extends_payload(make_env, worktree, capsys, tmp_path, monkeypatch):
+    issue = make_env(["pr_scope"], repair_max=5)
+    _stray_branch(worktree)
+    _previous_payload(
+        tmp_path,
+        monkeypatch,
+        {
+            "step": STEP,
+            "violations": _other_violation(),
+            "no_progress": 0,
+            "repairs": 1,
+            "initial_blocking": 3,
+            "history": [],
+            "previous_findings": "- earlier",
+        },
+    )
+    _, out = _run(capsys, issue, worktree)
+    payload = _redo_payload(out, tmp_path)
+    assert payload["repairs"] == 2
+    assert payload["initial_blocking"] == 3
+    assert payload["history"] == [[["r", "m", "other"]]]
+    assert payload["previous_findings"] == "- earlier"
+
+
+def test_no_progress_limit_matches_in_step_loop(make_env, worktree, capsys, tmp_path, monkeypatch):
+    issue = make_env(["pr_scope"], repair_max=2)
+    _stray_branch(worktree)
+    _previous_payload(
+        tmp_path,
+        monkeypatch,
+        {"step": STEP, "violations": _other_violation(), "no_progress": 1, "repairs": 1},
+    )
+    code, _ = _run(capsys, issue, worktree)
+    assert code == 1
+    (record,) = _andons()
+    assert record.facts["trigger"] == "repair_limit"
+    assert record.facts["no_progress"] == 2
+
+
+def test_safety_limit_raises_repair_limit(make_env, worktree, capsys, tmp_path, monkeypatch):
+    issue = make_env(["pr_scope"], repair_max=2)
+    _stray_branch(worktree)
+    _previous_payload(
+        tmp_path,
+        monkeypatch,
+        {
+            "step": STEP,
+            "violations": _other_violation(),
+            "no_progress": 0,
+            "repairs": 3,
+            "initial_blocking": 1,
+        },
+    )
+    code, out = _run(capsys, issue, worktree)
+    assert code == 1
+    assert "issuesmith-redo" not in out
+    (record,) = _andons()
+    assert record.facts["trigger"] == "repair_limit"
+    assert record.facts["repairs"] == 3
+    assert record.summary.startswith(f"requires evaluation failed after 1 repair(s) in step {STEP}")
+
+
+def test_below_safety_limit_is_rejected(make_env, worktree, capsys, tmp_path, monkeypatch):
+    issue = make_env(["pr_scope"], repair_max=2)
+    _stray_branch(worktree)
+    _previous_payload(
+        tmp_path,
+        monkeypatch,
+        {
+            "step": STEP,
+            "violations": _other_violation(),
+            "no_progress": 0,
+            "repairs": 2,
+            "initial_blocking": 1,
+        },
+    )
+    code, out = _run(capsys, issue, worktree)
+    assert code == 0
+    assert _reply(out).status == "rejected"
+
+
+def test_current_containing_an_earlier_set_is_oscillation(
+    make_env, worktree, capsys, tmp_path, monkeypatch
+):
+    issue = make_env(["pr_scope"], repair_max=9)
+    _stray_branch(worktree)
+    _, first = _run(capsys, issue, worktree)
+    earlier = [row["fingerprint"] for row in _redo_payload(first, tmp_path)["violations"]]
+    _previous_payload(
+        tmp_path,
+        monkeypatch,
+        {
+            "step": STEP,
+            "violations": _other_violation(),
+            "no_progress": 0,
+            "repairs": 2,
+            "initial_blocking": 1,
+            "history": [earlier],
+        },
+    )
+    code, out = _run(capsys, issue, worktree)
+    assert code == 1
+    assert "issuesmith-redo" not in out
+    (record,) = _andons()
+    assert record.facts["trigger"] == "repair_oscillation"
+
+
+def test_rejection_and_pass_record_metrics(make_env, worktree, capsys, tmp_path):
+    issue = make_env(["pr_scope"])
+    _stray_branch(worktree)
+    _run(capsys, issue, worktree)
+    assert _metrics_events(tmp_path) == ["requires_repair"]
+    _git(worktree, "rm", "-q", "stray.txt")
+    _git(worktree, "commit", "-q", "-m", "drop stray")
+    _run(capsys, issue, worktree)
+    assert _metrics_events(tmp_path) == ["requires_repair", "requires_check"]
+
+
+def test_record_findings_false_writes_no_metrics(make_env, worktree, capsys, tmp_path):
+    issue = make_env(["pr_scope"])
+    _stray_branch(worktree)
+    run_check(STEP, get_config().steps[STEP], _context(worktree, issue), record_findings=False)
+    assert _metrics_events(tmp_path) == []
+    _git(worktree, "rm", "-q", "stray.txt")
+    _git(worktree, "commit", "-q", "-m", "drop stray")
+    run_check(STEP, get_config().steps[STEP], _context(worktree, issue), record_findings=False)
+    assert _metrics_events(tmp_path) == []
+
+
+def test_previous_findings_reach_the_gates_on_a_redo(
+    make_env, worktree, capsys, tmp_path, monkeypatch
+):
+    from issuesmith.ops import dispatch
+
+    issue = make_env(["pr_scope"])
+    _commit(worktree, "ok.txt")
+    seen: list[str] = []
+    real = dispatch.build_requires_gates
+
+    def _spy(gate_ids, context, step_id):
+        seen.append(context.get("previous_findings", ""))
+        return real(gate_ids, context, step_id)
+
+    monkeypatch.setattr(dispatch, "build_requires_gates", _spy)
+    _previous_payload(
+        tmp_path,
+        monkeypatch,
+        {"step": STEP, "violations": [], "no_progress": 0, "previous_findings": "- fix x"},
+    )
+    _run(capsys, issue, worktree)
+    assert seen == ["- fix x"]

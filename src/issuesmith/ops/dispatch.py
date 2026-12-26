@@ -1400,6 +1400,13 @@ merge_derived_allow_paths = _merge_derived_allow_paths
 resolve_requires_gate_ids = _resolve_requires_gate_ids
 violation_fingerprint = _violation_fingerprint
 violation_source_gate = _violation_source_gate
+record_requires_metrics = _safe_record_metrics
+collect_flaky_test_cases = _collect_flaky_test_cases
+record_flaky_from_gates = _record_flaky_from_gates
+emit_preexisting_failure_blocks = _emit_preexisting_failure_blocks
+record_review_reverts = _record_review_reverts
+fingerprints_oscillate = _fingerprints_oscillate
+merge_findings = _merge_findings
 
 
 def _maybe_rerun_after_head_move(
@@ -2046,6 +2053,8 @@ def _record_preexisting_violations(
         )
         pass
 
+
+record_preexisting_violations = _record_preexisting_violations
 
 _WAIT_SLOT_CAUSES = frozenset({"route_empty", "paused", "draining", "engine_limit"})
 

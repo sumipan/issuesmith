@@ -74,13 +74,14 @@ steps:
   verify:
     module: issuesmith.lines.develop.verify
     requires: [base_freshness, lint, tests, pr_scope, ac_contract]
+    check_of: implement
     input_kind: worktree
     repair:
       max: 2
   review:
     module: issuesmith.lines.develop.review
     requires: [review]
-    recheck: [lint, tests]
+    check_of: implement
     input_kind: worktree
     repair:
       max: 2

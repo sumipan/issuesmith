@@ -82,8 +82,8 @@ Custom steps are described in [Protocols and extension points](#protocols-and-ex
 - design: the Issue body holds the design and Acceptance Criteria; `scope:milestone` Issues stop at `prepare`.
 - `prepare`: creates the worktree and branch, then runs the `prepare` gates; a stop raises an andon (see [Troubleshooting](#troubleshooting)).
 - `implement`: the agent edits files inside `allow_paths`, which is re-read from the Issue body on every dispatch; `target_repo` and `base_branch` keep their first-dispatch values.
-- `verify`: runs lint, tests and scope checks on the branch; failures are repaired up to `steps.verify.repair.max` times.
-- `review`: the `review` gate checks the pull request.
+- `verify`: runs lint, tests and scope checks on the branch; a violation rejects the step and ghdag redoes from `implement` (the redone `implement` task runs the `repair` step with the violations), up to `redo.max` in the workflow. The andon limit comes from `steps.verify.repair.max`.
+- `review`: the `review` gate checks the pull request; a rejection makes ghdag redo `implement`, `verify` and `review` with the findings, up to `redo.max` in the workflow. The andon limit comes from `steps.review.repair.max`.
 - `merge`: the pull request is merged and the worktree and branch are cleaned up.
 
 ### Reference line gates by step
@@ -162,12 +162,12 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `module` | `""` | Python module implementing the step; empty means an LLM step run through `engine run-guarded` |
 | `template` | (unset) | Template path for LLM steps |
 | `requires` | `[]` | Gate ids (or `module.path:attr`) evaluated after the step |
-| `recheck` | `[]` | Gate ids to re-run after repair before accepting the step result |
+| `recheck` | `[]` | Gate ids to re-run after a repair inside the step (a step without `check_of`) before accepting the step result; a `check_of` step does not read it |
 | `input_kind`, `accepts` | `issue`, `[]` | `issue`, `worktree` or `artifact`; accepted artifact kinds |
 | `andon_when` | `[]` | Violation ids that raise an andon instead of a repair |
-| `check_of` | (unset) | Id of the step this step checks; the step is evaluated once and either rejects for a ghdag redo or raises an andon |
+| `check_of` | (unset) | Id of the step this step checks; the step is evaluated once and either rejects for a ghdag redo (a `redo:` entry in the workflow) or raises an andon. It records the same metrics and side effects as the in-step repair loop and applies its oscillation and safety limits. The bundled `verify` and `review` use it with `check_of: implement` |
 | `conflict`, `redo_on_conflict` | (unset) | `conflict: reject` makes the merge step reject the result on a redoable conflict so ghdag redoes it; `redo_on_conflict` is the step id the merge step redoes instead; the two cannot be combined |
-| `repair.max`, `repair.push` | `3`, `false` | Repair attempts for blocking violations (`0` disables repair); push the branch after a repair |
+| `repair.max`, `repair.push` | `3`, `false` | Repair attempts for blocking violations (`0` disables repair); push the branch after a repair. On a `check_of` step it is the no-progress limit and the base of the safety limit `repair.max` + initial blocking violations; the number of redos is also capped by `redo.max` in the workflow |
 | `tier` | (unset) | Tier selection for `issuesmith tier <id>`: `kind: design_doc` (issue body) or `pr_diff` (`light_max_diff_lines`, default `200`). For the `review` gate, `pr_diff` selects the engine tier from PR diff lines and unchecked AC count; otherwise the gate uses the step’s default engine tier |
 | `verify`, `recover_template` | (unset) | `verify: design_doc` makes `issuesmith verify <id>` run the design-doc gate bundle (`VERIFY_RECOVERY:` markers); `recover_template` is the template under `paths.template_dir` that the design step runs to recover after a failed verify (up to 2 loops) |
 | `review` | (unset) | Required when `requires` or `accepts` lists `review`: `role`, `template`, `success_status`, `failure_status` (required), `optional_variables` (template variables that may be omitted) |
@@ -597,7 +597,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `non-repairable gate violation in step prepare` (`design_lint`, `ac_format`, `scope_breadth`, …) | The Issue text breaks a `prepare` gate; these are not repaired automatically | Fix the Issue body, then `python3 -m issuesmith andon answer <id> resume` |
 | `pr_scope` andon on `verify` | The change touches files outside `allow_paths` | `python3 -m issuesmith andon answer <id> widen:<files>`, or edit `allow_paths` in the Issue body and answer `resume` |
 | `implement.no_commit` andon with a `widen:<files>` option | The implement reply asked for files outside `allow_paths` and made no commit | `python3 -m issuesmith andon answer <id> widen:<files>` (resumes `implement`), or configure an `andon.auto_answer` rule for `implement.no_commit` |
-| `requires evaluation failed after N repair(s) in step verify` | The repair limit on `verify` was reached (`steps.verify.repair.max`, `2` in the extracted config) | Fix by hand, then `python3 -m issuesmith andon answer <id> resume_from_verify` |
+| `requires evaluation failed after N repair(s) in step verify` | The redo check on `verify` found no progress or reached its safety limit (`steps.verify.repair.max`, `2` in the extracted config). `requires evaluation failed after redo limit in step <step>` means ghdag's `redo.max` in the workflow was used up | Fix by hand, then `python3 -m issuesmith andon answer <id> resume_from_verify` |
 | Rule `prepare.stale_base_conflict`, `p0.base_rebase_conflict` or `base_freshness.rebase_conflict` | Rebasing the branch onto `origin/<base>` conflicted on `prepare`, on repair or on `verify` | Rebase by hand in the worktree, then answer the offered `resume_from_<step>` |
 | Resume stops and names `resume <issue> --rebuild`; the only andon answer offered is `design_changed` | Design or Acceptance Criteria edited after `prepare` recorded them in `issuesmith-design.json` | `python3 -m issuesmith andon answer <id> design_changed` or `python3 -m issuesmith resume <issue> --rebuild`; deletes the worktree and the branch, local and remote |
 | `implement.findings_unaddressed` after a resume | The resumed `implement` step left the head of the rejected review unchanged | Read the findings in the andon summary, fix them by hand or answer `resume_from_implement` again; a resume re-sends the findings and restarts the redo count |

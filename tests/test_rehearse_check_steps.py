@@ -131,7 +131,7 @@ def test_each_check_of_step_is_rehearsed(write_config):
     assert results[2].skipped_gates == ("scope",)
 
 
-def test_review_without_ac_complete_is_unsupported(write_config):
+def test_review_without_ac_complete_is_rehearsed_and_matches(write_config):
     path = write_config(
         {
             "chk": {
@@ -144,11 +144,8 @@ def test_review_without_ac_complete_is_unsupported(write_config):
     )
     results = rehearse_check_steps(path)
     assert [r.scenario for r in results] == ["pass", "fail"]
-    for r in results:
-        assert r.actual == "unsupported"
-        assert not r.matched
-        assert r.detail == "check_of step requires gate review and accepts ac_complete"
-    assert (results[0].expected, results[1].expected) == ("passed", "rejected")
+    assert [r.actual for r in results] == ["passed", "rejected"]
+    assert all(r.matched for r in results)
 
 
 def test_check_only_step_with_accepts_is_unsupported(write_config):

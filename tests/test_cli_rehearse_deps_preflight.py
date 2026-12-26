@@ -141,7 +141,12 @@ def test_rehearse_check_steps_json_has_result_fields(env, rehearse_config, capsy
 
 
 UNSUPPORTED_STEP = {
-    "chk": {"module": "x.y", "check_of": "work", "requires": ["review"], "review": _REVIEW}
+    "chk": {
+        "module": "x.y",
+        "check_of": "work",
+        "requires": ["pr_scope"],
+        "accepts": ["ac_complete"],
+    }
 }
 
 

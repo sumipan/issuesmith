@@ -44,6 +44,8 @@ issuesmith andon answer <andon_id> <action> [--by human|agent]
 
 If the chosen action would resume from a step while an upstream step has not succeeded, the CLI refuses the answer (non-zero exit, prints valid alternatives) and leaves the andon open. In that case `actions[]` from `andon list --json` names `resume_from_<root failed step>` instead of the blocked target.
 
+A `repair_limit` andon on `verify` or `review` has two sources: the check step's own limit (`run_check`: no progress for `repair.max` attempts, or `repair.max` plus the initial blocking violations in total) and ghdag's `redo.max` in the workflow (summary `requires evaluation failed after redo limit in step <step>`). Each attempt is a separate ghdag task with its own result file, so read the `issuesmith-redo` sections of the attempts to see how the violations changed.
+
 For a `repair_limit` andon, `actions[]` recommends `resume_from_<nearest upstream step with a template>` (`implement` on the develop line), because resuming the failed step re-checks unchanged code. The resume carries the review findings into the `implement` order and restarts the redo count of the steps that run again; if `implement` leaves the rejected head unchanged it raises `implement.findings_unaddressed` instead of reporting success.
 
 ## Resume generations

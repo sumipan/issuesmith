@@ -308,7 +308,7 @@ def _run_scenario(
         narrow = replace(
             step_cfg,
             requires=("review",),
-            accepts=("ac_complete",),
+            accepts=("ac_complete",) if "ac_complete" in step_cfg.accepts else (),
             recheck=(),
         )
         context = {
@@ -379,17 +379,6 @@ def rehearse_check_steps(config_path: Path | None) -> tuple[ScenarioResult, ...]
                                 step_id,
                                 step_cfg,
                                 detail=f"steps.{step_id}.review is not configured",
-                            )
-                            results.extend(pair)
-                            continue
-                        if "ac_complete" not in step_cfg.accepts:
-                            pair = _unsupported_pair(
-                                step_id,
-                                step_cfg,
-                                detail=(
-                                    "check_of step requires gate review "
-                                    "and accepts ac_complete"
-                                ),
                             )
                             results.extend(pair)
                             continue

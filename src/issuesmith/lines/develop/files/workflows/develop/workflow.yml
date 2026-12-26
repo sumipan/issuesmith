@@ -49,12 +49,14 @@ handlers:
         engine: shell
         model: bash
         depends: [implement]
+        redo: {from: implement, max: 8}
         env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]
       - id: review
         template: review
         engine: shell
         model: bash
         depends: [verify]
+        redo: {from: implement, max: 8}
         env_passthrough: [PATH, ISSUESMITH_CONFIG, PYTHONPATH, GHDAG_FORGE, GHDAG_FORGE_ROOT]
       - id: merge
         template: merge
