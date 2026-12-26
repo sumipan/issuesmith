@@ -58,7 +58,9 @@ __all__ = [
     "milestone_consolidate",
     "milestone_number",
     "milestone_resume",
+    "milestone_resume_payload",
     "milestone_status",
+    "milestone_status_payload",
     "parse_split_plan",
     "prevalidate_child_body",
     "resolve_dependencies",
@@ -1097,6 +1099,79 @@ def _milestone_child_row(
     }
 
 
+def _milestone_status_data(
+    parent: int, client: ForgePort, store: QueueStore
+) -> dict[str, Any]:
+    """Collect what both the text and the JSON ``milestone status`` render."""
+    try:
+        parent_issue = client.issue_get(
+            parent,
+            fields=["state", "labels", "body", "milestone", "number", "title", "sub_issues_summary"],
+        )
+    except Exception as exc:
+        raise IssuesmithError(
+            f"failed to fetch parent #{parent}: {exc}",
+            code="FAILED",
+            hint="verify GitHub API access and the parent issue number",
+        ) from exc
+
+    snap = store.snapshot()
+    chain = store.get_milestone_chain(parent)
+    return {
+        "parent_issue": parent_issue,
+        "snap": snap,
+        "chain": chain,
+        "parent_state": str(parent_issue.get("state") or "-"),
+        "stage": str(chain.get("stage") or "-"),
+        "summary": _sub_issues_summary(client, parent, parent_issue),
+        "waiting_line": _format_chain_waiting_line(
+            parent=parent,
+            parent_issue=parent_issue,
+            chain=chain,
+            store=store,
+            snap=snap,
+            client=client,
+        ),
+        "children_raw": list_chain_children(client, parent, parent_issue),
+    }
+
+
+def _milestone_status_json(
+    parent: int, data: dict[str, Any], client: ForgePort
+) -> dict[str, Any]:
+    children = [
+        _milestone_child_row(child, client=client, snap=data["snap"])
+        for child in sorted(data["children_raw"], key=lambda item: int(item.get("number") or 0))
+    ]
+    summary = data["summary"]
+    return {
+        "parent": parent,
+        "state": data["parent_state"],
+        "stage": data["stage"],
+        "halted_reason": data["chain"].get("halted_reason"),
+        "progress": {
+            "total": summary["total"],
+            "completed": summary["completed"],
+            "percent_completed": summary["percent_completed"],
+        },
+        "children": children,
+        "next": data["waiting_line"],
+    }
+
+
+def milestone_status_payload(
+    parent: int,
+    *,
+    client: ForgePort | None = None,
+    store: QueueStore | None = None,
+) -> dict[str, Any]:
+    """Return the dict ``milestone status --json`` prints."""
+    client = client or get_forge()
+    store = store or QueueStore()
+    data = _milestone_status_data(parent, client, store)
+    return _milestone_status_json(parent, data, client)
+
+
 def milestone_status(
     parent: int,
     *,
@@ -1107,52 +1182,21 @@ def milestone_status(
     client = client or get_forge()
     store = store or QueueStore()
     try:
-        parent_issue = client.issue_get(
-            parent,
-            fields=["state", "labels", "body", "milestone", "number", "title", "sub_issues_summary"],
-        )
-    except Exception as exc:
-        return fail(
-            "FAILED",
-            f"failed to fetch parent #{parent}: {exc}",
-            "verify GitHub API access and the parent issue number",
-        )
-
-    snap = store.snapshot()
-    chain = store.get_milestone_chain(parent)
-    parent_state = str(parent_issue.get("state") or "-")
-    stage = str(chain.get("stage") or "-")
-    summary = _sub_issues_summary(client, parent, parent_issue)
-    waiting_line = _format_chain_waiting_line(
-        parent=parent,
-        parent_issue=parent_issue,
-        chain=chain,
-        store=store,
-        snap=snap,
-        client=client,
-    )
-    children_raw = list_chain_children(client, parent, parent_issue)
-
+        data = _milestone_status_data(parent, client, store)
+    except IssuesmithError as exc:
+        return fail(exc.code, exc.message, exc.hint)
     if as_json:
-        children = [
-            _milestone_child_row(child, client=client, snap=snap)
-            for child in sorted(children_raw, key=lambda item: int(item.get("number") or 0))
-        ]
-        payload = {
-            "parent": parent,
-            "state": parent_state,
-            "stage": stage,
-            "halted_reason": chain.get("halted_reason"),
-            "progress": {
-                "total": summary["total"],
-                "completed": summary["completed"],
-                "percent_completed": summary["percent_completed"],
-            },
-            "children": children,
-            "next": waiting_line,
-        }
-        print(json.dumps(payload, ensure_ascii=False))
+        print(json.dumps(_milestone_status_json(parent, data, client), ensure_ascii=False))
         return 0
+
+    chain = data["chain"]
+    parent_issue = data["parent_issue"]
+    snap = data["snap"]
+    parent_state = data["parent_state"]
+    stage = data["stage"]
+    summary = data["summary"]
+    waiting_line = data["waiting_line"]
+    children_raw = data["children_raw"]
 
     print(f"milestone chain #{parent}: stage={stage}")
     print(f"  {waiting_line}")
@@ -1195,16 +1239,27 @@ def milestone_status(
     return 0
 
 
-def milestone_resume(parent: int, *, store: QueueStore | None = None) -> int:
+def milestone_resume_payload(
+    parent: int, *, store: QueueStore | None = None
+) -> dict[str, Any]:
+    """Resume a halted chain; return ``{"parent": p, "resumed": True}``."""
     store = store or QueueStore()
     if store.resume_milestone_chain(parent):
-        print(f"milestone chain #{parent}: resumed")
-        return 0
-    return fail(
-        "FAILED",
+        return {"parent": parent, "resumed": True}
+    raise IssuesmithError(
         f"chain for #{parent} is not halted",
-        "halt the milestone chain before calling milestone resume",
+        code="FAILED",
+        hint="halt the milestone chain before calling milestone resume",
     )
+
+
+def milestone_resume(parent: int, *, store: QueueStore | None = None) -> int:
+    try:
+        milestone_resume_payload(parent, store=store)
+    except IssuesmithError as exc:
+        return fail(exc.code, exc.message, exc.hint)
+    print(f"milestone chain #{parent}: resumed")
+    return 0
 
 
 def milestone_consolidate(child: int, into: int, *, client: ForgePort | None = None) -> int:

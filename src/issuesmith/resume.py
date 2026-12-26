@@ -6,6 +6,8 @@ resume(issue, *, from_step=None, phase=None) unifies recover/redispatch:
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import logging
 import re
@@ -17,10 +19,11 @@ from typing import TYPE_CHECKING, Literal
 from ghdag.forge import get_forge
 from ghdag.io import read_jsonl
 
-from issuesmith.cli_errors import fail
+from issuesmith.cli_errors import fail, raise_failures
 from issuesmith.config import get_config
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.design_snapshot import compare_snapshot
+from issuesmith.errors import IssuesmithError
 from issuesmith.gitcmd import run_git as _git_in_worktree
 from issuesmith.projection import phase_steps
 from issuesmith.queue import apply_redispatch_labels, handler_for_failed_step, issue_target_meta
@@ -1195,3 +1198,54 @@ def _resume_phase(issue: int, phase: str) -> int:
     )
     print(json.dumps({"request_id": result.request_id, "created": result.created}, ensure_ascii=False))
     return 0
+
+
+def resume_payload(
+    issue: int,
+    *,
+    from_step: str | None = None,
+    phase: str | None = None,
+    workflow: str | None = None,
+    handler: str | None = None,
+    mark_done: list[str] | None = None,
+    force: bool = False,
+    rebuild: bool = False,
+) -> dict:
+    """Resume (or rebuild) *issue* and return what happened.
+
+    Failures raise :class:`IssuesmithError` instead of printing. Nothing is written
+    to stdout: whatever the resume path would have printed comes back as
+    ``"stdout"`` and, when it is a JSON object, merged in as ``"result"``.
+    """
+    buffer = io.StringIO()
+    with raise_failures(), contextlib.redirect_stdout(buffer):
+        if rebuild:
+            rc = rebuild_from_p0(issue)
+        else:
+            kwargs: dict = dict(
+                from_step=from_step, phase=phase, workflow=workflow, handler=handler
+            )
+            if mark_done is not None:
+                kwargs["mark_done"] = mark_done
+            if force:
+                if from_step is None:
+                    fail(
+                        "MISSING_ARGUMENT",
+                        "resume: --force requires --from",
+                        "pass --from <step> together with --force",
+                    )
+                kwargs["force"] = True
+            rc = resume(issue, **kwargs)
+    out = buffer.getvalue()
+    if rc != 0:
+        raise IssuesmithError(f"resume of #{issue} failed (exit {rc})", code="FAILED")
+    result = None
+    lines = [ln for ln in out.splitlines() if ln.strip()]
+    if lines:
+        try:
+            parsed = json.loads(lines[-1])
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            result = parsed
+    return {"issue": issue, "stdout": out, "result": result}

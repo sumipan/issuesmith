@@ -287,8 +287,12 @@ def reconcile(
     *,
     fix: bool = False,
     as_json: bool = False,
+    emit: bool = True,
 ) -> list[dict[str, Any]]:
-    """Scan all open Issues and report (or fix) managed-label divergences."""
+    """Scan all open Issues and report (or fix) managed-label divergences.
+
+    With ``emit=False`` nothing is printed; the divergences are only returned.
+    """
     from issuesmith.andon import from_comment
 
     cfg = _config()
@@ -371,15 +375,21 @@ def reconcile(
             if fix:
                 client.issue_update(num, labels_add=to_add, labels_remove=to_remove)
 
-    if as_json:
-        print(json.dumps(divergences, ensure_ascii=False))
-    else:
-        for div in divergences:
-            parts = [f"#{div['issue']}"]
-            if div["add"]:
-                parts.append("add: " + ", ".join(div["add"]))
-            if div["remove"]:
-                parts.append("remove: " + ", ".join(div["remove"]))
-            print("  ".join(parts))
+    if emit:
+        if as_json:
+            print(json.dumps(divergences, ensure_ascii=False))
+        else:
+            for div in divergences:
+                print(format_divergence(div))
 
     return divergences
+
+
+def format_divergence(div: dict[str, Any]) -> str:
+    """One text line of ``labels reconcile`` for a divergence."""
+    parts = [f"#{div['issue']}"]
+    if div["add"]:
+        parts.append("add: " + ", ".join(div["add"]))
+    if div["remove"]:
+        parts.append("remove: " + ", ".join(div["remove"]))
+    return "  ".join(parts)

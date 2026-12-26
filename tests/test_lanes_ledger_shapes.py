@@ -96,7 +96,7 @@ def test_old_state_hint_is_parseable(
         assert "[--model M]" in cmd
         cmd = cmd.replace("[--model M]", f"--model {model}")
         argv = shlex.split(cmd)[2:]
-        args = engine._build_parser().parse_args(argv)
+        args = engine.build_parser().parse_args(argv)
         assert args.model == model
     finally:
         (get_config().root / engine._OLD_STATE_FILE_NAME).unlink(missing_ok=True)

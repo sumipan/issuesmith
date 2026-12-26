@@ -59,7 +59,7 @@ commands:
   preexisting-failures list [--json]
   tick --all  (one pass of the periodic commands over every line)
   main-health  (run observe.main_health.command on the base branch, write state)
-  mcp  (stdio MCP server, read-only tools)
+  mcp  (stdio MCP server)
   andon list | answer | auto-answer | diagnose
   rehearse check-steps [--config PATH] [--json]
 """
@@ -407,9 +407,125 @@ def _active_issue_numbers(cfg: Any) -> set[int]:
     return active
 
 
+def andon_diagnose_payload(*, apply: bool = False) -> dict[str, Any]:
+    """Plan (and with ``apply`` run) andon diagnoses; return what ``andon diagnose --json`` prints."""
+    from datetime import datetime, timezone
+
+    from ghdag.forge import get_forge
+
+    from issuesmith.andon import list_open_records
+    from issuesmith.config import get_config
+    from issuesmith.diagnose import (
+        DiagnosePlan,
+        apply_diagnose_plan,
+        diagnoses_ledger_path,
+        plan_diagnoses,
+    )
+
+    client = get_forge()
+    cfg = get_config()
+    settings = cfg.andon.diagnose
+    if not settings.enabled:
+        diagnose_plan = DiagnosePlan()
+    else:
+        records = list_open_records(client)
+        diagnose_plan = plan_diagnoses(
+            client,
+            records,
+            now=datetime.now(timezone.utc),
+            active_issues=_active_issue_numbers(cfg),
+            settings=settings,
+            ledger_path=diagnoses_ledger_path(cfg.root),
+        )
+        if apply:
+            diagnose_plan = apply_diagnose_plan(
+                client,
+                diagnose_plan,
+                exec_jsonl=cfg.paths.exec_jsonl,
+            )
+    return {
+        "bundled": diagnose_plan.bundled,
+        "requested": diagnose_plan.requested,
+        "failures": diagnose_plan.failures,
+    }
+
+
+def andon_answer_payload(
+    andon_id: str,
+    action: str,
+    *,
+    by: str = "human",
+    via: str = "cli",
+    via_job: str = "",
+) -> dict[str, Any]:
+    """Answer an andon; return ``{"andon_id", "action"}`` or raise :class:`IssuesmithError`."""
+    from ghdag.forge import get_forge
+
+    from issuesmith.andon import answer
+
+    client = get_forge()
+    try:
+        resume_failure = answer(
+            client,
+            andon_id,
+            action,
+            answered_by=by,
+            via=via,
+            via_job=via_job,
+        )
+    except IssuesmithError:
+        raise
+    except ValueError as exc:
+        raise IssuesmithError(str(exc), code="INVALID_VALUE") from exc
+    if resume_failure is not None:
+        from issuesmith.config import get_config
+        from issuesmith.queue import handler_for_failed_step
+
+        parts = andon_id.split(":")
+        issue_s = parts[1] if len(parts) > 1 else "?"
+        if action == "redesign":
+            cfg = get_config()
+            design = cfg.design_phase()
+            if design is None:
+                hint = "redesign needs a phases[] entry with role: design"
+            else:
+                hint = (
+                    f"clear the {design.name} and later phase labels, then run "
+                    f"python3 -m ghdag trigger {issue_s} --handler {design.handler} "
+                    f"--workflow {cfg.workflow_name()} --redispatch --reason redesign"
+                )
+            raise IssuesmithError(
+                f"answered {andon_id} but redesign failed: {resume_failure}",
+                code="FAILED",
+                hint=hint,
+            )
+        if action == "design_changed":
+            raise IssuesmithError(
+                f"answered {andon_id} but rebuild failed: {resume_failure}",
+                code="FAILED",
+                hint=f"issuesmith resume {issue_s} --rebuild to retry",
+            )
+        if action.startswith("resume_from_"):
+            from_step = action[len("resume_from_") :]
+        elif action == "resume" and len(parts) > 2:
+            from_step = parts[2]
+        else:
+            from_step = parts[2] if len(parts) > 2 else "?"
+        workflow = get_config().workflow_name()
+        handler = handler_for_failed_step(from_step)
+        raise IssuesmithError(
+            f"answered {andon_id} but resume failed: {resume_failure}",
+            code="FAILED",
+            hint=(
+                f"issuesmith resume {issue_s} --from {from_step} --workflow {workflow} "
+                f"--handler {handler} to resume manually"
+            ),
+        )
+    return {"andon_id": andon_id, "action": action}
+
+
 def _cmd_andon(argv: list[str]) -> int:
     from issuesmith.andon import (
-        answer,
         apply_auto_answers,
         list_open,
         list_open_records,
@@ -452,56 +568,21 @@ def _cmd_andon(argv: list[str]) -> int:
         return 0
 
     if args.subcmd == "diagnose":
-        from datetime import datetime, timezone
-
-        from issuesmith.config import get_config
-        from issuesmith.diagnose import (
-            DiagnosePlan,
-            apply_diagnose_plan,
-            diagnoses_ledger_path,
-            plan_diagnoses,
-        )
-
-        cfg = get_config()
-        settings = cfg.andon.diagnose
-        if not settings.enabled:
-            diagnose_plan = DiagnosePlan()
-        else:
-            records = list_open_records(client)
-            active_issues = _active_issue_numbers(cfg)
-            diagnose_plan = plan_diagnoses(
-                client,
-                records,
-                now=datetime.now(timezone.utc),
-                active_issues=active_issues,
-                settings=settings,
-                ledger_path=diagnoses_ledger_path(cfg.root),
-            )
-            if args.apply:
-                diagnose_plan = apply_diagnose_plan(
-                    client,
-                    diagnose_plan,
-                    exec_jsonl=cfg.paths.exec_jsonl,
-                )
+        diagnose_result = andon_diagnose_payload(apply=args.apply)
         if args.json:
-            payload = {
-                "bundled": diagnose_plan.bundled,
-                "requested": diagnose_plan.requested,
-                "failures": diagnose_plan.failures,
-            }
-            print(json.dumps(payload, ensure_ascii=False))
+            print(json.dumps(diagnose_result, ensure_ascii=False))
             return 0
-        for entry in diagnose_plan.bundled:
+        for entry in diagnose_result["bundled"]:
             print(
                 f"bundle {entry.get('andon_id')} issue #{entry.get('issue')} "
                 f"with {entry.get('bundled_with')}"
             )
-        for entry in diagnose_plan.requested:
+        for entry in diagnose_result["requested"]:
             print(
                 f"request {entry.get('andon_id')} issue #{entry.get('issue')} "
                 f"handler={entry.get('handler')}"
             )
-        for entry in diagnose_plan.failures:
+        for entry in diagnose_result["failures"]:
             print(
                 f"failure {entry.get('andon_id')} {entry.get('operation')}: "
                 f"{entry.get('error')}"
@@ -533,65 +614,16 @@ def _cmd_andon(argv: list[str]) -> int:
         return 0
 
     if args.subcmd == "answer":
-        from issuesmith.andon import ResumeBlockedError
-
         try:
-            resume_failure = answer(
-                client,
+            andon_answer_payload(
                 args.andon_id,
                 args.action,
-                answered_by=args.by,
+                by=args.by,
                 via=args.via,
                 via_job=args.via_job,
             )
-        except ResumeBlockedError as exc:
+        except IssuesmithError as exc:
             return fail(exc.code, exc.message, exc.hint)
-        except ValueError as exc:
-            return fail("INVALID_VALUE", str(exc))
-        if resume_failure is not None:
-            from issuesmith.config import get_config
-            from issuesmith.queue import handler_for_failed_step
-
-            parts = args.andon_id.split(":")
-            issue_s = parts[1] if len(parts) > 1 else "?"
-            if args.action == "redesign":
-                cfg = get_config()
-                design = cfg.design_phase()
-                if design is None:
-                    hint = "redesign needs a phases[] entry with role: design"
-                else:
-                    hint = (
-                        f"clear the {design.name} and later phase labels, then run "
-                        f"python3 -m ghdag trigger {issue_s} --handler {design.handler} "
-                        f"--workflow {cfg.workflow_name()} --redispatch --reason redesign"
-                    )
-                return fail(
-                    "FAILED",
-                    f"answered {args.andon_id} but redesign failed: {resume_failure}",
-                    hint,
-                )
-            if args.action == "design_changed":
-                return fail(
-                    "FAILED",
-                    f"answered {args.andon_id} but rebuild failed: {resume_failure}",
-                    f"issuesmith resume {issue_s} --rebuild to retry",
-                )
-            if args.action.startswith("resume_from_"):
-                from_step = args.action[len("resume_from_") :]
-            elif args.action == "resume" and len(parts) > 2:
-                from_step = parts[2]
-            else:
-                from_step = parts[2] if len(parts) > 2 else "?"
-            workflow = get_config().workflow_name()
-            handler = handler_for_failed_step(from_step)
-            return fail(
-                "FAILED",
-                f"answered {args.andon_id} but resume failed: {resume_failure}",
-                (
-                    f"issuesmith resume {issue_s} --from {from_step} --workflow {workflow} "
-                    f"--handler {handler} to resume manually"
-                ),
-            )
         print(f"answered {args.andon_id} with: {args.action}")
         return 0
 
@@ -608,6 +640,15 @@ def _labels_parser() -> ContractParser:
     return parser
 
 
+def labels_reconcile_payload(*, fix: bool = False) -> list[dict[str, Any]]:
+    """Return the divergences ``labels reconcile --json`` prints; ``fix`` also repairs them."""
+    from ghdag.forge import get_forge
+
+    from issuesmith.ops.labels import reconcile
+
+    return reconcile(get_forge(), fix=fix, emit=False)
+
+
 def _cmd_labels(argv: list[str]) -> int:
     if not argv:
         return fail("MISSING_ARGUMENT", "subcommand required", "subcommands: reconcile, reset")
@@ -622,9 +663,14 @@ def _cmd_labels(argv: list[str]) -> int:
     from ghdag.forge import get_forge
 
     if args.subcmd == "reconcile":
-        from issuesmith.ops.labels import reconcile
+        from issuesmith.ops.labels import format_divergence
 
-        reconcile(get_forge(), fix=args.fix, as_json=args.json)
+        divergences = labels_reconcile_payload(fix=args.fix)
+        if args.json:
+            print(json.dumps(divergences, ensure_ascii=False))
+        else:
+            for div in divergences:
+                print(format_divergence(div))
         return 0
     if args.subcmd == "reset":
         from issuesmith.ops.labels import reset_issue
@@ -706,29 +752,28 @@ def _cmd_resume(argv: list[str]) -> int:
         ):
             if value:
                 parser.error(f"argument --rebuild: not allowed with argument {flag}")
-        from issuesmith.resume import rebuild_from_p0
-
-        return rebuild_from_p0(args.issue)
+        rebuild = True
+    else:
+        rebuild = False
     if args.mark_done and args.from_step is None:
         parser.error("--mark-done requires --from")
-    from issuesmith.resume import resume as _cmd_resume_fn
-    kwargs: dict = dict(
-        from_step=args.from_step,
-        phase=args.phase,
-        workflow=args.workflow,
-        handler=args.handler,
-    )
-    if args.mark_done is not None:
-        kwargs["mark_done"] = args.mark_done
-    if args.force:
-        if args.from_step is None:
-            return fail(
-                "MISSING_ARGUMENT",
-                "resume: --force requires --from",
-                "pass --from <step> together with --force",
-            )
-        kwargs["force"] = True
-    return _cmd_resume_fn(args.issue, **kwargs)
+    from issuesmith.resume import resume_payload
+
+    try:
+        payload = resume_payload(
+            args.issue,
+            from_step=args.from_step,
+            phase=args.phase,
+            workflow=args.workflow,
+            handler=args.handler,
+            mark_done=args.mark_done,
+            force=bool(args.force),
+            rebuild=rebuild,
+        )
+    except IssuesmithError as exc:
+        return fail(exc.code, exc.message, exc.hint)
+    sys.stdout.write(payload["stdout"])
+    return 0
 
 
 def _cmd_convert_to_milestone(argv: list[str]) -> int:
@@ -754,8 +799,9 @@ def _milestone_parser() -> ContractParser:
 def _cmd_milestone(argv: list[str]) -> int:
     from issuesmith.milestone import (
         milestone_consolidate,
-        milestone_resume,
+        milestone_resume_payload,
         milestone_status,
+        milestone_status_payload,
     )
 
     if not argv:
@@ -773,9 +819,21 @@ def _cmd_milestone(argv: list[str]) -> int:
         return parsed
     args = parsed
     if args.cmd == "status":
-        return milestone_status(args.parent, as_json=args.json)
+        if args.json:
+            try:
+                payload = milestone_status_payload(args.parent)
+            except IssuesmithError as exc:
+                return fail(exc.code, exc.message, exc.hint)
+            print(json.dumps(payload, ensure_ascii=False))
+            return 0
+        return milestone_status(args.parent)
     if args.cmd == "resume":
-        return milestone_resume(args.parent)
+        try:
+            milestone_resume_payload(args.parent)
+        except IssuesmithError as exc:
+            return fail(exc.code, exc.message, exc.hint)
+        print(f"milestone chain #{args.parent}: resumed")
+        return 0
     if args.cmd == "consolidate":
         return milestone_consolidate(args.child, args.into_sibling)
     return fail("UNKNOWN_COMMAND", f"unknown milestone subcommand: {args.cmd}")
@@ -802,6 +860,23 @@ def _config_parser() -> ContractParser:
     return parser
 
 
+def config_show_payload() -> dict[str, Any]:
+    """Return the effective config as the JSON ``config show`` prints."""
+    from issuesmith.config import get_config
+    from issuesmith.gates import validate_step_requires
+
+    cfg = get_config()
+    validate_step_requires(cfg.steps)
+    return json.loads(json.dumps(asdict(cfg), default=_json_default))
+
+
+def config_schema_payload() -> dict[str, Any]:
+    """Return the JSON schema ``config schema`` prints."""
+    from issuesmith.schemas import load_schema
+
+    return load_schema("issuesmith-config")
+
+
 def _cmd_config(argv: list[str]) -> int:
     if not argv:
         return fail("MISSING_ARGUMENT", "subcommand required", _config_subcommand_hint())
@@ -814,9 +889,7 @@ def _cmd_config(argv: list[str]) -> int:
         return parsed
     args = parsed
     if args.subcmd == "schema":
-        from issuesmith.schemas import load_schema
-
-        print(json.dumps(load_schema("issuesmith-config"), indent=2))
+        print(json.dumps(config_schema_payload(), indent=2))
         return 0
     if args.subcmd == "extract-line":
         from issuesmith.lines import LINES, extract_line
@@ -837,12 +910,7 @@ def _cmd_config(argv: list[str]) -> int:
         return 0
     if args.subcmd != "show":
         return fail("UNKNOWN_COMMAND", f"unknown config subcommand: {args.subcmd}")
-    from issuesmith.config import get_config
-    from issuesmith.gates import validate_step_requires
-
-    cfg = get_config()
-    validate_step_requires(cfg.steps)
-    print(json.dumps(asdict(cfg), default=_json_default, indent=2))
+    print(json.dumps(config_show_payload(), indent=2))
     return 0
 
 
@@ -1253,6 +1321,46 @@ def _cmd_mcp(argv: list[str]) -> int:
 
     serve(sys.stdin, sys.stdout)
     return 0
+
+
+def _parser_leaves(parser: argparse.ArgumentParser, prefix: tuple[str, ...]) -> set[tuple[str, ...]]:
+    leaves: set[tuple[str, ...]] = set()
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, sub in (action.choices or {}).items():
+                leaves |= _parser_leaves(sub, (*prefix, name))
+    return leaves or {prefix}
+
+
+def leaf_commands() -> set[tuple[str, ...]]:
+    """Every runnable command as a tuple of words, e.g. ``("queue", "enqueue")``.
+
+    A command with subcommands contributes its subcommands, not itself; the first
+    words are exactly the keys of ``_HANDLERS``.
+    """
+    from issuesmith import engine as engine_module
+    from issuesmith import queue as queue_module
+
+    parsers: dict[str, Any] = {
+        "queue": queue_module.build_parser,
+        "engine": engine_module.build_parser,
+        "andon": _andon_parser,
+        "labels": _labels_parser,
+        "milestone": _milestone_parser,
+        "config": _config_parser,
+        "lanes": _lanes_parser,
+        "preexisting-failures": _preexisting_failures_parser,
+        "rehearse": _rehearse_parser,
+    }
+    leaves: set[tuple[str, ...]] = set()
+    for cmd in _HANDLERS:
+        if cmd == "metrics":
+            leaves |= {("metrics", "rework"), ("metrics", "leadtime")}
+        elif cmd in parsers:
+            leaves |= _parser_leaves(parsers[cmd](), (cmd,))
+        else:
+            leaves.add((cmd,))
+    return leaves
 
 
 def _read_only_allowed(args: list[str]) -> bool:

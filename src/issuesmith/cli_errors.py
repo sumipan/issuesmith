@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import contextvars
 import difflib
 import json
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any, NoReturn
 
 
@@ -79,6 +81,21 @@ ERROR_EXIT: dict[str, int] = {
 }
 
 
+_RAISE_FAILURES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "issuesmith_raise_failures", default=False
+)
+
+
+@contextlib.contextmanager
+def raise_failures() -> Iterator[None]:
+    """Make :func:`fail` raise :class:`IssuesmithError` instead of printing."""
+    token = _RAISE_FAILURES.set(True)
+    try:
+        yield
+    finally:
+        _RAISE_FAILURES.reset(token)
+
+
 def fail(
     code: str,
     message: str,
@@ -86,6 +103,10 @@ def fail(
     *,
     output_json: bool = False,
 ) -> int:
+    if _RAISE_FAILURES.get():
+        from issuesmith.errors import IssuesmithError
+
+        raise IssuesmithError(message, code=code, hint=hint)
     rc = ERROR_EXIT.get(code, 1)
     if output_json:
         print(

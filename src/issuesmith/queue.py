@@ -2695,20 +2695,30 @@ def dispatch_one(
     return DispatchResult(False, reason="no dispatchable request", pruned=pruned)
 
 
-def _cmd_enqueue(args: argparse.Namespace) -> int:
+def enqueue_payload(
+    *,
+    issue: int,
+    phase: str,
+    source: str,
+    actor_kind: str,
+    priority: str,
+    requested_by: str,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Enqueue a request and return the result dict ``queue enqueue`` prints."""
     store = QueueStore()
     try:
         result = store.enqueue(
-            issue=args.issue,
-            phase=args.phase,
-            source=args.source,
-            actor_kind=args.actor_kind,
-            priority=args.priority,
-            requested_by=[args.requested_by],
-            force=bool(args.force),
+            issue=issue,
+            phase=phase,
+            source=source,
+            actor_kind=actor_kind,
+            priority=priority,
+            requested_by=[requested_by],
+            force=bool(force),
         )
     except QueueValidationError as exc:
-        return fail("INVALID_VALUE", str(exc), exc.hint)
+        raise IssuesmithError(str(exc), code="INVALID_VALUE", hint=exc.hint) from exc
     parked = bool(result.waiting_deps)
     message = result.message
     try:
@@ -2723,18 +2733,29 @@ def _cmd_enqueue(args: argparse.Namespace) -> int:
             parked = True
             if not result.merged:
                 message = "parked: dependencies not satisfied"
-    print(
-        json.dumps(
-            {
-                "request_id": result.request_id,
-                "created": result.created,
-                "merged": result.merged,
-                "message": message,
-                "waiting_deps": parked,
-            },
-            ensure_ascii=False,
+    return {
+        "request_id": result.request_id,
+        "created": result.created,
+        "merged": result.merged,
+        "message": message,
+        "waiting_deps": parked,
+    }
+
+
+def _cmd_enqueue(args: argparse.Namespace) -> int:
+    try:
+        payload = enqueue_payload(
+            issue=args.issue,
+            phase=args.phase,
+            source=args.source,
+            actor_kind=args.actor_kind,
+            priority=args.priority,
+            requested_by=args.requested_by,
+            force=bool(args.force),
         )
-    )
+    except IssuesmithError as exc:
+        return fail(exc.code, exc.message, exc.hint)
+    print(json.dumps(payload, ensure_ascii=False))
     return 0
 
 
@@ -3015,8 +3036,20 @@ def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]
     return code, payload
 
 
-def _queue_doctor_collect(args: argparse.Namespace) -> tuple[int, dict[str, Any], bool]:
-    """Collect doctor findings, an exit code and whether the check could run."""
+def _doctor_unavailable(raise_errors: bool, message: str, hint: str) -> None:
+    if raise_errors:
+        raise IssuesmithError(message, code="FAILED", hint=hint)
+    fail("FAILED", message, hint)
+
+
+def _queue_doctor_collect(
+    args: argparse.Namespace, *, raise_errors: bool = False
+) -> tuple[int, dict[str, Any], bool]:
+    """Collect doctor findings, an exit code and whether the check could run.
+
+    With ``raise_errors`` an unavailable check raises :class:`IssuesmithError`
+    instead of printing to stderr.
+    """
     store = QueueStore()
     # Raw state may retain request_ids missing from the JSONL (snapshot filters them).
     state_path = store.state_path
@@ -3047,8 +3080,8 @@ def _queue_doctor_collect(args: argparse.Namespace) -> tuple[int, dict[str, Any]
     try:
         client = get_forge(repo=_setting("REPO"))
     except Exception as exc:
-        fail(
-            "FAILED",
+        _doctor_unavailable(
+            raise_errors,
             f"forge client unavailable: {exc}",
             "set GITHUB_TOKEN (or GH_TOKEN), or set GHDAG_FORGE=local with "
             "GHDAG_FORGE_ROOT, then rerun 'issuesmith queue doctor'",
@@ -3064,8 +3097,8 @@ def _queue_doctor_collect(args: argparse.Namespace) -> tuple[int, dict[str, Any]
     try:
         untracked = _find_untracked_running(client, snap)
     except Exception as exc:
-        fail(
-            "FAILED",
+        _doctor_unavailable(
+            raise_errors,
             f"untracked check failed: {exc}",
             "check that the exec log and done directory in the issuesmith config "
             "are readable, then rerun 'issuesmith queue doctor'",
@@ -3110,6 +3143,12 @@ def _queue_doctor_collect(args: argparse.Namespace) -> tuple[int, dict[str, Any]
     return (0 if ok else 1), payload, True
 
 
+def doctor_payload() -> dict[str, Any]:
+    """Return the queue health findings ``queue doctor --json`` prints."""
+    _code, payload, _ran = _queue_doctor_collect(argparse.Namespace(), raise_errors=True)
+    return payload
+
+
 def _cmd_doctor(args: argparse.Namespace) -> int:
     """Report queue health; flags orphan active_order ids, untracked running Issues
     and stale in_flight entries of finished Issues. Never writes queue state."""
@@ -3147,12 +3186,17 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
     return code
 
 
+def unblock_payload(*, kind: str | None = None, scope: str | None = None) -> dict[str, Any]:
+    """Remove matching queue blocks; return ``{"removed": n}``."""
+    removed = QueueStore().remove_blocks(kind=kind, scope=scope)
+    return {"removed": removed}
+
+
 def _cmd_unblock(args: argparse.Namespace) -> int:
-    store = QueueStore()
-    kind = getattr(args, "kind", None)
-    scope = getattr(args, "scope", None)
-    removed = store.remove_blocks(kind=kind, scope=scope)
-    print(f"issuesmith-queue unblock: removed {removed} block(s)")
+    payload = unblock_payload(
+        kind=getattr(args, "kind", None), scope=getattr(args, "scope", None)
+    )
+    print(f"issuesmith-queue unblock: removed {payload['removed']} block(s)")
     return 0
 
 
@@ -3181,17 +3225,18 @@ def _cmd_migrate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_dequeue(args: argparse.Namespace) -> int:
+def dequeue_payload(*, request_id: str, reason: str = "") -> dict[str, Any]:
+    """Dequeue a request; return the result dict ``queue dequeue`` prints."""
     store = QueueStore()
-    request_id = str(args.request_id)
-    reason = str(args.reason) if args.reason else ""
+    request_id = str(request_id)
+    reason = str(reason) if reason else ""
     snap = store.snapshot()
     waiting_ids = {entry.request_id for entry in snap.waiting_deps}
     if request_id not in snap.active_order and request_id not in waiting_ids:
-        return fail(
-            "NOT_FOUND",
+        raise IssuesmithError(
             f"request {request_id} is not queued",
-            "run 'issuesmith queue status' to list the queued request ids",
+            code="NOT_FOUND",
+            hint="run 'issuesmith queue status' to list the queued request ids",
         )
 
     req = store.effective_request(snap, request_id)
@@ -3245,14 +3290,22 @@ def _cmd_dequeue(args: argparse.Namespace) -> int:
             except Exception as exc:
                 print(f"warning: failed to comment on #{req.issue}: {exc}", file=sys.stderr)
 
-    print(json.dumps({"request_id": request_id, "outcome": "dequeued", "reason": reason}, ensure_ascii=False))
+    return {"request_id": request_id, "outcome": "dequeued", "reason": reason}
+
+
+def _cmd_dequeue(args: argparse.Namespace) -> int:
+    try:
+        payload = dequeue_payload(request_id=args.request_id, reason=args.reason)
+    except IssuesmithError as exc:
+        return fail(exc.code, exc.message, exc.hint)
+    print(json.dumps(payload, ensure_ascii=False))
     return 0
 
 
-def _cmd_audit(args: argparse.Namespace) -> int:
+def audit_payload() -> dict[str, Any]:
+    """Audit the queue state; return ``{"ok", "purged", "errors"}``."""
     store = QueueStore()
     purged = store.purge_orphan_ids()
-    json_mode = bool(getattr(args, "json", False))
 
     snap = store.snapshot()
     with store.lock():
@@ -3275,8 +3328,14 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     if snap.last_triaged_revision > snap.revision:
         errors.append("last_triaged_revision > revision")
 
-    if json_mode:
-        payload = {"ok": not errors, "purged": purged, "errors": errors}
+    return {"ok": not errors, "purged": purged, "errors": errors}
+
+
+def _cmd_audit(args: argparse.Namespace) -> int:
+    payload = audit_payload()
+    purged = payload["purged"]
+    errors = payload["errors"]
+    if bool(getattr(args, "json", False)):
         print(json.dumps(payload, ensure_ascii=False))
         return 1 if errors else 0
 
@@ -3290,46 +3349,50 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_release(args: argparse.Namespace) -> int:
+def release_payload(*, issue: int) -> dict[str, Any]:
+    """Release an in-flight entry; return ``{"issue", "role", "dispatched_at"}``."""
     from issuesmith.observe.dag_state import load_dag_states
 
     store = QueueStore()
-    issue = int(args.issue)
+    issue = int(issue)
     snap = store.snapshot()
     entry = next(
         (e for e in snap.in_flight if isinstance(e, dict) and e.get("issue") == issue),
         None,
     )
     if entry is None:
-        return fail(
-            "NOT_FOUND",
+        raise IssuesmithError(
             f"no in_flight entry for issue #{issue}",
-            "run 'queue status' to list in_flight entries",
+            code="NOT_FOUND",
+            hint="run 'queue status' to list in_flight entries",
         )
     dag_states = load_dag_states(_setting("EXEC_PATH"), _setting("DONE_DIR"), _setting("DONE_DIR").parent / "running")
     state = dag_states.get(issue)
     if state is not None and state.status == "running":
-        return fail(
-            "CONFLICT",
+        raise IssuesmithError(
             f"issue #{issue} DAG is currently running; cannot release in_flight",
-            "wait for the DAG to finish (or cancel it), then retry",
+            code="CONFLICT",
+            hint="wait for the DAG to finish (or cancel it), then retry",
         )
     store.remove_in_flight(issue)
-    role = entry.get("role", "unknown")
-    dispatched_at = entry.get("dispatched_at", "unknown")
+    return {
+        "issue": issue,
+        "role": entry.get("role", "unknown"),
+        "dispatched_at": entry.get("dispatched_at", "unknown"),
+    }
+
+
+def _cmd_release(args: argparse.Namespace) -> int:
+    try:
+        payload = release_payload(issue=args.issue)
+    except IssuesmithError as exc:
+        return fail(exc.code, exc.message, exc.hint)
     if getattr(args, "json", False):
-        print(
-            json.dumps(
-                {
-                    "issue": issue,
-                    "role": role,
-                    "dispatched_at": dispatched_at,
-                }
-            )
-        )
+        print(json.dumps(payload))
     else:
         print(
-            f"released in_flight #{issue} (role={role}, dispatched_at={dispatched_at})"
+            f"released in_flight #{payload['issue']} (role={payload['role']}, "
+            f"dispatched_at={payload['dispatched_at']})"
         )
     return 0
 
@@ -3435,6 +3498,10 @@ __all__ = [
     "QueuePlan",
     "QueueStore",
     "apply_redispatch_labels",
+    "audit_payload",
+    "dequeue_payload",
+    "doctor_payload",
+    "enqueue_payload",
     "handler_for_failed_step",
     "infer_redispatch_phase",
     "issue_target_meta",
@@ -3445,8 +3512,10 @@ __all__ = [
     "phase_role_map",
     "plan",
     "required_engines",
+    "release_payload",
     "resolve_engine",
     "status_payload",
     "step_before",
     "sync_waiting_deps",
+    "unblock_payload",
 ]

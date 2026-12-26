@@ -2529,7 +2529,7 @@ def _cmd_clear(args: argparse.Namespace) -> int:
     return 0
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     from issuesmith.cli_errors import ContractParser
 
     parser = ContractParser(
@@ -2604,24 +2604,37 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_build_parser = build_parser
+
+
+def show_payload() -> dict[str, Any]:
+    """Return the effective role assignments ``engine show --json`` prints."""
+    return {
+        "state_source": state_source_label(),
+        "roles": [
+            {
+                "role": role,
+                "engine": selection.engine,
+                "model": selection.model,
+            }
+            for role in _setting("ROLE_ENGINES")
+            for selection in [resolve(role)]
+        ],
+    }
+
+
+def check_payload() -> dict[str, Any]:
+    """Return the validation result ``engine check --json`` prints."""
+    errors = check_state()
+    return {"ok": not errors, "errors": errors}
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    args = build_parser().parse_args(argv)
     try:
         if args.action == "show":
             if getattr(args, "json", False):
-                payload = {
-                    "state_source": state_source_label(),
-                    "roles": [
-                        {
-                            "role": role,
-                            "engine": selection.engine,
-                            "model": selection.model,
-                        }
-                        for role in _setting("ROLE_ENGINES")
-                        for selection in [resolve(role)]
-                    ],
-                }
-                print(json.dumps(payload, ensure_ascii=False))
+                print(json.dumps(show_payload(), ensure_ascii=False))
                 return 0
             print(f"state_source\t{state_source_label()}")
             for role in _setting("ROLE_ENGINES"):
@@ -2647,10 +2660,10 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"reason: {reason}")
             return 0
         if args.action == "check":
-            errors = check_state()
+            result = check_payload()
+            errors = result["errors"]
             if getattr(args, "json", False):
-                check_payload = {"ok": not errors, "errors": errors}
-                print(json.dumps(check_payload, ensure_ascii=False))
+                print(json.dumps(result, ensure_ascii=False))
                 return 1 if errors else 0
             if errors:
                 for error in errors:
