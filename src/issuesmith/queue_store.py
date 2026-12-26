@@ -1250,30 +1250,6 @@ class QueueStore:
                 self._save_state_unlocked(state)
             return removed
 
-    def set_halt(
-        self,
-        halt: bool,
-        reason: str | None = None,
-        *,
-        scope: str = "all",
-        event: str | None = None,
-    ) -> None:
-        if halt:
-            self.add_block(
-                QueueBlock(
-                    scope=scope,
-                    kind=event or "legacy",
-                    reason=reason or "",
-                    until=None,
-                    set_by="set_halt",
-                )
-            )
-        else:
-            self.clear_halt()
-
-    def clear_halt(self) -> None:
-        self.remove_blocks()
-
     def add_in_flight(
         self,
         issue: int,

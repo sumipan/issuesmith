@@ -516,11 +516,6 @@ def _strip_generation(key: str) -> str:
     return key
 
 
-def _label_namespace() -> str:
-    from issuesmith.config import get_config as _get_config
-    return _get_config().label_namespace
-
-
 def _resolve_phase_scope(step: str, config: "ObserveConfig") -> str:
     from issuesmith.config import get_config as _get_config
 

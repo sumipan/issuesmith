@@ -354,22 +354,6 @@ def _issuesmith_latest_done_mtime() -> float | None:
     return max(mtimes)
 
 
-def _pipeline_idle_enough_v2(
-    snap: QueueSnapshot, idle_minutes: int, now: datetime
-) -> bool:
-    if snap.in_flight:
-        return False
-    uuids = _iter_issuesmith_exec_uuids()
-    for uuid in uuids:
-        if not (_setting("DONE_DIR") / uuid).exists():
-            return False
-    latest = _issuesmith_latest_done_mtime()
-    if latest is None:
-        return True
-    elapsed = now.timestamp() - latest
-    return elapsed >= idle_minutes * 60
-
-
 def _dispatch_pipeline_ready(
     snap: QueueSnapshot, idle_minutes: int, now: datetime
 ) -> bool:
@@ -1492,11 +1476,6 @@ def _required_engines_paused(
             seen.add(engine_name)
             blocked.append(engine_name)
     return blocked
-
-
-def _all_engines_paused(quota_path: Path | None = None) -> bool:
-    """Backward-compatible wrapper: True if any required role's engine is paused."""
-    return bool(_required_engines_paused(quota_path))
 
 
 _NIGHT_BUILTIN_SOURCES = frozenset({"night-queue-seed", "night-queue"})

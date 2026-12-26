@@ -171,12 +171,6 @@ def is_satisfied(status: DepStatus) -> bool:
     return status.outcome == "completed"
 
 
-def _check_single_dependency(client: ForgePort, issue_number: int) -> DepStatus | None:
-    """Return DepStatus when blocked, None when dependency is satisfied."""
-    status = get_dep_status(client, issue_number)
-    return None if is_satisfied(status) else status
-
-
 def check_dependencies(
     issue_numbers: list[int],
     *,

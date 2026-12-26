@@ -63,25 +63,6 @@ def log_path(config: "IssuesmithConfig") -> Path:
     return state_path(config).parent / LOG_FILENAME
 
 
-def _parse_log_header(line: str) -> tuple[str, str] | None:
-    if not line.startswith(_LOG_HEADER_PREFIX):
-        return None
-    rest = line[len(_LOG_HEADER_PREFIX) :]
-    exit_marker = " exit="
-    exit_at = rest.find(exit_marker)
-    if exit_at < 0:
-        return None
-    sha = rest[:exit_at]
-    if not sha:
-        return None
-    after_exit = rest[exit_at + len(exit_marker) :]
-    checked_marker = " checked_at="
-    checked_at = after_exit.find(checked_marker)
-    if checked_at < 0:
-        return None
-    return sha, after_exit[checked_at + len(checked_marker) :]
-
-
 def _truncate_payload(payload: str) -> tuple[str, bool]:
     data = payload.encode("utf-8")
     if len(data) <= LOG_MAX_BYTES:
@@ -111,30 +92,6 @@ def _write_log(
 
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(path, content)
-
-
-def load_log_tail(
-    path: Path,
-    state: MainHealthState,
-    *,
-    max_lines: int = 20,
-) -> tuple[str, ...]:
-    if max_lines <= 0:
-        return ()
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
-        return ()
-    lines = text.splitlines()
-    if not lines:
-        return ()
-    parsed = _parse_log_header(lines[0])
-    if parsed is None:
-        return ()
-    log_sha, log_checked_at = parsed
-    if log_sha != state.sha or log_checked_at != state.checked_at:
-        return ()
-    return tuple(lines[-max_lines:])
 
 
 def load_state(path: Path) -> MainHealthState | None:

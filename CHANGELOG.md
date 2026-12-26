@@ -23,6 +23,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `observe` no longer raises a `dag_terminated` andon for a task that ended because of an answer. When an andon of the Issue was answered with `reject`, `resume`, `resume_from_<step>`, `widen:<files>`, `redesign` or `design_changed` during the task (or up to five minutes after it failed), the failure is marked as seen and raises no andon, on later ticks and in the reduced low-API mode as well. A task that started after the answer still raises. Answers posted by `observe` itself do not count.
 - The `repair.gave_up` andon no longer offers untracked or git-ignored files (such as a generated `.coverage`) in `facts.repair_widen_candidates` or in the `widen:` option. The `widen:` option of the andons raised by the requires loop and the oscillation check leaves them out too.
 
+### Removed
+
+- `QueueStore.set_halt` and `QueueStore.clear_halt`. Use `QueueStore.add_block` and `QueueStore.remove_blocks` instead.
+- `issuesmith.body_editor.apply_milestone_normalizers`. Use `relocate_sub_plan(normalize_sub_headers(body))` instead.
+- `issuesmith.observe.main_health.load_log_tail`. It has no replacement.
+
 ### Breaking
 
 - `ISSUESMITH_TIMEOUT_SEC` is no longer read. It used to override the LLM run timeout of every role that had no `timeout_sec` in the engine state; `load_config` now raises `ConfigError` when it is set. Set `engines.<role>.timeout_sec` in `issuesmith.yaml` instead.
