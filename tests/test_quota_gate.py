@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -37,3 +38,35 @@ def test_read_github_api_state_uses_newest_record(tmp_path):
     state = read_github_api_state(audit)
     assert state is not None
     assert state.remaining == new_remaining
+
+
+def test_read_returns_none_for_missing_file(tmp_path):
+    assert read_github_api_state(tmp_path / "missing.jsonl") is None
+
+
+def test_read_returns_none_without_rate_limit_record(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    audit.write_text(json.dumps({"event_type": "other"}) + "\n", encoding="utf-8")
+    assert read_github_api_state(audit) is None
+
+
+def test_read_returns_none_when_record_lacks_limit(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    row = {
+        "event_type": "github_rate_limit",
+        "remaining": 10,
+        "reset": _RESET,
+        "timestamp": _NOW.isoformat(),
+    }
+    audit.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    assert read_github_api_state(audit) is None
+
+
+def test_read_falls_back_to_older_valid_record(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    _write_audit(audit, remaining=42)
+    with audit.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"event_type": "github_rate_limit", "remaining": 1}) + "\n")
+    state = read_github_api_state(audit)
+    assert state is not None
+    assert state.remaining == 42

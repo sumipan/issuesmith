@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from ghdag.io import read_jsonl
 
 from issuesmith.config import IssuesmithConfig, get_config
 
@@ -215,28 +216,7 @@ def append_records(
 
 
 def read_records(path: Path) -> list[dict[str, Any]]:
-    if not path.is_file():
-        return []
-    records: list[dict[str, Any]] = []
-    for line_no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        text = line.strip()
-        if not text:
-            continue
-        try:
-            loaded = json.loads(text)
-        except json.JSONDecodeError as exc:
-            print(
-                f"[preexisting_failures] {path}:{line_no}: invalid JSON: {exc}",
-                file=sys.stderr,
-            )
-            continue
-        if not isinstance(loaded, dict):
-            print(
-                f"[preexisting_failures] {path}:{line_no}: record must be an object",
-                file=sys.stderr,
-            )
-            continue
-        records.append(loaded)
+    records, _skipped = read_jsonl(path)
     records.reverse()
     return records
 

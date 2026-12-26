@@ -9,18 +9,12 @@ returns ``None``.
 """
 from __future__ import annotations
 
-import json
-import logging
-import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-logger = logging.getLogger(__name__)
+from ghdag.io import read_latest_rate_limit
 
-_RATE_LIMIT_EVENT = "github_rate_limit"
-_RATE_LIMIT_MARKER = b'"github_rate_limit"'
-_CHUNK_SIZE = 64 * 1024
 _NOTIFIED_KEY = "github_api_notified"
 
 
@@ -35,74 +29,34 @@ class GitHubApiState:
     observed_at: datetime
 
 
-def _iter_lines_reversed(path: Path):
-    """Yield the file's lines (bytes, without newline) from the last one to the first."""
-    with path.open("rb") as fh:
-        fh.seek(0, os.SEEK_END)
-        pos = fh.tell()
-        tail = b""
-        while pos > 0:
-            step = min(_CHUNK_SIZE, pos)
-            pos -= step
-            fh.seek(pos)
-            buf = fh.read(step) + tail
-            lines = buf.split(b"\n")
-            tail = lines[0]
-            for line in reversed(lines[1:]):
-                yield line
-        yield tail
-
-
-def _parse_state(record: dict) -> GitHubApiState | None:
-    try:
-        remaining = int(record["remaining"])
-        reset_at = datetime.fromtimestamp(int(record["reset"]), tz=timezone.utc)
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
-        return None
-    observed_at = reset_at
-    ts = record.get("timestamp")
-    if isinstance(ts, str):
-        try:
-            observed_at = datetime.fromisoformat(ts)
-        except ValueError:
-            pass
-    if observed_at.tzinfo is None:
-        observed_at = observed_at.replace(tzinfo=timezone.utc)
-    return GitHubApiState(
-        remaining=remaining,
-        reset_at=reset_at,
-        observed_at=observed_at.astimezone(timezone.utc),
-    )
-
-
 def read_github_api_state(audit_path: Path) -> GitHubApiState | None:
     """Return the latest ``github_rate_limit`` record in audit.jsonl.
 
-    Scans from the end (the file is append-only and grows without bound). Returns ``None``
-    when the file is missing, has no such record, or the latest record is malformed.
-    Undecodable lines (e.g. a partially appended tail) are skipped.
+    Reads through ``ghdag.io.read_latest_rate_limit``. Returns ``None`` when the file is
+    missing or unreadable, or has no valid record. Differences from a local tail scan:
+    when the newest record is malformed, the newest valid older record is returned;
+    rotated audit files are read too; a record must carry ``limit`` and ``timestamp``
+    (both written by ``ghdag.io.write_rate_limit_audit``); the whole file is read
+    rather than the tail, and no skip count is logged for this reader.
     """
-    skipped = 0
-    audit = Path(audit_path)
     try:
-        for raw in _iter_lines_reversed(audit):
-            if _RATE_LIMIT_MARKER not in raw:
-                continue
-            try:
-                record = json.loads(raw)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                skipped += 1
-                continue
-            if not isinstance(record, dict) or record.get("event_type") != _RATE_LIMIT_EVENT:
-                continue
-            if skipped:
-                logger.warning("skipped %d unparseable line(s) in %s", skipped, audit)
-            return _parse_state(record)
-    except OSError:
+        snap = read_latest_rate_limit(Path(audit_path))
+    except (OSError, UnicodeDecodeError):
         return None
-    if skipped:
-        logger.warning("skipped %d unparseable line(s) in %s", skipped, audit)
-    return None
+    if snap is None:
+        return None
+    try:
+        reset_at = datetime.fromtimestamp(snap.reset, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    observed_at = snap.observed_at
+    if observed_at.tzinfo is None:
+        observed_at = observed_at.replace(tzinfo=timezone.utc)
+    return GitHubApiState(
+        remaining=snap.remaining,
+        reset_at=reset_at,
+        observed_at=observed_at.astimezone(timezone.utc),
+    )
 
 
 def is_github_api_low(

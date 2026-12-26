@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Literal
 
-from ghdag.io import atomic_write_text, file_lock
+from ghdag.io import atomic_write_text, file_lock, read_jsonl
 
 from issuesmith.config import ConfigError, get_config
 from issuesmith.contract import PHASE_STATUSES
@@ -810,23 +810,8 @@ class QueueStore:
         completed = completed_request_ids if completed_request_ids is not None else set()
         configured_phases = frozenset(p.name for p in get_config().phases)
         requests: dict[str, QueueRequest] = {}
-        if not self.queue_path.exists():
-            return requests
-        for lineno, raw in enumerate(self.queue_path.read_text(encoding="utf-8").splitlines(), 1):
-            line = raw.strip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                print(
-                    f"warning: skipping malformed queue line {lineno}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                continue
-            if not isinstance(data, dict):
-                continue
+        records, _skipped = read_jsonl(self.queue_path)
+        for data in records:
             if is_stale_phase_only_data(data):
                 continue
             if data.get("event") == "queue_wait_reason":
@@ -842,11 +827,12 @@ class QueueStore:
                 continue
             try:
                 req = request_from_dict(data)
-            except QueueValidationError:
-                print(
-                    f"warning: skipping invalid queue line {lineno}",
-                    file=sys.stderr,
-                    flush=True,
+            except QueueValidationError as exc:
+                logger.warning(
+                    "skipping invalid queue record %s in %s: %s",
+                    rid or "<no request_id>",
+                    self.queue_path,
+                    exc,
                 )
                 continue
             requests[req.request_id] = req
@@ -1602,6 +1588,7 @@ class QueueStore:
                     kept.append(raw)
                     continue
                 try:
+                    # unreadable lines must be written back unchanged, which read_jsonl cannot do
                     data = json.loads(stripped)
                 except json.JSONDecodeError:
                     kept.append(raw)

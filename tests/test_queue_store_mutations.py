@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -64,6 +65,22 @@ def test_enqueue_merges_same_issue_and_phase(store: QueueStore) -> None:
     eff = store.effective_request(snap, first.request_id)
     assert eff is not None
     assert set(eff.requested_by) == {"alice", "bob"}
+
+
+def test_snapshot_with_unreadable_line_warns_once_and_prints_nothing(
+    store: QueueStore, caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = _enqueue(store, 1)
+    second = _enqueue(store, 2)
+    lines = store.queue_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    store.queue_path.write_text("\n".join([lines[0], "{bad", lines[1]]) + "\n", encoding="utf-8")
+    capsys.readouterr()
+    with caplog.at_level("WARNING"):
+        snap = store.snapshot()
+    assert set(snap.active_order) == {first.request_id, second.request_id}
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 1
+    assert capsys.readouterr().err == ""
 
 
 def test_enqueue_merges_into_waiting_deps_request(store: QueueStore) -> None:

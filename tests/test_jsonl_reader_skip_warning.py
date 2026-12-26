@@ -1,6 +1,5 @@
 import json
 import logging
-import time
 
 import pytest
 
@@ -12,7 +11,7 @@ _ROWS = {
     "handler_records": [{"idempotency_key": _KEY}],
     "iter_exec": [{"idempotency_key": _KEY, "uuid": UUID}],
     "ledger": [{"signature": "sig-a"}],
-    "quota_gate": [{"event_type": "github_rate_limit", "remaining": 100, "reset": int(time.time()) + 3600}],
+    "preexisting_records": [{"test_id": "t", "file": "f"}],
     "find_exec": [{"uuid": UUID}],
     "load_jsonl": [{"status": "failed"}],
     "uuid_map": [{"uuid": UUID, "issue": ISSUE}],
@@ -20,10 +19,6 @@ _ROWS = {
     "stderr_audit": [{"uuid": UUID, "stderr_path": "task.stderr"}],
 }
 _CONFIG_READERS = frozenset({"dispatch_records", "exec_step_handlers", "handler_records", "uuid_map", "iter_exec"})
-
-
-def _bad_line(reader):
-    return '{"event":"github_rate_limit", {bad' if reader == "quota_gate" else "{bad"
 
 
 def _bind_exec(monkeypatch, pytestconfig, path):
@@ -65,11 +60,10 @@ def _call(reader, path, tmp_path, monkeypatch, pytestconfig):
         from issuesmith.diagnose import _read_ledger_rows
 
         return _read_ledger_rows(path)
-    if reader == "quota_gate":
-        from issuesmith.quota_gate import read_github_api_state
+    if reader == "preexisting_records":
+        from issuesmith.preexisting_failures import read_records
 
-        state = read_github_api_state(path)
-        return None if state is None else state.remaining
+        return read_records(path)
     if reader == "find_exec":
         from issuesmith.metrics_events import _find_exec_row
 
@@ -99,7 +93,7 @@ def test_unparseable_lines_warn_once(reader, tmp_path, monkeypatch, caplog, pyte
     clean, broken = tmp_path / "c.jsonl", tmp_path / "b.jsonl"
     rows = _ROWS[reader]
     _write(clean, rows)
-    _write(broken, rows, bad=_bad_line(reader))
+    _write(broken, rows, bad="{bad")
     with caplog.at_level(logging.WARNING, logger="issuesmith"):
         expected = _call(reader, clean, tmp_path, monkeypatch, pytestconfig)
         assert expected
@@ -109,7 +103,7 @@ def test_unparseable_lines_warn_once(reader, tmp_path, monkeypatch, caplog, pyte
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and "1" in warnings[0].getMessage() and str(broken) in warnings[0].getMessage()
 
-@pytest.mark.parametrize("reader", [r for r in _ROWS if r != "quota_gate"])
+@pytest.mark.parametrize("reader", list(_ROWS))
 def test_non_object_line_warns_once(reader, tmp_path, monkeypatch, caplog, pytestconfig):
     clean, broken = tmp_path / "c.jsonl", tmp_path / "b.jsonl"
     rows = _ROWS[reader]
