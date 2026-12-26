@@ -138,3 +138,17 @@ def scoped(values: Mapping[str, str | None]) -> Iterator[None]:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = prior
+
+
+@contextmanager
+def snapshot() -> Iterator[None]:
+    """Copy the process environment on entry; on exit drop added keys and restore changed ones."""
+    saved = os.environ.copy()
+    try:
+        yield
+    finally:
+        for name in set(os.environ) - set(saved):
+            del os.environ[name]
+        for name, value in saved.items():
+            if os.environ.get(name) != value:
+                os.environ[name] = value

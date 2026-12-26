@@ -98,6 +98,32 @@ def test_scoped_restores_on_error(monkeypatch: pytest.MonkeyPatch):
     assert "SC_C" not in os.environ
 
 
+def test_snapshot_removes_added_restores_changed(monkeypatch: pytest.MonkeyPatch):
+    import os
+
+    monkeypatch.setenv("SN_A", "old")
+    monkeypatch.delenv("SN_NEW", raising=False)
+    with env.snapshot():
+        os.environ["SN_A"] = "changed"
+        os.environ["SN_NEW"] = "x"
+    assert os.environ["SN_A"] == "old"
+    assert "SN_NEW" not in os.environ
+
+
+def test_snapshot_restores_on_error(monkeypatch: pytest.MonkeyPatch):
+    import os
+
+    monkeypatch.setenv("SN_A", "old")
+    monkeypatch.delenv("SN_NEW", raising=False)
+    with pytest.raises(RuntimeError):
+        with env.snapshot():
+            os.environ["SN_A"] = "changed"
+            os.environ["SN_NEW"] = "x"
+            raise RuntimeError
+    assert os.environ["SN_A"] == "old"
+    assert "SN_NEW" not in os.environ
+
+
 def test_scoped_empty_is_noop():
     with env.scoped({}):
         pass

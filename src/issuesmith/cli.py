@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -1183,18 +1182,16 @@ def rehearse_check_steps_payload(config: str | None = None) -> dict[str, Any]:
     from issuesmith.config import ConfigError, reset_config_cache
     from issuesmith.ops import rehearse as rehearse_mod
 
-    # Rehearsal mutates os.environ; restore it exactly so a long-lived server is unchanged.
-    saved_env = os.environ.copy()
+    # Rehearsal mutates the environment; restore it exactly so a long-lived server is unchanged.
     try:
         try:
-            results = rehearse_mod.rehearse_check_steps(Path(config) if config else None)
+            with env_vars.snapshot():
+                results = rehearse_mod.rehearse_check_steps(Path(config) if config else None)
         except ConfigError:
             raise
         except Exception as exc:
             raise IssuesmithError(f"rehearse check-steps failed: {exc}", code="FAILED") from exc
     finally:
-        os.environ.clear()
-        os.environ.update(saved_env)
         reset_config_cache()
     return _rehearse_results_dict(results)
 
