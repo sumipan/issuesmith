@@ -336,3 +336,18 @@ def test_schema_and_readme_document_after_issue_edit(pytestconfig):
     assert prop["type"] == "boolean"
     assert prop["default"] is False
     assert "| `andon.agent_answer.after_issue_edit` | `false` |" in readme
+
+@pytest.mark.parametrize("config_env", [False, True], indirect=True)
+def test_design_not_needed_is_never_answered_by_an_agent(config_env):
+    from issuesmith.andon import answer_actions
+
+    andon = _issue_design_andon(
+        kind="decision",
+        rule_id="design.not_needed",
+        options=["reject", "premise_confirmed", "resume_from_design"],
+    )
+    actions = answer_actions(andon, raised_at=RAISED_AT, issue_edited_at=EDITED_AFTER)
+
+    flags = _agent_flags(actions)
+    assert set(flags) >= {"reject", "premise_confirmed", "resume_from_design"}
+    assert not any(flags.values())

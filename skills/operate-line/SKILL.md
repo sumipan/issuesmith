@@ -30,7 +30,8 @@ issuesmith andon list --json    # add --all for answered items
 
 **Kinds**: `decision` (human judgment), `blocked` (preconditions), `broken` (step failed).
 
-**Options** (action strings): `resume`, `resume_from_<step>`, `widen:<files>`, `redesign`, `split`, `reject`, `design_changed`.
+**Options** (action strings): `resume`, `resume_from_<step>`, `widen:<files>`, `redesign`, `split`, `reject`, `design_changed`, `premise_confirmed`.
+`premise_confirmed` answers a `design.not_needed` andon: a person confirms the Issue is needed, and the design step reruns (forced) without the premise check. `resume_from_design` on that andon reruns design with the check active after the Issue was rewritten. Agents never answer a `design.not_needed` andon.
 Each step dispatch re-reads `allow_paths` from the current Issue body, so YAML edits or `widen:<files>` apply on the next resume; `target_repo` and `base_branch` stay fixed from the first dispatch.
 `design_changed` is offered alone when the Issue's Design or Acceptance Criteria changed after `prepare` created the worktree; it deletes the worktree and its branch (local and remote) and resumes from the prepare step. Agents never answer `design_changed`.
 `redesign` (offered for steps after the design phase) clears the design and later phase labels and starts a new design generation; when design finishes, `then` starts a new develop run. Agents never answer `redesign`.

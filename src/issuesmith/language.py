@@ -192,6 +192,14 @@ _EN_MESSAGES: dict[str, str] = {
     "design.declined_no_reason": (
         "Design LLM stopped without returning a reason in the failure reply."
     ),
+    "design.not_needed": "Design LLM found the Issue not needed: {reason}",
+    "design.not_needed_no_reason": (
+        "Design LLM found the Issue not needed but returned no reason."
+    ),
+    "design.premise_confirmed": (
+        "A person confirmed the premise of this Issue: the work is needed. "
+        "Do not stop for the premise check again; continue with the design."
+    ),
     "design.verify_failed": "Design verify still failing: {report}",
     "design.process_failed": "Design order process failed: {detail}",
     # lines/develop/repair

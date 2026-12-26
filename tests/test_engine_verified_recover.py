@@ -219,3 +219,22 @@ def test_metrics_row_for_failed_engine_run(env, tmp_path, monkeypatch):
     row = _row_with_status(env, "failed")
     assert row["role"] == "review"
     assert row["engine"] == engine.resolve("review").engine
+
+
+def test_failed_reply_code_is_kept_on_the_declined_failure(env):
+    setup = _Setup(env, failing_runs=0)
+    failures: list[engine.VerifiedFailure] = []
+    reply = (
+        "```ghdag\nstatus: failed\ncode: DESIGN_NOT_NEEDED\n"
+        "reason: no caller left\n```\n"
+    )
+    with engine.scripted_replies(setup.replies(main=reply)):
+        rc = engine.run_verified(
+            "review", str(setup.main), [], [_OK], _FAILED,
+            setup.verify_cmd, str(setup.recover), on_failure=failures.append,
+        )
+
+    assert rc == 1
+    assert [(f.kind, f.code, f.detail) for f in failures] == [
+        ("declined", "DESIGN_NOT_NEEDED", "no caller left")
+    ]

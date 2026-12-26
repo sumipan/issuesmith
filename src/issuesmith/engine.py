@@ -1676,6 +1676,7 @@ def text_without_reply_block(text: str) -> str:
 class VerifiedFailure:
     kind: Literal["declined", "process_failed", "verify_failed"]
     detail: str
+    code: str = ""
 
 
 def _last_reason_colon_line(text: str) -> str:
@@ -1723,7 +1724,14 @@ def failure_reason(text: str) -> str:
 
 def _verified_main_order_failure(stdout: str) -> VerifiedFailure:
     if extract_status_values(stdout):
-        return VerifiedFailure("declined", failure_reason(stdout))
+        code = ""
+        try:
+            _, block = split_reply_block(stdout)
+        except ReplyBlockError:
+            block = None
+        if block is not None and block.status == "failed":
+            code = str(block.code or "")
+        return VerifiedFailure("declined", failure_reason(stdout), code)
     return VerifiedFailure("process_failed", failure_reason(stdout))
 
 

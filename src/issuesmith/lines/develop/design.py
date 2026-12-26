@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from issuesmith.andon import premise_confirmed
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import VerifiedFailure
@@ -12,6 +13,7 @@ from issuesmith.verbs import run_verified
 
 DESIGN_DONE = "DESIGN_DONE"
 DESIGN_FAILED = "DESIGN_FAILED"
+DESIGN_NOT_NEEDED = "DESIGN_NOT_NEEDED"
 
 _BROKEN_SUMMARY = (
     "design step needs template, verify: design_doc and an id in steps"
@@ -43,6 +45,18 @@ def _andon_for_verified_failure(
 ) -> Andon:
     language = get_config().language
     resume = f"resume_from_{step_id}"
+    if failure.kind == "declined" and failure.code == DESIGN_NOT_NEEDED:
+        reason = _truncate_summary(failure.detail)
+        if reason:
+            summary = language.message("design.not_needed", reason=reason)
+        else:
+            summary = language.message("design.not_needed_no_reason")
+        return Andon(
+            kind="decision",
+            rule_id="design.not_needed",
+            summary=summary,
+            options=["reject", "premise_confirmed", resume],
+        )
     if failure.kind == "declined":
         reason = _truncate_summary(failure.detail)
         if reason:
@@ -104,9 +118,15 @@ def run(
         max_loops = 0
 
     verify_cmd = f"python3 -m issuesmith verify {step_id} {ctx.issue_number}"
+    comments = get_forge().get_issue_comments(int(ctx.issue_number))
+    if premise_confirmed(comments, int(ctx.issue_number), step_id):
+        premise_note = get_config().language.message("design.premise_confirmed")
+    else:
+        premise_note = ""
     variables = [
         f"issue_number={ctx.issue_number}",
         f"execution_constraints={ctx.execution_constraints}",
+        f"premise_note={premise_note}",
     ]
     captured_failure: list[VerifiedFailure] = []
 

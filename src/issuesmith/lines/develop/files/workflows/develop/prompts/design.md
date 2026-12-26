@@ -4,6 +4,22 @@ Issue: ${issue_number}
 
 ${execution_constraints}
 
+${premise_note}
+
+## Check the premise
+
+Before you rewrite anything, check that the Issue is worth doing. Search the target repository for callers and readers of the thing the Issue changes (code, configuration, tests, documentation). Ask: is the target still used, and would deleting it be more correct than fixing it?
+
+If the Issue is not needed, leave the Issue body unchanged and end with this reply block:
+
+```ghdag
+status: failed
+code: DESIGN_NOT_NEEDED
+reason: <where it searched and what it found>
+```
+
+When in doubt, continue with the design. If the note above this section says a person confirmed the premise, skip this check.
+
 ## Task
 
 Read the issue body:

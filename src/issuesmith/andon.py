@@ -107,6 +107,7 @@ _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("review.", "review_failed"),
     ("repair.gave_up", "issue_design"),
     ("design.declined", "issue_design"),
+    ("design.not_needed", "issue_design"),
     ("design.verify_failed", "issue_design"),
     ("design.misconfigured", "line_defect"),
     ("split", "issue_design"),
@@ -304,6 +305,8 @@ def _parse_action_string(action: str, andon: AndonRecord) -> dict[str, Any]:
         entry.update(op="resume", from_step=from_step, force=True)
     elif action == "resume":
         entry.update(op="resume", from_step=andon.step, force=False)
+    elif action == "premise_confirmed":
+        entry.update(op="resume", from_step=andon.step, force=True)
     elif action.startswith("widen:"):
         paths = [p.strip() for p in action[len("widen:") :].split(",") if p.strip()]
         entry.update(op="widen", paths=paths)
@@ -341,6 +344,8 @@ def _resume_target(
     if action.startswith("widen:"):
         return issue_num, _widen_resume_step(step, andon)
     if action == "resume":
+        return issue_num, step
+    if action == "premise_confirmed":
         return issue_num, step
     if action.startswith("resume_from_"):
         from_step = action[len("resume_from_") :]
@@ -591,6 +596,10 @@ def answer_actions(
                 ):
                     entry["agent_may_answer"] = True
                     break
+    if andon.rule_id == "design.not_needed":
+        # Whether the work is needed is a person's decision, never an agent's.
+        for entry in actions:
+            entry["agent_may_answer"] = False
     return actions
 
 
@@ -807,10 +816,32 @@ def _parse_answer_comment(body: str) -> tuple[str, str | None] | None:
     return andon_id, action
 
 
+def premise_confirmed(comments: list[dict], issue: int, step: str) -> bool:
+    """True when the last answer for this issue's ``step`` andon is ``premise_confirmed``."""
+    last: str | None = None
+    for comment in comments:
+        ans = _parse_answer_comment(str(comment.get("body") or ""))
+        if ans is None:
+            continue
+        andon_id, action = ans
+        parts = andon_id.split(":")
+        if len(parts) < 3 or parts[2] != step:
+            continue
+        try:
+            if int(parts[1]) != int(issue):
+                continue
+        except ValueError:
+            continue
+        last = action
+    return last == "premise_confirmed"
+
+
 def _action_is_resume(action: str | None) -> bool:
     if not action:
         return False
-    return action in ("resume", "design_changed") or action.startswith("resume_from_")
+    return action in ("resume", "design_changed", "premise_confirmed") or action.startswith(
+        "resume_from_"
+    )
 
 
 def _rerun_history(
@@ -1255,6 +1286,15 @@ def _call_resume_hook(
     if action == "resume":
         try:
             rc = resume(issue_num, from_step=step)
+        except Exception as exc:
+            return _resume_hook_failure_message(step, issue_num, exc)
+        if rc != 0:
+            return _resume_hook_rc_failure_message(step, issue_num, rc)
+        return None
+
+    if action == "premise_confirmed":
+        try:
+            rc = resume(issue_num, from_step=step, force=True)
         except Exception as exc:
             return _resume_hook_failure_message(step, issue_num, exc)
         if rc != 0:
@@ -1985,6 +2025,7 @@ __all__ = [
     "list_open_records",
     "note",
     "plan_auto_answers",
+    "premise_confirmed",
     "raise_andon",
     "raise_step_andon",
     "redesign_options",

@@ -318,6 +318,62 @@ def test_design_declined_with_reason_is_decision(env, worktree, issue):
     assert result.andon.options == ["resume_from_design", "reject"]
 
 
+def test_design_not_needed_is_decision_with_three_options(env, worktree, issue):
+    failure = VerifiedFailure("declined", " no caller left ", "DESIGN_NOT_NEEDED")
+    result = _design(env, worktree, issue, 1, failure)
+
+    assert result.andon.kind == "decision"
+    assert result.andon.rule_id == "design.not_needed"
+    assert "no caller left" in result.andon.summary
+    assert result.andon.options == ["reject", "premise_confirmed", "resume_from_design"]
+    forge = LocalForge(env / "forge")
+    assert forge.issue_get(issue, fields=["body"])["body"] == _BODY
+
+
+def test_design_other_code_keeps_declined_andon(env, worktree, issue):
+    result = _design(env, worktree, issue, 1, VerifiedFailure("declined", "x", "OTHER"))
+
+    assert result.andon.rule_id == "design.declined"
+    assert result.andon.options == ["resume_from_design", "reject"]
+
+
+def _premise_note(env, worktree, issue, *actions: str) -> str:
+    forge = LocalForge(env / "forge")
+    for action in actions:
+        forge.issue_comment(
+            issue,
+            f"<!-- andon-answer -->\n<!-- andon-answer-id: issuesmith:{issue}:design:1 -->\n"
+            f"<!-- andon-answer-action: {action} -->\n<!-- andon-answered-by: human -->\nok\n",
+        )
+    seen: list[list[str]] = []
+
+    def verifier(*args, **kwargs):
+        seen.append(list(args[2]))
+        return 0
+
+    step = get_config().steps["design"]
+    design.run(_ctx(worktree, issue), step, verifier=verifier)
+    (variables,) = seen
+    (note,) = [v for v in variables if v.startswith("premise_note=")]
+    return note
+
+
+def test_premise_note_follows_the_last_design_answer(env, worktree, issue):
+    message = get_config().language.message("design.premise_confirmed")
+
+    assert _premise_note(env, worktree, issue, "premise_confirmed") == f"premise_note={message}"
+
+
+def test_premise_note_empty_without_answer(env, worktree, issue):
+    assert _premise_note(env, worktree, issue) == "premise_note="
+
+
+def test_premise_note_empty_after_later_resume(env, worktree, issue):
+    note = _premise_note(env, worktree, issue, "premise_confirmed", "resume_from_design")
+
+    assert note == "premise_note="
+
+
 def test_design_declined_without_reason_uses_no_reason_message(env, worktree, issue):
     result = _design(env, worktree, issue, 1, VerifiedFailure("declined", "  "))
 

@@ -537,3 +537,21 @@ def test_answer_if_open_in_another_namespace_skips_an_unknown_andon(forge, env):
 
     assert forge.get_issue_comments(issue) == comments
     assert _metrics(env) == []
+
+
+def test_premise_confirmed_resumes_the_andon_step_with_force(forge, env, monkeypatch):
+    import issuesmith.andon as andon_mod
+
+    calls: list[tuple[int, str, bool]] = []
+
+    def fake_resume(issue, from_step=None, force=False, **kwargs):
+        calls.append((issue, from_step, force))
+        return 0
+
+    monkeypatch.setattr(andon_mod, "resume", fake_resume)
+    issue = _issue(forge)
+    andon_id = _raise(forge, env, issue, 1, step="design", rule="design.not_needed", kind="decision")
+
+    assert _ans(forge, env, andon_id, "premise_confirmed") is None
+
+    assert calls == [(issue, "design", True)]

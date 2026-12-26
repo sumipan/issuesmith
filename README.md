@@ -367,7 +367,7 @@ The first line is `error[<CODE>]: <message>`; when a fix is obvious, `hint: <tex
 
 #### Pipeline status (ghdag reply blocks)
 
-LLM steps, `engine run-guarded`, `engine run-verified` and workflow `dispatch` finish **stdout** with one top-level ghdag reply block (fenced `ghdag` code): `status: ok` / `status: failed` with `code:` (for example `IMPL_DONE`, `CP2_FAIL`), or `status: wait_quota` with `engines:` and optional `after:`.
+LLM steps, `engine run-guarded`, `engine run-verified` and workflow `dispatch` finish **stdout** with one top-level ghdag reply block (fenced `ghdag` code): `status: ok` / `status: failed` with `code:` (for example `IMPL_DONE`, `CP2_FAIL`; the design step also returns `DESIGN_NOT_NEEDED` when the Issue's premise does not hold), or `status: wait_quota` with `engines:` and optional `after:`.
 
 ### CLI error codes
 
@@ -601,6 +601,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | Rule `prepare.stale_base_conflict`, `p0.base_rebase_conflict` or `base_freshness.rebase_conflict` | Rebasing the branch onto `origin/<base>` conflicted on `prepare`, on repair or on `verify` | Rebase by hand in the worktree, then answer the offered `resume_from_<step>` |
 | Resume stops and names `resume <issue> --rebuild`; the only andon answer offered is `design_changed` | Design or Acceptance Criteria edited after `prepare` recorded them in `issuesmith-design.json` | `python3 -m issuesmith andon answer <id> design_changed` or `python3 -m issuesmith resume <issue> --rebuild`; deletes the worktree and the branch, local and remote |
 | `implement.findings_unaddressed` after a resume | The resumed `implement` step left the head of the rejected review unchanged | Read the findings in the andon summary, fix them by hand or answer `resume_from_implement` again; a resume re-sends the findings and restarts the redo count |
+| `design.not_needed` andon | The design step searched the code and found the target unused, so the Issue may not be needed. The Issue body is left unchanged | `python3 -m issuesmith andon answer <id> reject` (close the Issue), `premise_confirmed` (proceed as written; reruns design without the premise check) or `resume_from_design` (rewrite the Issue first, then design runs again with the check). Agents never answer it |
 | The design itself is wrong | The design phase produced the wrong plan | `python3 -m issuesmith andon answer <id> redesign` (offered on steps after the design phase) |
 
 ## Versioning and compatibility
