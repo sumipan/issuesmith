@@ -989,7 +989,12 @@ def _deps_entry_phase(step_id: str) -> str | None:
 
 
 def _park_run_for_deps(
-    step_id: str, phase: str, issue_num: int, unmerged: list, *, origin: str
+    step_id: str,
+    phase: str,
+    issue_num: int,
+    unmerged: list,
+    *,
+    origin: Literal["requires", "accepts"],
 ) -> int:
     """Park the run in waiting_deps at its entry step; return the exit code."""
     from issuesmith.config import get_config
