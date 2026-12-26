@@ -48,6 +48,12 @@ __all__ = [
     "PreconditionContext",
     "normalize_allow_path",
     "external_target_state",
+    "BASE_CATCH_UP_RULE_IDS",
+    "ENVIRONMENT_RULE_IDS",
+    "Verdict",
+    "is_non_repairable_rule_id",
+    "resolve_gate",
+    "validate_step_requires",
 ]
 
 InputKind = Literal["issue", "worktree", "artifact"]

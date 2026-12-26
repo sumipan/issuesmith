@@ -10,20 +10,20 @@ import yaml
 from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata, parse_issue_metadata_blocks
 from issuesmith.contract import (
-    SUB_HEADER_RE,
     change_paths_for_repo,
     extract_change_table_rows,
     first_section,
+    has_bare_plan_dep_ref,
     iter_sub_blocks,
     normalize_path,
     parse_table_rows,
     plan_dep_refs,
+    sub_header_re,
     table_cell_spans,
 )
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.targets import companion_allow_paths_raw
 
-_SUB_HEADER_RE = SUB_HEADER_RE
 _BACKTICK_PATH_RE = re.compile(r"`([^`]+)`")
 _FILE_REF_RE = re.compile(r"`([^`]+\.[a-zA-Z0-9]+)`|(?:^|[\s(/])([\w./-]+\.[a-zA-Z0-9]+)")
 
@@ -262,7 +262,7 @@ def _check_deleted_path_ac_contradiction(
 
 def _parent_design_prefix(body: str) -> str:
     design = first_section(body, get_config().sections["design"]) or ""
-    sub_match = _SUB_HEADER_RE.search(design)
+    sub_match = sub_header_re().search(design)
     return design[: sub_match.start()] if sub_match else ""
 
 
@@ -637,9 +637,7 @@ def _dep_cell_needs_format_fix(cell: str) -> bool:
         return False
     if not all(_is_dep_cell_token_char(ch) for ch in stripped):
         return False
-    from issuesmith.contract import PLAN_DEP_REF_RE
-
-    return any(not m.group(0).startswith("#") for m in PLAN_DEP_REF_RE.finditer(stripped))
+    return has_bare_plan_dep_ref(stripped)
 
 
 def _check_sub_plan_dep_format(body: str) -> list[Violation]:
@@ -893,7 +891,7 @@ class MilestoneSubdesignRules:
                 auto_fixable=False,
                 fix_hint=None,
             )]
-        sub_headers = _SUB_HEADER_RE.findall(
+        sub_headers = sub_header_re().findall(
             first_section(body, sections["design"]) or ""
         )
         header_count = len(sub_headers)
@@ -1356,7 +1354,7 @@ class MilestoneSubdesignRules:
         ordered: list[int] = []
         for line in design_text.splitlines():
             stripped = line.strip()
-            if stripped.startswith("|") or _SUB_HEADER_RE.match(stripped):
+            if stripped.startswith("|") or sub_header_re().match(stripped):
                 continue
             if not any(pattern.search(line) for pattern in order_res):
                 continue

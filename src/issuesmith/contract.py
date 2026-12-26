@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import enum
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -49,35 +49,6 @@ def sub_header_re() -> re.Pattern[str]:
     return _compile_sub_header(get_config().language.sub_header_prefix)
 
 
-class _LazySubHeaderRe:
-    """``SUB_HEADER_RE`` compatibility object delegating to :func:`sub_header_re`.
-
-    Resolved on every call so importing this module never loads the config.
-    """
-
-    def search(self, *args: Any, **kwargs: Any) -> re.Match[str] | None:
-        return sub_header_re().search(*args, **kwargs)
-
-    def match(self, *args: Any, **kwargs: Any) -> re.Match[str] | None:
-        return sub_header_re().match(*args, **kwargs)
-
-    def finditer(self, *args: Any, **kwargs: Any) -> Any:
-        return sub_header_re().finditer(*args, **kwargs)
-
-    def findall(self, *args: Any, **kwargs: Any) -> list[Any]:
-        return sub_header_re().findall(*args, **kwargs)
-
-    def sub(self, *args: Any, **kwargs: Any) -> str:
-        return sub_header_re().sub(*args, **kwargs)
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(sub_header_re(), name)
-
-    def __repr__(self) -> str:
-        return "<lazy SUB_HEADER_RE (see contract.sub_header_re)>"
-
-
-SUB_HEADER_RE = _LazySubHeaderRe()
 _H1_H3_RE = re.compile(r"^#{1,3}\s", re.MULTILINE)
 _TABLE_ROW_RE = re.compile(r"^\|")
 _TABLE_SEP_RE = re.compile(r"^\|[\s\-:|]+\|$")
@@ -96,6 +67,16 @@ def plan_dep_refs(cell: str) -> list[int]:
             seen.add(n)
             out.append(n)
     return out
+
+
+def has_bare_plan_dep_ref(cell: str) -> bool:
+    """True when a dependency ref in ``cell`` has no leading ``#`` (``1, #2`` → True)."""
+    return any(not m.group(0).startswith("#") for m in PLAN_DEP_REF_RE.finditer(cell or ""))
+
+
+def replace_plan_dep_refs(cell: str, repl: Callable[[int], str]) -> str:
+    """Replace every dependency ref in ``cell`` with ``repl(n)``."""
+    return PLAN_DEP_REF_RE.sub(lambda m: repl(int(m.group(1))), cell or "")
 
 
 # Canonical extractor names. A ``def`` with one of these names outside this
@@ -427,7 +408,7 @@ class StepContext:
     repair_history: str = ""
 
 
-def _check_andon_kind(kind: str) -> None:
+def check_andon_kind(kind: str) -> None:
     if kind not in ANDON_KINDS:
         raise InvalidValueError(
             f"unknown andon kind {kind!r}; expected one of: {', '.join(ANDON_KINDS)}"
@@ -447,7 +428,7 @@ class Andon:
     facts: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        _check_andon_kind(self.kind)
+        check_andon_kind(self.kind)
 
 
 @dataclass
@@ -543,4 +524,26 @@ __all__ = [
     "MetadataViolation",
     "parse_allow_paths_from_ctx",
     "get_section",
+    "ANDON_KINDS",
+    "ANDON_PREFIX",
+    "LabelWriteForbidden",
+    "PHASE_STATUSES",
+    "QUEUED",
+    "StepVerdict",
+    "WAITING",
+    "change_paths_for_repo",
+    "extract_change_table_rows",
+    "first_section",
+    "iter_sub_blocks",
+    "normalize_path",
+    "parse_frontmatter_fields",
+    "parse_table_rows",
+    "plan_dep_refs",
+    "sub_block",
+    "sub_header_re",
+    "table_cell_spans",
+    "validate_frontmatter",
+    "check_andon_kind",
+    "has_bare_plan_dep_ref",
+    "replace_plan_dep_refs",
 ]

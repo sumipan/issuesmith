@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `issuesmith.contract.__all__` now also lists `ANDON_KINDS`, `ANDON_PREFIX`, `LabelWriteForbidden`, `PHASE_STATUSES`, `QUEUED`, `StepVerdict`, `WAITING`, `change_paths_for_repo`, `extract_change_table_rows`, `first_section`, `iter_sub_blocks`, `normalize_path`, `parse_frontmatter_fields`, `parse_table_rows`, `plan_dep_refs`, `sub_block`, `sub_header_re`, `table_cell_spans`, `validate_frontmatter`, `check_andon_kind`, `has_bare_plan_dep_ref` and `replace_plan_dep_refs`, and `issuesmith.gates.__all__` also lists `BASE_CATCH_UP_RULE_IDS`, `ENVIRONMENT_RULE_IDS`, `Verdict`, `is_non_repairable_rule_id`, `resolve_gate` and `validate_step_requires`. `issuesmith.contract._check_andon_kind` is renamed `check_andon_kind`.
 - The lanes ledger now raises `ConfigError` (naming the key path, with the received value in the hint) for a non-mapping `workflows`, a non-string workflow name, a non-list `workflows.<name>`, a non-integer item in a workflow list (previously skipped) and a non-list `high_labels` (previously split into characters). The old-state-file hint now shows `issuesmith engine switch <role> <engine> [--model M]`, which the parser accepts.
 - Config validation is stricter: unknown keys in `observe.main_health`, each `observe.workflows` item, `andon.diagnose` and each `andon.auto_answer` rule now raise `CONFIG_UNKNOWN_KEY`; `supported_repos` must be a list and `concurrency.per_engine` a mapping; `engines.<role>.timeout_sec` must be a finite number >= 0. Each used to be accepted or end in a bare `TypeError`.
 - A broken queue state file (unreadable, not UTF-8, not JSON, or not a JSON object) now fails queue commands with `CONFIG_ERROR` (`QueueStateBrokenError`) instead of being read as empty and overwritten.
@@ -36,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- `issuesmith.contract.SUB_HEADER_RE`. Call `sub_header_re()` instead.
 - Removed the unused modules `issuesmith.ac_complete_entry` and `issuesmith.design_lint_entry`; the gate logic stays in `gate_rules/ac_complete_rules.py` and `gate_rules/design_lint_rules.py`.
 - The `scope_coupling.ignore_symbols` config key. Setting it raises `ConfigError`.
 

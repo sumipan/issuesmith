@@ -17,7 +17,7 @@ from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runti
 import yaml
 
 from issuesmith import env
-from issuesmith.contract import ANDON_KINDS, _check_andon_kind
+from issuesmith.contract import ANDON_KINDS, check_andon_kind
 from issuesmith.errors import IssuesmithError
 from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
@@ -627,7 +627,7 @@ class AndonRecord:
     incident: str = ""
 
     def __post_init__(self) -> None:
-        _check_andon_kind(self.kind)
+        check_andon_kind(self.kind)
 
 
 @dataclass

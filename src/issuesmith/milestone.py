@@ -24,11 +24,11 @@ from issuesmith.cli_errors import fail
 from issuesmith.config import IssuesmithConfig, MilestoneChainConfig, get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import (
-    PLAN_DEP_REF_RE,
     change_paths_for_repo,
     extract_change_table_rows,
     parse_frontmatter_fields,
     parse_table_rows,
+    replace_plan_dep_refs,
     sub_block,
 )
 from issuesmith.dep_extractor import (
@@ -1346,8 +1346,7 @@ def resolve_dependencies(
     seen: list[int] = []
     labels_cache: dict[int, list[str]] = {}
 
-    def _repl(match: re.Match[str]) -> str:
-        k = int(match.group(1))
+    def _repl(k: int) -> str:
         first = k not in seen
         if first:
             seen.append(k)
@@ -1378,7 +1377,7 @@ def resolve_dependencies(
             return ""
         return f"#{k}"
 
-    resolved = PLAN_DEP_REF_RE.sub(_repl, dep)
+    resolved = replace_plan_dep_refs(dep, _repl)
     resolved = re.sub(r"\s+", " ", resolved).strip(" ,;|")
     if not resolved or resolved == no_deps:
         return no_deps

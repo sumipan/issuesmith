@@ -308,9 +308,9 @@ The seven modules below are the supported Python imports, and `issuesmith.__all_
 |---|---|
 | `issuesmith.andon` | `AndonRecord`, `raise_andon` |
 | `issuesmith.config` | `IssuesmithConfig`, `get_config`, `load_config` |
-| `issuesmith.contract` | `Andon`, `MetadataViolation`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `get_section`, `parse_allow_paths_from_ctx`, `parse_issue_metadata`, `validate_issue_metadata` |
+| `issuesmith.contract` | `ANDON_KINDS`, `ANDON_PREFIX`, `Andon`, `LabelWriteForbidden`, `MetadataViolation`, `PHASE_STATUSES`, `QUEUED`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `StepVerdict`, `WAITING`, `change_paths_for_repo`, `check_andon_kind`, `extract_change_table_rows`, `first_section`, `get_section`, `has_bare_plan_dep_ref`, `iter_sub_blocks`, `normalize_path`, `parse_allow_paths_from_ctx`, `parse_frontmatter_fields`, `parse_issue_metadata`, `parse_table_rows`, `plan_dep_refs`, `replace_plan_dep_refs`, `sub_block`, `sub_header_re`, `table_cell_spans`, `validate_frontmatter`, `validate_issue_metadata` |
 | `issuesmith.forge` | `ForgePort`, `GitHubClient`, `get_forge` |
-| `issuesmith.gates` | `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Violation`, `external_target_state`, `normalize_allow_path` |
+| `issuesmith.gates` | `BASE_CATCH_UP_RULE_IDS`, `ENVIRONMENT_RULE_IDS`, `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Verdict`, `Violation`, `external_target_state`, `is_non_repairable_rule_id`, `normalize_allow_path`, `resolve_gate`, `validate_step_requires` |
 | `issuesmith.queue` | `QueueBlock`, `QueueStore` |
 | `issuesmith.verbs` | `close_issue`, `map_step_result`, `resolve`, `run_guarded`, `run_verified` |
 
@@ -384,20 +384,20 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 | `ConfigError` | `issuesmith.config` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | Invalid `issuesmith.yaml` section, language pack, gate or predicate reference; missing `phases:` or `phases[].handler`; a step in two phases; `review` gate without `steps.<id>.review`. A `code=` argument overrides the default (for example `CONFIG_UNKNOWN_GATE`) |
 | `ContextHookError` | `issuesmith.context_hook` | `IssuesmithError, ValueError` | `INVALID_VALUE` | Issue YAML metadata failed security validation before context-hook template expansion |
 | `DerivedAllowPathsError` | `issuesmith.pr_scope` | `IssuesmithError, ValueError` | `INVALID_VALUE` | `derived_allow_paths_from_result` finds malformed entries |
-| `GateBuildError` | `issuesmith.gates` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | A gate cannot be built from its `GateBuildContext` |
+| `GateBuildError` | `issuesmith.gates` | `BASE_CATCH_UP_RULE_IDS`, `ENVIRONMENT_RULE_IDS`, `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Verdict`, `Violation`, `external_target_state`, `is_non_repairable_rule_id`, `normalize_allow_path`, `resolve_gate`, `validate_step_requires` |
 | `GateMaterializationError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | The temporary `origin/<base>` worktree for gate checks could not be created |
 | `GrepError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | `git grep` for `greps_must_be_empty` failed with a non-zero exit other than 1 (no matches) |
 | `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | A user-facing input or CLI argument value is invalid; malformed metadata or `targets` in an Issue body |
 | `IssuesmithError` | `issuesmith.errors` | `GhdagError` | `FAILED` | CLI or runtime failure with a structured `code`, `message` and optional `hint`; a `code=` argument overrides the default |
 | `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | Label projection failed after `project_issue(..., raise_on_error=True)` |
-| `LabelWriteForbidden` | `issuesmith.contract` | `IssuesmithError, RuntimeError` | `CONFLICT` | A step wrote labels while `label_write_guard` is `enforce` |
+| `LabelWriteForbidden` | `issuesmith.contract` | `ANDON_KINDS`, `ANDON_PREFIX`, `Andon`, `LabelWriteForbidden`, `MetadataViolation`, `PHASE_STATUSES`, `QUEUED`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `StepVerdict`, `WAITING`, `change_paths_for_repo`, `check_andon_kind`, `extract_change_table_rows`, `first_section`, `get_section`, `has_bare_plan_dep_ref`, `iter_sub_blocks`, `normalize_path`, `parse_allow_paths_from_ctx`, `parse_frontmatter_fields`, `parse_issue_metadata`, `parse_table_rows`, `plan_dep_refs`, `replace_plan_dep_refs`, `sub_block`, `sub_header_re`, `table_cell_spans`, `validate_frontmatter`, `validate_issue_metadata` |
 | `MainHealthError` | `issuesmith.observe.main_health` | `IssuesmithError, RuntimeError` | `FAILED` | The base-branch health check could not run (git, worktree, timeout); state is not updated |
 | `ProposalError` | `issuesmith.diagnose` | `IssuesmithError, ValueError` | `INVALID_VALUE` | The andon diagnosis proposal (LLM output) fails deterministic validation |
 | `QueueStateBrokenError` | `issuesmith.queue_store` | `ConfigError` | `CONFIG_ERROR` | The queue state file exists but is unreadable, not UTF-8, not JSON, or its top level is not an object; it is not rewritten |
 | `QueueStateLegacyError` | `issuesmith.queue_store` | `ConfigError` | `CONFIG_ERROR` | Legacy `halt*` keys in the queue state file |
 | `QueueValidationError` | `issuesmith.queue_store` | `IssuesmithError, ValueError` | `INVALID_VALUE` | Invalid queue request input |
 | `ResumeBlockedError` | `issuesmith.andon` | `IssuesmithError, ValueError` | `FAILED` | An andon answer would resume from a step whose upstream has not succeeded |
-| `RetrySignal` | `issuesmith.contract` | `RuntimeError` | - | Rate limit or quota pause: dispatch writes a `status: wait_quota` reply block and ghdag keeps the task pending |
+| `RetrySignal` | `issuesmith.contract` | `ANDON_KINDS`, `ANDON_PREFIX`, `Andon`, `LabelWriteForbidden`, `MetadataViolation`, `PHASE_STATUSES`, `QUEUED`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `StepVerdict`, `WAITING`, `change_paths_for_repo`, `check_andon_kind`, `extract_change_table_rows`, `first_section`, `get_section`, `has_bare_plan_dep_ref`, `iter_sub_blocks`, `normalize_path`, `parse_allow_paths_from_ctx`, `parse_frontmatter_fields`, `parse_issue_metadata`, `parse_table_rows`, `plan_dep_refs`, `replace_plan_dep_refs`, `sub_block`, `sub_header_re`, `table_cell_spans`, `validate_frontmatter`, `validate_issue_metadata` |
 | `SplitPlanError` | `issuesmith.milestone` | `IssuesmithError, ValueError` | `INVALID_VALUE` | The milestone split plan fails validation (carries `violations`) |
 | `TargetChecksError` | `issuesmith.target_checks` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | `.issuesmith/checks.yaml` in the target repository is invalid |
 | `TargetSetupError` | `issuesmith.target_checks` | `CommandStartError` | `FAILED` | A declared setup command failed or its stamp file could not be resolved |
@@ -464,7 +464,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.cli_errors` | Shared CLI usage-error contract for issuesmith command modules. |
 | `issuesmith.config` | Instance configuration read from `issuesmith.yaml`. |
 | `issuesmith.context_hook` | ghdag `context_hook` for issuesmith. |
-| `issuesmith.contract` | Canonical contract types and extractors. |
+| `issuesmith.contract` | `ANDON_KINDS`, `ANDON_PREFIX`, `Andon`, `LabelWriteForbidden`, `MetadataViolation`, `PHASE_STATUSES`, `QUEUED`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `StepVerdict`, `WAITING`, `change_paths_for_repo`, `check_andon_kind`, `extract_change_table_rows`, `first_section`, `get_section`, `has_bare_plan_dep_ref`, `iter_sub_blocks`, `normalize_path`, `parse_allow_paths_from_ctx`, `parse_frontmatter_fields`, `parse_issue_metadata`, `parse_table_rows`, `plan_dep_refs`, `replace_plan_dep_refs`, `sub_block`, `sub_header_re`, `table_cell_spans`, `validate_frontmatter`, `validate_issue_metadata` |
 | `issuesmith.convert_to_milestone` | Move an Issue that wrongly entered the develop path back to the milestone path. |
 | `issuesmith.dep_extractor` | Deterministic dependency extraction and verification. |
 | `issuesmith.design_snapshot` | Design fingerprint recorded per worktree; detects design edits before resume. |
@@ -493,7 +493,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.gate_rules.scope_breadth` | allow_paths breadth gate. |
 | `issuesmith.gate_rules.scope_coupling` | Scope coupling gate: callers, tests and deletion references. |
 | `issuesmith.gate_rules.scope_size` | Issue size gate. |
-| `issuesmith.gates` | Unified gate public API with the `Verdict` return type. |
+| `issuesmith.gates` | `BASE_CATCH_UP_RULE_IDS`, `ENVIRONMENT_RULE_IDS`, `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Verdict`, `Violation`, `external_target_state`, `is_non_repairable_rule_id`, `normalize_allow_path`, `resolve_gate`, `validate_step_requires` |
 | `issuesmith.gates.ac_contract` | Acceptance contract gate: paths and greps_must_be_empty on a worktree. |
 | `issuesmith.gates.base` | Gate protocol and `ContractInput` for `requires` evaluation. |
 | `issuesmith.gates.command` | Configurable lint and tests gates driven by commands in the target repo declaration. |
