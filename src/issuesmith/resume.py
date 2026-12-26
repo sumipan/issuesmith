@@ -23,7 +23,6 @@ from issuesmith.cli_errors import fail, raise_failures
 from issuesmith.config import get_config
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.design_snapshot import compare_snapshot
-from issuesmith.errors import IssuesmithError
 from issuesmith.gitcmd import run_git as _git_in_worktree
 from issuesmith.projection import phase_steps
 from issuesmith.queue import apply_redispatch_labels, handler_for_failed_step, issue_target_meta
@@ -1164,15 +1163,19 @@ def _resume_from_step(
             target_repo=target_repo,
         )
 
-    rc = _validate_and_recover_from_step(
-        issue,
-        from_step,
-        handler,
-        workflow,
-        steps,
-        mark_done=mark_done,
-        force=force,
-    )
+    try:
+        rc = _validate_and_recover_from_step(
+            issue,
+            from_step,
+            handler,
+            workflow,
+            steps,
+            mark_done=mark_done,
+            force=force,
+        )
+    except BaseException:
+        store.remove_in_flight(issue)
+        raise
     if rc != 0:
         store.remove_in_flight(issue)
     return rc
@@ -1215,7 +1218,8 @@ def resume_payload(
 
     Failures raise :class:`IssuesmithError` instead of printing. Nothing is written
     to stdout: whatever the resume path would have printed comes back as
-    ``"stdout"`` and, when it is a JSON object, merged in as ``"result"``.
+    ``"stdout"`` and, when it is a JSON object, merged in as ``"result"``. A
+    non-zero exit that was not reported through ``fail()`` comes back as ``"rc"``.
     """
     buffer = io.StringIO()
     with raise_failures(), contextlib.redirect_stdout(buffer):
@@ -1237,8 +1241,6 @@ def resume_payload(
                 kwargs["force"] = True
             rc = resume(issue, **kwargs)
     out = buffer.getvalue()
-    if rc != 0:
-        raise IssuesmithError(f"resume of #{issue} failed (exit {rc})", code="FAILED")
     result = None
     lines = [ln for ln in out.splitlines() if ln.strip()]
     if lines:
@@ -1248,4 +1250,4 @@ def resume_payload(
             parsed = None
         if isinstance(parsed, dict):
             result = parsed
-    return {"issue": issue, "stdout": out, "result": result}
+    return {"issue": issue, "stdout": out, "result": result, "rc": rc}

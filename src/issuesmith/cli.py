@@ -773,7 +773,7 @@ def _cmd_resume(argv: list[str]) -> int:
     except IssuesmithError as exc:
         return fail(exc.code, exc.message, exc.hint)
     sys.stdout.write(payload["stdout"])
-    return 0
+    return int(payload["rc"])
 
 
 def _cmd_convert_to_milestone(argv: list[str]) -> int:
