@@ -104,6 +104,7 @@ def tier_payload(
 
             body = get_forge().issue_get(issue, fields=["body"])["body"]
         else:
+            assert body_file is not None
             try:
                 with open(body_file, encoding="utf-8") as fh:
                     body = fh.read()
