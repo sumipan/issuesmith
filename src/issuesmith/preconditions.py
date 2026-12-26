@@ -213,12 +213,12 @@ def _raw_pr_list(client: ForgePort, state: str) -> list[dict[str, Any]] | None:
     return [pr for pr in raw if isinstance(pr, dict)]
 
 
-def find_open_prs_closing_issue(
+def _lookup_open_prs_closing_issue(
     client: ForgePort,
     issue_number: int,
     *,
     issue_repo: str | None = None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], Exception | None]:
     """Find open PRs whose title/body contain ``Closes #N``.
 
     Uses the raw PR list when the client supports ``api_request``. Otherwise
@@ -227,17 +227,27 @@ def find_open_prs_closing_issue(
     """
     raw_prs = _raw_pr_list(client, "open")
     if raw_prs is not None:
-        return [
-            pr
-            for pr in raw_prs
-            if _pr_closes_issue(pr, issue_number, issue_repo=issue_repo)
-        ]
+        return (
+            [
+                pr
+                for pr in raw_prs
+                if _pr_closes_issue(pr, issue_number, issue_repo=issue_repo)
+            ],
+            None,
+        )
     try:
         prs = client.pr_list(state="open", limit=100)
-    except Exception:
-        return []
+    except Exception as exc:
+        logger.warning(
+            "preconditions: could not list %s PRs for issue #%s: raw list unavailable and pr_list failed (%s: %s)",
+            "open",
+            issue_number,
+            type(exc).__name__,
+            exc,
+        )
+        return [], exc
     if not isinstance(prs, list):
-        return []
+        return [], None
     matched: list[dict[str, Any]] = []
     for pr in prs:
         if not isinstance(pr, dict):
@@ -262,7 +272,17 @@ def find_open_prs_closing_issue(
             continue
         if _pr_closes_issue(detail, issue_number, issue_repo=issue_repo):
             matched.append(detail)
-    return matched
+    return matched, None
+
+
+def find_open_prs_closing_issue(
+    client: ForgePort,
+    issue_number: int,
+    *,
+    issue_repo: str | None = None,
+) -> list[dict[str, Any]]:
+    """Like ``_lookup_open_prs_closing_issue`` but returns only the list."""
+    return _lookup_open_prs_closing_issue(client, issue_number, issue_repo=issue_repo)[0]
 
 
 def _pr_is_merged(pr: dict[str, Any]) -> bool:
@@ -276,12 +296,12 @@ def _pr_is_merged(pr: dict[str, Any]) -> bool:
     return str(pr.get("state") or "").upper() == "MERGED"
 
 
-def _find_merged_prs_closing_issue(
+def _lookup_merged_prs_closing_issue(
     client: ForgePort,
     issue_number: int,
     *,
     issue_repo: str | None = None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], Exception | None]:
     """Find merged PRs whose title/body contain ``Closes #N``.
 
     Uses the raw closed-PR list (``merged_at`` and ``body`` included) when the
@@ -291,18 +311,28 @@ def _find_merged_prs_closing_issue(
     """
     raw_prs = _raw_pr_list(client, "closed")
     if raw_prs is not None:
-        return [
-            pr
-            for pr in raw_prs
-            if _pr_is_merged(pr)
-            and _pr_closes_issue(pr, issue_number, issue_repo=issue_repo)
-        ]
+        return (
+            [
+                pr
+                for pr in raw_prs
+                if _pr_is_merged(pr)
+                and _pr_closes_issue(pr, issue_number, issue_repo=issue_repo)
+            ],
+            None,
+        )
     try:
         prs = client.pr_list(state="closed", limit=100)
-    except Exception:
-        return []
+    except Exception as exc:
+        logger.warning(
+            "preconditions: could not list %s PRs for issue #%s: raw list unavailable and pr_list failed (%s: %s)",
+            "closed",
+            issue_number,
+            type(exc).__name__,
+            exc,
+        )
+        return [], exc
     if not isinstance(prs, list):
-        return []
+        return [], None
     matched: list[dict[str, Any]] = []
     for pr in prs:
         if not isinstance(pr, dict):
@@ -339,7 +369,17 @@ def _find_merged_prs_closing_issue(
             continue
         if _pr_closes_issue(fetched, issue_number, issue_repo=issue_repo):
             matched.append({**detail, **fetched})
-    return matched
+    return matched, None
+
+
+def _find_merged_prs_closing_issue(
+    client: ForgePort,
+    issue_number: int,
+    *,
+    issue_repo: str | None = None,
+) -> list[dict[str, Any]]:
+    """Like ``_lookup_merged_prs_closing_issue`` but returns only the list."""
+    return _lookup_merged_prs_closing_issue(client, issue_number, issue_repo=issue_repo)[0]
 
 
 def _closing_pr_exists(ctx: PreconditionContext, config: IssuesmithConfig) -> tuple[bool, str]:
@@ -362,14 +402,14 @@ def _closing_pr_exists(ctx: PreconditionContext, config: IssuesmithConfig) -> tu
         client = ctx.client
         lookup_issue_repo = None
 
-    matched = find_open_prs_closing_issue(
+    matched, open_error = _lookup_open_prs_closing_issue(
         client,
         ctx.issue_number,
         issue_repo=lookup_issue_repo,
     )
     if matched:
         return True, "ok"
-    merged = _find_merged_prs_closing_issue(
+    merged, merged_error = _lookup_merged_prs_closing_issue(
         client,
         ctx.issue_number,
         issue_repo=lookup_issue_repo,
@@ -380,6 +420,13 @@ def _closing_pr_exists(ctx: PreconditionContext, config: IssuesmithConfig) -> tu
     closing = config.closing_phase()
     if merged and closing is not None and progress.status(closing.name) != "done":
         return True, "already_merged"
+    if not merged and (open_error is not None or merged_error is not None):
+        failures = [
+            f"{state}: {type(exc).__name__}: {exc}"
+            for state, exc in (("open", open_error), ("closed", merged_error))
+            if exc is not None
+        ]
+        return False, "could not read PR list: " + "; ".join(failures)
     return False, "no open or merged PR with Closes #N"
 
 
