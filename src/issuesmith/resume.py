@@ -25,6 +25,7 @@ from issuesmith.gitcmd import run_git as _git_in_worktree
 from issuesmith.projection import phase_steps
 from issuesmith.queue import apply_redispatch_labels, handler_for_failed_step, issue_target_meta
 from issuesmith.queue_store import EnqueueResult, QueueStore, ResumePayload, in_flight_by_engine
+from issuesmith.recovery import frozen_orders_for_issue, order_path_in_command
 from issuesmith.worktree import WorktreeError, fetch_base_or_raise
 
 _STALE_BASE_COMMENT_TEMPLATE = """\
@@ -39,8 +40,6 @@ _STALE_BASE_COMMENT_TEMPLATE = """\
 
 PIPELINE_STATUS: STALE_BASE"""
 
-_RESUME_WORKFLOW = "issuesmith"
-_ORDER_PATH_RE = re.compile(r"(?:bash -o pipefail )?(\S+jobs/\S+\.md)")
 _WORKTREE_RE = re.compile(r'worktree_path=([^\s"]+)')
 _TARGET_WORKTREE_RE = re.compile(r'target_worktree_path=([^\s"]+)')
 _OBJECT_ID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -55,29 +54,13 @@ def _dispatch_records_for_handler(handler: str, issue: int) -> list[dict]:
     path = get_config().paths.exec_jsonl
     if not path.exists():
         return []
-    prefix = f"{_RESUME_WORKFLOW}:{handler}:{issue}"
+    prefix = f"{get_config().workflow_name()}:{handler}:{issue}"
     records: list[dict] = []
     for rec in read_jsonl(path)[0]:
         key = str(rec.get("idempotency_key", ""))
         if key == prefix or key.startswith(f"{prefix}:"):
             records.append(rec)
     return records
-
-
-def _frozen_orders_for_issue(issue: int) -> list[Path]:
-    jobs_dir = get_config().root / "jobs"
-    if not jobs_dir.is_dir():
-        return []
-    marker = f"issue_number={issue}"
-    found: list[Path] = []
-    for path in sorted(jobs_dir.glob("*-shell-order-*.md")):
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError:
-            continue
-        if marker in text:
-            found.append(path)
-    return found
 
 
 def _git_tail(proc: subprocess.CompletedProcess[str], *, max_len: int = 300) -> str:
@@ -172,18 +155,15 @@ def _worktree_path_for_resume(issue: int, records: list[dict]) -> Path | None:
             m = pattern.search(command)
             if m:
                 return _path_from_match(m.group(1))
-        order_match = _ORDER_PATH_RE.search(command)
-        if order_match:
-            order_path = Path(order_match.group(1))
-            if not order_path.is_absolute():
-                order_path = root / order_path
+        order_path = order_path_in_command(command)
+        if order_path is not None:
             if order_path.exists():
                 text = order_path.read_text(encoding="utf-8")
                 for pattern in (_WORKTREE_RE, _TARGET_WORKTREE_RE):
                     m = pattern.search(text)
                     if m:
                         return _path_from_match(m.group(1))
-    for order in _frozen_orders_for_issue(issue):
+    for order in frozen_orders_for_issue(issue):
         text = order.read_text(encoding="utf-8")
         for pattern in (_WORKTREE_RE, _TARGET_WORKTREE_RE):
             m = pattern.search(text)
@@ -622,14 +602,15 @@ def resume_blockers(issue: int, from_step: str) -> list[StepStatus] | None:
 
 
 def _exec_step_handlers(issue: int) -> list[tuple[str, str]]:
-    """(handler, step_name) of every exec.jsonl row keyed ``issuesmith:<handler>:<issue>[:<gen>]``."""
+    """(handler, step_name) of every exec.jsonl row keyed ``<workflow>:<handler>:<issue>[:<gen>]``."""
     path = get_config().paths.exec_jsonl
+    workflow = get_config().workflow_name()
     if not path.exists():
         return []
     pairs: list[tuple[str, str]] = []
     for rec in read_jsonl(path)[0]:
         parts = str(rec.get("idempotency_key", "")).split(":")
-        if len(parts) < 3 or parts[0] != "issuesmith" or parts[2] != str(issue):
+        if len(parts) < 3 or parts[0] != workflow or parts[2] != str(issue):
             continue
         annotations = rec.get("annotations")
         step = annotations.get("step_name") if isinstance(annotations, dict) else None

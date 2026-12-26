@@ -23,7 +23,6 @@ from issuesmith.queue import (
 )
 from issuesmith.queue_store import QueueStore
 
-_ORDER_PATH_RE = re.compile(r"(?:bash -o pipefail )?(\S+jobs/\S+\.md)")
 _WORKTREE_RE = re.compile(r'worktree_path=([^\s"]+)')
 _TARGET_WORKTREE_RE = re.compile(r'target_worktree_path=([^\s"]+)')
 
@@ -103,8 +102,26 @@ def _handler_records(handler: str, issue: int) -> list[dict[str, Any]]:
     return records
 
 
-def _frozen_orders_for_issue(issue: int) -> list[Path]:
-    jobs_dir = _repo_root() / "jobs"
+def _jobs_dir() -> Path:
+    return _exec_path().parent
+
+
+def order_path_in_command(command: str) -> Path | None:
+    """First ``.md`` token of ``command`` located directly in the jobs directory."""
+    jobs_resolved = _jobs_dir().resolve(strict=False)
+    for token in command.split():
+        if not token.endswith(".md"):
+            continue
+        path = Path(token)
+        if not path.is_absolute():
+            path = _repo_root() / path
+        if path.parent.resolve(strict=False) == jobs_resolved:
+            return path
+    return None
+
+
+def frozen_orders_for_issue(issue: int) -> list[Path]:
+    jobs_dir = _jobs_dir()
     if not jobs_dir.is_dir():
         return []
     marker = f"issue_number={issue}"
@@ -130,11 +147,8 @@ def _worktree_path_for_issue(issue: int, records: list[dict[str, Any]]) -> Path 
                 if not path.is_absolute():
                     path = _repo_root() / raw
                 return path
-        order_match = _ORDER_PATH_RE.search(command)
-        if order_match:
-            order_path = Path(order_match.group(1))
-            if not order_path.is_absolute():
-                order_path = _repo_root() / order_path
+        order_path = order_path_in_command(command)
+        if order_path is not None:
             if order_path.exists():
                 text = order_path.read_text(encoding="utf-8")
                 for pattern in (_WORKTREE_RE, _TARGET_WORKTREE_RE):
@@ -145,7 +159,7 @@ def _worktree_path_for_issue(issue: int, records: list[dict[str, Any]]) -> Path 
                         if not path.is_absolute():
                             path = _repo_root() / raw
                         return path
-    for order in _frozen_orders_for_issue(issue):
+    for order in frozen_orders_for_issue(issue):
         text = order.read_text(encoding="utf-8")
         for pattern in (_WORKTREE_RE, _TARGET_WORKTREE_RE):
             m = pattern.search(text)
@@ -160,7 +174,7 @@ def _worktree_path_for_issue(issue: int, records: list[dict[str, Any]]) -> Path 
 
 def _prerequisites_intact(issue: int, handler: str) -> tuple[bool, str]:
     records = _handler_records(handler, issue)
-    frozen = _frozen_orders_for_issue(issue)
+    frozen = frozen_orders_for_issue(issue)
     if not frozen and not records:
         return False, "frozen order not found"
     worktree = _worktree_path_for_issue(issue, records)
@@ -169,11 +183,8 @@ def _prerequisites_intact(issue: int, handler: str) -> tuple[bool, str]:
     if not worktree.is_dir():
         return False, f"worktree missing: {worktree}"
     for rec in records:
-        order_match = _ORDER_PATH_RE.search(str(rec.get("command", "")))
-        if order_match:
-            order_path = Path(order_match.group(1))
-            if not order_path.is_absolute():
-                order_path = _repo_root() / order_path
+        order_path = order_path_in_command(str(rec.get("command", "")))
+        if order_path is not None:
             if order_path.is_file():
                 return True, "ok"
     if frozen:

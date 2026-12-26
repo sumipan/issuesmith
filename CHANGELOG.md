@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `andon.on_raise`: an optional command (argument vector, no shell) started once, detached, after an andon is posted, labeled and recorded. It receives `ISSUESMITH_ANDON_ID` and `ISSUESMITH_ANDON_ISSUE`. A command that cannot be started logs a warning and writes an `andon_on_raise_failed` metrics row.
 - `andon.auto_answer` rule action `widen_repair_candidates` answers a `repair.gave_up` andon with `widen:<files>` built from `facts.repair_widen_candidates`, and refuses the whole list (escalation `auto_answer_refused`) for an empty list, more than `max_files` (new rule key, default `5`) entries, or absolute, `..`, comma, directory, wildcard or `.md` entries. The repair step now writes the list from `widen: <path>` lines in its failed reply. A `widen:` answer on a repair andon resumes the failed step instead of `repair`.
 
+### Fixed
+
+- `resume` and `recovery.plan` now use the configured workflow name and the directory of `paths.exec_jsonl` for exec records and frozen orders, instead of `issuesmith` and `<root>/jobs`.
+
 ### Changed
 
 - The lanes ledger now raises `ConfigError` (naming the key path, with the received value in the hint) for a non-mapping `workflows`, a non-string workflow name, a non-list `workflows.<name>`, a non-integer item in a workflow list (previously skipped) and a non-list `high_labels` (previously split into characters). The old-state-file hint now shows `issuesmith engine switch <role> <engine> [--model M]`, which the parser accepts.

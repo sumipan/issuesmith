@@ -24,7 +24,7 @@ def _write_cfg(path, tmp_path, *, closing_pr=False):
             "queue_state": str(tmp_path / "state.json"),
             "queue_lock": str(tmp_path / "queue.lock"),
             "metrics": str(tmp_path / "metrics.jsonl"),
-            "exec_jsonl": str(tmp_path / "exec.jsonl"),
+            "exec_jsonl": str(tmp_path / "jobs" / "exec.jsonl"),
         }
     )
     handlers = {
@@ -88,7 +88,8 @@ def _key(handler, issue, gen=None):
 
 
 def _exec(tmp_path, *records):
-    with (tmp_path / "exec.jsonl").open("a", encoding="utf-8") as fh:
+    (tmp_path / "jobs").mkdir(parents=True, exist_ok=True)
+    with (tmp_path / "jobs" / "exec.jsonl").open("a", encoding="utf-8") as fh:
         for rec in records:
             fh.write(json.dumps(rec) + "\n")
 
@@ -148,7 +149,7 @@ def test_plan_redispatch_when_worktree_path_unknown(env):
     issue = _issue()
     step = _step_for(get_config().phases[-1].name)
     jobs = env / "jobs"
-    jobs.mkdir()
+    jobs.mkdir(exist_ok=True)
     (jobs / "1-shell-order-a.md").write_text(f"issue_number={issue}\n")
     p = recovery.plan(issue, step, set())
     assert p.action == "redispatch"
@@ -434,7 +435,7 @@ def test_worktree_from_worktree_path_in_command(env):
     wt.mkdir()
     _exec(env, {"idempotency_key": _key(handler, issue), "command": f'run worktree_path={wt} x'})
     jobs = env / "jobs"
-    jobs.mkdir()
+    jobs.mkdir(exist_ok=True)
     (jobs / "1-shell-order-a.md").write_text(f"issue_number={issue}\n")
     recs = recovery._handler_records(handler, issue)
     assert recovery._worktree_path_for_issue(issue, recs) == wt
@@ -455,7 +456,7 @@ def test_worktree_from_order_named_in_command_with_relative_path(env):
     issue = _issue()
     _step, handler = _records_step()
     jobs = env / "jobs"
-    jobs.mkdir()
+    jobs.mkdir(exist_ok=True)
     (jobs / "named.md").write_text("target_worktree_path=trees/one\n")
     _exec(
         env,
@@ -468,7 +469,7 @@ def test_worktree_from_order_named_in_command_with_relative_path(env):
 def test_worktree_from_frozen_order_for_the_issue_only(env):
     issue = _issue()
     jobs = env / "jobs"
-    jobs.mkdir()
+    jobs.mkdir(exist_ok=True)
     (jobs / "1-shell-order-a.md").write_text(f"issue_number={issue + 1}\nworktree_path=/other\n")
     assert recovery._worktree_path_for_issue(issue, []) is None
     (jobs / "2-shell-order-b.md").write_text(f"issue_number={issue}\nworktree_path=trees/mine\n")
