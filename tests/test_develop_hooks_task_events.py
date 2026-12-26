@@ -514,6 +514,21 @@ def test_failure_without_retry_raises_one_task_failed_andon(env):
     assert "issuesmith:andon-broken" in labels
 
 
+def test_task_failed_andon_carries_failure_class_and_stderr_tail(env):
+    issue = env.issue("issuesmith:alpha-running")
+
+    _fail(env, issue, "a1", stderr="line1\n```fence```\nerror[CONFIG_ERROR]: bad",
+          failure_class=FailureClass.PROCESS_ERROR)
+
+    (andon,) = _andons(env, issue)
+    assert andon.facts["failure_class"] == "PROCESS_ERROR"
+    assert "error[CONFIG_ERROR]: bad" in andon.facts["stderr_tail"]
+    assert "```" not in andon.facts["stderr_tail"]
+    from issuesmith.andon import classify_cause
+
+    assert classify_cause(andon) == "line_defect"
+
+
 def test_failure_marked_engine_error_is_retried_and_raises_no_andon(env):
     issue = env.issue("issuesmith:alpha-running")
     done = env.cfg.paths.done_dir

@@ -404,6 +404,7 @@ class StepContext:
     repair_step_origin: str = ""
     repair_violation_summary: str = ""
     repair_widen_candidates: str = ""
+    repair_base_failures: str = ""
     derived_allow_paths: str = ""
     repair_history: str = ""
 

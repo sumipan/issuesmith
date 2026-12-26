@@ -22,3 +22,21 @@ def test_cli_json_matches_mcp_tool_in_read_only_mode(pytestconfig, tmp_path, mon
     reset_config_cache()
     mcp_text = json.loads(out.getvalue())["result"]["content"][0]["text"]
     assert json.loads(capsys.readouterr().out) == json.loads(mcp_text) == [{"test_id": "new"}, {"test_id": "old"}]
+
+
+def test_base_failure_test_ids_needs_every_id_recorded_on_the_same_base():
+    from issuesmith.preexisting_failures import base_failure_test_ids
+
+    sha = "a" * 40
+    rows = [
+        {"target_repo": "o/r", "base_branch": "main", "test_id": "t1", "base_commit": sha},
+        {"target_repo": "o/r", "base_branch": "main", "test_id": "t2", "base_commit": sha.upper()},
+        {"target_repo": "o/r", "base_branch": "dev", "test_id": "t3", "base_commit": sha},
+    ]
+    kw = dict(target_repo="o/r", base_branch="main", base_commit=sha)
+    assert base_failure_test_ids(rows, test_ids=["t2", "t1"], **kw) == ["t1", "t2"]
+    assert base_failure_test_ids(rows, test_ids=["t1", "new"], **kw) == []
+    assert base_failure_test_ids(rows, test_ids=["t3"], **kw) == []
+    assert base_failure_test_ids(rows, test_ids=[], **kw) == []
+    assert base_failure_test_ids(rows, test_ids=["t1"], **{**kw, "base_commit": "b" * 40}) == []
+    assert base_failure_test_ids(rows, test_ids=["t1"], **{**kw, "target_repo": "o/x"}) == []

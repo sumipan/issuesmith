@@ -122,3 +122,58 @@ def test_andon_list_cli_succeeds(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         cli.main(["andon", "list"])
     assert exc.value.code == 0
+
+
+# --- cause of task.failed, oscillation and repair.gave_up -------------------
+
+
+def _task_failed(**facts):
+    return _record(rule_id="task.failed", facts={"rule_ids": ["task.failed"], **facts})
+
+
+def test_task_failed_config_error_is_line_defect():
+    from issuesmith.andon import classify_cause
+
+    tail = "error[CONFIG_ERROR]: implementation engine must be one of: claude, codex"
+    assert classify_cause(_task_failed(failure_class="PROCESS_ERROR", stderr_tail=tail)) == "line_defect"
+
+
+def test_task_failed_paused_engines_is_transient():
+    from issuesmith.andon import classify_cause
+    from issuesmith.contract import RetryReason, RetrySignal
+
+    tail = str(RetrySignal(reason=RetryReason.QUOTA_PAUSED, role="implementation"))
+    assert classify_cause(_task_failed(failure_class="PROCESS_ERROR", stderr_tail=tail)) == "transient"
+    assert classify_cause(_task_failed(stderr_tail="wait cause=route_empty")) == "transient"
+
+
+def test_task_failed_without_markers_is_unknown():
+    from issuesmith.andon import classify_cause
+
+    assert classify_cause(_task_failed(failure_class="PROCESS_ERROR", stderr_tail="boom")) == "unknown"
+    assert classify_cause(_task_failed(failure_class="PROCESS_ERROR", stderr_tail=5)) == "unknown"
+
+
+def test_task_failed_failure_class_still_classifies():
+    from issuesmith.andon import classify_cause
+
+    assert classify_cause(_task_failed(failure_class="TIMEOUT")) == "transient"
+    assert classify_cause(_task_failed(failure_class="AUTH")) == "environment"
+
+
+def test_gave_up_is_base_failure_only_with_base_ids():
+    from issuesmith.andon import answer_actions, classify_cause, fix_kinds_for
+
+    plain = _record(kind="decision", rule_id="repair.gave_up", facts={})
+    assert classify_cause(plain) == "issue_design"
+    based = _record(
+        kind="decision",
+        rule_id="repair.gave_up",
+        facts={"base_failure_test_ids": ["tests/test_a.py::test_x"]},
+    )
+    assert classify_cause(based) == "base_failure"
+    empty = _record(kind="decision", rule_id="repair.gave_up", facts={"base_failure_test_ids": []})
+    assert classify_cause(empty) == "issue_design"
+    actions = answer_actions(based)
+    assert not any(a.get("agent_may_answer") for a in actions)
+    assert fix_kinds_for(based, actions) == ["fix_line"]

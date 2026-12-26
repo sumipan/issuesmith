@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- Both repair oscillation andons (requires loop and redo check) have the rule id `repair.oscillation`, so an `andon.auto_answer` rule can match them. `facts.rule_ids` still lists the violation rule ids.
+- The cause `base_failure` for a `repair.gave_up` andon whose violations are all tests that already fail on the base branch (`facts.base_failure_test_ids`). Its `fix_kinds` is `fix_line` and no agent answers it.
+- The `task.failed` andon has the facts `failure_class` and `stderr_tail`. Its cause is `line_defect` for `error[CONFIG_ERROR]` (also `CONFIG_UNKNOWN_KEY`, `CONFIG_UNKNOWN_GATE`) and `transient` when all engines are paused.
+
 ### Changed
 
 - A `repair_limit` andon with cause `review_failed` no longer has a default resume. `andon answer` lists its resumes with `source: repeated`, and `fix_kinds` recommends `edit_issue` first.

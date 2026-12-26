@@ -59,6 +59,10 @@ Each step dispatch re-reads `allow_paths` from the current Issue body, so YAML e
 
 Read each item's `cause`, `fix_kinds`, and `actions[]` before answering.
 
+- `line_defect`: the line or its configuration is wrong (for example `error[CONFIG_ERROR]` in a `task.failed` andon); fix the line, not the Issue.
+- `transient`: a passing condition such as all engines being paused; wait and rerun or resume.
+- `base_failure`: every test the repair gave up on already fails on the base branch; editing the Issue does not help. Fix the base branch first (`fix_line`), then resume. Agents do not answer it.
+
 ```bash
 issuesmith andon answer <andon_id> <action> [--by human|agent]
 ```

@@ -223,3 +223,34 @@ def read_records(path: Path) -> list[dict[str, Any]]:
 
 def records_payload() -> list[dict[str, Any]]:
     return read_records(record_path(get_config()))
+
+
+def base_failure_test_ids(
+    records: Sequence[dict[str, Any]],
+    *,
+    target_repo: str,
+    base_branch: str,
+    base_commit: str,
+    test_ids: Sequence[str],
+) -> list[str]:
+    """Return sorted ``test_ids`` when every id is recorded as failing on the base commit."""
+    wanted = {str(t) for t in test_ids}
+    if not wanted:
+        return []
+    commit = base_commit.strip().lower()
+    found: set[str] = set()
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        test_id = record.get("test_id")
+        if test_id not in wanted:
+            continue
+        rec_commit = record.get("base_commit")
+        if (
+            record.get("target_repo") == target_repo
+            and record.get("base_branch") == base_branch
+            and isinstance(rec_commit, str)
+            and rec_commit.strip().lower() == commit
+        ):
+            found.add(test_id)
+    return sorted(wanted) if found == wanted else []

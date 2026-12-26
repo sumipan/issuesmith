@@ -175,3 +175,13 @@ def test_missing_reply_path_stays_a_candidate(monkeypatch, tmp_path):
     _git_repo(tmp_path)
     andon = _run(monkeypatch, tmp_path, FAILED + "widen: tests/test_new.py\n")
     assert andon.facts["repair_widen_candidates"] == ["tests/test_new.py"]
+
+
+def test_base_failures_become_fact(monkeypatch, tmp_path):
+    andon = _run(monkeypatch, tmp_path, FAILED, repair_base_failures="t::a\nt::b\n")
+    assert andon.facts["base_failure_test_ids"] == ["t::a", "t::b"]
+
+
+def test_no_base_failures_adds_no_fact(monkeypatch, tmp_path):
+    andon = _run(monkeypatch, tmp_path, FAILED)
+    assert "base_failure_test_ids" not in andon.facts

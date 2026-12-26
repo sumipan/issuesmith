@@ -10,7 +10,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import issuesmith.engine as engine
 from issuesmith import env as env_vars
@@ -405,6 +405,10 @@ def _repair_gave_up_andon(
     reply_paths: Sequence[str] = (),
 ) -> StepResult:
     candidates = _widen_fact_candidates(ctx, reply_paths)
+    facts: dict[str, Any] = {"repair_widen_candidates": candidates}
+    base_ids = [t.strip() for t in ctx.repair_base_failures.splitlines() if t.strip()]
+    if base_ids:
+        facts["base_failure_test_ids"] = base_ids
     return StepResult(
         status="andon",
         andon=Andon(
@@ -412,7 +416,7 @@ def _repair_gave_up_andon(
             rule_id="repair.gave_up",
             summary=_build_gave_up_summary(ctx, stdout, lead=lead),
             options=_decision_options(ctx, candidates),
-            facts={"repair_widen_candidates": candidates},
+            facts=facts,
         ),
     )
 

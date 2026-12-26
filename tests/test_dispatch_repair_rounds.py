@@ -233,6 +233,8 @@ def test_same_violation_after_a_repair_raises_oscillation_andon(env):
     (andon,) = _andons(issue)
     assert andon.kind == "decision"
     assert andon.facts["trigger"] == "repair_oscillation"
+    assert andon.rule_id == "repair.oscillation"
+    assert andon.facts["rule_ids"]
 
 
 def test_repair_that_reverts_an_earlier_repair_raises_oscillation_andon(env):

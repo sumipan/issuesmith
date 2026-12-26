@@ -309,3 +309,20 @@ def test_bundled_example_rule_widens_tests_and_resumes_implement(
         assert resume_calls == [(ISSUE, {"from_step": "implement"})]
     finally:
         reset_config_cache()
+
+
+def test_rule_matches_oscillation_by_rule_id(load):
+    cfg = load({"match": {"rule_id": "repair.oscillation"}})
+    osc = AndonRecord(
+        id=ANDON_ID,
+        kind="decision",
+        issue=ISSUE,
+        step="repair",
+        rule_id="repair.oscillation",
+        summary="oscillation",
+        options=["reject"],
+        facts={"trigger": "repair_oscillation", "rule_ids": ["lint.x"], "failed_step": "implement"},
+    )
+    client = _Client(osc)
+    assert andon_mod._andon_matches_rule(osc, _rule(cfg)[0])
+    assert not andon_mod._andon_matches_rule(_andon(["a.py"]), _rule(cfg)[0])

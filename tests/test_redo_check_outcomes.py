@@ -303,6 +303,8 @@ def test_same_violations_as_previous_result_is_oscillation(
     assert record.kind == "decision"
     assert record.summary.startswith("repair oscillation detected")
     assert record.facts["trigger"] == "repair_oscillation"
+    assert record.rule_id == "repair.oscillation"
+    assert record.facts["rule_ids"] == ["pr_scope.out_of_allow"]
 
 
 def test_previous_subset_of_current_is_oscillation(

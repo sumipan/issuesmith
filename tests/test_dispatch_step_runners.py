@@ -245,3 +245,26 @@ def test_unknown_step_without_a_template_exits_non_zero_with_andon(env):
     rc = dispatch.main(["missing_step", f"issue_number={issue}"])
 
     assert rc == 1
+
+
+def test_repair_base_failures_reach_the_repair_step_context(env, monkeypatch):
+    seen: dict[str, str] = {}
+
+    def fake_try(step_id, ctx):
+        seen.update(ctx)
+        return 0
+
+    monkeypatch.setattr(dispatch, "_try_python_step", fake_try)
+    monkeypatch.setattr(dispatch, "_repair_base_failures", lambda v, c: "t::a\nt::b")
+
+    assert dispatch._run_repair_step([], "maker", {"issue_number": "1"}) is None
+    assert seen["repair_base_failures"] == "t::a\nt::b"
+    assert dispatch._context_to_step(seen).repair_base_failures == "t::a\nt::b"
+
+
+def test_repair_base_failures_empty_without_junit_violations(env):
+    from issuesmith.gate_registry import Violation
+
+    v = Violation(rule_id="tests.command_failure", message="m", location="t::a", severity="error", auto_fixable=False, fix_hint="")
+    assert dispatch._repair_base_failures([v], {"worktree_path": "/nonexistent"}) == ""
+    assert dispatch._repair_base_failures([], {}) == ""

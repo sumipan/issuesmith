@@ -221,6 +221,7 @@ def _context_to_step(context: dict[str, str]) -> StepContext:
         repair_step_origin=context.get("repair_step_origin", ""),
         repair_violation_summary=context.get("repair_violation_summary", ""),
         repair_widen_candidates=context.get("repair_widen_candidates", ""),
+        repair_base_failures=context.get("repair_base_failures", ""),
         derived_allow_paths=context.get("derived_allow_paths", ""),
         repair_history=context.get("repair_history", ""),
     )
@@ -877,6 +878,43 @@ def _group_note(violations: list) -> str:
     )
 
 
+def _repair_base_failures(violations: list, context: dict[str, str]) -> str:
+    """Test ids (newline-joined) that all fail on the base branch, else ``""``."""
+    if not violations or any(
+        v.rule_id != "tests.junit_failure" or not v.location for v in violations
+    ):
+        return ""
+    worktree = context.get("worktree_path") or context.get("target_worktree_path") or ""
+    if not worktree:
+        return ""
+    try:
+        from issuesmith.preexisting_failures import (
+            base_failure_test_ids,
+            read_records,
+            record_path,
+        )
+
+        base_branch = context.get("base_branch", "main")
+        proc = subprocess.run(
+            ["git", "-C", worktree, "rev-parse", f"origin/{base_branch}"],
+            capture_output=True, text=True, check=False,
+        )
+        base_commit = proc.stdout.strip()
+        if proc.returncode != 0 or not base_commit:
+            return ""
+        target_repo = (context.get("target_repo") or "").strip() or get_config().repo
+        ids = base_failure_test_ids(
+            read_records(record_path(get_config())),
+            target_repo=target_repo,
+            base_branch=base_branch,
+            base_commit=base_commit,
+            test_ids=[v.location for v in violations],
+        )
+    except Exception:  # noqa: BLE001 — base check is best effort
+        return ""
+    return "\n".join(ids)
+
+
 def _run_repair_step(
     violations: list,
     step_id: str,
@@ -899,6 +937,7 @@ def _run_repair_step(
         }
     )
     repair_ctx["repair_widen_candidates"] = "\n".join(widen_locs)
+    repair_ctx["repair_base_failures"] = _repair_base_failures(violations, context)
     repair_ctx["derived_allow_paths"] = context.get("derived_allow_paths", "")
     allow_paths = parse_allow_paths_from_ctx(context.get("allow_paths", ""))
     derived = _derived_allow_paths(context)
@@ -1311,6 +1350,7 @@ def _raise_oscillation_andon(
         step=step_id,
         summary=summary,
         options=options,
+        rule_id="repair.oscillation",
         facts=_make_andon_facts(
             step_id=step_id,
             context=eval_context,

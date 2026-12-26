@@ -222,12 +222,18 @@ def _raise_task_failed_andon(
     step: str,
     uuid: str,
     failure_class: str | None,
+    *,
+    stderr_text: str,
 ) -> None:
     from issuesmith.andon import AndonRecord, raise_andon
     from issuesmith.ops.dispatch import make_andon_facts, workflow_name
 
     context = {"issue_number": str(issue), "workflow_name": cfg.workflow_name()}
     workflow = workflow_name(context)
+    extra: dict[str, str] = {}
+    if failure_class is not None:
+        extra["failure_class"] = failure_class
+    extra["stderr_tail"] = _stderr_tail(stderr_text).replace("```", "'''")
     summary = (
         f"task failed in step {step} ({failure_class or '-'}); resume: "
         f"python3 -m issuesmith resume {issue} --from {step} --handler {handler}"
@@ -244,6 +250,7 @@ def _raise_task_failed_andon(
             context=context,
             trigger="task_failed",
             rule_ids={"task.failed"},
+            extra=extra,
         ),
         incident=f"task:{uuid}",
     )
@@ -519,7 +526,15 @@ class DevelopLineHooks(AuditHooks):
             prefix = f"{cfg.label_namespace}:andon-"
             if any(n.startswith(prefix) for n in label_names(data)):
                 return
-            _raise_task_failed_andon(cfg, issue_num, handler, andon_step, uuid, failure_class)
+            _raise_task_failed_andon(
+                cfg,
+                issue_num,
+                handler,
+                andon_step,
+                uuid,
+                failure_class,
+                stderr_text=stderr_text,
+            )
         except Exception as exc:  # noqa: BLE001 — runner must not crash on andon errors
             logger.warning("%s", f"[develop_hooks] task failure andon failed: {exc}")
 

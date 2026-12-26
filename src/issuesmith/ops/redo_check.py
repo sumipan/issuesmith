@@ -503,6 +503,7 @@ def run_check(
             step=step_id,
             summary=summary,
             options=options,
+            rule_id="repair.oscillation",
             facts=make_andon_facts(
                 step_id=step_id,
                 context=eval_context,

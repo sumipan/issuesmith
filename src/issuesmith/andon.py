@@ -67,6 +67,7 @@ class AndonNotFoundError(IssuesmithError, KeyError):
 
 
 _CAUSE_STRENGTH: dict[str, int] = {
+    "base_failure": 7,
     "issue_design": 6,
     "environment": 5,
     "line_defect": 4,
@@ -80,6 +81,9 @@ _TRANSIENT_FAILURE_CLASSES = frozenset({"TIMEOUT", "ENGINE_ERROR", "QUOTA_EXHAUS
 _ENVIRONMENT_FAILURE_CLASSES = frozenset(
     {"AUTH", "ENGINE_ENVIRONMENT_ERROR", "INTERACTIVE_PROMPT"}
 )
+
+_LINE_DEFECT_ERROR_CODES = ("CONFIG_ERROR", "CONFIG_UNKNOWN_KEY", "CONFIG_UNKNOWN_GATE")
+_PAUSED_MARKERS = ("All engines paused for role ", "cause=route_empty")
 
 _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("tests.interrupted", "transient"),
@@ -197,10 +201,25 @@ def _stronger_cause(a: str, b: str) -> str:
     return a if _CAUSE_STRENGTH.get(a, 0) >= _CAUSE_STRENGTH.get(b, 0) else b
 
 
+def _task_failed_cause(facts: Mapping[str, Any]) -> str | None:
+    tail = facts.get("stderr_tail")
+    if not isinstance(tail, str):
+        return None
+    if any(f"error[{code}]" in tail for code in _LINE_DEFECT_ERROR_CODES):
+        return "line_defect"
+    if any(marker in tail for marker in _PAUSED_MARKERS):
+        return "transient"
+    return None
+
+
 def classify_cause(andon: AndonRecord) -> str:
     facts = andon.facts or {}
     if facts.get("trigger") == "gate_error":
         return "line_defect"
+    if _rule_ids_from_andon(andon) == ["task.failed"]:
+        task_cause = _task_failed_cause(facts)
+        if task_cause is not None:
+            return task_cause
     failure_class = facts.get("failure_class")
     if isinstance(failure_class, str):
         if failure_class in _TRANSIENT_FAILURE_CLASSES:
@@ -217,6 +236,10 @@ def classify_cause(andon: AndonRecord) -> str:
         agg = "unknown"
         for rid in rule_ids:
             mapped = _rule_id_cause(rid)
+            if rid == "repair.gave_up":
+                base_ids = facts.get("base_failure_test_ids")
+                if isinstance(base_ids, list) and base_ids:
+                    mapped = "base_failure"
             if mapped is None and rid in issue_gate_rule_ids:
                 mapped = "issue_design"
             if mapped is not None:
@@ -619,6 +642,7 @@ def fix_kinds_for(andon: AndonRecord, actions: list[dict[str, Any]], cause: str 
     cause = cause if cause is not None else classify_cause(andon)
     mapping: dict[str, list[str]] = {
         "issue_design": ["edit_issue"],
+        "base_failure": ["fix_line"],
         "environment": ["clean_env"],
         "line_defect": ["fix_line"],
         "review_failed": ["edit_issue", "review_override"],
