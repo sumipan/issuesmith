@@ -14,18 +14,18 @@ from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import pre_llm_violations, run_order, text_without_reply_block
 from issuesmith.forge import get_forge
 from issuesmith.gates.worktree import count_commits_excluding_wip
+from issuesmith.lines.develop._shared import (
+    WIDEN_LINE,
+    parse_path_patterns,
+    reply_widen_paths,
+    widen_candidates,
+    widen_option,
+)
 from issuesmith.resume_findings import (
     PendingFindings,
     clear_pending,
     head_of,
     pending_findings,
-)
-from issuesmith.lines.develop._shared import (
-    parse_path_patterns,
-    WIDEN_LINE,
-    reply_widen_paths,
-    widen_candidates,
-    widen_option,
 )
 from issuesmith.verbs.worktree import base_moved_from
 

@@ -19,6 +19,7 @@ from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import run_guarded_output
 from issuesmith.forge import get_forge
+from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.lines.develop._shared import (
     parse_path_patterns,
     path_allowed,
@@ -26,7 +27,6 @@ from issuesmith.lines.develop._shared import (
     widen_candidates,
     widen_option,
 )
-from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.verbs.publish import publish_branch
 from issuesmith.verbs.worktree import ensure_base_included
 
