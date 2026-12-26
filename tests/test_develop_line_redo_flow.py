@@ -29,7 +29,6 @@ from issuesmith import env as env_vars
 from issuesmith.andon import from_comment
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.engine import scripted_replies
-from issuesmith.gate_registry import Violation
 from issuesmith.lines import extract_line
 from issuesmith.lines.develop.hooks import DevelopLineHooks
 from issuesmith.ops import dispatch
