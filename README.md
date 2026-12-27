@@ -96,6 +96,58 @@ Gate ids for each step's `requires` list appear in the extracted `issuesmith.yam
 | `verify` | `base_freshness`, `lint`, `tests`, `pr_scope`, `ac_contract` |
 | `review` | `review` (bound gate; see [Gates](#gates)) |
 
+### Labels and phases
+
+Labels show the state of an Issue. They are computed from the recorded state each time it changes.
+
+- **One phase label.** `<namespace>:<phase>-ready`, `-running` or `-done`. When several phases have a state, the phase declared later in `phases` is shown. The `preconditions` labels of running and done phases stay on the Issue.
+- **One andon label.** When several kinds are open, the order is `broken`, `decision`, `blocked`.
+- **Markers.** `queued` and `waiting` are added next to the phase label.
+- `waiting-deps` and `rejected` are set by the queue, not by this projection.
+- An Issue closed as `not_planned` or `duplicate` counts as not planned. Any other closed Issue counts as completed.
+
+### Andon causes and answers
+
+Each andon gets a cause from its recorded facts and rule ids. When several rule ids point to different causes, the strongest one is used.
+
+| Cause | Typical source | Suggested fix (`fix_kinds`) |
+|---|---|---|
+| `issue_design` | design, scope or Acceptance Criteria gates; repair gave up | `edit_issue` |
+| `base_failure` | repair gave up on tests that already fail on the base branch | `fix_line` |
+| `line_defect` | a gate error or a mistake in the line config | `fix_line` |
+| `environment` | engine authentication, worktree, test timeouts or local file problems | `clean_env` |
+| `review_failed` | review findings that were not resolved | `edit_issue`, `review_override` |
+| `contention` | a conflict with other changes | `diagnose` |
+| `transient` | engine timeouts, engine errors, quota, failed API calls | `diagnose` |
+| `unknown` | no rule matched | `diagnose` |
+
+`fix_kinds` is empty when an agent is allowed to answer one of the actions.
+
+| Answer | Effect |
+|---|---|
+| `resume` | Continue from the stopped step |
+| `resume_from_<step>` | Run that step and the steps after it again |
+| `widen:<files>` | Add the files to `allow_paths`, then resume |
+| `redesign` | Start a new design; offered only for steps after the design phase |
+| `reject` | Close the pull request, remove the Issue from the queue and close the Issue as not planned |
+
+### Milestone parents and children
+
+With `milestone_chain.enabled: true`, each queue tick moves a milestone Issue forward:
+
+1. When the design phase is done, the split phase is queued.
+2. When the split phase is done, the children are validated. If there are no children, or one of them fails validation, the chain halts and a comment on the parent says why.
+3. Children are queued for the implementation phase when their dependencies are done. With `auto_develop: false`, this step is left to you.
+4. When every child is closed, the parent is closed.
+
+A milestone parent itself is never implemented: `prepare` stops with the rule id `prepare.milestone_parent`.
+
+### Periodic pass
+
+Run `python3 -m issuesmith tick --all` at a regular interval. For the current line, and then for each line in `line_configs`, it runs `queue tick`, `observe --apply`, `andon auto-answer --apply`, `lanes check --apply` (only when `paths.lanes` is set) and `main-health`. A failed command does not stop the next ones; the exit code is 1 when any of them failed.
+
+`observe` raises an andon when a workflow run has stopped, a dispatched task never started, a task runs longer than `observe.task_timeout_minutes`, a milestone chain has halted, the same step keeps failing across Issues, the base branch is red, or the GitHub API budget is low. Stalled Issues, orphaned processes, label drift and "all engines paused" are only reported.
+
 ## Configuration
 ### Config file resolution
 `get_config()` loads the configuration once per process (to read the file again, call `load_config(path)`, which reads it on every call). `load_config(path)` looks for the file in this order: the `path` argument, `ISSUESMITH_CONFIG`, `issuesmith.yaml` in the current directory or a parent, then `issuesmith.yaml` at the root of the issuesmith source checkout. A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`); the bundled file is `src/issuesmith/schemas/issuesmith-config.schema.json`. Target repositories may supply `.issuesmith/checks.yaml` (keys `setup`, `lint`, `test`, `version`); the `lint` and `tests` worktree gates run them when it exists and are skipped otherwise.
