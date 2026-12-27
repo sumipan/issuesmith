@@ -400,7 +400,7 @@ def _write_rate_limit(config: IssuesmithConfig, remaining: int) -> None:
         fh.write(json.dumps(record) + "\n")
 
 
-def test_low_api_allowance_runs_reduced_mode_and_notifies_once(
+def test_low_api_allowance_runs_reduced_mode_and_reports_every_tick(
     config: IssuesmithConfig,
 ) -> None:
     low = config.api_brake.min_remaining - 1
@@ -412,7 +412,7 @@ def test_low_api_allowance_runs_reduced_mode_and_notifies_once(
     second = observe(snap, client, config, now=NOW)
 
     assert _events(first, GitHubApiLowEvent) == [GitHubApiLowEvent(remaining=low)]
-    assert _events(second, GitHubApiLowEvent) == []
+    assert _events(second, GitHubApiLowEvent) == [GitHubApiLowEvent(remaining=low)]
     assert client.calls == []
 
 
@@ -428,7 +428,7 @@ def test_recovered_api_allowance_notifies_once(config: IssuesmithConfig) -> None
     assert _events(second, GitHubApiRecoveredEvent) == []
 
 
-def test_github_api_status_reports_low_state_and_the_transition(
+def test_github_api_status_reports_low_state_every_call_and_recovery_once(
     config: IssuesmithConfig,
 ) -> None:
     low = config.api_brake.min_remaining - 1
@@ -439,7 +439,10 @@ def test_github_api_status_reports_low_state_and_the_transition(
 
     assert is_low is True and again is True
     assert events == [GitHubApiLowEvent(remaining=low)]
-    assert repeated == []
+    assert repeated == [GitHubApiLowEvent(remaining=low)]
+    _write_rate_limit(config, config.api_brake.min_remaining + 1000)
+    assert github_api_status(config, NOW)[1] == [GitHubApiRecoveredEvent()]
+    assert github_api_status(config, NOW)[1] == []
 
 
 # --- systemic step failures -------------------------------------------------

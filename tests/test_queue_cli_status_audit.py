@@ -143,6 +143,23 @@ def test_status_json_prints_one_object_with_same_content(env, capsys):
     assert payload["blocks"] == [BLOCK.to_dict()]
 
 
+def test_status_json_lists_open_andons_without_issue(env, capsys):
+    assert queue_mod.main(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["observe_andons"] == []
+    env.store.set_observe_open_andons(
+        [{"id": "observe:0:main_red:0", "kind": "broken", "summary": "red", "evidence": "e"}],
+        now="t",
+    )
+    assert queue_mod.main(["status", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["observe_andons"] == [
+        {"id": "observe:0:main_red:0", "kind": "broken", "summary": "red"}
+    ]
+    assert queue_mod.main(["status"]) == 0
+    assert "  - observe andon id=observe:0:main_red:0 kind=broken summary=red" in (
+        capsys.readouterr().out
+    )
+
+
 def test_status_json_lists_waiting_deps(env, capsys):
     issue = make_issue(env)
     rid = enqueue(env, issue)

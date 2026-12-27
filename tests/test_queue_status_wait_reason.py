@@ -114,6 +114,7 @@ def test_status_payload_wait_reasons(cfg, store):
     for key in (
         "revision", "active", "blocks", "in_flight",
         "stopped", "plan", "waiting_deps", "waiting_split", "halted_chains",
+        "observe_andons",
     ):
         assert key in payload
     first = payload["wait_reasons"][0]

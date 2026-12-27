@@ -613,6 +613,7 @@ def default_state() -> dict[str, Any]:
         "milestone_chains": {},
         "issue_phases": {},
         "observe_andons": [],
+        "observe_open_andons": [],
         "observe_failure_watch_since": None,
         "observe_failure_seen": [],
         "observe_reopened": [],
@@ -720,6 +721,9 @@ class QueueStore:
         state.setdefault("in_flight", [])
         state.setdefault("milestone_chains", {})
         state.setdefault("issue_phases", {})
+        state.setdefault("observe_open_andons", [])
+        if state["observe_open_andons"] is None:
+            state["observe_open_andons"] = []
         return state
 
     def _save_state_unlocked(self, state: dict[str, Any]) -> None:
@@ -1361,6 +1365,42 @@ class QueueStore:
             state["observe_andons"] = sorted(active_ids)
             self._save_state_unlocked(state)
             return new_ids, resolved_ids
+
+    def set_observe_open_andons(self, entries: list[dict[str, str]], *, now: str) -> None:
+        """Replace the open andons that belong to no Issue (sorted by id).
+
+        An id stored before keeps its ``raised_at``; a new id gets ``now``. ``summary`` and
+        ``evidence`` take the latest value. Saves only when the list changes.
+        """
+        with self.lock():
+            state = self._load_state_unlocked()
+            old = state.get("observe_open_andons")
+            old_list = old if isinstance(old, list) else []
+            raised = {
+                str(e["id"]): e.get("raised_at")
+                for e in old_list
+                if isinstance(e, dict) and isinstance(e.get("id"), str)
+            }
+            new_list = []
+            for entry in sorted(entries, key=lambda e: e["id"]):
+                item = dict(entry)
+                item["raised_at"] = raised.get(item["id"]) or now
+                new_list.append(item)
+            if new_list == old_list:
+                return
+            state["observe_open_andons"] = new_list
+            self._save_state_unlocked(state)
+
+    def observe_open_andons(self) -> list[dict[str, str]]:
+        """Return a copy of the stored open andons that belong to no Issue."""
+        with self.lock():
+            state = self._load_state_unlocked()
+        raw = state.get("observe_open_andons")
+        if not isinstance(raw, list):
+            return []
+        return [
+            dict(e) for e in raw if isinstance(e, dict) and isinstance(e.get("id"), str)
+        ]
 
     def retain_observe_andons(self, ids: set[str]) -> None:
         """Keep ``ids`` known so they are reported as resolved again on the next sync."""

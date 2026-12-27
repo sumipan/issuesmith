@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -554,6 +555,8 @@ def execute(
     With ``client`` the andon is canonical (Issue comment + attention label via
     ``raise_andon``, sinks included) for actions bound to an Issue; without ``client`` or for
     ``issue == 0`` it is only emitted to ``sinks``.
+    Open andons with ``issue == 0`` (not ``recovered``) are also stored in the queue state so
+    ``andon list`` and ``queue status`` show them until their condition clears.
     """
     from issuesmith.andon import AndonRecord, answer_if_open, raise_andon
 
@@ -634,6 +637,20 @@ def execute(
     # (not auto-resolved) even when they are the only resolved ids this tick.
     store.retain_observe_andons(suppressed_resolved)
 
+    issueless = {
+        a.andon_id: {
+            "id": a.andon_id,
+            "kind": a.kind,
+            "summary": a.summary,
+            "evidence": a.evidence,
+        }
+        for a in sync_andon_actions
+        if a.issue == 0 and a.kind != "recovered"
+    }
+    store.set_observe_open_andons(
+        list(issueless.values()), now=datetime.now(timezone.utc).isoformat()
+    )
+
     for action in actions:
         if isinstance(action, HaltAction):
             store.add_block(
@@ -659,6 +676,9 @@ def execute(
         elif isinstance(action, AndonAction):
             if action.andon_id not in new_ids:
                 logger.debug("andon already raised: %s", action.andon_id)
+                continue
+            if action.kind == "recovered":
+                # Not an open andon (AndonRecord rejects the kind); never raised or stored.
                 continue
             andon = AndonRecord(
                 id=action.andon_id,

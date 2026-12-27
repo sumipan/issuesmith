@@ -374,8 +374,50 @@ def andon_list_payload() -> list[dict[str, Any]]:
 
     from issuesmith.andon import list_open_records
 
-    records = list_open_records(get_forge())
+    records = list_open_records(get_forge()) + _issueless_andon_records()
     return sorted(records, key=lambda r: _andon_sort_key(r["kind"], r["step"]))
+
+
+def _stored_issueless_andons() -> list[dict[str, str]]:
+    import logging
+
+    from issuesmith.queue_store import QueueStateBrokenError, QueueStore
+
+    try:
+        return QueueStore().observe_open_andons()
+    except (OSError, QueueStateBrokenError):
+        logging.getLogger(__name__).warning(
+            "andon: cannot read observe andons from the queue state", exc_info=True
+        )
+        return []
+
+
+def _issueless_andon_records() -> list[dict[str, Any]]:
+    """Open andons that belong to no Issue, shaped like ``list_open_records`` entries."""
+    from issuesmith.andon import AndonRecord
+
+    return [
+        {
+            **asdict(
+                AndonRecord(
+                    id=e["id"],
+                    kind=str(e.get("kind", "")),
+                    issue=0,
+                    step="observe",
+                    summary=str(e.get("summary", "")),
+                    evidence=str(e.get("evidence", "")),
+                )
+            ),
+            "cause": "unknown",
+            "fix_kinds": [],
+            "prior_reruns": 0,
+            "repeated": False,
+            "actions": [],
+            "raised_at": e.get("raised_at", ""),
+            "notes": {},
+        }
+        for e in _stored_issueless_andons()
+    ]
 
 
 def _andon_sort_key(kind: str, step: str) -> int:
@@ -475,6 +517,12 @@ def andon_answer_payload(
 
     from issuesmith.andon import answer
 
+    if any(e["id"] == andon_id for e in _stored_issueless_andons()):
+        raise IssuesmithError(
+            f"andon {andon_id} belongs to no Issue and cannot be answered",
+            code="INVALID_VALUE",
+            hint="it closes by itself when its condition clears; see issuesmith queue status",
+        )
     client = get_forge()
     try:
         resume_failure = answer(
@@ -585,7 +633,7 @@ def _cmd_andon(argv: list[str]) -> int:
     if args.subcmd == "list":
         if args.json:
             if args.all:
-                records = list_open_records(client)
+                records = list_open_records(client) + _issueless_andon_records()
             else:
                 records = andon_list_payload()
             print(json.dumps(records, ensure_ascii=False))
@@ -593,10 +641,13 @@ def _cmd_andon(argv: list[str]) -> int:
         andons = list_open(client)
         if not args.all:
             andons = sorted(andons, key=lambda a: _andon_sort_key(a.kind, a.step))
-        if not andons:
+        issueless = _issueless_andon_records()
+        if not andons and not issueless:
             print("no open andons")
         for a in andons:
             print(f"{a.id}\t{a.kind}\tissue #{a.issue}\t{a.summary}")
+        for r in issueless:
+            print(f"{r['id']}\t{r['kind']}\tno issue\t{r['summary']}")
         return 0
 
     if args.subcmd == "diagnose":

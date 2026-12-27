@@ -5,7 +5,7 @@ description: Read queue and Issue state and choose the next action when work is 
 
 # Operate the production line
 
-Observe with commands; let their JSON/text answer what is blocked and what you may do. Default: read and report. Answer an andon only when your operator allows it **and** `issuesmith andon list --json` (MCP: `issuesmith_andon_list`) shows `actions[].agent_may_answer` true for that action—then use `issuesmith andon answer <andon_id> <action> --by agent` (MCP: `issuesmith_andon_answer`, which accepts only actions with `agent_may_answer` true).
+Observe with commands; let their JSON/text answer what is blocked and what you may do. Default: read and report. Andons with `issue: 0` have no actions, cannot be answered and close by themselves when their condition clears. Answer an andon only when your operator allows it **and** `issuesmith andon list --json` (MCP: `issuesmith_andon_list`) shows `actions[].agent_may_answer` true for that action—then use `issuesmith andon answer <andon_id> <action> --by agent` (MCP: `issuesmith_andon_answer`, which accepts only actions with `agent_may_answer` true).
 
 Where a step names an MCP tool, an agent that has only MCP uses the tool; it returns the same JSON as the command. Tools that change state act on the real queue and forge.
 
@@ -19,7 +19,7 @@ Operations that are one-off or cannot be undone have no MCP tool; a person runs 
 
 ## Read state
 
-- `issuesmith queue status --json` (MCP: `issuesmith_queue_status`) — `in_flight`, `plan[]` (`decision`, `reason`, `detail` = why dispatch skipped), `wait_reasons[]` (`wait_reason`, `wait_label`, `idle_remaining_minutes`), `blocks`
+- `issuesmith queue status --json` (MCP: `issuesmith_queue_status`) — `in_flight`, `plan[]` (`decision`, `reason`, `detail` = why dispatch skipped), `wait_reasons[]` (`wait_reason`, `wait_label`, `idle_remaining_minutes`), `observe_andons[]` (open andons without an Issue), `blocks`
 - `issuesmith milestone status <parent> [--json]` (MCP: `issuesmith_milestone_status`) — milestone parents
 - Issue labels — `<phase>-ready` → `<phase>-running` → `<phase>-done`; andon kinds appear as `andon-<kind>`
 

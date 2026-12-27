@@ -89,6 +89,36 @@ def test_andon_list_json_contains_open_records(env, capsys):
         assert records[0]["issue"] == andon.issue
 
 
+def _store_issueless():
+    from issuesmith.queue_store import QueueStore
+
+    QueueStore().set_observe_open_andons(
+        [{"id": "observe:0:main_red:0", "kind": "broken", "summary": "red", "evidence": "e"}],
+        now="2026-01-01T00:00:00+00:00",
+    )
+
+
+def test_andon_list_json_adds_issueless_record_and_answer_refuses_it(env, capsys):
+    _client, andon = raise_decision()
+    _store_issueless()
+    for extra in ([], ["--all"]):
+        code, out, _err = run(["andon", "list", "--json", *extra], capsys)
+        assert code == 0
+        records = json.loads(out)
+        assert [r["id"] for r in records] == [andon.id, "observe:0:main_red:0"]
+        assert records[0]["issue"] == andon.issue
+        assert records[1]["issue"] == 0 and records[1]["actions"] == []
+        assert records[1]["step"] == "observe" and records[1]["notes"] == {}
+        assert records[1]["raised_at"] == "2026-01-01T00:00:00+00:00"
+    code, out, _err = run(["andon", "list"], capsys)
+    assert "observe:0:main_red:0\tbroken\tno issue\tred" in out
+    code, _out, err = run(
+        ["andon", "answer", "observe:0:main_red:0", "resume", "--by", "human"], capsys
+    )
+    assert code != 0
+    assert_coded_error(err, "INVALID_VALUE")
+
+
 def test_andon_list_orders_decisions_before_blocked(env, capsys):
     raise_decision(kind="blocked", step="implement", options=())
     _client, decision = raise_decision()

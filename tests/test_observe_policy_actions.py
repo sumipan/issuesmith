@@ -426,6 +426,27 @@ def test_andon_raised_again_after_condition_clears(store, sink):
     assert len(sink.records) == 2
 
 
+def test_issueless_andon_is_stored_until_its_condition_clears(store, sink):
+    recovered = AndonAction(kind="recovered", key="github_api_recovered")
+    execute([_ANDON, recovered], store, [sink])
+    assert [r.id for r in sink.records] == [_ANDON.andon_id]
+    stored = store.observe_open_andons()
+    assert [(e["id"], e["kind"], e["summary"]) for e in stored] == [
+        (_ANDON.andon_id, "blocked", "s")
+    ]
+    first_raised = stored[0]["raised_at"]
+    execute([AndonAction(kind="blocked", summary="t", key="k")], store, [sink])
+    assert store.observe_open_andons()[0]["raised_at"] == first_raised
+    assert store.observe_open_andons()[0]["summary"] == "t"
+    execute([], store, [sink])
+    assert store.observe_open_andons() == []
+
+
+def test_state_without_open_andons_key_loads(store):
+    store.state_path.write_text('{"observe_andons": ["a"]}', encoding="utf-8")
+    assert store.observe_open_andons() == []
+
+
 def test_andon_record_carries_action_fields(store, sink):
     action = AndonAction(
         kind="blocked",

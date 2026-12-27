@@ -315,9 +315,9 @@ def github_api_status(
 ) -> tuple[bool, list[ObserveEvent]]:
     """Return ``(github_api_low, transition_events)`` for the api_brake (#3769).
 
-    ``GitHubApiLowEvent`` / ``GitHubApiRecoveredEvent`` are emitted only on a state change;
-    the last notified state is kept in quota-gate.json ``resources.github_api_notified`` so
-    consecutive ticks do not repeat them. Disabled brake → ``(False, [])`` without I/O.
+    ``GitHubApiLowEvent`` is emitted on every call while the allowance is low (level-triggered,
+    so the open andon stays listed); ``GitHubApiRecoveredEvent`` only on the call where the
+    flag in quota-gate.json ``resources.github_api_notified`` changes from low to not low. Disabled brake → ``(False, [])`` without I/O.
     """
     from issuesmith.config import ApiBrakeConfig
     from issuesmith.quota_gate import (
@@ -341,11 +341,11 @@ def github_api_status(
             config.paths.quota_state,
             exc_info=True,
         )
-        return low, []
-    if not changed:
-        return low, []
+        changed = False
     if low and state is not None:
         return low, [GitHubApiLowEvent(remaining=state.remaining)]
+    if not changed:
+        return low, []
     return low, [GitHubApiRecoveredEvent()]
 
 

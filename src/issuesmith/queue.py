@@ -2887,6 +2887,10 @@ def status_payload(
         "waiting_split": waiting_split_issues(status_client, snap, cfg),
         "halted_chains": halted_chain_parents(snap),
         "wait_reasons": wait_reasons,
+        "observe_andons": [
+            {"id": e["id"], "kind": e.get("kind", ""), "summary": e.get("summary", "")}
+            for e in store.observe_open_andons()
+        ],
     }
 
 
@@ -2934,6 +2938,11 @@ def _cmd_status(args: argparse.Namespace, *, now: datetime | None = None) -> int
         print(f"  halted_chains: {len(halted)}")
         for item in halted:
             print(f"  - halted chain parent=#{item['parent']} reason={item['reason']}")
+    for oa in store.observe_open_andons():
+        print(
+            f"  - observe andon id={oa['id']} kind={oa.get('kind', '')} "
+            f"summary={oa.get('summary', '')}"
+        )
     for entry in snap.in_flight:
         issue_num = entry.get("issue")
         engine = entry.get("engine", "")

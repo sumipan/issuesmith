@@ -420,6 +420,21 @@ def test_andon_answer_hint_when_no_action_is_allowed(env, answers, monkeypatch):
     assert answers == []
 
 
+def test_andon_answer_refuses_an_andon_without_issue(env, answers, monkeypatch):
+    andon_id = "observe:0:main_red:0"
+    QueueStore().set_observe_open_andons(
+        [{"id": andon_id, "kind": "broken", "summary": "s", "evidence": ""}], now="t"
+    )
+    monkeypatch.setattr(
+        "issuesmith.cli.andon_list_payload", lambda: [{"id": andon_id, "issue": 0, "actions": []}]
+    )
+    is_error, got = call("issuesmith_andon_answer", {"andon_id": andon_id, "action": "resume"})
+    assert is_error
+    assert got["error"]["code"] == "INVALID_VALUE"
+    assert "queue status" in got["error"]["hint"]
+    assert answers == []
+
+
 def test_andon_answer_keeps_the_andon_open_on_a_real_forge(env):
     client = get_forge()
     number = new_issue()

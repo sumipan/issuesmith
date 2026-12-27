@@ -189,6 +189,8 @@ def andon_answer_tool(*, andon_id: str, action: str) -> dict[str, Any]:
             code="NOT_FOUND",
             hint="run `issuesmith andon list` to see the open andon ids",
         )
+    if record.get("issue") == 0:
+        return andon_answer_payload(andon_id, action, by="agent", via="mcp")
     actions = [a for a in record.get("actions") or [] if isinstance(a, dict)]
     allowed = [str(a.get("action")) for a in actions if a.get("agent_may_answer") is True]
     if action not in allowed:

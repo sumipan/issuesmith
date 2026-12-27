@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Open andons that belong to no Issue (`main_red`, `github_api_low`) are listed by `andon list` (with `issue: 0` and no actions) and by `queue status` (`observe_andons`). They disappear when the condition clears; `andon answer` refuses them.
 - Both repair oscillation andons (requires loop and redo check) have the rule id `repair.oscillation`, so an `andon.auto_answer` rule can match them. `facts.rule_ids` still lists the violation rule ids.
 - The cause `base_failure` for a `repair.gave_up` andon whose violations are all tests that already fail on the base branch (`facts.base_failure_test_ids`). Its `fix_kinds` is `fix_line` and no agent answers it.
 - The `task.failed` andon has the facts `failure_class` and `stderr_tail`. Its cause is `line_defect` for `error[CONFIG_ERROR]` (also `CONFIG_UNKNOWN_KEY`, `CONFIG_UNKNOWN_GATE`) and `transient` when all engines are paused.
@@ -20,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - The `then` phase is no longer started by the runner hook with `ghdag trigger`. The hook adds a `queue-chain` request, and the next phase starts on the next queue tick, only when the queue runs, and waits for `allow_paths` conflicts like any other request.
+- `github_api_status` emits `GitHubApiLowEvent` on every call while the allowance is low; `GitHubApiRecoveredEvent` is still emitted once.
 - An invalid `StepResult` combination and a missing or malformed leading yaml metadata block in an Issue body (`parse_issue_metadata`) now raise `InvalidValueError` with the code `INVALID_VALUE` and a hint that names the next step. The messages are unchanged and the errors are still `ValueError`. A host step that returns an invalid `StepResult` now exits with code 2 instead of an uncaught traceback.
 - The runtime dependencies now have lower bounds: `pyyaml>=6.0.3`, `ruamel.yaml>=0.17.22` and `packaging>=20.0`. CI tests them at exactly these versions in the `lowest-deps` job.
 - `TESTING.md` T12 now states that there is no coverage floor and that CI only reports coverage.
