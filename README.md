@@ -519,6 +519,88 @@ Logs, exception messages, CLI help and violation text stay English and are not p
 
 ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, and idempotent phase transitions. issuesmith supplies gates, step helpers, and CLIs that shell templates invoke. A phase advances when its `preconditions` labels are present, `excludes` labels are absent, and every `advance_when` predicate passes. After a step completes, `requires` gates run; auto-fixable violations are repaired in place, while others trigger `steps.*.repair` or an andon (`steps.*.andon_when`). Step label writes go through `forge_guard`; `projection` derives managed labels written only by `ops/labels.project_issue`.
 
+### Step results
+
+A Python step returns a `StepResult` (`issuesmith.contract`). The step does not choose the exit code; `map_step_result` in `issuesmith.ops.dispatch` maps the result to one.
+
+| `status` | Meaning | What the runner does |
+|---|---|---|
+| `done` | The work is finished | For a step with `check_of`, runs the check (see [Repair loop](#repair-loop)). Otherwise evaluates `requires`, then `accepts`, then writes the reply block for the step's marker and exits 0. More than one marker is an error (`DISPATCH_FAILED`, exit 1) |
+| `retry` | The step has to wait (`RetrySignal`) | Adds the `waiting` label, writes a `wait_quota` or `wait_slot` reply block and exits 0 (see [Engine pauses and failures](#engine-pauses-and-failures)) |
+| `andon` | A person has to decide | Raises the andon and exits 1 |
+
+An irreversible step whose gate verdicts did not all pass becomes a `broken` andon whatever status it returned. There is no "skipped" status. When the last step of a phase succeeds, the reference line's runner hook (`issuesmith.lines.develop.hooks`) records the phase as done and queues the phase named in `then`. For andons and labels, see [Concepts](#concepts).
+
+### Repair loop
+
+After a step finishes, its blocking violations are handled in this order:
+
+1. Violations marked `auto_fixable` are fixed by Python, in at most 2 rounds. After the second round, `base_freshness.behind_base` is waived and the other ones go on to repair.
+2. If the test environment failed (`tests.environment`, `tests.timeout`, `tests.interrupted`), a `blocked` andon is raised. No repair is started.
+3. If catching up with the base branch failed, a `decision` andon is raised.
+4. If an earlier set of violations comes back, the loop stops (`repair.oscillation`, see below).
+5. If a violation cannot be repaired by editing the branch, a `decision` andon is raised.
+6. The rest goes to an LLM repair. A step with `check_of` rejects its result, and ghdag runs the workflow again from the step named in `redo`. A step without `check_of` runs the repair inside the same task and evaluates its gates again.
+
+The loop stops with a `decision` andon when:
+
+- every violation of an earlier attempt is still there (`repair.oscillation`)
+- a repair undoes the diff of an earlier repair (`repair.oscillation`)
+- the number of attempts in a row where the set of violations did not get smaller reaches `repair.max`
+- the number of repairs reaches `repair.max` plus the number of violations found at first
+- `redo.max` in the workflow is used up (only for a step with `check_of`)
+
+See [`issuesmith.yaml` keys](#issuesmithyaml-keys) for `repair.max` and [Troubleshooting](#troubleshooting) for andon answers.
+
+### One queue tick
+
+`queue tick` works in this order (commands: [`queue` subcommands](#queue-subcommands)):
+
+1. Drop requests for phases that are no longer configured, and add the seed entries.
+2. Stop here when `api_brake` is enabled and the GitHub API budget is below `api_brake.min_remaining`.
+3. Move milestone chains forward, and move requests between the queue and `waiting_deps`.
+4. Read each queued Issue. A request whose Issue does not exist (404) ends as `not_found`.
+5. Settle requests that need no run, based on the state of the Issue. When a phase was passed through, the tick ends here.
+6. When the queue changed, order the requests by priority. Within one priority, requests waiting 7 days or more come first.
+7. Release finished Issues from `in_flight`. Stop here when the queue is empty.
+8. Stop here when a block covers the whole queue (`halt`), or when the line is not idle (`pipeline_not_idle`).
+9. Check the requests one by one in priority order, and start those that pass.
+
+A request that fails a check waits, and the next one is still checked. The checks run in this order:
+
+| Wait reason | The request waits because |
+|---|---|
+| `priority_barrier` | it has low priority and a high priority request ahead of it is waiting |
+| `window` | its source may only start inside the time window |
+| `halt` | a block covers its phase or target repository |
+| `engine_paused` | a required engine of its role is paused |
+| `slot_full` | the engine has no free slot |
+| `issue_fetch_failed` | the Issue could not be read |
+| `decision_pending` | the state of the Issue has to be settled first |
+| `precondition` | a condition of the phase is not met |
+| `deletion_refs` | files to be deleted are still referenced (implementation phase only) |
+| `allow_paths_conflict` | its `allow_paths` overlap a running Issue or an open pull request |
+| `max_dispatch_reached` | this tick already started `concurrency.max_dispatch_per_tick` requests |
+
+A resumed request skips `decision_pending`, `precondition` and `deletion_refs`. When the tick stops at step 2 or 8, every queued request records `api_brake`, `halt` or `pipeline_not_idle` as its wait reason. The keys `concurrency` and `api_brake` are in [`issuesmith.yaml` keys](#issuesmithyaml-keys).
+
+### Engine pauses and failures
+
+Before an LLM call, the step reads the quota state and leaves out the paused engines of the role. After the call, the failure class decides what happens:
+
+| Case | Result |
+|---|---|
+| Every engine of the role is paused before the call, or the quota gate refuses the run (`paused`, `draining`, `engine_limit`) | `wait_slot`; no new pause is added |
+| Quota exhausted | `wait_quota` for the engine that was used |
+| Rate limit found in the error output | The engine is paused for 1 hour and the call is made once more with the other engines of the role; `wait_quota` when none is left |
+| `ENGINE_ERROR` | The engine is paused for 10 minutes, then `wait_quota` |
+| `ENGINE_ENVIRONMENT_ERROR` | `wait_quota` without a resume time |
+| Timeout or another non-zero exit | Not a wait; the step handles the failed call |
+
+With `wait_quota` or `wait_slot` the task exits 0 and ghdag keeps it pending. No done marker is written, so the steps after it do not start and no failure is recorded.
+
+### Modules
+
 | Module | Role |
 |---|---|
 | `issuesmith` | Package root for the ghdag workflow tools. |
