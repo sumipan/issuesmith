@@ -53,7 +53,7 @@ from ruamel.yaml import YAML
 from issuesmith import env as env_vars
 from issuesmith.andon import AndonRecord, redesign_options
 from issuesmith.andon import raise_step_andon as _raise_andon
-from issuesmith.config import ConfigError, get_config
+from issuesmith.config import ConfigError, current_config_path, get_config
 from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route
 from issuesmith.errors import InvalidValueError, IssuesmithError
@@ -67,25 +67,8 @@ from issuesmith.target_checks import (
 )
 
 
-def _active_config_path() -> Path | None:
-    """Resolved issuesmith.yaml path (mirrors ``config.load_config`` discovery)."""
-    configured = env_vars.config_path()
-    if configured:
-        p = Path(configured)
-        return p if p.is_file() else None
-    cur = Path.cwd().resolve()
-    for candidate in (cur, *cur.parents):
-        p = candidate / "issuesmith.yaml"
-        if p.is_file():
-            return p
-    fallback = Path(__file__).resolve().parents[2] / "issuesmith.yaml"
-    return fallback if fallback.is_file() else None
-
-
 def _active_config_data() -> dict[str, Any]:
-    resolved = _active_config_path()
-    if resolved is None:
-        return {}
+    resolved = current_config_path()
     yaml = YAML(typ="safe")
     with resolved.open(encoding="utf-8") as stream:
         data = yaml.load(stream)
@@ -254,9 +237,7 @@ def _engine_signal_guard() -> Iterator[None]:
 @contextmanager
 def _engine_child_env(role: str, bin_dirs: tuple[Path, ...]) -> Iterator[None]:
     values: dict[str, str | None] = {}
-    config_path = _active_config_path()
-    if config_path is not None:
-        values[env_vars.CONFIG] = str(config_path.resolve())
+    values[env_vars.CONFIG] = str(current_config_path())
     # A copy that builds the child environment; the scoped write below applies it.
     target = child_env(os.environ, bin_dirs)
     for key in (_PATH_ENV, "VIRTUAL_ENV"):
