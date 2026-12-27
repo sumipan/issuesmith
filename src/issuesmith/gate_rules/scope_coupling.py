@@ -8,6 +8,7 @@ justified against the change table and base-branch checkout.
 from __future__ import annotations
 
 import fnmatch
+import logging
 import re
 import subprocess
 from pathlib import Path
@@ -20,6 +21,8 @@ from issuesmith.contract import change_paths_for_repo, extract_change_table_rows
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.gate_rules.common import parse_allow_paths
 from issuesmith.scope_gate import resolve_scope_root
+
+logger = logging.getLogger(__name__)
 
 # Python builtins and common verbs that generate too many false-positive grep hits.
 _DEFAULT_IGNORE_SYMBOLS: frozenset[str] = frozenset("""
@@ -163,13 +166,21 @@ def _body_with_sub_blocks(body: str) -> str | None:
     parent_match = _parent_number_re().search(body)
     if not parent_match:
         return None
+    parent_number = int(parent_match.group(1))
     try:
         from ghdag.forge import get_forge
 
-        parent = get_forge().issue_get(int(parent_match.group(1)), fields=["body"])
+        parent = get_forge().issue_get(parent_number, fields=["body"])
         parent_body = parent.get("body") or ""
         return parent_body if extract_sub_blocks(parent_body) else None
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "scope_coupling: could not read parent #%s body (%s: %s); treating the Issue "
+            "as having no parent sub blocks. Check the forge token and rate limit.",
+            parent_number,
+            type(exc).__name__,
+            exc,
+        )
         return None
 
 

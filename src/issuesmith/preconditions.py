@@ -206,7 +206,17 @@ def _raw_pr_list(client: ForgePort, state: str) -> list[dict[str, Any]] | None:
     """
     try:
         raw = api_request(client, f"pulls?state={state}&per_page=100")
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, NotImplementedError):
+            logger.debug("preconditions: client has no api_request; using pr_list (%s)", state)
+        else:
+            logger.warning(
+                "preconditions: could not read raw %s PR list (%s: %s); falling back to "
+                "pr_list. Check the forge token and rate limit.",
+                state,
+                type(exc).__name__,
+                exc,
+            )
         return None
     if not isinstance(raw, list):
         return None

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextvars
 import json
+import logging
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -16,6 +17,8 @@ from issuesmith.cli_errors import ContractParser
 from issuesmith.config import get_config
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules import GATE_REGISTRY
+
+logger = logging.getLogger(__name__)
 
 _verify_issue_number: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "_verify_issue_number", default=None
@@ -229,7 +232,15 @@ def _record_verify_check_metrics(
                 "violations": serialize_violations(violations),
             },
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "verify: could not write verify_check metrics for #%s step %s (%s: %s). "
+            "Check that the metrics path is writable.",
+            issue_num,
+            step_id,
+            type(exc).__name__,
+            exc,
+        )
         return
 
 

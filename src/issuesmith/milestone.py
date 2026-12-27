@@ -234,7 +234,14 @@ def _consolidated_into(client: ForgePort, issue: int) -> int | None:
     """Sibling number from the last consolidation marker comment on ``issue``."""
     try:
         comments = client.get_issue_comments(issue)
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "milestone: could not read comments of #%s to find a consolidation marker "
+            "(%s: %s); treating it as not consolidated. Check the forge token and rate limit.",
+            issue,
+            type(exc).__name__,
+            exc,
+        )
         return None
     if not isinstance(comments, list):
         return None

@@ -110,3 +110,107 @@ def test_swallowed_forge_errors_log_warning(caplog, monkeypatch, logger, run, mi
     callee, args, expect = run()
     rec = _log_at(caplog, logger, logging.WARNING, callee, *args, expect=expect)
     assert rec.levelno == logging.WARNING and ("#9" in rec.message or "5" in rec.message)
+
+
+def _warnings(caplog, name):
+    return [r for r in caplog.records if r.name == name and r.levelno == logging.WARNING]
+
+
+def test_consolidated_into_warns_on_read_failure(caplog):
+    from issuesmith.milestone import _consolidated_into
+
+    def _raise(_n):
+        raise _BOOM
+
+    with caplog.at_level(logging.WARNING, logger="issuesmith.milestone"):
+        assert _consolidated_into(NS(get_issue_comments=_raise), 9) is None
+    recs = _warnings(caplog, "issuesmith.milestone")
+    assert len(recs) == 1 and "#9" in recs[0].getMessage() and "boom" in recs[0].getMessage()
+
+
+def test_consolidated_into_quiet_on_success(caplog):
+    from issuesmith.milestone import _consolidated_into, _consolidated_marker
+
+    comments = [{"body": _consolidated_marker(12)}]
+    with caplog.at_level(logging.WARNING, logger="issuesmith.milestone"):
+        assert _consolidated_into(NS(get_issue_comments=lambda n: comments), 9) == 12
+    assert not _warnings(caplog, "issuesmith.milestone")
+
+
+def test_raw_pr_list_warns_on_failure(monkeypatch, caplog):
+    from issuesmith import preconditions
+
+    def _raise(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(preconditions, "api_request", _raise)
+    with caplog.at_level(logging.DEBUG, logger="issuesmith.preconditions"):
+        assert preconditions._raw_pr_list(NS(), "open") is None
+    recs = _warnings(caplog, "issuesmith.preconditions")
+    assert len(recs) == 1 and "open" in recs[0].getMessage() and "boom" in recs[0].getMessage()
+
+
+def test_raw_pr_list_no_warning_without_api_request_or_on_list(monkeypatch, caplog):
+    from issuesmith import preconditions
+
+    def _ni(*a, **k):
+        raise NotImplementedError
+
+    monkeypatch.setattr(preconditions, "api_request", _ni)
+    with caplog.at_level(logging.DEBUG, logger="issuesmith.preconditions"):
+        assert preconditions._raw_pr_list(NS(), "open") is None
+    assert not _warnings(caplog, "issuesmith.preconditions")
+    monkeypatch.setattr(preconditions, "api_request", lambda *a, **k: [{"number": 1}, 5])
+    with caplog.at_level(logging.DEBUG, logger="issuesmith.preconditions"):
+        assert preconditions._raw_pr_list(NS(), "open") == [{"number": 1}]
+    assert not _warnings(caplog, "issuesmith.preconditions")
+
+
+def test_record_verify_check_metrics_warns_on_failure(monkeypatch, caplog):
+    from issuesmith.step_verify import _record_verify_check_metrics
+
+    def _raise(*a, **k):
+        raise _BOOM
+
+    monkeypatch.setattr("issuesmith.metrics_events.append_event", _raise)
+    with caplog.at_level(logging.WARNING, logger="issuesmith.step_verify"):
+        assert _record_verify_check_metrics("design", 9, []) is None
+    recs = _warnings(caplog, "issuesmith.step_verify")
+    assert len(recs) == 1 and "#9" in recs[0].getMessage() and "boom" in recs[0].getMessage()
+
+
+def test_record_verify_check_metrics_quiet_on_success(monkeypatch, caplog):
+    from issuesmith.step_verify import _record_verify_check_metrics
+
+    monkeypatch.setattr("issuesmith.metrics_events.append_event", lambda *a, **k: None)
+    with caplog.at_level(logging.WARNING, logger="issuesmith.step_verify"):
+        assert _record_verify_check_metrics("design", 9, []) is None
+    assert not _warnings(caplog, "issuesmith.step_verify")
+
+
+def _parent_body():
+    from issuesmith.config import get_config
+
+    return f"{get_config().language.parent_issue_label}: #42\n"
+
+
+def test_body_with_sub_blocks_warns_on_parent_read_failure(monkeypatch, caplog):
+    from issuesmith.gate_rules.scope_coupling import _body_with_sub_blocks
+
+    def _raise(*a, **k):
+        raise _BOOM
+
+    monkeypatch.setattr("ghdag.forge.get_forge", lambda: NS(issue_get=_raise))
+    with caplog.at_level(logging.WARNING, logger="issuesmith.gate_rules.scope_coupling"):
+        assert _body_with_sub_blocks(_parent_body()) is None
+    recs = _warnings(caplog, "issuesmith.gate_rules.scope_coupling")
+    assert len(recs) == 1 and "#42" in recs[0].getMessage() and "boom" in recs[0].getMessage()
+
+
+def test_body_with_sub_blocks_quiet_when_parent_readable(monkeypatch, caplog):
+    from issuesmith.gate_rules.scope_coupling import _body_with_sub_blocks
+
+    monkeypatch.setattr("ghdag.forge.get_forge", lambda: NS(issue_get=lambda *a, **k: {"body": "plain"}))
+    with caplog.at_level(logging.WARNING, logger="issuesmith.gate_rules.scope_coupling"):
+        assert _body_with_sub_blocks(_parent_body()) is None
+    assert not _warnings(caplog, "issuesmith.gate_rules.scope_coupling")
