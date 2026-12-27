@@ -30,7 +30,7 @@ class Violation:
 
 | Field | Type | Description |
 |------------|----|------|
-| `rule_id` | `str` | Rule identifier (e.g. `cp1.forbidden_word.todo`) |
+| `rule_id` | `str` | Rule identifier (e.g. `design_lint.forbidden_word.todo`) |
 | `severity` | `str` | Severity. `"fail"` is a blocking violation, `"warn"` is a warning |
 | `message` | `str` | Human-readable error message |
 | `location` | `str \| None` | Text of the violating location (optional) |
@@ -76,7 +76,7 @@ The end of `gate_rules/__init__.py` imports every gate module; registration in `
    import issuesmith.gate_rules.<gate_name>  # noqa: E402, F401
    ```
 
-See `cp1.py` (CP1 gate) and `m2.py` (M2 gate) for existing examples.
+See `ac_complete_rules.py` (`ac_complete` gate) and `design_lint_rules.py` (`design_lint` gate) for existing examples.
 
 ## Utilities (`issuesmith.gate_rules.common`)
 
@@ -90,28 +90,28 @@ stripped = strip_code_regions(body)
 
 ## Existing rules
 
-### cp1 — forbidden words and intentional hold
+### design_lint — forbidden words and intentional hold
 
-Returns a `severity="fail"` violation when the Issue body (code excluded) contains one of the following patterns. Non-ASCII patterns are identified by rule ID; see `cp1.py` for their definitions.
+Returns a `severity="fail"` violation when the Issue body (code excluded) matches one of the following patterns (from `DesignLintRules.FAIL_PATTERNS`).
 
 | rule_id | Pattern | Notes |
 |---------|------------|------|
-| `cp1.forbidden_word.todo` | `TODO:` | |
-| `cp1.forbidden_word.tbd` | `TBD` | |
-| `cp1.forbidden_word.youkakunin` | Non-ASCII forbidden word | Means "needs confirmation" |
-| `cp1.forbidden_word.mitei` | Non-ASCII forbidden word | Means "undecided"; the longer word meaning "undefined" is excluded |
-| `cp1.forbidden_word.kentouchuu` | Non-ASCII forbidden word | Means "under consideration" |
-| `cp1.forbidden_word.user_confirm` | Non-ASCII forbidden phrase | Means "ask the user" |
-| `cp1.intentional_hold` | `cp1_must_fail: true` in the YAML frontmatter | Intentional hold; must be released manually (`auto_fixable: false`) |
+| `design_lint.forbidden_word.todo` | `TODO:` | `auto_fixable: true` |
+| `design_lint.forbidden_word.tbd` | `TBD` | `auto_fixable: true` |
+| `design_lint.forbidden_word.youkakunin` | `(?i)\b(?:needs confirmation\|to be confirmed)\b` | `auto_fixable: true` |
+| `design_lint.forbidden_word.mitei` | `(?i)\bundecided\b` | `auto_fixable: true` |
+| `design_lint.forbidden_word.kentouchuu` | `(?i)\bunder consideration\b` | `auto_fixable: true` |
+| `design_lint.forbidden_word.user_confirm` | `(?i)\b(?:confirm\|check) with the user\b` | `auto_fixable: true` |
+| `design_lint.intentional_hold` | `cp1_must_fail: true` in the leading YAML block | Intentional hold; must be released manually (`auto_fixable: false`) |
 
-Every forbidden-word violation is `auto_fixable: true` (fixed automatically in the B1 phase).
+`design_lint` also checks the YAML contract and milestone sub-design rules (see `design_lint_rules.py`).
 
-### m2 — acceptance criteria section check
+### ac_complete — acceptance criteria section check
 
 | rule_id | Condition | severity |
 |---------|------|---------|
-| `m2.ac_section_missing` | The acceptance criteria section (`## <sections.acceptance_criteria>`) does not exist | `warn` |
-| `m2.unchecked_ac` | The section has one or more unchecked checkboxes (`- [ ]`) | `fail` |
+| `ac_complete.ac_section_missing` | The acceptance criteria section (`## <sections.acceptance_criteria>`) does not exist | `warn` |
+| `ac_complete.unchecked_ac` | The section has one or more unchecked checkboxes (`- [ ]`) | `fail` |
 
 Returns an empty list when the section exists and has zero unchecked checkboxes.
 
@@ -131,14 +131,14 @@ Runs before LLM when the host registers this gate on P0. Compares Issue YAML
 `python -m issuesmith gate-preflight` imports `issuesmith.gate_rules` to register rules. Pass either `--gate <name>` (rule-class `issuesmith.gate_registry.GATE_REGISTRY`) or `--step <step id>` (`issuesmith.yaml` `steps.<id>.requires`). `--gate` and `--step` are mutually exclusive; one is required.
 
 ```bash
-# Run the CP1 gate against body.md
-python -m issuesmith gate-preflight --gate cp1 --body-file body.md
+# Run the design_lint gate against body.md
+python -m issuesmith gate-preflight --gate design_lint --body-file body.md
 
 # Also consider labels (labels.txt holds one label per line)
-python -m issuesmith gate-preflight --gate cp1 --body-file body.md --labels-file labels.txt
+python -m issuesmith gate-preflight --gate design_lint --body-file body.md --labels-file labels.txt
 
-# Run the M2 gate
-python -m issuesmith gate-preflight --gate m2 --body-file body.md
+# Run the ac_complete gate
+python -m issuesmith gate-preflight --gate ac_complete --body-file body.md
 
 # Run issue-kind gates declared on step p1 (skips worktree/artifact gates and deps)
 python -m issuesmith gate-preflight --step p1 --body-file body.md --labels-file labels.txt
@@ -151,7 +151,7 @@ The output is a JSON array: `[]` when there are no violations, otherwise a list 
 ```json
 [
   {
-    "rule_id": "cp1.forbidden_word.todo",
+    "rule_id": "design_lint.forbidden_word.todo",
     "severity": "fail",
     "message": "TODO: remains",
     "location": null,
