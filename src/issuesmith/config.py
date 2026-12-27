@@ -169,7 +169,6 @@ _TOP_LEVEL_CONFIG_KEYS = frozenset({
     "terminal_labels",
     "terminal_without_merge",
     "timezone",
-    "version",
 })
 
 _ENGINE_ROLE_KEYS = frozenset({"heavy", "light", "timeout_sec"})
@@ -236,7 +235,6 @@ _REVIEW_KEYS = frozenset({
 })
 _TIER_KEYS = frozenset({"kind", "light_max_diff_lines"})
 _METRICS_KEYS = frozenset({"cause_targets", "done_step", "repair_templates"})
-_VERSION_KEYS = frozenset({"policy"})
 _DERIVED_ALLOW_KEYS = frozenset({"ledger_globs"})
 
 _CONFIG_ENV = env_vars.CONFIG
@@ -518,13 +516,6 @@ class MetricsConfig:
 
 
 @dataclass(frozen=True)
-class VersionConfig:
-    """Publish version-bump policy (``issuesmith.yaml`` ``version:`` section, #7789)."""
-
-    policy: Literal["auto", "none", "pyproject"] = "auto"
-
-
-@dataclass(frozen=True)
 class DerivedAllowConfig:
     """Derived allow_paths for newly failing tests in the requires loop (#3756).
 
@@ -596,7 +587,6 @@ class IssuesmithConfig:
     forbidden_pr_paths_except: tuple[str, ...] = ()
     scope_gate: ScopeGateConfig = field(default_factory=ScopeGateConfig)
     scope_size: ScopeSizeConfig = field(default_factory=ScopeSizeConfig)
-    version: VersionConfig = field(default_factory=VersionConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     derived_allow: DerivedAllowConfig = field(default_factory=DerivedAllowConfig)
     terminal_labels: tuple[str, ...] = ()
@@ -1897,25 +1887,6 @@ def _parse_command_tuple(raw: Any, *, field: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-_VERSION_POLICIES = frozenset({"auto", "none", "pyproject"})
-
-
-def _build_version(raw: Mapping[str, Any] | None) -> VersionConfig:
-    defaults = VersionConfig()
-    if raw:
-        _reject_unknown_keys(raw, _VERSION_KEYS, "version")
-    if not raw:
-        return defaults
-    policy_raw = raw.get("policy", defaults.policy)
-    policy = str(policy_raw)
-    if policy not in _VERSION_POLICIES:
-        raise ConfigError(
-            f"version.policy must be one of {sorted(_VERSION_POLICIES)}, got {policy!r}"
-        )
-    policy_lit: Literal["auto", "none", "pyproject"] = policy  # type: ignore[assignment]
-    return VersionConfig(policy=policy_lit)
-
-
 def _build_derived_allow(raw: Mapping[str, Any] | None) -> DerivedAllowConfig:
     if raw:
         _reject_unknown_keys(raw, _DERIVED_ALLOW_KEYS, "derived_allow")
@@ -2275,7 +2246,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     steps_raw = _optional_mapping(data, "steps")
     scope_gate_raw = _optional_mapping(data, "scope_gate")
     scope_size_raw = _optional_mapping(data, "scope_size")
-    version_raw = _optional_mapping(data, "version")
     metrics_raw = _optional_mapping(data, "metrics")
     derived_allow_raw = _optional_mapping(data, "derived_allow")
     observe_raw = _optional_mapping(data, "observe")
@@ -2311,7 +2281,6 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         ),
         scope_gate=_build_scope_gate(scope_gate_raw),
         scope_size=_build_scope_size(scope_size_raw, language),
-        version=_build_version(version_raw),
         metrics=_build_metrics(metrics_raw),
         derived_allow=_build_derived_allow(derived_allow_raw),
         terminal_labels=_build_terminal_labels(data.get("terminal_labels")),

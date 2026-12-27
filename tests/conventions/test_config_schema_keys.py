@@ -32,7 +32,6 @@ _LEVEL_CONSTANTS: dict[str, frozenset[str]] = {
     "steps.*.repair": config._REPAIR_KEYS,
     "steps.*.review": config._REVIEW_KEYS,
     "steps.*.tier": config._TIER_KEYS,
-    "version": config._VERSION_KEYS,
 }
 
 _EXCLUDED_LEVELS = frozenset()

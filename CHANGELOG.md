@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking
 
+- The `version` section of `issuesmith.yaml` (`version.policy`) was removed because it had no effect. Delete the `version:` section from the config; otherwise loading fails with `CONFIG_UNKNOWN_KEY`.
 - The old rule ids `b1_ac_format`, `b1_migration`, `b1_milestone_subdesign` and `b1_verify` (also as prefixes such as `b1_verify.x`) are no longer translated. Use `ac_format`, `migration_plan`, `milestone_subdesign` and `step_verify`. `steps.<id>.andon_when`, the keys of `metrics.cause_targets` and `andon.auto_answer[...].match.rule_id` now raise `ConfigError` with a hint that names the new id. `RULE_ID_ALIASES` and `normalize_rule_id` were removed from `issuesmith.rule_ids` together with the `DeprecationWarning`. Old ids inside metrics rows that were already written are no longer mapped to targets.
 
 ### Added

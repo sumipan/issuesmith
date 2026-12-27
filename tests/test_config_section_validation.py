@@ -47,6 +47,15 @@ def _rejects(tmp_path: Path, needle: str, *, code: str | None = None, **sections
     return info.value
 
 
+def test_top_level_version_section_is_rejected(tmp_path: Path) -> None:
+    _rejects(
+        tmp_path,
+        "issuesmith.yaml.version",
+        code="CONFIG_UNKNOWN_KEY",
+        version={"policy": "none"},
+    )
+
+
 # 1. andon.diagnose ---------------------------------------------------------
 
 

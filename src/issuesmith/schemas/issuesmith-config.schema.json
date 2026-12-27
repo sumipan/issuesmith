@@ -585,15 +585,6 @@
     },
     "timezone": {
       "type": "string"
-    },
-    "version": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "policy": {
-          "description": "issuesmith.yaml key 'policy'."
-        }
-      }
     }
   },
   "examples": [
