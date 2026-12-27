@@ -299,7 +299,7 @@ Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `h
 
 ### `queue` subcommands
 
-The queue files are located by `paths.queue`, `paths.queue_state` and `paths.queue_lock`; `ISSUESMITH_CONFIG` selects a different config file.
+The queue files are located by `paths.queue`, `paths.queue_state` and `paths.queue_lock`; `ISSUESMITH_CONFIG` selects a different config file. Queue paths taken from the config must not resolve inside the installed package; copy the bundled `issuesmith.yaml` into your project first and point `ISSUESMITH_CONFIG` at the copy.
 
 | Subcommand | Description |
 |---|---|

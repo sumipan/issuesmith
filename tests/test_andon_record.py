@@ -12,14 +12,16 @@ ISSUE = 7
 
 
 @pytest.fixture(autouse=True)
-def _config(monkeypatch, pytestconfig):
+def _config(monkeypatch, pytestconfig, tmp_path):
     from issuesmith.config import reset_config_cache
 
     for name in list(__import__("os").environ):
         if name.startswith("ISSUESMITH_"):
             monkeypatch.delenv(name, raising=False)
     bundled = pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml"
-    monkeypatch.setenv("ISSUESMITH_CONFIG", str(bundled))
+    copy = tmp_path / "issuesmith.yaml"
+    copy.write_text(bundled.read_text())
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(copy))
     reset_config_cache()
     yield
     reset_config_cache()

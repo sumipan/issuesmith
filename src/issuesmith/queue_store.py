@@ -23,6 +23,9 @@ from issuesmith.errors import IssuesmithError
 
 logger = logging.getLogger(__name__)
 
+# The installed issuesmith package folder (this module sits directly in it).
+_PACKAGE_DIR = Path(__file__).resolve().parent
+
 Phase = str
 ActorKind = Literal["human", "automation"]
 Priority = Literal["high", "normal", "low"]
@@ -658,12 +661,34 @@ class QueueStore:
         self.queue_path = queue_path or _setting("DEFAULT_QUEUE_PATH")
         self.state_path = state_path or _setting("DEFAULT_STATE_PATH")
         self.lock_path = lock_path or _setting("DEFAULT_LOCK_PATH")
+        self._default_paths: tuple[tuple[str, Path], ...] = tuple(
+            (name, path)
+            for name, given, path in (
+                ("paths.queue", queue_path, self.queue_path),
+                ("paths.queue_state", state_path, self.state_path),
+                ("paths.queue_lock", lock_path, self.lock_path),
+            )
+            if given is None
+        )
         # Separate from lock_path so dispatch_one can hold this while calling
         # snapshot()/complete() which acquire lock() on another FD.
         self.dispatch_lock_path = self.lock_path.with_name("dispatch.lock")
 
+    def _refuse_package_paths(self) -> None:
+        for name, path in self._default_paths:
+            resolved = Path(path).resolve()
+            if resolved == _PACKAGE_DIR or _PACKAGE_DIR in resolved.parents:
+                raise ConfigError(
+                    f"queue path {name} resolves inside the installed issuesmith package: {resolved}",
+                    hint=(
+                        "copy the bundled issuesmith.yaml into your project "
+                        "and point ISSUESMITH_CONFIG at the copy"
+                    ),
+                )
+
     @contextmanager
     def lock(self) -> Iterator[None]:
+        self._refuse_package_paths()
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
         with file_lock(self.lock_path):
             yield
@@ -671,6 +696,7 @@ class QueueStore:
     @contextmanager
     def dispatch_lock(self) -> Iterator[None]:
         """Exclusive lock for the dispatch critical section (separate file from lock())."""
+        self._refuse_package_paths()
         self.dispatch_lock_path.parent.mkdir(parents=True, exist_ok=True)
         with file_lock(self.dispatch_lock_path):
             yield

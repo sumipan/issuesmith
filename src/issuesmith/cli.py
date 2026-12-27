@@ -383,6 +383,7 @@ def _stored_issueless_andons() -> list[dict[str, str]]:
 
     from issuesmith.queue_store import QueueStateBrokenError, QueueStore
 
+    # A ConfigError for queue paths inside the package must propagate.
     try:
         return QueueStore().observe_open_andons()
     except (OSError, QueueStateBrokenError):

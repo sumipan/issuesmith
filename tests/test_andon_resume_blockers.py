@@ -11,13 +11,9 @@ ANDON_ID = f"issuesmith:{ISSUE}:review:0"
 
 
 @pytest.fixture(autouse=True)
-def bundled_config(pytestconfig, monkeypatch):
+def bundled_config(tmp_config, monkeypatch):
     from issuesmith.config import reset_config_cache
 
-    monkeypatch.setenv(
-        "ISSUESMITH_CONFIG",
-        str(pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml"),
-    )
     monkeypatch.delenv("GHDAG_TASK_RECORDS", raising=False)
     reset_config_cache()
     yield

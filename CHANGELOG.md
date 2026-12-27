@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `QueueStore.lock()` and `dispatch_lock()` raise `ConfigError` (`CONFIG_ERROR`) when a queue path from the config resolves inside the installed package, instead of writing queue files there. Paths passed explicitly are not checked. The test suite no longer writes queue files into the source tree.
 - The `then` phase is no longer started by the runner hook with `ghdag trigger`. The hook adds a `queue-chain` request, and the next phase starts on the next queue tick, only when the queue runs, and waits for `allow_paths` conflicts like any other request.
 - `github_api_status` emits `GitHubApiLowEvent` on every call while the allowance is low; `GitHubApiRecoveredEvent` is still emitted once.
 - An invalid `StepResult` combination and a missing or malformed leading yaml metadata block in an Issue body (`parse_issue_metadata`) now raise `InvalidValueError` with the code `INVALID_VALUE` and a hint that names the next step. The messages are unchanged and the errors are still `ValueError`. A host step that returns an invalid `StepResult` now exits with code 2 instead of an uncaught traceback.
