@@ -317,6 +317,16 @@ class DevelopLineHooks(AuditHooks):
             from issuesmith.projection import phase_for_step
 
             phase = phase_for_step(step, cfg)
+            open_kinds: frozenset[str] | None
+            try:
+                from issuesmith.andon import open_andon_kinds
+
+                open_kinds = open_andon_kinds(list(get_forge().get_issue_comments(issue)))
+            except Exception as exc:  # noqa: BLE001 — fail toward a visible andon
+                logger.warning(
+                    "%s", f"[develop_hooks] on_task_start: could not read comments of #{issue}: {exc}"
+                )
+                open_kinds = None
 
             def change(st):
                 from dataclasses import replace
@@ -324,7 +334,8 @@ class DevelopLineHooks(AuditHooks):
                 if phase is None:
                     return replace(st, waiting=False)
                 phases = {**st.phases, phase: "running"}
-                return replace(st, phases=phases, andon_kinds=frozenset(), waiting=False)
+                kinds = st.andon_kinds if open_kinds is None else st.andon_kinds & open_kinds
+                return replace(st, phases=phases, andon_kinds=kinds, waiting=False)
 
             project_issue(get_forge(), issue, change, config=cfg)
         except Exception as exc:  # noqa: BLE001 — runner must not crash on projection errors

@@ -138,6 +138,14 @@ def test_andon_answer_posts_comment_and_prints_confirmation(env, capsys):
     assert "no open andons" in out
 
 
+def test_andon_answer_failed_widen_exits_with_failed_error_and_hint(env, capsys):
+    client, andon = raise_decision(options=("widen:a.py", "reject"))
+    code, _out, err = run(["andon", "answer", andon.id, "widen:a.py", "--by", "human"], capsys)
+    assert code == 1
+    assert "error[FAILED]" in err and "widen failed" in err
+    assert any(line.startswith("hint:") for line in err.splitlines())
+
+
 def test_andon_answer_reject_closes_the_issue(env, capsys):
     client, andon = raise_decision()
     code, out, _err = run(["andon", "answer", andon.id, "reject", "--by", "human"], capsys)

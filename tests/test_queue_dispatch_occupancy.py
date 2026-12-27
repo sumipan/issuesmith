@@ -85,6 +85,14 @@ def write_live_dag(env, issue) -> None:
     (running / "step-1.json").write_text("{}")
 
 
+def write_pending_dag(env, issue) -> None:
+    """Exec row with neither marker: a runnable pending step, no process."""
+    paths = env.cfg.paths
+    paths.exec_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    key = f"{env.cfg.label_namespace}:{env.phase}:{issue}"
+    paths.exec_jsonl.write_text(json.dumps({"uuid": "step-1", "idempotency_key": key}) + "\n")
+
+
 def plan_detail(env, rid) -> str:
     entries = queue_mod.plan(env.store, env.forge, now=env.now).entries
     return next(e.detail for e in entries if e.request_id == rid)
@@ -120,6 +128,34 @@ def test_in_flight_kept_when_closed_issue_dag_is_live(env):
     tick(env)
 
     assert in_flight_issues(env) == [issue]
+
+
+def test_in_flight_released_when_closed_issue_has_only_a_pending_step(env):
+    issue = make_issue(env)
+    occupy(env, issue)
+    write_pending_dag(env, issue)
+    env.forge.issue_close(issue)
+
+    tick(env)
+
+    assert in_flight_issues(env) == []
+
+
+def test_in_flight_of_closed_issue_released_after_its_step_ends(env):
+    issue = make_issue(env)
+    occupy(env, issue)
+    write_live_dag(env, issue)
+    env.forge.issue_close(issue)
+
+    tick(env)
+    assert in_flight_issues(env) == [issue]
+
+    done_dir = env.cfg.paths.done_dir
+    done_dir.mkdir(parents=True, exist_ok=True)
+    (done_dir / "step-1").write_text("0")
+    tick(env)
+
+    assert in_flight_issues(env) == []
 
 
 def test_overlapping_allow_paths_wait_for_in_flight_issue(env):

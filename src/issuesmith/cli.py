@@ -525,6 +525,16 @@ def andon_answer_payload(
             hint="it closes by itself when its condition clears; see issuesmith queue status",
         )
     client = get_forge()
+    widen_row: dict[str, Any] | None = None
+    if action.startswith("widen:"):
+        try:
+            from issuesmith.andon import list_open_records
+
+            widen_row = next(
+                (r for r in list_open_records(client) if r.get("id") == andon_id), None
+            )
+        except Exception:  # noqa: BLE001 — only used to pick the hint's step
+            widen_row = None
     try:
         resume_failure = answer(
             client,
@@ -559,6 +569,19 @@ def andon_answer_payload(
                 f"answered {andon_id} but redesign failed: {resume_failure}",
                 code="FAILED",
                 hint=hint,
+            )
+        if action.startswith("widen:"):
+            from_step = parts[2] if len(parts) > 2 else "?"
+            if from_step == "repair" and widen_row is not None:
+                from_step = (widen_row.get("facts") or {}).get("failed_step") or from_step
+            raise IssuesmithError(
+                f"answered {andon_id} but widen failed: {resume_failure}",
+                code="FAILED",
+                hint=(
+                    "edit allow_paths in the Issue body, then "
+                    f"issuesmith resume {issue_s} --from {from_step} --workflow "
+                    f"{get_config().workflow_name()} --handler {handler_for_failed_step(from_step)}"
+                ),
             )
         if action == "design_changed":
             raise IssuesmithError(

@@ -325,9 +325,34 @@ def test_widen_on_an_issue_without_body_does_not_restart(forge, env, ghdag):
     _seed_exec(issue)
     andon_id = _raise(forge, env, issue, 1)
 
-    assert _ans(forge, env, andon_id, "widen:a.py") is None
+    reason = _ans(forge, env, andon_id, "widen:a.py")
 
+    assert isinstance(reason, str) and f"#{issue}" in reason and "\n" not in reason
     assert ghdag.verb("recover") == []
+
+
+def test_widen_on_a_body_without_yaml_block_names_the_issue(forge, env, ghdag):
+    issue = _issue(forge, "no metadata here\n")
+    _seed_exec(issue)
+    andon_id = _raise(forge, env, issue, 1)
+
+    reason = _ans(forge, env, andon_id, "widen:a.py")
+
+    assert isinstance(reason, str) and f"#{issue}" in reason and "\n" not in reason
+    assert ghdag.verb("recover") == []
+
+
+def test_widen_with_failing_restart_is_a_one_line_reason(forge, env, ghdag):
+    body = "```yaml\nbase_branch: main\nallow_paths:\n  - a.py\n```\n"
+    issue = _issue(forge, body)
+    _seed_exec(issue)
+    ghdag.rc = 3
+    andon_id = _raise(forge, env, issue, 1)
+
+    reason = _ans(forge, env, andon_id, "widen:b.py")
+
+    assert isinstance(reason, str) and f"#{issue}" in reason and STEP in reason
+    assert "\n" not in reason
 
 
 def test_answer_records_the_job_that_answered(forge, env, ghdag):

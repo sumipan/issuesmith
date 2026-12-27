@@ -301,6 +301,62 @@ def test_start_marks_phase_running_and_clears_andon_labels(env):
     assert not any(x.startswith("issuesmith:andon") for x in labels)
 
 
+def _raise_decision(issue: int, step: str = "a1"):
+    from issuesmith.andon import AndonRecord, raise_andon
+
+    andon = AndonRecord(
+        id=f"issuesmith:{issue}:{step}:0", kind="decision", issue=issue, step=step,
+        summary="needs a call", options=["approve", "reject"],
+    )
+    raise_andon(get_forge(), andon)
+    return andon
+
+
+def test_start_keeps_the_label_of_an_unanswered_andon(env):
+    from issuesmith.andon import answer, list_open
+
+    issue = env.issue("issuesmith:alpha-ready")
+    andon = _raise_decision(issue)
+    assert "issuesmith:andon-decision" in env.labels(issue)
+
+    DevelopLineHooks().on_task_start("u1", env.task(issue, "a1"))
+
+    labels = env.labels(issue)
+    assert "issuesmith:andon-decision" in labels
+    assert "issuesmith:alpha-running" in labels
+    assert [a.id for a in list_open(get_forge())] == [andon.id]
+    answer(get_forge(), andon.id, "approve", answered_by="human", metrics_path=env.root / "m.jsonl")
+
+
+def test_start_clears_the_label_of_an_answered_andon(env):
+    from issuesmith.andon import answer
+
+    issue = env.issue("issuesmith:alpha-ready")
+    andon = _raise_decision(issue)
+    answer(get_forge(), andon.id, "approve", answered_by="human", metrics_path=env.root / "m.jsonl")
+    get_forge().issue_update(issue, labels_add=["issuesmith:andon-decision"])
+
+    DevelopLineHooks().on_task_start("u1", env.task(issue, "a1"))
+
+    assert not any(x.startswith("issuesmith:andon") for x in env.labels(issue))
+
+
+def test_start_keeps_andon_label_when_comments_cannot_be_read(env, monkeypatch):
+    issue = env.issue("issuesmith:alpha-ready", "issuesmith:andon-decision")
+    forge = get_forge()
+
+    def boom(*_a, **_k):
+        raise RuntimeError("no comments")
+
+    monkeypatch.setattr(type(forge), "get_issue_comments", boom)
+
+    DevelopLineHooks().on_task_start("u1", env.task(issue, "a1"))
+
+    labels = env.labels(issue)
+    assert "issuesmith:andon-decision" in labels
+    assert "issuesmith:alpha-running" in labels
+
+
 def test_start_of_an_unknown_step_changes_no_phase_label(env):
     issue = env.issue("issuesmith:alpha-ready")
 

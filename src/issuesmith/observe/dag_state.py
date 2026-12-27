@@ -38,6 +38,7 @@ class DagState:
     failed_uuid: str = ""
     failed_result_path: str = ""
     blocked: bool = False
+    step_running: bool = False
 
 
 def load_dag_states(
@@ -152,10 +153,15 @@ def _compute_dag_state(
             step_results[uuid] = "failed"
 
     blocked = not _any_step_can_run(rows, has_running_marker, done_outcomes)
+    step_running = any(
+        has_running_marker.get(str(r.get("uuid", ""))) and done_outcomes.get(str(r.get("uuid", ""))) is None
+        for r in rows
+        if r.get("uuid")
+    )
 
     # Check if any step is running
     if any(s == "running" for s in step_results.values()):
-        return DagState(issue=issue, key=key, status="running", blocked=blocked)
+        return DagState(issue=issue, key=key, status="running", blocked=blocked, step_running=step_running)
 
     # Find first failed step (by order in rows)
     first_failed_uuid: str | None = None
@@ -192,7 +198,7 @@ def _compute_dag_state(
     # Priority order: running (handled above), then pending with runnable deps, then failed,
     # then pending (with unmet deps), then succeeded
     if has_runnable_pending:
-        return DagState(issue=issue, key=key, status="pending", blocked=blocked)
+        return DagState(issue=issue, key=key, status="pending", blocked=blocked, step_running=step_running)
 
     if first_failed_uuid is not None:
         return DagState(
@@ -205,7 +211,7 @@ def _compute_dag_state(
         )
 
     if has_any_pending:
-        return DagState(issue=issue, key=key, status="pending", blocked=blocked)
+        return DagState(issue=issue, key=key, status="pending", blocked=blocked, step_running=step_running)
 
     return DagState(issue=issue, key=key, status="succeeded")
 

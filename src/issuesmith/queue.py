@@ -903,6 +903,19 @@ def _issue_dag_live(issue_number: int) -> bool:
     return True
 
 
+def _issue_step_running(issue_number: int) -> bool:
+    """True when a step process of the issue's current DAG is running (marker without done)."""
+    from issuesmith.observe.dag_state import load_dag_states
+
+    try:
+        dag_states = load_dag_states(_setting("EXEC_PATH"), _setting("DONE_DIR"), _setting("DONE_DIR").parent / "running")
+    except Exception as exc:  # noqa: BLE001 — re-checked on the next tick
+        logger.warning("could not load DAG states for #%s (%s); keeping it in_flight", issue_number, exc)
+        return True
+    state = dag_states.get(issue_number)
+    return state is not None and state.step_running
+
+
 def _in_flight_finished_state(
     issue: dict[str, Any], snap: QueueSnapshot, *, issue_num: int
 ) -> str:
@@ -910,11 +923,13 @@ def _in_flight_finished_state(
 
     ``"active"``: open and its progress is not finished. Otherwise the Issue is
     finished (closed, or a terminal label) and is ``"live"`` while its DAG may
-    still run a step, ``"stale"`` once it cannot.
+    still run a step, ``"stale"`` once it cannot. A closed Issue is ``"live"``
+    only while a step process is running.
     """
-    if issue_outcome(issue) == "open":
-        if not _progress_from_issue(issue, snap, issue_num=issue_num).finished():
-            return "active"
+    if issue_outcome(issue) != "open":
+        return "live" if _issue_step_running(issue_num) else "stale"
+    if not _progress_from_issue(issue, snap, issue_num=issue_num).finished():
+        return "active"
     return "live" if _issue_dag_live(issue_num) else "stale"
 
 

@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A step start keeps the label of an andon that has no answer yet, so a restarted step no longer hides it from `andon list`, `andon answer` and `andon diagnose`. A failed `widen:<files>` answer now exits with `error[FAILED]` and a hint instead of printing `answered`. A closed Issue leaves `in_flight` unless a step process is running, and `queue doctor` reports it as stale. An `andon answer` that exited 1 without output could not be traced from the code and is not changed.
 - `QueueStore.lock()` and `dispatch_lock()` raise `ConfigError` (`CONFIG_ERROR`) when a queue path from the config resolves inside the installed package, instead of writing queue files there. Paths passed explicitly are not checked. The test suite no longer writes queue files into the source tree.
 - The `then` phase is no longer started by the runner hook with `ghdag trigger`. The hook adds a `queue-chain` request, and the next phase starts on the next queue tick, only when the queue runs, and waits for `allow_paths` conflicts like any other request.
 - `github_api_status` emits `GitHubApiLowEvent` on every call while the allowance is low; `GitHubApiRecoveredEvent` is still emitted once.

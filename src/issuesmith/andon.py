@@ -1032,6 +1032,11 @@ class _OpenEntry:
     notes: dict[str, str] = field(default_factory=dict)
 
 
+def open_andon_kinds(comments: list[dict]) -> frozenset[str]:
+    """Kinds of the andons on an Issue that have no answer yet."""
+    return frozenset(e.andon.kind for e in _fold_open_entries(comments))
+
+
 def _fold_open_entries(comments: list[dict]) -> list[_OpenEntry]:
     entries: list[_OpenEntry] = []
     for comment_index, comment in enumerate(comments):
@@ -1321,8 +1326,8 @@ def _call_resume_hook(
     - design_changed: rebuild_from_p0() (delete worktree and branch, resume from prepare)
     - other actions: no-op
 
-    Returns a one-line failure reason when resume / resume_from_* / redesign /
-    design_changed fails, else None.
+    Returns a one-line failure reason when resume / resume_from_* / widen: /
+    redesign / design_changed fails, else None.
     """
     try:
         parts = andon_id.split(":")
@@ -1366,8 +1371,9 @@ def _call_resume_hook(
     if action.startswith("widen:"):
         files_str = action[len("widen:"):]
         new_files = [f.strip() for f in files_str.split(",") if f.strip()]
-        _handle_widen_action(client, issue_num, _widen_resume_step(step, andon), new_files)
-        return None
+        return _handle_widen_action(
+            client, issue_num, _widen_resume_step(step, andon), new_files
+        )
 
     if action == "redesign":
         origin = failed_step(andon) if andon is not None else None
@@ -1390,16 +1396,19 @@ def _handle_widen_action(
     issue_num: int,
     step: str,
     new_files: list[str],
-) -> None:
-    """Update allow_paths in issue body with new_files and call resume()."""
+) -> str | None:
+    """Update allow_paths in issue body with new_files and call resume().
+
+    Returns None when the body was updated and resume returned 0, else a one-line reason.
+    """
     try:
         data = client.issue_get(issue_num, fields=["body"])
         body = str(data.get("body") or "") if isinstance(data, dict) else ""
-    except Exception:
-        return
+    except Exception as exc:
+        return f"widen for #{issue_num}: could not read the Issue body ({type(exc).__name__}: {exc})"
 
     if not body:
-        return
+        return f"widen for #{issue_num}: the Issue body is empty"
 
     from issuesmith.body_editor import replace_allow_paths
     from issuesmith.config import get_config
@@ -1443,17 +1452,17 @@ def _handle_widen_action(
                 issue_num,
                 exc,
             )
-        return
+        return f"widen for #{issue_num}: no yaml metadata block in the Issue body"
 
     # Update issue body
     try:
         client.issue_update(issue_num, body=new_body)
-    except Exception:
-        return
+    except Exception as exc:
+        return f"widen for #{issue_num}: could not update the Issue body ({type(exc).__name__}: {exc})"
 
     # Call resume
     try:
-        resume(issue_num, from_step=step)
+        rc = resume(issue_num, from_step=step)
     except Exception as exc:
         logger.warning(
             "widen: resume of issue #%s from step %s failed (%s)",
@@ -1461,6 +1470,10 @@ def _handle_widen_action(
             step,
             exc,
         )
+        return _resume_hook_failure_message(step, issue_num, exc)
+    if rc != 0:
+        return _resume_hook_rc_failure_message(step, issue_num, rc)
+    return None
 
 
 def _default_metrics_path() -> Path:
@@ -2077,6 +2090,7 @@ __all__ = [
     "list_open",
     "list_open_records",
     "note",
+    "open_andon_kinds",
     "plan_auto_answers",
     "premise_confirmed",
     "raise_andon",

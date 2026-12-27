@@ -86,14 +86,14 @@ def test_widen_handlers_log_warning(monkeypatch, caplog):
 
     monkeypatch.setattr("issuesmith.body_editor.replace_allow_paths", lambda *a, **k: None)
     bad = NS(issue_get=lambda *a, **k: {"body": "```yaml\n: [\n```"}, issue_comment=lambda *a, **k: None)
-    _log_at(caplog, "issuesmith.andon", logging.WARNING, _handle_widen_action, bad, 9, "step", ["f"], expect=None, needle="allow_paths yaml")
+    _log_at(caplog, "issuesmith.andon", logging.WARNING, _handle_widen_action, bad, 9, "step", ["f"], expect="widen for #9: no yaml metadata block in the Issue body", needle="allow_paths yaml")
     body = "```yaml\nallow_paths: []\n```"
-    _log_at(caplog, "issuesmith.andon", logging.WARNING, _handle_widen_action, NS(issue_get=lambda *a, **k: {"body": body}, issue_comment=_raise), 9, "step", ["f"], expect=None)
+    _log_at(caplog, "issuesmith.andon", logging.WARNING, _handle_widen_action, NS(issue_get=lambda *a, **k: {"body": body}, issue_comment=_raise), 9, "step", ["f"], expect="widen for #9: no yaml metadata block in the Issue body")
     monkeypatch.setattr("issuesmith.body_editor.replace_allow_paths", lambda b, p: b + "\n")
     monkeypatch.setattr("issuesmith.andon.resume", _raise)
     caplog.clear()
     c = NS(issue_get=lambda *a, **k: {"body": body}, issue_update=lambda *a, **k: None, issue_comment=lambda *a, **k: None)
-    _log_at(caplog, "issuesmith.andon", logging.WARNING, _handle_widen_action, c, 9, "prepare", ["f"], expect=None, needle="resume")
+    _log_at(caplog, "issuesmith.andon", logging.WARNING, _handle_widen_action, c, 9, "prepare", ["f"], expect="resume from prepare for #9 raised RuntimeError: boom", needle="resume")
     assert "prepare" in caplog.records[-1].message
 
 
