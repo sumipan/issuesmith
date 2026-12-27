@@ -12,7 +12,7 @@ from typing import Any, Sequence
 from ghdag import GhdagError
 
 from issuesmith import env as env_vars
-from issuesmith.cli_errors import ContractParser, ERROR_EXIT, fail, unknown_command_hint
+from issuesmith.cli_errors import ERROR_EXIT, ContractParser, fail, unknown_command_hint
 from issuesmith.errors import IssuesmithError
 
 _READ_ONLY_COMMANDS = frozenset(
