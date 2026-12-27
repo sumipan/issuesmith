@@ -1194,6 +1194,35 @@ def _completed_phase_request(
     return None
 
 
+def _chain_priority(
+    store: QueueStore, snap: QueueSnapshot, issue: int, completed_phase: str
+) -> tuple[str, list[str]]:
+    """Priority and ``requested_by`` a chained request inherits from the finished phase."""
+    prior = _completed_phase_request(snap, issue, completed_phase)
+    eff = store.effective_request(snap, prior.request_id) if prior is not None else None
+    priority = eff.priority if eff is not None else "normal"
+    requested_by = (
+        [f"queue-chain:{prior.request_id}"] if prior is not None else ["queue-chain"]
+    )
+    return priority, requested_by
+
+
+def enqueue_then_phase(
+    store: QueueStore, *, issue: int, finished_phase: str, next_phase: str, run_key: str
+) -> EnqueueResult:
+    """Request ``next_phase`` after ``finished_phase`` succeeded; one request per ``run_key``."""
+    priority, requested_by = _chain_priority(store, store.snapshot(), issue, finished_phase)
+    return store.enqueue(
+        issue=issue,
+        phase=next_phase,
+        source=_QUEUE_CHAIN_SOURCE,
+        actor_kind="automation",
+        priority=priority,
+        requested_by=requested_by,
+        seed_key=f"queue-chain:{issue}:{next_phase}:{run_key}",
+    )
+
+
 def _try_enqueue_queue_chain(
     store: QueueStore,
     entry: dict[str, Any],
@@ -1226,14 +1255,7 @@ def _try_enqueue_queue_chain(
         snap, issue_num, next_p
     ):
         return None
-    prior = _completed_phase_request(snap, issue_num, completed_phase)
-    eff = store.effective_request(snap, prior.request_id) if prior is not None else None
-    priority = eff.priority if eff is not None else "normal"
-    requested_by = (
-        [f"queue-chain:{prior.request_id}"]
-        if prior is not None
-        else ["queue-chain"]
-    )
+    priority, requested_by = _chain_priority(store, snap, issue_num, completed_phase)
     return store.enqueue(
         issue=issue_num,
         phase=next_p,
@@ -2122,7 +2144,13 @@ def _plan_with_window(
             entries.append(_plan_wait_entry(req, "engine_paused", detail, engine))
             continue
 
-        if engine is not None and counts.get(engine, 0) >= concurrency.limit(engine):
+        own_slots = 0
+        if engine is not None:
+            own_slots = in_flight_by_engine(
+                [e for e in snap.in_flight if e.get("issue") == req.issue],
+                role_engine_map=role_map,
+            ).get(engine, 0)
+        if engine is not None and counts.get(engine, 0) - own_slots >= concurrency.limit(engine):
             detail = f"engine slot full ({engine})"
             entries.append(_plan_wait_entry(req, "slot_full", detail, engine))
             continue
@@ -3480,6 +3508,7 @@ __all__ = [
     "audit_payload",
     "dequeue_payload",
     "doctor_payload",
+    "enqueue_then_phase",
     "enqueue_payload",
     "handler_for_failed_step",
     "infer_redispatch_phase",

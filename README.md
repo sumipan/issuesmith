@@ -154,7 +154,7 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `writes_files` | `true` | Whether the phase writes files |
 | `advance_when` | `[]` | Predicates from `PRECONDITION_REGISTRY` or `module.path:attr` references |
 | `steps` | `[]` | Step ids in run order; empty means `[entry_step]`. A step may belong to one phase only |
-| `then` | (unset) | Phase started for the Issue when this phase finishes successfully, if the Issue passes that phase's `preconditions`, `excludes` and `advance_when`; otherwise the phase ends with `-done`. Must name another declared phase |
+| `then` | (unset) | Phase requested from the queue for the Issue when this phase finishes successfully, if the Issue passes that phase's `preconditions`, `excludes` and `advance_when`; the queue starts it on a later queue tick with the usual checks (capacity, blocks, `allow_paths` conflicts), and only while the queue runs. Otherwise the phase ends with `-done`. Must name another declared phase |
 
 #### `steps.<id>` fields
 | Field | Default | Description |

@@ -538,3 +538,23 @@ def test_enqueue_command_parks_request_with_open_dependency(env, capsys):
     assert out["waiting_deps"] is True
     assert out["request_id"] not in snap.active_order
     assert [e.request_id for e in snap.waiting_deps] == [out["request_id"]]
+
+
+def test_hook_request_and_tick_chain_for_same_run_give_one_request(env):
+    issue = make_issue(env)
+    queue_mod.enqueue_then_phase(
+        env.store, issue=issue, finished_phase=env.design, next_phase=env.phase, run_key="run-1"
+    )
+    entry = {"issue": issue, "role": "design", "phase": env.design}
+    done = f"{env.cfg.label_namespace}:{env.design}-done"
+    env.forge.issue_update(issue, labels_add=[done])
+    data = env.forge.issue_get(issue, fields=["state", "labels", "body", "number"])
+
+    attempt = queue_mod._try_enqueue_queue_chain(
+        env.store, entry, env.store.snapshot(), data, None
+    )
+
+    assert attempt is None
+    snap = env.store.snapshot()
+    chained = [snap.requests[r] for r in snap.active_order if snap.requests[r].issue == issue]
+    assert [(r.phase, r.source) for r in chained] == [(env.phase, "queue-chain")]

@@ -1,12 +1,12 @@
 """Task events handled by ``DevelopLineHooks`` and the failure comment it posts.
 
-Covered: the failure comment and its recovery advice, the ``then`` phase started when a
-phase finishes (once per run of the previous phase), the running label on start, the
-andon after the final rejection, pre-existing failure records, and that no hook raises.
+Covered: the failure comment and its recovery advice, the ``then`` phase requested from
+the queue when a phase finishes (once per run of the previous phase), the running label on
+start, the andon after the final rejection, pre-existing failure records, and that no hook
+raises.
 
-Only process boundaries are faked: the forge is the local one under ``tmp_path`` and the
-``ghdag trigger`` subprocess is replaced by a function that appends the record to the
-``--exec-jsonl`` path in its argv. No engine runs.
+Only the forge is local (under ``tmp_path``); the queue is the real file queue of the test
+config. No engine runs and nothing is triggered.
 """
 
 from __future__ import annotations
@@ -65,7 +65,6 @@ class Env:
     def __init__(self, root: Path, config_path: Path) -> None:
         self.root = root
         self.config_path = config_path
-        self.trigger_argv: list[list[str]] = []
 
     @property
     def cfg(self):
@@ -111,29 +110,6 @@ class Env:
         )
 
 
-def _fake_trigger(env: Env):
-    real_run = subprocess.run
-
-    def run(argv, *args, **kwargs):
-        if list(argv[1:4]) != ["-m", "ghdag", "trigger"]:
-            return real_run(argv, *args, **kwargs)
-        env.trigger_argv.append(list(argv))
-        issue = argv[4]
-        handler = argv[argv.index("--handler") + 1]
-        workflow = argv[argv.index("--workflow") + 1]
-        path = Path(argv[argv.index("--exec-jsonl") + 1])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        prefix = f"{workflow}:{handler}:{issue}"
-        existing = path.read_text().splitlines() if path.is_file() else []
-        taken = sum(1 for x in existing if json.loads(x)["idempotency_key"].startswith(prefix))
-        key = prefix if taken == 0 else f"{prefix}:{taken}"
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"idempotency_key": key}) + "\n")
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    return run
-
-
 @pytest.fixture
 def env(tmp_path, tmp_config, monkeypatch):
     data = yaml.safe_load(tmp_config.read_text())
@@ -162,7 +138,6 @@ def env(tmp_path, tmp_config, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     reset_config_cache()
     e = Env(tmp_path, tmp_config)
-    monkeypatch.setattr(hooks_mod.subprocess, "run", _fake_trigger(e))
     return e
 
 
@@ -181,8 +156,19 @@ def _fail(env: Env, issue: int, step: str = "a1", *, rc: int = 3, stderr: str = 
     )
 
 
-def _succeed(env: Env, issue: int, step: str, **kw) -> None:
-    DevelopLineHooks().on_task_success("u1", env.task(issue, step, **kw), _metrics())
+def _succeed(env: Env, issue: int, step: str, *, uuid: str = "u1", **kw) -> None:
+    DevelopLineHooks().on_task_success(uuid, env.task(issue, step, **kw), _metrics())
+
+
+def _active_requests(issue: int, phase: str):
+    from issuesmith.queue_store import QueueStore
+
+    store = QueueStore()
+    snap = store.snapshot()
+    return [
+        r for r in (store.effective_request(snap, rid) for rid in snap.active_order)
+        if r is not None and r.issue == issue and r.phase == phase
+    ]
 
 
 def _park(env: Env, issue: int, phase: str) -> None:
@@ -326,28 +312,24 @@ def test_start_of_an_unknown_step_changes_no_phase_label(env):
 # --- then phase --------------------------------------------------------------
 
 
-def test_last_step_starts_then_phase_and_moves_labels(env):
+def test_last_step_requests_then_phase_and_marks_done(env):
     issue = env.issue("issuesmith:alpha-running")
 
     _succeed(env, issue, "a2")
 
-    assert env.exec_keys() == [f"issuesmith:beta:{issue}"]
-    assert "--redispatch" not in env.trigger_argv[0]
-    assert "--handler" in env.trigger_argv[0]
-    assert env.trigger_argv[0][env.trigger_argv[0].index("--handler") + 1] == "beta"
+    (req,) = _active_requests(issue, "beta")
+    assert req.source == "queue-chain"
     labels = env.labels(issue)
-    # The label projection keeps one phase-axis label: the later phase wins.
-    assert "issuesmith:beta-running" in labels
-    assert not labels & {"issuesmith:alpha-running", "issuesmith:alpha-done"}
+    assert "issuesmith:alpha-done" in labels
+    assert not labels & {"issuesmith:beta-running", "issuesmith:beta-ready"}
 
 
-def test_step_that_is_not_the_last_starts_nothing(env):
+def test_step_that_is_not_the_last_requests_nothing(env):
     issue = env.issue("issuesmith:alpha-running")
 
     _succeed(env, issue, "a1")
 
-    assert env.exec_records() == []
-    assert env.trigger_argv == []
+    assert _active_requests(issue, "beta") == []
     assert env.labels(issue) == {"issuesmith:alpha-running"}
 
 
@@ -356,74 +338,58 @@ def test_then_phase_not_admitting_the_issue_only_marks_phase_done(env):
 
     _succeed(env, issue, "a2")
 
-    assert env.exec_records() == []
+    assert _active_requests(issue, "beta") == []
     labels = env.labels(issue)
     assert "issuesmith:beta-running" not in labels
     assert "issuesmith:beta-ready" in labels
 
 
-def test_then_phase_after_a_newer_previous_run_is_redispatched(env):
+def test_same_task_uuid_twice_leaves_one_request(env):
     issue = env.issue("issuesmith:alpha-running")
-    env.write_exec(f"issuesmith:alpha:{issue}", f"issuesmith:beta:{issue}",
-                   f"issuesmith:alpha:{issue}:1")
 
     _succeed(env, issue, "a2")
+    _succeed(env, issue, "a2")
 
-    assert env.exec_keys()[-1] == f"issuesmith:beta:{issue}:1"
-    argv = env.trigger_argv[0]
-    assert "--redispatch" in argv
-    assert argv[argv.index("--reason") + 1] == "then after alpha"
-    assert "issuesmith:beta-running" in env.labels(issue)
+    assert len(_active_requests(issue, "beta")) == 1
 
 
-def test_then_generation_skips_a_broken_exec_line_and_warns_once(env, caplog):
+def test_new_task_uuid_after_completed_request_adds_second_request(env):
+    from issuesmith.queue_store import QueueStore
+
     issue = env.issue("issuesmith:alpha-running")
-    env.write_exec(f"issuesmith:alpha:{issue}", f"issuesmith:beta:{issue}")
-    with env.cfg.paths.exec_jsonl.open("a", encoding="utf-8") as fh:
-        fh.write("{not json\n")
-    env.write_exec(f"issuesmith:alpha:{issue}:1")
+    _succeed(env, issue, "a2")
+    (first,) = _active_requests(issue, "beta")
+    store = QueueStore()
+    store.complete(first.request_id, outcome="dispatched")
+    assert _active_requests(issue, "beta") == []
+
+    get_forge().issue_update(
+        issue, labels_remove=["issuesmith:alpha-done"], labels_add=["issuesmith:alpha-running"]
+    )
+    _succeed(env, issue, "a2", uuid="u2")
+
+    (second,) = _active_requests(issue, "beta")
+    assert second.request_id != first.request_id
+
+
+def test_enqueue_failure_warns_and_still_marks_phase_done(env, monkeypatch, caplog):
+    import issuesmith.queue as queue_mod
+
+    issue = env.issue("issuesmith:alpha-running")
+
+    def boom(*a, **k):
+        raise RuntimeError("queue locked")
+
+    monkeypatch.setattr(queue_mod, "enqueue_then_phase", boom)
 
     with caplog.at_level(logging.WARNING):
         _succeed(env, issue, "a2")
 
-    argv = env.trigger_argv[0]
-    assert "--redispatch" in argv
-    assert argv[argv.index("--reason") + 1] == "then after alpha"
-    warnings = [
-        r for r in caplog.records
-        if r.levelno == logging.WARNING and "skipped 1 broken line" in r.getMessage()
-    ]
-    assert len(warnings) == 1
-
-
-def test_then_phase_already_started_for_this_run_is_not_started_again(env):
-    issue = env.issue("issuesmith:alpha-running")
-    other = issue + 100
-    env.write_exec(f"issuesmith:alpha:{issue}", f"issuesmith:beta:{issue}",
-                   f"issuesmith:alpha:{other}")
-    before = env.exec_keys()
-
-    _succeed(env, issue, "a2")
-
-    assert env.exec_keys() == before
-    assert env.trigger_argv == []
-    labels = env.labels(issue)
-    assert "issuesmith:alpha-done" in labels
-    assert "issuesmith:beta-running" not in labels
-
-
-def test_failing_trigger_leaves_phase_done_without_then_running(env, monkeypatch):
-    issue = env.issue("issuesmith:alpha-running")
-    monkeypatch.setattr(
-        hooks_mod.subprocess, "run",
-        lambda argv, *a, **k: subprocess.CompletedProcess(argv, 2, "", "no workflow"),
+    assert any(
+        f"[develop_hooks] then: could not enqueue beta for #{issue}" in r.getMessage()
+        for r in caplog.records
     )
-
-    _succeed(env, issue, "a2")
-
-    assert env.exec_records() == []
     assert "issuesmith:alpha-done" in env.labels(issue)
-    assert "issuesmith:beta-running" not in env.labels(issue)
 
 
 # --- andon after the final rejection ----------------------------------------

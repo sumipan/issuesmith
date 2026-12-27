@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 from collections.abc import Collection
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ghdag.dag import AuditHooks
-from ghdag.io import read_jsonl
 
 from issuesmith.config import IssuesmithConfig, PhaseConfig, get_config
 from issuesmith.forge import get_forge
-from issuesmith.ghdag_trigger import ghdag_trigger_command
 from issuesmith.observe.jsonl import parse_exec_key
 from issuesmith.task_failure import COMMENT_MARKER, format_record
 
@@ -27,7 +24,6 @@ logger = logging.getLogger(__name__)
 _FENCE = "`" * 3
 _STDERR_TAIL_CHARS = 1500
 _STDERR_TAIL_LINES = 30
-_DISPATCH_TIMEOUT_SEC = 300
 _RECOVERY_TIMEOUT = (
     "RECOVERY: the step hit the task time limit; split the work or reuse the "
     "existing worktree branch before re-running"
@@ -136,74 +132,6 @@ def _then_phase(cfg: IssuesmithConfig, issue: int, phase_name: str) -> PhaseConf
         logger.warning("%s", f"[develop_hooks] then: {then} admission failed for #{issue}: {exc}")
         return None
     return nxt if ok else None
-
-
-def _then_generation(cfg: IssuesmithConfig, issue: int, phase: PhaseConfig) -> str:
-    """``first``, ``started`` or ``new`` for ``phase``'s handler against the previous phase's runs.
-
-    ``first``: no record for the handler yet. ``started``: the handler already has a record
-    after the latest run of the phase whose ``then`` is ``phase``. ``new``: the handler's
-    records all predate that run, so a new generation is due.
-    """
-    workflow = cfg.workflow_name()
-    prev_handlers = {p.handler for p in cfg.phases if p.then == phase.name and p.handler}
-    last_prev = -1
-    last_then = -1
-    path = cfg.paths.exec_jsonl
-    records: list[dict] = []
-    try:
-        records, _skipped = read_jsonl(path)
-    except OSError as exc:
-        logger.warning("%s", f"[develop_hooks] then: exec.jsonl read failed: {exc}")
-    for index, record in enumerate(records):
-        key = record.get("idempotency_key")
-        parsed = parse_line_key(key, {workflow})
-        if parsed is None or parsed[1] != issue:
-            continue
-        if parsed[0] == phase.handler:
-            last_then = index
-        elif parsed[0] in prev_handlers:
-            last_prev = index
-    if last_then < 0:
-        return "first"
-    if last_then > last_prev:
-        return "started"
-    return "new"
-
-
-def _dispatch_phase(cfg: IssuesmithConfig, issue: int, phase: PhaseConfig) -> bool:
-    """Append ``phase``'s handler to exec.jsonl via ``ghdag trigger``; True on success.
-
-    Starts a new generation once per run of the previous phase; False when the handler
-    already started for the latest run.
-    """
-    generation = _then_generation(cfg, issue, phase)
-    if generation == "started":
-        return False
-    prev = next((p.name for p in cfg.phases if p.then == phase.name), "")
-    argv, cwd = ghdag_trigger_command(
-        cfg,
-        issue,
-        phase.handler,
-        redispatch_reason=f"then after {prev}" if generation == "new" else None,
-    )
-    try:
-        proc = subprocess.run(
-            argv,
-            cwd=cwd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=_DISPATCH_TIMEOUT_SEC,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        detail = str(exc)
-    else:
-        if proc.returncode == 0:
-            return True
-        detail = _stderr_tail(proc.stderr or proc.stdout)
-    logger.warning("%s", f"[develop_hooks] then: could not start {phase.name} for #{issue}: {detail}")
-    return False
 
 
 def _failure_is_retried(cfg: IssuesmithConfig, uuid: str) -> bool:
@@ -424,17 +352,23 @@ class DevelopLineHooks(AuditHooks):
             if phase is None:
                 return
             nxt = _then_phase(cfg, issue, phase)
-            if nxt is not None and _dispatch_phase(cfg, issue, nxt):
-                started = nxt.name
-                project_issue(
-                    get_forge(),
-                    issue,
-                    lambda st: replace(
-                        st, phases={**st.phases, phase: "done", started: "running"}
-                    ),
-                    config=cfg,
-                )
-                return
+            if nxt is not None:
+                try:
+                    from issuesmith.queue import enqueue_then_phase
+                    from issuesmith.queue_store import QueueStore
+
+                    enqueue_then_phase(
+                        QueueStore(),
+                        issue=issue,
+                        finished_phase=phase,
+                        next_phase=nxt.name,
+                        run_key=uuid,
+                    )
+                except Exception as exc:  # noqa: BLE001 — runner must not crash on queue errors
+                    logger.warning(
+                        "%s",
+                        f"[develop_hooks] then: could not enqueue {nxt.name} for #{issue}: {exc}",
+                    )
             project_issue(
                 get_forge(),
                 issue,

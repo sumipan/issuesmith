@@ -100,24 +100,14 @@ def _plan(cfg):
     )
 
 
-def _then_phase(cfg):
-    for q in cfg.phases:
-        if q.then:
-            return next(p for p in cfg.phases if p.name == q.then)
-    pytest.skip("bundled config has no then-phase")
-
-
-def _run_all(cfg, monkeypatch, rec, gen="new"):
+def _run_all(cfg, monkeypatch, rec):
     import issuesmith.andon as andon
     import issuesmith.diagnose as diagnose
-    import issuesmith.lines.develop.hooks as hooks
     import issuesmith.queue as queue
 
     monkeypatch.setattr(subprocess, "run", rec)
-    monkeypatch.setattr(hooks, "_then_generation", lambda *a, **k: gen)
     out = {}
     out["andon"] = andon._ghdag_redispatch(cfg, 7, "h", "r")
-    out["hooks"] = hooks._dispatch_phase(cfg, 7, _then_phase(cfg))
     out["queue"] = queue._trigger_ghdag_redispatch(7, "h", "r")
     out["diagnose"] = diagnose.apply_diagnose_plan(
         _Client(), _plan(cfg), exec_jsonl=cfg.paths.exec_jsonl
@@ -125,11 +115,10 @@ def _run_all(cfg, monkeypatch, rec, gen="new"):
     return out
 
 
-@pytest.mark.parametrize("gen", ["new", "first"])
-def test_parity_from_non_root_cwd(cfg, monkeypatch, gen):
+def test_parity_from_non_root_cwd(cfg, monkeypatch):
     rec = _Recorder()
-    _run_all(cfg, monkeypatch, rec, gen)
-    assert len(rec.calls) == 4
+    _run_all(cfg, monkeypatch, rec)
+    assert len(rec.calls) == 3
     for argv, kw in rec.calls:
         assert argv[:4] == [sys.executable, "-m", "ghdag", "trigger"]
         assert "--workflows-dir" in argv
@@ -144,30 +133,15 @@ def test_parity_from_non_root_cwd(cfg, monkeypatch, gen):
         assert [x for i, x in enumerate(h) if i != 6] == [
             x for i, x in enumerate(heads[0]) if i != 6
         ]
-    hooks_argv, hooks_kw = rec.calls[1]
-    assert hooks_kw["timeout"] > 0
-    assert ("--redispatch" in hooks_argv) == (gen == "new")
-
-
-def test_hooks_started_skips_subprocess(cfg, monkeypatch):
-    import issuesmith.lines.develop.hooks as hooks
-
-    rec = _Recorder()
-    monkeypatch.setattr(subprocess, "run", rec)
-    monkeypatch.setattr(hooks, "_then_generation", lambda *a, **k: "started")
-    assert hooks._dispatch_phase(cfg, 7, _then_phase(cfg)) is False
-    assert rec.calls == []
 
 
 def test_failure_handling(cfg, monkeypatch, caplog, capsys):
     import issuesmith.andon as andon
     import issuesmith.diagnose as diagnose
-    import issuesmith.lines.develop.hooks as hooks
     import issuesmith.queue as queue
 
     rec = _Recorder(rc=3, stderr="boom")
     monkeypatch.setattr(subprocess, "run", rec)
-    monkeypatch.setattr(hooks, "_then_generation", lambda *a, **k: "new")
     with caplog.at_level(logging.WARNING):
         assert andon._ghdag_redispatch(cfg, 7, "h", "r") == 3
     msgs = [r for r in caplog.records if "ghdag redispatch failed" in r.getMessage()]
@@ -175,12 +149,6 @@ def test_failure_handling(cfg, monkeypatch, caplog, capsys):
     capsys.readouterr()
     assert queue._trigger_ghdag_redispatch(7, "h", "r") == 3
     assert "[issuesmith-queue] ghdag redispatch failed" in capsys.readouterr().err
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        assert hooks._dispatch_phase(cfg, 7, _then_phase(cfg)) is False
-    assert any(
-        "[develop_hooks] then: could not start" in r.getMessage() for r in caplog.records
-    )
     plan = diagnose.apply_diagnose_plan(_Client(), _plan(cfg), exec_jsonl=cfg.paths.exec_jsonl)
     (fail,) = plan.failures
     assert fail["operation"] == "trigger"
@@ -191,13 +159,8 @@ def test_failure_handling(cfg, monkeypatch, caplog, capsys):
 
 def test_oserror_handling(cfg, monkeypatch, caplog):
     import issuesmith.diagnose as diagnose
-    import issuesmith.lines.develop.hooks as hooks
 
     monkeypatch.setattr(subprocess, "run", _Recorder(exc=OSError("nope")))
-    monkeypatch.setattr(hooks, "_then_generation", lambda *a, **k: "new")
-    with caplog.at_level(logging.WARNING):
-        assert hooks._dispatch_phase(cfg, 7, _then_phase(cfg)) is False
-    assert any("could not start" in r.getMessage() for r in caplog.records)
     plan = diagnose.apply_diagnose_plan(_Client(), _plan(cfg), exec_jsonl=cfg.paths.exec_jsonl)
     (fail,) = plan.failures
     assert fail["operation"] == "trigger" and fail["error"] == "nope"

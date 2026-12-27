@@ -192,3 +192,66 @@ def test_open_pull_request_of_closed_issue_does_not_occupy(env):
 
     assert result.dispatched is True
     assert in_flight_issues(env) == [waiter]
+
+
+# then phase requested from the queue
+
+
+def chain(env, issue, run_key="run-1") -> str:
+    result = queue_mod.enqueue_then_phase(
+        env.store, issue=issue, finished_phase="design", next_phase=env.phase, run_key=run_key
+    )
+    return result.request_id
+
+
+def test_chain_request_waits_for_in_flight_implementation_of_overlapping_issue(env, monkeypatch):
+    monkeypatch.setattr(type(env.cfg.concurrency), "limit", lambda self, e: 5)
+    first = make_issue(env, "src/a.py")
+    second = make_issue(env, "src/*.py")
+    chain(env, first)
+    assert tick(env).dispatched is True
+    (entry,) = env.store.snapshot().in_flight
+    assert entry["issue"] == first and entry["phase"] == env.phase
+    rid = chain(env, second)
+
+    assert tick(env).dispatched is False
+
+    assert env.store.snapshot().request_meta[rid]["wait_reason"] == "allow_paths_conflict"
+    assert plan_entry_reason(env, rid) == "allow_paths_conflict"
+
+
+def plan_entry_reason(env, rid) -> str:
+    entries = queue_mod.plan(env.store, env.forge, now=env.now).entries
+    return next(e.reason for e in entries if e.request_id == rid)
+
+
+def test_chain_request_dispatches_after_conflicting_entry_is_removed(env):
+    holder = make_issue(env, "src/a.py")
+    waiter = make_issue(env, "src/*.py")
+    occupy(env, holder)
+    rid = chain(env, waiter)
+    assert plan_entry_reason(env, rid) == "allow_paths_conflict"
+
+    env.store.remove_in_flight(holder)
+    result = tick(env)
+
+    assert result.dispatched is True
+    assert in_flight_issues(env) == [waiter]
+
+
+def test_own_finished_design_entry_does_not_take_the_slot_of_its_next_phase(env, monkeypatch):
+    issue = make_issue(env, "src/a.py")
+    design = next(p.name for p in env.cfg.phases if p.role == "design")
+    engine = queue_mod._resolve_engine(env.phase)
+    env.store.add_in_flight(issue, engine, phase=design)
+    monkeypatch.setattr(type(env.cfg.concurrency), "limit", lambda self, e: 1)
+    chain(env, issue)
+
+    result = tick(env)
+
+    assert result.dispatched is True
+    (entry,) = env.store.snapshot().in_flight
+    assert entry["issue"] == issue
+    assert entry["phase"] == env.phase
+    assert tuple(entry["allow_paths"]) == ("src/a.py",)
+    assert entry["target_repo"] == env.repo
