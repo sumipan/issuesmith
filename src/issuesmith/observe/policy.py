@@ -10,8 +10,6 @@ from issuesmith.observe.events import (
     AllEnginesPausedEvent,
     ChainHaltedEvent,
     DagTerminatedEvent,
-    DispatchBlockedEvent,
-    ForgeUnavailableEvent,
     GitHubApiLowEvent,
     GitHubApiRecoveredEvent,
     IssueStallEvent,
@@ -25,7 +23,6 @@ from issuesmith.observe.events import (
     SystemicStepFailureEvent,
     TaskTimeoutEvent,
     UnstartedTaskEvent,
-    VersionSkewEvent,
 )
 from issuesmith.queue_store import QueueBlock
 
@@ -396,9 +393,6 @@ def _evaluate_one(event: ObserveEvent, config: "ObserveConfig") -> list[Action]:
             )
         ]
 
-    if isinstance(event, DispatchBlockedEvent):
-        return [WaitAction(reason=f"dispatch blocked for {event.request_id}: {event.reason}")]
-
     if isinstance(event, SystemicStepFailureEvent):
         scope = _resolve_phase_scope(event.step, config)
         return [
@@ -416,21 +410,6 @@ def _evaluate_one(event: ObserveEvent, config: "ObserveConfig") -> list[Action]:
                 summary=f"systemic step failure: {event.step} {event.failure_class}",
                 evidence=f"affected issues: {list(event.issues)}",
                 key=f"systemic:{event.step}:{event.failure_class}",
-            ),
-        ]
-
-    if isinstance(event, ForgeUnavailableEvent):
-        return [
-            HaltAction(
-                scope="all",
-                reason=f"forge unavailable: {event.consecutive} consecutive errors",
-                event_kind="forge_unavailable",
-            ),
-            AndonAction(
-                kind="broken",
-                issue=0,
-                summary=f"forge API unavailable: {event.consecutive} consecutive errors",
-                key="forge_unavailable",
             ),
         ]
 
@@ -487,16 +466,6 @@ def _evaluate_one(event: ObserveEvent, config: "ObserveConfig") -> list[Action]:
 
     if isinstance(event, AllEnginesPausedEvent):
         return [WaitAction(reason=f"all engines paused: {list(event.roles)}")]
-
-    if isinstance(event, VersionSkewEvent):
-        return [
-            AndonAction(
-                kind="decision",
-                issue=0,
-                summary=f"version skew: {event.package} pinned={event.pinned} installed={event.installed}",
-                key=f"skew:{event.package}",
-            )
-        ]
 
     return [WaitAction(reason=f"unknown event: {event.kind}")]
 

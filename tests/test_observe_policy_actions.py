@@ -13,8 +13,6 @@ from issuesmith.observe.events import (
     AllEnginesPausedEvent,
     ChainHaltedEvent,
     DagTerminatedEvent,
-    DispatchBlockedEvent,
-    ForgeUnavailableEvent,
     GitHubApiLowEvent,
     GitHubApiRecoveredEvent,
     IssueStallEvent,
@@ -28,7 +26,6 @@ from issuesmith.observe.events import (
     SystemicStepFailureEvent,
     TaskTimeoutEvent,
     UnstartedTaskEvent,
-    VersionSkewEvent,
 )
 from issuesmith.observe.policy import (
     AndonAction,
@@ -300,13 +297,13 @@ def test_main_green_resumes_main_red():
 
 
 def test_main_green_removes_only_main_red_blocks(store, sink):
-    execute(_eval(_RED, ForgeUnavailableEvent(consecutive=3)), store, [sink])
+    execute(_eval(_RED, SystemicStepFailureEvent(step="no-such-step", failure_class="f")), store, [sink])
     assert sorted(_blocks(store)) == [
-        ("all", "forge_unavailable"),
+        ("all", "systemic_step_failure"),
         ("phase:develop", "main_red"),
     ]
     execute(_eval(MainGreenEvent(sha="b" * 40)), store, [sink])
-    assert _blocks(store) == [("all", "forge_unavailable")]
+    assert _blocks(store) == [("all", "systemic_step_failure")]
 
 
 def test_resume_without_kind_clears_all_blocks(store, sink):
@@ -335,7 +332,6 @@ def test_unknown_event_waits():
         OrphanExecEvent(uuid="u", issue=None),
         OrphanExecEvent(uuid="u", issue=4),
         LabelDriftEvent(issue=3, add=("a",), remove=("b",)),
-        DispatchBlockedEvent(request_id="r1", reason="busy"),
         AllEnginesPausedEvent(roles=("impl",)),
     ],
 )
@@ -371,15 +367,6 @@ def test_systemic_failure_at_other_step_halts_all():
     assert actions[1].issue == 0
 
 
-def test_forge_unavailable_halts_all():
-    actions = _eval(ForgeUnavailableEvent(consecutive=4))
-    assert actions[0] == HaltAction(
-        scope="all", reason=actions[0].reason, event_kind="forge_unavailable"
-    )
-    assert actions[1].kind == "broken"
-    assert actions[1].key == "forge_unavailable"
-
-
 @pytest.mark.parametrize(
     ("event", "kind", "key", "issue"),
     [
@@ -387,12 +374,6 @@ def test_forge_unavailable_halts_all():
         (TaskTimeoutEvent(uuid="u", elapsed=90), "blocked", "timeout:u", 0),
         (GitHubApiLowEvent(remaining=5), "blocked", "github_api_low", 0),
         (GitHubApiRecoveredEvent(), "recovered", "github_api_recovered", 0),
-        (
-            VersionSkewEvent(package="p", pinned="1", installed="2"),
-            "decision",
-            "skew:p",
-            0,
-        ),
     ],
 )
 def test_single_andon_events(event, kind, key, issue):

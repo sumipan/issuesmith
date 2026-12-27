@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `QueueStore.set_halt` and `QueueStore.clear_halt`. Use `QueueStore.add_block` and `QueueStore.remove_blocks` instead.
 - `issuesmith.body_editor.apply_milestone_normalizers`. Use `relocate_sub_plan(normalize_sub_headers(body))` instead.
 - `issuesmith.observe.main_health.load_log_tail`. It has no replacement.
+- `DispatchBlockedEvent`, `ForgeUnavailableEvent` and `VersionSkewEvent` from `issuesmith.observe.events`, and their branches in `issuesmith.observe.policy.evaluate`. No code created these events. An `ObserveEvent` of kind `dispatch_blocked`, `forge_unavailable` or `version_skew` now gives a `WaitAction` with `unknown event: <kind>`.
 
 ### Breaking
 
