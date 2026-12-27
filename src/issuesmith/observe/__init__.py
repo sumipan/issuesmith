@@ -317,7 +317,8 @@ def github_api_status(
 
     ``GitHubApiLowEvent`` is emitted on every call while the allowance is low (level-triggered,
     so the open andon stays listed); ``GitHubApiRecoveredEvent`` only on the call where the
-    flag in quota-gate.json ``resources.github_api_notified`` changes from low to not low. Disabled brake → ``(False, [])`` without I/O.
+    flag in quota-gate.json ``resources.github_api_notified`` changes from low to not low.
+    Disabled brake → ``(False, [])`` without I/O.
     """
     from issuesmith.config import ApiBrakeConfig
     from issuesmith.quota_gate import (
