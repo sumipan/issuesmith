@@ -39,6 +39,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Breaking
 
+- `issuesmith andon answer` without `--by` used to record the answer as `human`. Now it records `human` only when stdin is a terminal and `GHDAG_TASK_UUID` is not set; otherwise it exits with `error[MISSING_ARGUMENT]` without answering and the andon stays open. Pass `--by agent` or `--by human` in scripts and jobs.
 - `ISSUESMITH_TIMEOUT_SEC` is no longer read. It used to override the LLM run timeout of every role that had no `timeout_sec` in the engine state; `load_config` now raises `ConfigError` when it is set. Set `engines.<role>.timeout_sec` in `issuesmith.yaml` instead.
 - Importing `issuesmith.context_hook` no longer loads a `.env` file into the process environment, and `python-dotenv` is no longer a dependency. Before, the first `.env` found above the installed module was loaded. Export `GITHUB_TOKEN` and other variables in the environment of the process that starts the runner and the watcher.
 

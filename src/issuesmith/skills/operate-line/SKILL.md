@@ -64,8 +64,10 @@ Read each item's `cause`, `fix_kinds`, and `actions[]` before answering.
 - `base_failure`: every test the repair gave up on already fails on the base branch; editing the Issue does not help. Fix the base branch first (`fix_line`), then resume. Agents do not answer it.
 
 ```bash
-issuesmith andon answer <andon_id> <action> [--by human|agent]
+issuesmith andon answer <andon_id> <action> --by agent
 ```
+
+`--by` is required unless stdin is a terminal outside a DAG job; an agent always passes `--by agent`.
 
 MCP: `issuesmith_andon_answer` (recorded as `agent`; only actions with `agent_may_answer` true).
 

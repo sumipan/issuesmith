@@ -433,7 +433,7 @@ def test_andon_answer_reports_failed_resume_with_manual_hint(env, monkeypatch, c
             return getattr(subprocess, name)
 
     monkeypatch.setattr(resume_mod, "subprocess", FailingGhdag())
-    code, _out, err = run(["andon", "answer", record.id, "resume_from_implement"], capsys)
+    code, _out, err = run(["andon", "answer", record.id, "resume_from_implement", "--by", "human"], capsys)
     assert code == ERROR_EXIT["FAILED"]
     assert_coded_error(err, "FAILED")
     assert "issuesmith resume" in err

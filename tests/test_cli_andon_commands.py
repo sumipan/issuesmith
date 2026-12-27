@@ -99,7 +99,7 @@ def test_andon_list_orders_decisions_before_blocked(env, capsys):
 
 def test_andon_answer_posts_comment_and_prints_confirmation(env, capsys):
     client, andon = raise_decision()
-    code, out, _err = run(["andon", "answer", andon.id, "approve"], capsys)
+    code, out, _err = run(["andon", "answer", andon.id, "approve", "--by", "human"], capsys)
     assert code == 0
     assert f"answered {andon.id} with: approve" in out
     bodies = [c["body"] for c in client.get_issue_comments(andon.issue)]
@@ -110,14 +110,14 @@ def test_andon_answer_posts_comment_and_prints_confirmation(env, capsys):
 
 def test_andon_answer_reject_closes_the_issue(env, capsys):
     client, andon = raise_decision()
-    code, out, _err = run(["andon", "answer", andon.id, "reject"], capsys)
+    code, out, _err = run(["andon", "answer", andon.id, "reject", "--by", "human"], capsys)
     assert code == 0
     assert f"answered {andon.id} with: reject" in out
     assert client.issue_get(andon.issue)["state"].lower() == "closed"
 
 
 def test_andon_answer_unknown_id_reports_not_found(env, capsys):
-    code, _out, err = run(["andon", "answer", "missing:1:x:0", "approve"], capsys)
+    code, _out, err = run(["andon", "answer", "missing:1:x:0", "approve", "--by", "human"], capsys)
     assert code == ERROR_EXIT["NOT_FOUND"]
     assert_coded_error(err, "NOT_FOUND")
 
@@ -128,7 +128,7 @@ def test_andon_answer_unknown_id_reports_not_found(env, capsys):
 )
 def test_andon_answer_rejects_action_outside_offered_choices(env, capsys):
     _client, andon = raise_decision()
-    code, _out, err = run(["andon", "answer", andon.id, "not-an-option"], capsys)
+    code, _out, err = run(["andon", "answer", andon.id, "not-an-option", "--by", "human"], capsys)
     assert code == ERROR_EXIT["INVALID_VALUE"]
     assert_coded_error(err, "INVALID_VALUE")
 
@@ -282,3 +282,57 @@ def test_doctor_json_reports_named_checks(env, capsys):
     checks = json.loads(out)
     assert code == 0
     assert checks and all({"name", "ok", "detail"} <= set(c) for c in checks)
+
+
+# --- andon answer: --by resolution ------------------------------------------
+
+
+def _assert_by_required(client, andon, env, capsys, before):
+    code, _out, err = run(["andon", "answer", andon.id, "approve"], capsys)
+    assert code == ERROR_EXIT["MISSING_ARGUMENT"]
+    assert_coded_error(err, "MISSING_ARGUMENT")
+    hint = next(line for line in err.splitlines() if line.startswith("hint:"))
+    assert "--by agent" in hint
+    assert "--by human" in hint
+    code, out, _err = run(["andon", "list", "--json"], capsys)
+    assert [r["id"] for r in json.loads(out)] == [andon.id]
+    assert len(client.get_issue_comments(andon.issue)) == before
+    metrics = env / "metrics.jsonl"
+    assert "andon_answered" not in (metrics.read_text() if metrics.exists() else "")
+
+
+def test_andon_answer_without_by_fails_when_stdin_is_not_a_terminal(env, monkeypatch, capsys):
+    monkeypatch.setattr("issuesmith.cli._stdin_is_terminal", lambda: False)
+    monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+    client, andon = raise_decision()
+    before = len(client.get_issue_comments(andon.issue))
+    _assert_by_required(client, andon, env, capsys, before)
+
+
+def test_andon_answer_without_by_defaults_to_human_on_a_terminal(env, monkeypatch, capsys):
+    monkeypatch.setattr("issuesmith.cli._stdin_is_terminal", lambda: True)
+    monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+    client, andon = raise_decision()
+    code, _out, _err = run(["andon", "answer", andon.id, "approve"], capsys)
+    assert code == 0
+    bodies = [c["body"] for c in client.get_issue_comments(andon.issue)]
+    assert any("<!-- andon-answered-by: human -->" in b for b in bodies)
+
+
+def test_andon_answer_without_by_fails_on_a_terminal_inside_a_dag_job(env, monkeypatch, capsys):
+    monkeypatch.setattr("issuesmith.cli._stdin_is_terminal", lambda: True)
+    monkeypatch.setenv("GHDAG_TASK_UUID", "abc")
+    client, andon = raise_decision()
+    before = len(client.get_issue_comments(andon.issue))
+    _assert_by_required(client, andon, env, capsys, before)
+
+
+@pytest.mark.parametrize("by", ["agent", "human"])
+def test_andon_answer_with_by_works_without_a_terminal(env, monkeypatch, capsys, by):
+    monkeypatch.setattr("issuesmith.cli._stdin_is_terminal", lambda: False)
+    monkeypatch.delenv("GHDAG_TASK_UUID", raising=False)
+    client, andon = raise_decision()
+    code, _out, _err = run(["andon", "answer", andon.id, "approve", "--by", by], capsys)
+    assert code == 0
+    bodies = [c["body"] for c in client.get_issue_comments(andon.issue)]
+    assert any(f"<!-- andon-answered-by: {by} -->" in b for b in bodies)

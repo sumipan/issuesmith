@@ -60,7 +60,8 @@ commands:
   tick --all  (one pass of the periodic commands over every line)
   main-health  (run observe.main_health.command on the base branch, write state)
   mcp  (stdio MCP server)
-  andon list | answer | auto-answer | diagnose
+  andon list | answer <id> <action> [--by human|agent] | auto-answer | diagnose
+    (--by is required unless stdin is a terminal outside a DAG job)
   rehearse check-steps [--config PATH] [--json]
 """
 
@@ -342,10 +343,21 @@ def _andon_parser() -> ContractParser:
     p_list = sub.add_parser("list")
     p_list.add_argument("--all", action="store_true")
     p_list.add_argument("--json", action="store_true")
-    p_answer = sub.add_parser("answer")
+    p_answer = sub.add_parser(
+        "answer",
+        help="answer an andon; --by is required unless stdin is a terminal outside a DAG job",
+    )
     p_answer.add_argument("andon_id")
     p_answer.add_argument("action")
-    p_answer.add_argument("--by", default="human", choices=["human", "agent"])
+    p_answer.add_argument(
+        "--by",
+        default=None,
+        choices=["human", "agent"],
+        help=(
+            "who answers; required unless stdin is a terminal outside a DAG job "
+            "(then it defaults to human)"
+        ),
+    )
     p_answer.add_argument("--via", default="cli")
     p_answer.add_argument("--via-job", default="")
     p_auto = sub.add_parser("auto-answer")
@@ -524,6 +536,16 @@ def andon_answer_payload(
     return {"andon_id": andon_id, "action": action}
 
 
+def _stdin_is_terminal() -> bool:
+    stream = sys.stdin
+    if stream is None:
+        return False
+    try:
+        return bool(stream.isatty())
+    except (ValueError, OSError):
+        return False
+
+
 def _cmd_andon(argv: list[str]) -> int:
     from issuesmith.andon import (
         apply_auto_answers,
@@ -546,6 +568,16 @@ def _cmd_andon(argv: list[str]) -> int:
     if isinstance(parsed, int):
         return parsed
     args = parsed
+    if args.subcmd == "answer" and args.by is None:
+        if _stdin_is_terminal() and not env_vars.task_uuid():
+            args.by = "human"
+        else:
+            return fail(
+                "MISSING_ARGUMENT",
+                "andon answer: --by is required when stdin is not a terminal or inside a DAG job",
+                "add --by agent if an agent or a script is answering, "
+                "or --by human if you are typing it on behalf of a person",
+            )
     from ghdag.forge import get_forge
 
     client = get_forge()

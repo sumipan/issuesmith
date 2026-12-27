@@ -230,7 +230,7 @@ def test_cli_andon_answer_reports_resume_blocked(monkeypatch, capsys):
     monkeypatch.setattr("ghdag.forge.get_forge", lambda **_k: object())
 
     with pytest.raises(SystemExit) as exc:
-        main(["andon", "answer", ANDON_ID, "resume_from_review"])
+        main(["andon", "answer", ANDON_ID, "resume_from_review", "--by", "human"])
     assert exc.value.code == ERROR_EXIT["FAILED"]
     err = capsys.readouterr().err
     assert f"resume {ISSUE} --from implement" in err

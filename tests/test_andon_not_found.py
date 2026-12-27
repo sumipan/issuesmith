@@ -40,7 +40,7 @@ def env(tmp_path, monkeypatch):
 
 def test_cli_answer_unknown_id(env, capsys):
     with pytest.raises(SystemExit) as info:
-        main(["andon", "answer", "nope", "resume"])
+        main(["andon", "answer", "nope", "resume", "--by", "human"])
     assert info.value.code == 1
     err = capsys.readouterr().err
     assert "error[NOT_FOUND]" in err
