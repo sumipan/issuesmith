@@ -48,12 +48,14 @@ def _cleanup_branches(repo_cwd: Path, issue_number: str, *, external: bool = Fal
         return
     prefix = "external " if external else ""
     for line in proc.stdout.splitlines():
-        branch = line.lstrip("* ").strip()
+        branch = line.lstrip("*+ ").strip()
         if not branch:
             continue
         deleted = _git(["git", "branch", "-D", branch], cwd=repo_cwd)
         if deleted.returncode == 0:
             print(f"CLEANUP: removed {prefix}branch {branch}")
+        else:
+            print(f"CLEANUP: skip {prefix}branch {branch}")
 
 
 def _close_issue_if_open(client: ForgePort, issue_number: int) -> None:
@@ -71,16 +73,30 @@ def cleanup_worktrees(
     *,
     is_cross_repo: bool = False,
     target_clone_path: Path | None = None,
+    worktrees_dir: Path | None = None,
 ) -> None:
     """Remove worktrees and local branches for *issue_number*.
+
+    When *worktrees_dir* is given, worktrees directly below it named
+    ``issue-N`` or ``issue-N-*`` are removed; otherwise the default
+    ``.claude/worktrees`` layout is matched.
 
     When *is_cross_repo* is True and *target_clone_path* is provided, the
     external repo's worktrees and branches are cleaned up as well.
     """
     repo_cwd = Path(repo_cwd)
     pattern = re.compile(rf"/\.claude/worktrees/issue-{re.escape(str(issue_number))}(-|/|$)")
+    name = f"issue-{issue_number}"
+    base = Path(worktrees_dir).resolve() if worktrees_dir is not None else None
     for worktree in _list_worktrees(repo_cwd):
-        if pattern.search(str(worktree)):
+        if base is not None:
+            resolved = Path(worktree).resolve()
+            selected = resolved.parent == base and (
+                resolved.name == name or resolved.name.startswith(name + "-")
+            )
+        else:
+            selected = bool(pattern.search(str(worktree)))
+        if selected:
             _remove_worktree(repo_cwd, worktree)
     _cleanup_branches(repo_cwd, str(issue_number))
 

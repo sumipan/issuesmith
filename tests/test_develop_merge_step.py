@@ -297,3 +297,91 @@ def test_wait_pr_checks_accepts_no_checks_after_grace(monkeypatch):
     monkeypatch.setattr(merge, "_sleep", lambda s: None)
     res, _, _ = merge._wait_pr_checks(_Checks([]), REPO, 1, 10)
     assert res is None
+
+
+def _host_with_worktrees(tmp_path: Path, tmp_config: Path, monkeypatch, rel_dir: str):
+    host = tmp_path / "host"
+    host.mkdir()
+    git(host, "init", "-b", "main")
+    _identity(host)
+    commit_file(host, "base.txt", "base\n")
+    wt_dir = host / rel_dir
+    git(host, "worktree", "add", str(wt_dir / "issue-7-aaaa"), "-b", "feat/issue-7-aaaa")
+    git(host, "worktree", "add", str(wt_dir / "issue-70-bbbb"), "-b", "feat/issue-70-bbbb")
+    text = tmp_config.read_text()
+    assert "  worktrees_dir: .worktrees\n" in text
+    tmp_config.write_text(
+        text.replace("  worktrees_dir: .worktrees\n", f"  worktrees_dir: {wt_dir}\n")
+    )
+    config_mod.reset_config_cache()
+    forge_root = tmp_path / "forge"
+    forge_root.mkdir()
+    monkeypatch.setenv("GHDAG_FORGE", "local")
+    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(forge_root))
+    forge = LocalForge(forge_root)
+    return host, wt_dir, forge, forge.issue_create("t", "b")
+
+
+def _ctx7(worktree: Path) -> StepContext:
+    return StepContext(
+        issue_number="7",
+        base_branch="main",
+        handler_name="develop",
+        is_cross_repo="false",
+        target_clone_path="",
+        source="",
+        workflow_name="develop",
+        worktree_path=str(worktree),
+        branch="feat/issue-7-aaaa",
+        target_repo=REPO,
+        issue_repo=REPO,
+    )
+
+
+@pytest.mark.parametrize("rel_dir", [".worktrees", ".claude/worktrees"])
+def test_cleanup_removes_linked_worktree_and_branch_of_the_issue_only(
+    tmp_path, monkeypatch, tmp_config, rel_dir
+):
+    host, wt_dir, forge, issue = _host_with_worktrees(tmp_path, tmp_config, monkeypatch, rel_dir)
+    result = merge._cleanup_and_close_issue(
+        _ctx7(wt_dir / "issue-7-aaaa"),
+        wt_dir / "issue-7-aaaa",
+        issue_client=forge,
+        issue=issue,
+        cross=False,
+    )
+    assert result is None
+    listing = git(host, "worktree", "list", "--porcelain")
+    assert "issue-7-" not in listing
+    assert "issue-70-bbbb" in listing
+    assert git(host, "branch", "--list", "feat/issue-7-*") == ""
+    assert "feat/issue-70-bbbb" in git(host, "branch", "--list", "feat/issue-70-*")
+
+
+def test_cleanup_reports_skipped_branch(tmp_path, monkeypatch, tmp_config, capsys):
+    host, wt_dir, forge, issue = _host_with_worktrees(tmp_path, tmp_config, monkeypatch, ".worktrees")
+    elsewhere = tmp_path / "elsewhere"
+    git(host, "worktree", "add", str(elsewhere), "-b", "feat/issue-7-cccc")
+    from issuesmith.verbs.finalize import cleanup_worktrees
+
+    cleanup_worktrees(host, "7", worktrees_dir=wt_dir)
+    out = capsys.readouterr().out
+    assert "CLEANUP: skip branch feat/issue-7-cccc" in out
+    assert "CLEANUP: removed branch feat/issue-7-aaaa" in out
+
+
+def test_cleanup_cross_repo_removes_target_clone_worktree(tmp_path):
+    from issuesmith.verbs.finalize import cleanup_worktrees
+
+    root = tmp_path / "root"
+    root.mkdir()
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    git(clone, "init", "-b", "main")
+    _identity(clone)
+    commit_file(clone, "base.txt", "base\n")
+    wt = tmp_path / "worktrees" / "issue-7-dddd"
+    git(clone, "worktree", "add", str(wt), "-b", "feat/issue-7-dddd")
+    cleanup_worktrees(root, "7", is_cross_repo=True, target_clone_path=clone)
+    assert "issue-7-" not in git(clone, "worktree", "list", "--porcelain")
+    assert git(clone, "branch", "--list", "feat/issue-7-*") == ""

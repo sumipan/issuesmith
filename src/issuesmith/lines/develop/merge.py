@@ -839,9 +839,7 @@ def _cleanup_and_close_issue(
                 target_clone_path=clone,
             )
         else:
-            repo_root = _git_toplevel(worktree) if worktree.exists() else get_config().root
-            cleanup_worktrees(repo_root, ctx.issue_number)
-            cleanup_branches(repo_root, ctx.issue_number)
+            _cleanup_same_repo(worktree, ctx.issue_number)
         close_issue(issue_client, issue)
     except Exception as exc:  # noqa: BLE001
         return StepResult(
@@ -888,16 +886,26 @@ def _complete_no_diff_merge(
     return StepResult(status="done", markers=["MERGE_DONE"], irreversible=True)
 
 
-def _git_toplevel(worktree: Path) -> Path:
+def _main_checkout(worktree: Path) -> Path:
     proc = subprocess.run(
-        ["git", "-C", str(worktree), "rev-parse", "--show-toplevel"],
+        ["git", "-C", str(worktree), "worktree", "list", "--porcelain"],
         capture_output=True,
         text=True,
         check=False,
     )
     if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or "git rev-parse failed")
-    return Path(proc.stdout.strip())
+        raise RuntimeError(proc.stderr.strip() or "git worktree list failed")
+    for line in proc.stdout.splitlines():
+        if line.startswith("worktree "):
+            return Path(line[len("worktree ") :].strip())
+    raise RuntimeError("git worktree list returned no worktrees")
+
+
+def _cleanup_same_repo(worktree: Path, issue_number: str) -> None:
+    config = get_config()
+    repo_root = _main_checkout(worktree) if worktree.exists() else config.root
+    cleanup_worktrees(repo_root, issue_number, worktrees_dir=config.paths.worktrees_dir)
+    cleanup_branches(repo_root, issue_number)
 
 
 def _merge_without_pr_flow(
@@ -960,9 +968,7 @@ def _merge_without_pr_flow(
             target_clone_path=clone,
         )
     else:
-        repo_root = _git_toplevel(worktree)
-        cleanup_worktrees(repo_root, ctx.issue_number)
-        cleanup_branches(repo_root, ctx.issue_number)
+        _cleanup_same_repo(worktree, ctx.issue_number)
     _emit_merge_result(
         issue_client,
         issue,
@@ -1100,9 +1106,7 @@ def _merge_pr_path(
             target_clone_path=clone,
         )
     else:
-        repo_root = _git_toplevel(worktree)
-        cleanup_worktrees(repo_root, ctx.issue_number)
-        cleanup_branches(repo_root, ctx.issue_number)
+        _cleanup_same_repo(worktree, ctx.issue_number)
     _emit_merge_result(
         issue_client,
         issue,
