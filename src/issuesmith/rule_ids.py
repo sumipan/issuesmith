@@ -1,32 +1,21 @@
-"""Normalize legacy host rule ids to concept names (#6125)."""
+"""Old rule ids that configuration loading rejects, and their replacements."""
 
 from __future__ import annotations
 
-RULE_ID_ALIASES: dict[str, str] = {
+_LEGACY_RULE_IDS: dict[str, str] = {
     "b1_ac_format": "ac_format",
     "b1_migration": "migration_plan",
     "b1_milestone_subdesign": "milestone_subdesign",
     "b1_verify": "step_verify",
 }
 
-_PREFIX_ALIASES: tuple[tuple[str, str], ...] = tuple(
-    sorted(
-        ((old, new) for old, new in RULE_ID_ALIASES.items() if "." not in old),
-        key=lambda item: len(item[0]),
-        reverse=True,
-    )
-)
 
-
-def normalize_rule_id(rule_id: str) -> str:
-    """Map legacy rule ids and prefixes to concept names; leave unknown ids unchanged."""
-    exact = RULE_ID_ALIASES.get(rule_id)
-    if exact is not None:
-        return exact
-    for old, new in _PREFIX_ALIASES:
+def legacy_rule_id_replacement(rule_id: str) -> str | None:
+    """Return the new id for an old rule id or an ``<old>.`` prefix, else ``None``."""
+    for old, new in _LEGACY_RULE_IDS.items():
         if rule_id == old or rule_id.startswith(old + "."):
             return new + rule_id[len(old) :]
-    return rule_id
+    return None
 
 
-__all__ = ["RULE_ID_ALIASES", "normalize_rule_id"]
+__all__ = ["legacy_rule_id_replacement"]

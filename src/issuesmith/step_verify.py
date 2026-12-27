@@ -16,7 +16,6 @@ from issuesmith.cli_errors import ContractParser
 from issuesmith.config import get_config
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules import GATE_REGISTRY
-from issuesmith.rule_ids import normalize_rule_id
 
 _verify_issue_number: contextvars.ContextVar[int | None] = contextvars.ContextVar(
     "_verify_issue_number", default=None
@@ -36,7 +35,7 @@ DESIGN_DOC_GATES = (
     "change_table_scope",
     "allow_paths_forbidden",
 )
-_INTENTIONAL_HOLD_ID = normalize_rule_id("design_lint.intentional_hold")
+_INTENTIONAL_HOLD_ID = "design_lint.intentional_hold"
 _EXCLUDED_RULE_IDS = frozenset({_INTENTIONAL_HOLD_ID})
 _REAL_LABEL_GATES = frozenset({"milestone_consistency"})
 
@@ -178,7 +177,7 @@ def collect_violations(body: str, labels: list[str], *, issue_number: int | None
     return [
         v
         for v in violations
-        if normalize_rule_id(v.rule_id) not in _EXCLUDED_RULE_IDS
+        if v.rule_id not in _EXCLUDED_RULE_IDS
         and getattr(v, "severity", "fail") == "fail"
     ]
 
@@ -188,14 +187,14 @@ def _parse_prev_counts(report: str) -> Counter:
     for line in report.splitlines():
         if line.startswith("VERIFY_FAILED_CHECKS:"):
             ids = line[len("VERIFY_FAILED_CHECKS:") :].split()
-            return Counter(normalize_rule_id(i) for i in ids if i != "(none)")
+            return Counter(i for i in ids if i != "(none)")
     return Counter()
 
 
 def detect_oscillation(violations, prev_report: str) -> Violation | None:
     """Fail when any rule_id has more violations than in ``prev_report`` (recovery made it worse)."""
     prev_counts = _parse_prev_counts(prev_report)
-    curr_counts = Counter(normalize_rule_id(v.rule_id) for v in violations)
+    curr_counts = Counter(v.rule_id for v in violations)
     oscillating = [rid for rid, cnt in curr_counts.items() if cnt > prev_counts.get(rid, 0)]
     if not oscillating:
         return None

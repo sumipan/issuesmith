@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Breaking
+
+- The old rule ids `b1_ac_format`, `b1_migration`, `b1_milestone_subdesign` and `b1_verify` (also as prefixes such as `b1_verify.x`) are no longer translated. Use `ac_format`, `migration_plan`, `milestone_subdesign` and `step_verify`. `steps.<id>.andon_when`, the keys of `metrics.cause_targets` and `andon.auto_answer[...].match.rule_id` now raise `ConfigError` with a hint that names the new id. `RULE_ID_ALIASES` and `normalize_rule_id` were removed from `issuesmith.rule_ids` together with the `DeprecationWarning`. Old ids inside metrics rows that were already written are no longer mapped to targets.
+
 ### Added
 
 - Both repair oscillation andons (requires loop and redo check) have the rule id `repair.oscillation`, so an `andon.auto_answer` rule can match them. `facts.rule_ids` still lists the violation rule ids.

@@ -9,7 +9,6 @@ from __future__ import annotations
 import math
 import re
 import shlex
-import warnings
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -27,7 +26,7 @@ from issuesmith.gate_registry import (
     unknown_gate_hint,
 )
 from issuesmith.language import EN, LanguagePack, load_language_pack
-from issuesmith.rule_ids import normalize_rule_id
+from issuesmith.rule_ids import legacy_rule_id_replacement
 
 
 class ConfigError(IssuesmithError, ValueError):
@@ -244,20 +243,15 @@ _CONFIG_ENV = env_vars.CONFIG
 _CONFIG_FILENAME = "issuesmith.yaml"
 
 
-def _warn_normalized_rule_id(*, field: str, before: str, after: str) -> None:
-    if before == after:
-        return
-    warnings.warn(
-        f"{field}: legacy rule id {before!r} is deprecated; use {after!r}",
-        DeprecationWarning,
-        stacklevel=5,
-    )
+def _reject_legacy_rule_id(value: str, *, field: str) -> str:
+    new = legacy_rule_id_replacement(value)
+    if new is not None:
+        raise ConfigError(
+            f"{field}: old rule id {value!r} is no longer accepted",
+            hint=f"use {new!r} instead of {value!r}",
+        )
+    return value
 
-
-def _normalize_config_rule_id(value: str, *, field: str) -> str:
-    after = normalize_rule_id(value)
-    _warn_normalized_rule_id(field=field, before=value, after=after)
-    return after
 
 # Path(__file__).resolve().parents[2] is the issuesmith repository root (package layout).
 _PACKAGE_FILE = Path(__file__).resolve()
@@ -1626,7 +1620,7 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
             if not isinstance(andon_raw, list):
                 raise ConfigError(f"steps.{step_id}.andon_when must be a list")
             andon_when = tuple(
-                _normalize_config_rule_id(str(x), field=f"steps.{step_id}.andon_when")
+                _reject_legacy_rule_id(str(x), field=f"steps.{step_id}.andon_when")
                 for x in andon_raw
             )
 
@@ -1882,7 +1876,7 @@ def _build_metrics(raw: Mapping[str, Any] | None) -> MetricsConfig:
     if not isinstance(targets_raw, Mapping):
         raise ConfigError("metrics.cause_targets must be a mapping")
     cause_targets = {
-        _normalize_config_rule_id(str(k), field="metrics.cause_targets"): str(v)
+        _reject_legacy_rule_id(str(k), field="metrics.cause_targets"): str(v)
         for k, v in targets_raw.items()
     }
     return MetricsConfig(
@@ -2188,7 +2182,7 @@ def _build_andon(raw: Mapping[str, Any] | None) -> AndonConfig:
                     f"andon.auto_answer[{name!r}].match: unknown key {key_s!r}"
                 )
             if key_s == "rule_id":
-                match[key_s] = _normalize_config_rule_id(
+                match[key_s] = _reject_legacy_rule_id(
                     str(value),
                     field=f"andon.auto_answer[{name!r}].match.rule_id",
                 )

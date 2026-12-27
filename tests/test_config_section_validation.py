@@ -531,3 +531,72 @@ def test_andon_auto_answer_rejects_unknown_key(tmp_path: Path) -> None:
 def test_supported_repos_must_be_a_list(tmp_path: Path, value: Any) -> None:
     err = _rejects(tmp_path, "supported_repos", supported_repos=value)
     assert "expected a list" in (err.hint or "")
+
+
+# legacy rule ids -----------------------------------------------------------
+
+_LEGACY_PAIRS = [
+    ("b1_ac_format", "ac_format"),
+    ("b1_migration", "migration_plan"),
+    ("b1_milestone_subdesign", "milestone_subdesign"),
+    ("b1_verify", "step_verify"),
+]
+
+
+def _legacy_sections(place: str, rule: str) -> tuple[str, dict[str, Any]]:
+    if place == "andon_when":
+        return "steps.s1.andon_when", {"steps": {"s1": {"module": "m", "andon_when": [rule]}}}
+    if place == "cause_targets":
+        return "metrics.cause_targets", {"metrics": {"cause_targets": {rule: "t"}}}
+    return (
+        "andon.auto_answer['r'].match.rule_id",
+        {"andon": {"auto_answer": [{"name": "r", "match": {"rule_id": rule}, "action": "a"}]}},
+    )
+
+
+_PLACES = ["andon_when", "cause_targets", "auto_answer"]
+
+
+@pytest.mark.parametrize("place", _PLACES)
+@pytest.mark.parametrize(("old", "new"), _LEGACY_PAIRS)
+def test_legacy_rule_id_is_rejected(tmp_path: Path, place: str, old: str, new: str) -> None:
+    path, sections = _legacy_sections(place, old)
+    err = _rejects(tmp_path, path, **sections)
+    assert old in err.message
+    assert new in (err.hint or "")
+
+
+@pytest.mark.parametrize("place", _PLACES)
+def test_legacy_rule_id_prefix_is_rejected(tmp_path: Path, place: str) -> None:
+    path, sections = _legacy_sections(place, "b1_verify.some_rule")
+    err = _rejects(tmp_path, path, **sections)
+    assert "step_verify.some_rule" in (err.hint or "")
+
+
+def test_new_rule_ids_load_unchanged_without_warning(tmp_path: Path) -> None:
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        cfg = _load(
+            tmp_path,
+            steps={"s1": {"module": "m", "requires": ["scope"], "andon_when": ["scope.x"]}},
+            metrics={"cause_targets": {"step_verify.x": "t"}},
+            andon={
+                "auto_answer": [
+                    {"name": "r", "match": {"rule_id": "ac_format.x"}, "action": "a"}
+                ]
+            },
+        )
+    assert cfg.steps["s1"].andon_when == ("scope.x",)
+    assert cfg.metrics.cause_targets == {"step_verify.x": "t"}
+    assert cfg.andon.auto_answer[0].match == {"rule_id": "ac_format.x"}
+
+
+def test_legacy_rule_id_replacement() -> None:
+    from issuesmith.rule_ids import legacy_rule_id_replacement as f
+
+    assert f("b1_verify") == "step_verify"
+    assert f("b1_verify.some_rule") == "step_verify.some_rule"
+    assert f("b1_verifyx") is None
+    assert f("step_verify") is None

@@ -16,7 +16,6 @@ from ghdag.io import read_jsonl
 from ghdag.metrics import FailureClass
 
 from issuesmith.config import ConfigError, IssuesmithConfig
-from issuesmith.rule_ids import normalize_rule_id
 
 _TRANSIENT_FAILURES = frozenset(
     {
@@ -117,11 +116,10 @@ def _format_andon_breakdown(label: str, counts: Mapping[str, int]) -> str:
 
 
 def resolve_cause_target(cause: str, cause_targets: Mapping[str, str]) -> str | None:
-    norm_cause = normalize_rule_id(cause)
     matches = [
         (prefix, target)
         for prefix, target in cause_targets.items()
-        if norm_cause.startswith(prefix)
+        if cause.startswith(prefix)
     ]
     if not matches:
         return None
