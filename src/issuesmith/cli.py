@@ -58,7 +58,7 @@ commands:
   metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]
   preexisting-failures list [--json]
   tick --all  (one pass of the periodic commands over every line)
-  main-health  (run observe.main_health.command on the base branch, write state)
+  main-health [--rerun]  (run observe.main_health.command on the base branch, write state)
   mcp  (stdio MCP server)
   andon list | answer <id> <action> [--by human|agent] | auto-answer | diagnose
     (--by is required unless stdin is a terminal outside a DAG job)
@@ -1105,7 +1105,12 @@ def _cmd_tick(argv: list[str]) -> int:
     return run_pass()
 
 
-def _cmd_main_health(_argv: list[str]) -> int:
+def _cmd_main_health(argv: list[str]) -> int:
+    parser = ContractParser(command="main-health")
+    parser.add_argument("--rerun", action="store_true")
+    args = _parse_args(parser, argv)
+    if isinstance(args, int):
+        return args
     from issuesmith.config import get_config
     from issuesmith.observe.main_health import (
         MainHealthError,
@@ -1120,7 +1125,7 @@ def _cmd_main_health(_argv: list[str]) -> int:
         return 0
     had_worktree = mh.worktree.is_dir()
     try:
-        state = check(mh, state_path(cfg), repo_root=cfg.root)
+        state = check(mh, state_path(cfg), repo_root=cfg.root, rerun=args.rerun)
     except MainHealthError as exc:
         return fail("FAILED", str(exc))
     if not had_worktree and mh.worktree.is_dir():
@@ -1538,10 +1543,10 @@ usage: issuesmith gh <gh-args...>
 Arguments are passed through to ghdag.github_cli.
 """,
     "main-health": """\
-usage: issuesmith main-health
+usage: issuesmith main-health [--rerun]
 
 Runs observe.main_health.command on the base branch and writes state.
-Takes no arguments.
+--rerun  run the command even when the base commit equals the saved state
 """,
     "mcp": """\
 usage: issuesmith mcp

@@ -14,7 +14,7 @@ from ghdag.forge import get_forge
 from issuesmith.cli import main
 from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.config import get_config, reset_config_cache
-from issuesmith.observe.main_health import state_path
+from issuesmith.observe.main_health import log_path, state_path
 from issuesmith.schemas import load_schema
 
 NAMESPACE = "preflighttest"
@@ -243,6 +243,56 @@ def test_main_health_infrastructure_failure_leaves_no_state(env, tmp_path, capsy
     code, _out, err = run(["main-health"], capsys)
     assert code == ERROR_EXIT["FAILED"]
     assert "error[FAILED]" in err
+    assert not state_path(get_config()).exists()
+
+
+def counting_command(counter, exit_code):
+    code = f"open({str(counter)!r}, 'a').write('x\\n'); import sys; sys.exit({exit_code})"
+    return [sys.executable, "-c", code]
+
+
+def test_main_health_same_commit_skips_command(env, main_health_repo, tmp_path, capsys):
+    counter = tmp_path / "counter"
+    configure(
+        env,
+        **{"observe.main_health": {"worktree": str(main_health_repo), "command": counting_command(counter, 1)}},
+    )
+    for _ in range(2):
+        code, out, _err = run(["main-health"], capsys)
+        assert code == 0
+        assert "main_health: red" in out
+        assert json.loads(state_path(get_config()).read_text())["status"] == "red"
+    assert len(counter.read_text().splitlines()) == 1
+
+
+def test_main_health_rerun_runs_again_on_same_commit(env, main_health_repo, capsys):
+    configure(
+        env,
+        **{"observe.main_health": {"worktree": str(main_health_repo), "command": health_command(1, "bad")}},
+    )
+    run(["main-health"], capsys)
+    red_sha = json.loads(state_path(get_config()).read_text())["sha"]
+    configure(
+        env,
+        **{"observe.main_health": {"worktree": str(main_health_repo), "command": health_command(0, "ok")}},
+    )
+    code, out, _err = run(["main-health", "--rerun"], capsys)
+    state = json.loads(state_path(get_config()).read_text())
+    assert code == 0
+    assert f"main_health: green {red_sha[:12]}" in out
+    assert state["status"] == "green"
+    assert state["sha"] == red_sha
+    assert "exit=0" in log_path(get_config()).read_text().splitlines()[0]
+
+
+def test_main_health_rejects_unknown_argument(env, main_health_repo, capsys):
+    configure(
+        env,
+        **{"observe.main_health": {"worktree": str(main_health_repo), "command": health_command(0, "ok")}},
+    )
+    code, _out, err = run(["main-health", "--bogus"], capsys)
+    assert code == 2
+    assert err.startswith("error[UNKNOWN_ARGUMENT]: ")
     assert not state_path(get_config()).exists()
 
 

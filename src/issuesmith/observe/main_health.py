@@ -206,10 +206,12 @@ def check(
     *,
     repo_root: Path | None = None,
     run: Runner = subprocess.run,
+    rerun: bool = False,
 ) -> MainHealthState:
     """Run the health command on the latest ``origin/<base_branch>`` and persist the result.
 
     The command is skipped when the fetched SHA equals the persisted one (SHA cache).
+    ``rerun=True`` bypasses the SHA cache and runs the command again.
     """
     worktree = cfg.worktree
     _ensure_worktree(cfg, repo_root=repo_root, run=run)
@@ -220,7 +222,7 @@ def check(
         raise MainHealthError("git rev-parse FETCH_HEAD returned no SHA")
 
     cached = load_state(path)
-    if cached is not None and cached.sha == sha:
+    if not rerun and cached is not None and cached.sha == sha:
         return cached
 
     _git(run, worktree, "checkout", "--detach", "--force", sha)
