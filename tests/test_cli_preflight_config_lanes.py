@@ -340,6 +340,17 @@ def test_lanes_check_without_configured_ledger_is_a_config_error(env, capsys):
     assert "paths.lanes" in err
 
 
+def test_lanes_check_json_config_error_is_json_on_stdout(env, capsys):
+    code, out, err = run(["lanes", "check", "--json"], capsys)
+    assert code == ERROR_EXIT["CONFIG_ERROR"]
+    payload = json.loads(out)
+    assert list(payload) == ["error"]
+    assert payload["error"]["code"] == "CONFIG_ERROR"
+    assert "paths.lanes" in payload["error"]["message"]
+    assert "hint" in payload["error"]
+    assert err == ""
+
+
 # --- more paths ------------------------------------------------------------
 
 

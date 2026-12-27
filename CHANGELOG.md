@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `lanes check --json`, `milestone status --json` and `rehearse check-steps --json` print failures as a JSON error object on stdout, as the output contract says. `rehearse check-steps --json` reports the original code and hint of a config error (for example `NOT_FOUND` for a missing `--config` file). Plain-text output and exit codes do not change.
 - Engine commands now fail with `ConfigError` (`NOT_FOUND`) when `ISSUESMITH_CONFIG` names a missing file or no config exists, instead of silently using every configured engine role. The engine no longer has its own config search; it uses `current_config_path()`, so the test isolation of the package fallback covers it too.
 - The merge step now removes the worktree and the local branch of the Issue when `paths.worktrees_dir` is not the default `.claude/worktrees` (the bundled develop line uses `.worktrees`). The cleanup selects worktrees below the configured directory and runs from the main checkout, so it no longer removes the directory it runs in and no longer ends in a `merge.close_issue_failed` andon after a successful merge. `CLEANUP: skip branch ...` is printed when a branch cannot be deleted.
 - `closing_pr_exists` now reports `could not read PR list: ...` with the exception type and message, and logs a warning, when both the raw PR list and `pr_list` fail, instead of reporting that no closing PR exists.

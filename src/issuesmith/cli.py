@@ -12,7 +12,7 @@ from typing import Any, Sequence
 from ghdag import GhdagError
 
 from issuesmith import env as env_vars
-from issuesmith.cli_errors import ContractParser, fail, unknown_command_hint
+from issuesmith.cli_errors import ContractParser, ERROR_EXIT, fail, unknown_command_hint
 from issuesmith.errors import IssuesmithError
 
 _READ_ONLY_COMMANDS = frozenset(
@@ -930,7 +930,7 @@ def _cmd_milestone(argv: list[str]) -> int:
             try:
                 payload = milestone_status_payload(args.parent)
             except IssuesmithError as exc:
-                return fail(exc.code, exc.message, exc.hint)
+                return fail(exc.code, exc.message, exc.hint, output_json=True)
             print(json.dumps(payload, ensure_ascii=False))
             return 0
         return milestone_status(args.parent)
@@ -1255,7 +1255,7 @@ def _cmd_lanes(argv: list[str]) -> int:
     try:
         lane_check, api_low = _run_lanes_check()
     except IssuesmithError as exc:
-        return fail(exc.code, exc.message, exc.hint)
+        return fail(exc.code, exc.message, exc.hint, output_json=args.json)
 
     from issuesmith.lanes import check_to_dict
 
@@ -1373,6 +1373,12 @@ def rehearse_check_steps_payload(config: str | None = None) -> dict[str, Any]:
     return _rehearse_results_dict(results)
 
 
+_REHEARSE_FAILED_HINT = (
+    "check that the --config file loads (issuesmith config show) "
+    "and that each check_of step module can be imported"
+)
+
+
 def _cmd_rehearse(argv: list[str]) -> int:
     if not argv:
         return fail(
@@ -1399,7 +1405,17 @@ def _cmd_rehearse(argv: list[str]) -> int:
         from issuesmith.config import ConfigError
 
         if isinstance(exc, ConfigError):
+            if args.json:
+                fail(exc.code, exc.message, exc.hint, output_json=True)
+                return ERROR_EXIT["CONFIG_ERROR"]
             return fail("CONFIG_ERROR", str(exc))
+        if args.json:
+            return fail(
+                "FAILED",
+                f"rehearse check-steps failed: {exc}",
+                _REHEARSE_FAILED_HINT,
+                output_json=True,
+            )
         return fail("FAILED", f"rehearse check-steps failed: {exc}")
 
     if not results:

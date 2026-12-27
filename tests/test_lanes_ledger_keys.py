@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import re
 from types import SimpleNamespace
 
@@ -63,8 +64,9 @@ def test_lanes_check_reports_hint(tmp_path, monkeypatch, capsys):
     )
     monkeypatch.setattr("issuesmith.config.get_config", lambda *a, **k: cfg)
     rc = cli._cmd_lanes(["check", "--json"])
-    err = capsys.readouterr().err
+    captured = capsys.readouterr()
     assert rc != 0
-    assert "error[CONFIG_ERROR]" in err
-    assert any(x.startswith("hint:") for x in err.splitlines())
-    assert "Traceback" not in err
+    error = json.loads(captured.out)["error"]
+    assert error["code"] == "CONFIG_ERROR"
+    assert error["hint"]
+    assert "Traceback" not in captured.out + captured.err

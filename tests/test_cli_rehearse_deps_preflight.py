@@ -178,6 +178,54 @@ def test_rehearse_check_steps_rejects_config_the_loader_refuses(env, rehearse_co
     assert "error[CONFIG_ERROR]" in err
 
 
+def test_rehearse_check_steps_json_missing_config_reports_not_found(env, tmp_path, capsys):
+    path = str(tmp_path / "missing.yaml")
+    code, out, _err = run(["rehearse", "check-steps", "--config", path, "--json"], capsys)
+    assert code == 1
+    error = json.loads(out)["error"]
+    assert error["code"] == "NOT_FOUND"
+    assert error["hint"]
+
+
+def test_rehearse_check_steps_json_loader_refusal_is_json(env, rehearse_config, capsys):
+    path = rehearse_config(
+        {
+            "chk": {
+                "module": "x.y",
+                "check_of": "work",
+                "requires": ["review"],
+                "accepts": ["ac_complete"],
+            }
+        }
+    )
+    code, out, _err = run(["rehearse", "check-steps", "--config", path, "--json"], capsys)
+    assert code == ERROR_EXIT["CONFIG_ERROR"]
+    assert {"code", "message", "hint"} <= set(json.loads(out)["error"])
+
+
+def _boom(*_a, **_k):
+    raise RuntimeError("boom")
+
+
+def test_rehearse_check_steps_json_other_failure_is_failed(env, monkeypatch, capsys):
+    monkeypatch.setattr("issuesmith.ops.rehearse.rehearse_check_steps", _boom)
+    code, out, _err = run(["rehearse", "check-steps", "--json"], capsys)
+    assert code == ERROR_EXIT["FAILED"]
+    error = json.loads(out)["error"]
+    assert error["code"] == "FAILED"
+    assert "boom" in error["message"]
+    assert error["hint"]
+
+
+def test_rehearse_check_steps_other_failure_plain_text_unchanged(env, monkeypatch, capsys):
+    monkeypatch.setattr("issuesmith.ops.rehearse.rehearse_check_steps", _boom)
+    code, out, err = run(["rehearse", "check-steps"], capsys)
+    assert code == 1
+    assert err.startswith("error[FAILED]: rehearse check-steps failed: boom")
+    assert not any(x.startswith("hint:") for x in err.splitlines())
+    assert out == ""
+
+
 def test_rehearse_check_steps_without_check_steps_reports_no_target(env, rehearse_config, capsys):
     path = rehearse_config({})
     code, out, _err = run(["rehearse", "check-steps", "--config", path], capsys)

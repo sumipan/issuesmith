@@ -315,6 +315,17 @@ def test_milestone_status_json_for_a_plain_issue(env, capsys):
     assert status["children"] == []
 
 
+def test_milestone_status_json_config_error_is_json_on_stdout(env, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(tmp_path / "missing.yaml"))
+    reset_config_cache()
+    code, out, _err = run(["milestone", "status", "1", "--json"], capsys)
+    assert code == ERROR_EXIT["NOT_FOUND"]
+    error = json.loads(out)["error"]
+    assert error["code"] == "NOT_FOUND"
+    assert error["message"]
+    assert error["hint"]
+
+
 def test_doctor_json_reports_named_checks(env, capsys):
     code, out, _err = run(["doctor", "--json"], capsys)
     checks = json.loads(out)
