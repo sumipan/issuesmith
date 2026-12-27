@@ -59,7 +59,7 @@ A real run needs:
 - the watcher and the runner, each in its own terminal (`mkdir -p jobs` first):
 
 ```bash
-python3 -m ghdag watch workflows/develop --exec-jsonl jobs/exec.jsonl
+python3 -m ghdag watch workflows --exec-jsonl jobs/exec.jsonl
 ```
 
 ```bash
@@ -130,7 +130,7 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `forbidden_pr_paths`, `forbidden_pr_paths_except` | `jobs/**`, `logs/**`, `.sessions/**`, `*.jsonl`, `*.pid`, `*.lock`; `[]` | Paths a PR may not touch; glob patterns exempt from that (they must still match allow_paths; `tests/**/fixtures/**` is always exempt) |
 | `terminal_labels`, `terminal_without_merge` | `[]`, `[]` | Labels that mark a finished Issue; labels that mark one finished without a merge (names without `:` get the `label_namespace` prefix) |
 | `scope_gate`, `scope_size` | `enabled: true`; `max_files: 8`, `max_concerns: 4` | `scope_gate` is the allow_paths size gate: `max_files` (`80`), `max_lines` (`20000`), `hard_max_files` (`200`). `scope_size` is the design-doc size check: `max_files`, `max_concerns` |
-| `version`, `api_brake` | `policy: auto`; `enabled: false`, `min_remaining: 800` | Publish bump policy (`auto`, `none`, or `pyproject`); GitHub API brake |
+| `version`, `api_brake` | `policy: auto`; `enabled: false`, `min_remaining: 800` | `version.policy` (`auto`, `none` or `pyproject`) is read and validated, but it has no effect at present; GitHub API brake |
 | `path_env_prefixes`, `target_remotes` | `[]`, `{}` | Extra directory prefixes prepended to `PATH` when resolving launcher commands relative to the config file; map of `supported_repos` entries to non-GitHub clone URLs (also used for merge-without-pr targets) |
 | `metrics` | `done_step` unset, `repair_templates: []`, `cause_targets: {}` | Rework metrics (rejects unknown keys); the bundled develop line sets `done_step` to its last step (`merge`) |
 | `derived_allow` | `ledger_globs: [tests/conventions/known_*.txt]` | Rejects unknown keys. Let repair (and impl ahead of repair) edit tests outside allow_paths when they reference in-scope changes, or shrink matching ledgers; newly failing tests still extend the set via TestsGate, including repository `.md` files those tests name in source (`[]` turns ledger derivation off) |
@@ -219,7 +219,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | `gh <gh-args...>` | Issue / PR helpers on the ghdag forge client, with label and target guards (does not shell out to the `gh` CLI) |
 | `engine <subcommand>` | LLM role switcher and runner (see [engine](#engine-subcommands)) |
 | `dispatch <step_id> [key=value ...]` | Live re-render runner for shell step bodies |
-| `publish --issue N --branch B --base B --worktree W --repo R --issue-repo R [--allow-paths A] [--target-count N]` | Push the branch, run the version bump and open the PR |
+| `publish --issue N --branch B --base B --worktree W --repo R --issue-repo R [--allow-paths A] [--target-count N]` | Push the branch and open or reuse the PR; a branch that changes the version line in `pyproject.toml` stops with `DIFF_GATE_FAILED` |
 | `labels reconcile [--fix] [--json]` | Report (or fix) managed-label divergences on all open Issues |
 | `labels reset <issue>` | Reset the managed labels of one Issue |
 | `doctor [--json]` | Runtime environment health check |
@@ -559,7 +559,7 @@ ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, a
 | `issuesmith.ops.redo_check` | Ghdag redo helpers: environment, check steps, and result sections. |
 | `issuesmith.ops.rehearse` | Rehearse check_of step flows against a temporary forge and worktree. |
 | `issuesmith.ops.tick` | `issuesmith tick --all`: one pass of the periodic commands over every line. |
-| `issuesmith.ops.version_bump` | Deterministic `pyproject.toml` version bump for publish. |
+| `issuesmith.ops.version_bump` | Deterministic `pyproject.toml` version bump; the `version-bump` command is its only caller. |
 | `issuesmith.pins` | Pin version reading from pyproject.toml text. |
 | `issuesmith.pipeline_comments` | Pipeline comment filter for issuesmith. |
 | `issuesmith.pr_scope` | PR diff scope gate: allow_paths and `forbidden_pr_paths` check. |
