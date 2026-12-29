@@ -201,7 +201,8 @@ def health_command(exit_code, line):
 
 
 def test_main_health_reports_red_with_failing_tests(env, main_health_repo, capsys):
-    command = health_command(1, f"FAILED {FAILING_TEST_ID} - boom")
+    log_line = "ERROR    pkg.mod:mod.py:10 failure: job: CONTRACT_VIOLATION"
+    command = health_command(1, f"{log_line}\nFAILED {FAILING_TEST_ID} - boom")
     configure(env, **{"observe.main_health": {"worktree": str(main_health_repo), "command": command}})
     code, out, _err = run(["main-health"], capsys)
     state = json.loads(state_path(get_config()).read_text())

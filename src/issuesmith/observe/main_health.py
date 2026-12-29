@@ -142,12 +142,33 @@ def _output_tail(output: str) -> str:
     return "\n".join(trimmed)
 
 
+def _summary_test_id(line: str) -> str | None:
+    """Test ID of a pytest short summary entry, or ``None`` for any other line."""
+    for keyword in ("FAILED ", "ERROR "):
+        if line.startswith(keyword):
+            rest = line[len(keyword) :]
+            break
+    else:
+        return None
+    if not rest or rest[0].isspace():
+        return None
+    test_id = rest.split(" - ")[0]
+    path = test_id.split("::", 1)[0]
+    if not path or ":" in path or any(ch.isspace() for ch in path):
+        return None
+    return test_id
+
+
 def _failed_ids(output: str) -> tuple[str, ...]:
-    """Unique test IDs from pytest ``FAILED`` / ``ERROR`` summary lines, in order."""
+    """Unique test IDs from pytest ``FAILED`` / ``ERROR`` summary lines, in order.
+
+    Captured log lines such as ``ERROR    logger:file.py:10 ...`` are ignored.
+    """
     ids: dict[str, None] = {}
     for line in output.splitlines():
-        if line.startswith(("FAILED ", "ERROR ")):
-            ids.setdefault(line.split(" ", 1)[1].split(" - ")[0], None)
+        test_id = _summary_test_id(line)
+        if test_id is not None:
+            ids.setdefault(test_id, None)
     return tuple(ids)
 
 
