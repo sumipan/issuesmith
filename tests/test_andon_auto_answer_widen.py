@@ -329,3 +329,38 @@ def test_rule_matches_oscillation_by_rule_id(load):
     assert plan.escalations == []
     assert andon_mod._andon_matches_rule(osc, _rule(cfg)[0])
     assert not andon_mod._andon_matches_rule(_andon(["a.py"]), _rule(cfg)[0])
+
+
+def test_refused_auto_answer_is_left_out_and_next_is_processed(load, monkeypatch):
+    cfg = load()
+    client = _Client(_andon(["tests/test_a.py"]))
+    plan = plan_auto_answers(client, _rule(cfg))
+    second = dict(plan.answers[0], andon_id="issuesmith:7:repair:1")
+    plan.answers.append(second)
+    calls: list[str] = []
+
+    def _answer(c, andon_id, action, **kw):
+        calls.append(andon_id)
+        if andon_id == ANDON_ID:
+            raise andon_mod.AndonNotFoundError(andon_id, answered_action="resume")
+        return None
+
+    monkeypatch.setattr(andon_mod, "answer", _answer)
+    result = apply_auto_answers(client, plan)
+    assert calls == [ANDON_ID, "issuesmith:7:repair:1"]
+    assert [e["andon_id"] for e in result.answers] == ["issuesmith:7:repair:1"]
+    assert result.escalations == []
+
+
+def test_design_refused_auto_answer_escalates_and_is_dropped(load, monkeypatch):
+    cfg = load()
+    client = _Client(_andon(["tests/test_a.py"]))
+    plan = plan_auto_answers(client, _rule(cfg))
+
+    def _answer(*a, **k):
+        raise andon_mod.ResumeBlockedError("design changed", hint="answer design_changed")
+
+    monkeypatch.setattr(andon_mod, "answer", _answer)
+    result = apply_auto_answers(client, plan)
+    assert result.answers == []
+    assert [e["kind"] for e in result.escalations] == ["resume_blocked"]

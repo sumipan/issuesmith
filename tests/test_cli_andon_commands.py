@@ -415,3 +415,18 @@ def test_andon_answer_failed_redirected_widen_hint_names_redirect_step(env, caps
     assert "error[FAILED]" in err
     hint = next(line for line in err.splitlines() if line.startswith("hint:"))
     assert "--from implement" in hint
+
+
+def test_answer_refused_for_changed_design_prints_hint(env, capsys, monkeypatch):
+    client, andon = raise_decision(step="implement")
+    monkeypatch.setattr("issuesmith.andon.changed_design_state", lambda *a, **k: "mismatch")
+    code, _out, err = run(["andon", "answer", andon.id, "resume", "--by", "human"], capsys)
+    assert code == 1
+    assert "error[FAILED]" in err
+    assert "design changed since the worktree was created" in err
+    assert any(
+        line.startswith("hint:") and "design_changed" in line for line in err.splitlines()
+    )
+    assert [a.id for a in __import__("issuesmith.andon", fromlist=["list_open"]).list_open(client)] == [
+        andon.id
+    ]

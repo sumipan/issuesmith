@@ -14,15 +14,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runtime_checkable
 
+import contextlib
+
 import yaml
 
 from issuesmith import env
+from issuesmith.config import ConfigError
 from issuesmith.contract import ANDON_KINDS, check_andon_kind
 from issuesmith.errors import IssuesmithError
 from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
 from issuesmith.resume import (
+    changed_design_state,
     design_state,
     format_blockers_message,
     rebuild_from_p0,
@@ -50,12 +54,18 @@ class AndonNotFoundError(IssuesmithError, KeyError):
 
     code = "NOT_FOUND"
 
-    def __init__(self, andon_id: str) -> None:
+    def __init__(self, andon_id: str, *, answered_action: str | None = None) -> None:
+        message = (
+            f"Andon not found: {andon_id}"
+            if answered_action is None
+            else f"Andon already answered: {andon_id} (answer: {answered_action})"
+        )
         super().__init__(
-            f"Andon not found: {andon_id}",
+            message,
             hint="run `issuesmith andon list` to see the open andon ids",
         )
         self.andon_id = andon_id
+        self.answered_action = answered_action
 
     def __str__(self) -> str:
         return self.message
@@ -1793,25 +1803,27 @@ def answer(
     _validate_via_job(via_job)
 
     target: AndonRecord | None = None
-    incident = ""
+    answered_action: str | None = None
     for issue in iter_open_andon_issues(client):
         comments = list(client.get_issue_comments(issue["number"]))
-        incident = _open_incident(comments, andon_id)
-        for comment in comments:
-            parsed = from_comment(str(comment.get("body") or ""))
-            if parsed is not None and parsed.id == andon_id:
-                target = parsed
-                break
-        if target is not None:
+        open_match = [e for e in _fold_open_entries(comments) if e.andon.id == andon_id]
+        if open_match:
+            target = open_match[-1].andon
             break
+        last = _last_answer_action(comments, andon_id)
+        if last is not None and answered_action is None:
+            answered_action = last
 
     if target is None:
+        if answered_action is not None:
+            raise AndonNotFoundError(andon_id, answered_action=answered_action)
         raise AndonNotFoundError(andon_id)
 
     widen_plan: tuple[str, bool] | None = None
     resume_target = _resume_target(andon_id, action, target)
     if resume_target is not None:
         issue_num, from_step = resume_target
+        _refuse_changed_design_answer(client, andon_id, action, issue_num, from_step)
         blockers = resume_blockers(issue_num, from_step)
         if action.startswith("widen:"):
             widen_plan = _widen_redirect(
@@ -1826,28 +1838,92 @@ def answer(
                 format_blockers_message(issue_num, from_step, blockers)
             )
 
-    reply = _answer_comment(andon_id, action, answered_by)
-    client.issue_comment(target.issue, reply)
-    project_issue(client, target.issue, _without_andon(target.kind))
+    with _answer_lock(target.issue, andon_id, action):
+        fresh = list(client.get_issue_comments(target.issue))
+        if not any(e.andon.id == andon_id for e in _fold_open_entries(fresh)):
+            raise AndonNotFoundError(
+                andon_id, answered_action=_last_answer_action(fresh, andon_id)
+            )
+        incident = _open_incident(fresh, andon_id)
+        reply = _answer_comment(andon_id, action, answered_by)
+        client.issue_comment(target.issue, reply)
+        project_issue(client, target.issue, _without_andon(target.kind))
 
-    path = metrics_path if metrics_path is not None else _default_metrics_path()
-    recorded_via = via if via else "unknown"
-    extra: dict[str, Any] = {
-        "action": action,
-        "answered_by": answered_by,
-        "via": recorded_via,
-    }
-    if incident:
-        extra["incident"] = incident
-    if via_job:
-        extra["via_job"] = via_job
-    _write_metrics(path, "andon_answered", target, extra)
+        path = metrics_path if metrics_path is not None else _default_metrics_path()
+        recorded_via = via if via else "unknown"
+        extra: dict[str, Any] = {
+            "action": action,
+            "answered_by": answered_by,
+            "via": recorded_via,
+        }
+        if incident:
+            extra["incident"] = incident
+        if via_job:
+            extra["via_job"] = via_job
+        _write_metrics(path, "andon_answered", target, extra)
     hook_result = _call_resume_hook(
         client, andon_id, action, target, widen_plan=widen_plan
     )
     if action == "reject":
         _close_rejected(client, target)
     return hook_result
+
+
+def _last_answer_action(comments: list[dict], andon_id: str) -> str | None:
+    """Action of the last answer comment for ``andon_id`` ('' when it has none recorded)."""
+    found: str | None = None
+    for comment in comments:
+        parsed = _parse_answer_comment(str(comment.get("body") or ""))
+        if parsed is not None and parsed[0] == andon_id:
+            found = parsed[1] or ""
+    return found
+
+
+def _refuse_changed_design_answer(
+    client: Any, andon_id: str, action: str, issue_num: int, from_step: str
+) -> None:
+    """Raise ResumeBlockedError when the resume this answer triggers would be refused for a changed design."""
+    try:
+        body = str(client.issue_get(issue_num, fields=["body"]).get("body") or "")
+        state = changed_design_state(issue_num, body, from_step=from_step)
+    except Exception as exc:
+        logger.warning(
+            "andon answer %s: design check skipped for issue #%s (%s); answering as before",
+            andon_id,
+            issue_num,
+            exc,
+        )
+        return
+    if state is None:
+        return
+    raise ResumeBlockedError(
+        f"answer {andon_id} {action} refused: the design changed since the worktree was created ({state})",
+        hint=(
+            "answer design_changed to delete the worktree and its branch and resume from the "
+            f"prepare step: python3 -m issuesmith andon answer {andon_id} design_changed"
+        ),
+    )
+
+
+@contextlib.contextmanager
+def _answer_lock(issue: int, andon_id: str, action: str) -> Iterator[None]:
+    """Serialize answers to one Issue on this machine; continue unlocked when the lock cannot be used."""
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(QueueStore().andon_answer_lock(issue))
+        except TimeoutError as exc:
+            raise IssuesmithError(
+                f"another answer to issue #{issue} is in progress",
+                code="FAILED",
+                hint=f"retry python3 -m issuesmith andon answer {andon_id} {action} in a few seconds",
+            ) from exc
+        except (ConfigError, OSError) as exc:
+            logger.warning(
+                "andon answer lock for issue #%s unavailable (%s); fix paths.queue_lock; answering without it",
+                issue,
+                exc,
+            )
+        yield
 
 
 def answer_if_open(
@@ -2083,8 +2159,12 @@ def plan_auto_answers(
 
 
 def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
-    """Apply a plan: note first, then answer (so counts advance even if answer fails)."""
-    for entry in plan.answers:
+    """Apply a plan: note first, then answer (so counts advance even if answer fails).
+
+    Entries whose answer was refused are removed from ``plan.answers``.
+    """
+    applied: list[dict[str, Any]] = []
+    for entry in list(plan.answers):
         andon_id = str(entry["andon_id"])
         action = str(entry["action"])
         rule_name = str(entry["rule"])
@@ -2098,6 +2178,9 @@ def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
                 answered_by=f"rule:{rule_name}",
                 via="auto_answer",
             )
+            applied.append(entry)
+        except AndonNotFoundError as exc:
+            logger.info("auto_answer: andon %s not answered: %s", andon_id, exc)
         except ResumeBlockedError as exc:
             logger.warning(
                 "auto_answer: resume blocked for andon %s action %s: %s",
@@ -2114,6 +2197,7 @@ def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
                     "summary": str(exc),
                 }
             )
+    plan.answers = applied
     return plan
 
 

@@ -29,7 +29,7 @@ def _package_config(pytestconfig, tmp_path, monkeypatch):
 def test_in_package_defaults_refuse_locks(pytestconfig, tmp_path, monkeypatch):
     probe = _package_config(pytestconfig, tmp_path, monkeypatch)
     store = queue_store.QueueStore()
-    for make in (store.lock, store.dispatch_lock):
+    for make in (store.lock, store.dispatch_lock, lambda: store.andon_answer_lock(1)):
         with pytest.raises(ConfigError) as exc:
             with make():
                 pass

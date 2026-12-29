@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 # The installed issuesmith package folder (this module sits directly in it).
 _PACKAGE_DIR = Path(__file__).resolve().parent
+_ANDON_ANSWER_LOCK_TIMEOUT_SEC = 30.0
 
 Phase = str
 ActorKind = Literal["human", "automation"]
@@ -699,6 +700,15 @@ class QueueStore:
         self._refuse_package_paths()
         self.dispatch_lock_path.parent.mkdir(parents=True, exist_ok=True)
         with file_lock(self.dispatch_lock_path):
+            yield
+
+    @contextmanager
+    def andon_answer_lock(self, issue: int) -> Iterator[None]:
+        """Exclusive per-Issue lock serializing andon answers (separate file from lock())."""
+        self._refuse_package_paths()
+        path = self.lock_path.with_name(f"andon-answer-{issue}.lock")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with file_lock(path, timeout=_ANDON_ANSWER_LOCK_TIMEOUT_SEC):
             yield
 
     def _load_state_unlocked(self) -> dict[str, Any]:

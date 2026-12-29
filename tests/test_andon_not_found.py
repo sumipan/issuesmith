@@ -79,3 +79,11 @@ def test_resume_blocked_error_is_issuesmith_error():
     assert exc.code == "FAILED"
     assert exc.hint == "answer with one of the options above"
     assert str(exc) == "msg"
+
+
+def test_answered_action_message():
+    exc = AndonNotFoundError("a:1:s:0", answered_action="resume")
+    assert exc.code == "NOT_FOUND"
+    assert exc.answered_action == "resume"
+    assert str(exc) == "Andon already answered: a:1:s:0 (answer: resume)"
+    assert AndonNotFoundError("x").answered_action is None

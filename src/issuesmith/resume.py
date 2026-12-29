@@ -214,6 +214,18 @@ def _design_check_applies(from_step: str | None, phase: str | None) -> bool:
     return phase is not None and phase == owner.name
 
 
+_CHANGED_DESIGN_STATES = ("mismatch", "invalid")
+
+
+def changed_design_state(issue: int, body: str, *, from_step: str) -> str | None:
+    """'mismatch' or 'invalid' when resume(issue, from_step=from_step) would be refused
+    for a changed design with this body; None otherwise."""
+    if not _design_check_applies(from_step, None):
+        return None
+    state = design_state(issue, body)
+    return state if state in _CHANGED_DESIGN_STATES else None
+
+
 def _refuse_changed_design(issue: int) -> int:
     """Return 1 (after an error line and a hint line) when the design no longer matches the worktree record."""
     cfg = get_config()
@@ -224,7 +236,7 @@ def _refuse_changed_design(issue: int) -> int:
         print(f"warning: resume design check skipped: {exc}", file=sys.stderr)
         return 0
     state = design_state(issue, body)
-    if state not in ("mismatch", "invalid"):
+    if state not in _CHANGED_DESIGN_STATES:
         return 0
     fail(
         "FAILED",

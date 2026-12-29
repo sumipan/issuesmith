@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - The minimum ghdag version is now 0.169.0, the first release whose `ghdag.github_cli` prints coded `error[CODE]:` lines. The not-found hint of `issuesmith gh` depends on them.
+### Fixed
+
+- `andon answer` refuses `resume`, `resume_from_<step>`, `premise_confirmed` and `widen:<files>` when the design changed since the worktree was created: nothing is recorded, the andon stays open, and the error names `design_changed`. An andon that was already answered is refused with `Andon already answered`, and two answers to the same Issue on one machine are serialized so only one resume runs.
 
 ## 0.248.0 - 2026-12-29
 
