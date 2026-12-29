@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- The minimum ghdag version is now 0.169.0, the first release whose `ghdag.github_cli` prints coded `error[CODE]:` lines. The not-found hint of `issuesmith gh` depends on them.
+
 ## 0.248.0 - 2026-12-29
 
 ### Changed

@@ -17,7 +17,7 @@ To report a security vulnerability, see [SECURITY.md](./SECURITY.md).
 Replace `<tag>` with a tag from [GitHub releases](https://github.com/sumipan/issuesmith/releases). Install ghdag first (it is not on PyPI), then issuesmith:
 
 ```bash
-pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.167.0"
+pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.169.0"
 pip install "issuesmith[ghdag] @ git+https://github.com/sumipan/issuesmith.git@<tag>"
 ```
 
@@ -25,8 +25,8 @@ pip install "issuesmith[ghdag] @ git+https://github.com/sumipan/issuesmith.git@<
 |---|---|
 | Python | `>=3.14` (tested on 3.14, 3.15) |
 | Dependencies | `pyyaml>=6.0.3`, `ruamel.yaml>=0.17.22`, `packaging>=20.0` |
-| `[ghdag]` extra | `ghdag>=0.167.0` |
-| `[dev]` extra | `pytest>=7.0.0`, `pytest-timeout>=2.3.1`, `pytest-cov>=4.0.0`, `mypy>=1.10.0`, `ruff>=0.4.0`, `setuptools>=64`, `wheel`, `ghdag>=0.167.0`, `import-linter>=2.17` |
+| `[ghdag]` extra | `ghdag>=0.169.0` |
+| `[dev]` extra | `pytest>=7.0.0`, `pytest-timeout>=2.3.1`, `pytest-cov>=4.0.0`, `mypy>=1.10.0`, `ruff>=0.4.0`, `setuptools>=64`, `wheel`, `ghdag>=0.169.0`, `import-linter>=2.17` |
 | Console script | `issuesmith` (`issuesmith.cli:main`) |
 
 See [TESTING.md](./TESTING.md) for what tests should and should not pin.
