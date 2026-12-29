@@ -140,10 +140,28 @@
         "additionalProperties": false,
         "properties": {
           "heavy": {
-            "type": "array"
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string"
+              }
+            }
           },
           "light": {
-            "type": "array"
+            "type": ["array", "null"],
+            "minItems": 1,
+            "items": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string"
+              }
+            }
           },
           "timeout_sec": {
             "type": "integer"
@@ -158,8 +176,8 @@
       }
     },
     "forbidden_pr_paths_except": {
-      "type": "object",
-      "additionalProperties": {
+      "type": "array",
+      "items": {
         "type": "string"
       }
     },
@@ -201,6 +219,7 @@
           "description": "issuesmith.yaml key 'cause_targets'."
         },
         "done_step": {
+          "type": ["string", "null"],
           "description": "issuesmith.yaml key 'done_step'."
         },
         "repair_templates": {
@@ -488,6 +507,7 @@
             "description": "issuesmith.yaml key 'input_kind'."
           },
           "module": {
+            "type": ["string", "null"],
             "description": "issuesmith.yaml key 'module'."
           },
           "recheck": {

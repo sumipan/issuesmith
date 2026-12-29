@@ -46,6 +46,7 @@ def cfg_path(
         "queue": str(tmp_path / "queue.jsonl"),
         "metrics": str(tmp_path / "metrics.jsonl"),
     }
+    data["steps"] = {**(data.get("steps") or {}), "done": {}}
     data["metrics"] = {
         **(data.get("metrics") or {}),
         "done_step": "done",

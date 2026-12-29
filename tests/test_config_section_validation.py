@@ -619,3 +619,134 @@ def test_non_utf8_config_raises_config_error(tmp_path: Path):
     assert str(path) in info.value.message
     assert "UTF-8" in info.value.message
     assert info.value.hint
+
+
+# 9. string-typed keys and metrics.done_step ---------------------------------------------
+
+_STEP_REVIEW = {
+    "role": "r",
+    "template": "t",
+    "success_status": "ok",
+    "failure_status": "ng",
+}
+
+
+def _step(**over: Any) -> dict[str, Any]:
+    return {"implement": over}
+
+
+_STRING_CASES = [
+    ("repo", "repo", {"repo": {"owner": "a"}}, "owner/name"),
+    ("repo-num", "repo", {"repo": 3}, "owner/name"),
+    ("ns", "label_namespace", {"label_namespace": {"a": "b"}}, "label namespace"),
+    ("supported", "supported_repos[1]", {"supported_repos": ["o/a", {"a": 1}]}, "owner/name"),
+    ("paths-map", "paths.metrics", {"paths": {"metrics": {"a": 1}}}, "a path"),
+    ("paths-num", "paths.metrics", {"paths": {"metrics": 3}}, "a path"),
+    ("paths-lanes", "paths.lanes", {"paths": {"lanes": 3}}, "a path"),
+    ("paths-conc", "paths.concurrency", {"paths": {"concurrency": [1]}}, "a path"),
+    ("engine", "engines.design.heavy[0][0]", {"engines": {"design": {"heavy": [[{"a": 1}, "m"]]}}}, "engine name"),
+    ("model", "engines.design.light[0][1]", {"engines": {"design": {"heavy": [["c", "m"]], "light": [["c", 3]]}}}, "model name"),
+    ("pre", "phases[0].preconditions[0]", {"phases": [_phase(preconditions=[{"a": 1}])]}, "a label"),
+    ("excl", "phases[0].excludes[0]", {"phases": [_phase(excludes=[3])]}, "a label"),
+    ("adv", "phases[0].advance_when[0]", {"phases": [_phase(advance_when=[0])]}, "a label"),
+    ("pname", "phases[0].name", {"phases": [_phase(name={"a": 1})]}, "a phase name"),
+    ("prole", "phases[0].role", {"phases": [_phase(role=3)]}, "a role name"),
+    ("pentry", "phases[0].entry_step", {"phases": [_phase(entry_step=[1])]}, "a step id"),
+    ("phandler", "phases[0].handler", {"phases": [_phase(handler={"a": 1})]}, "a handler name"),
+    ("prepos", "phases[0].repos[0]", {"phases": [_phase(repos=[3])]}, "owner/name"),
+    ("psteps", "phases[0].steps[1]", {"phases": [_phase(steps=["implement", 0])]}, "a step id"),
+    ("terminal", "terminal_labels[0]", {"terminal_labels": [{"a": "b"}]}, "a label"),
+    ("done", "metrics.done_step", {"metrics": {"done_step": 3}}, "a step id"),
+    ("cause-v", "metrics.cause_targets.k", {"metrics": {"cause_targets": {"k": {"a": 1}}}}, "a step id"),
+    ("cause-k", "metrics.cause_targets.3", {"metrics": {"cause_targets": {3: "x"}}}, "a rule id"),
+    ("module", "steps.implement.module", {"steps": _step(module=3)}, "a module path"),
+    ("template", "steps.implement.template", {"steps": _step(template=3)}, "a template name"),
+    ("input_kind", "steps.implement.input_kind", {"steps": _step(input_kind=3)}, "one of"),
+    ("requires", "steps.implement.requires[0]", {"steps": _step(requires=[3])}, "a gate id"),
+    ("recheck", "steps.implement.recheck[0]", {"steps": _step(recheck=[{"a": 1}])}, "a gate id"),
+    ("accepts", "steps.implement.accepts[0]", {"steps": _step(accepts=[3])}, "a gate id"),
+    ("andon", "steps.implement.andon_when[0]", {"steps": _step(andon_when=[3])}, "a rule id"),
+    ("verify", "steps.implement.verify", {"steps": _step(verify=3)}, "design_doc"),
+    ("rev-role", "steps.implement.review.role", {"steps": _step(review={**_STEP_REVIEW, "role": 3})}, "a role name"),
+    ("rev-tpl", "steps.implement.review.template", {"steps": _step(review={**_STEP_REVIEW, "template": 3})}, "a template name"),
+    ("rev-ok", "steps.implement.review.success_status", {"steps": _step(review={**_STEP_REVIEW, "success_status": 3})}, "a status string"),
+    ("rev-ng", "steps.implement.review.failure_status", {"steps": _step(review={**_STEP_REVIEW, "failure_status": {"a": 1}})}, "a status string"),
+    ("tier", "steps.implement.tier.kind", {"steps": _step(tier={"kind": 3})}, "design_doc or pr_diff"),
+]
+
+
+@pytest.mark.parametrize(
+    ("key_path", "sections", "expected"),
+    [pytest.param(p, s, e, id=i) for i, p, s, e in _STRING_CASES],
+)
+def test_non_string_value_is_rejected(
+    tmp_path: Path, key_path: str, sections: dict[str, Any], expected: str
+) -> None:
+    err = _rejects(tmp_path, f"{key_path} must be a string", code="CONFIG_ERROR", **sections)
+    assert expected in (err.hint or "")
+
+
+def test_unquoted_model_hint_says_to_quote(tmp_path: Path) -> None:
+    err = _rejects(
+        tmp_path,
+        "engines.design.heavy[0][1] must be a string, got float",
+        engines={"design": {"heavy": [["claude", 4.7]]}},
+    )
+    assert 'quote numbers, e.g. "4.7"' in (err.hint or "")
+
+
+def test_null_and_missing_string_keys_keep_old_result(tmp_path: Path) -> None:
+    cfg = _load(
+        tmp_path,
+        label_namespace=None,
+        paths={"metrics": None, "lanes": None},
+        terminal_labels=None,
+        metrics={"done_step": None},
+        steps={"implement": {"module": None, "template": None}},
+        phases=[_phase(repos=[None, ""], steps=[None, "implement", ""])],
+    )
+    assert cfg.label_namespace == "issuesmith"
+    assert cfg.paths.lanes is None
+    assert cfg.terminal_labels == ()
+    assert cfg.metrics.done_step is None
+    assert cfg.steps["implement"].module == ""
+    assert cfg.phases[0].repos == ()
+    assert cfg.phases[0].steps == ("implement",)
+    _rejects(tmp_path, "must set repo", repo=None)
+
+
+def test_done_step_unknown_with_close_match(tmp_path: Path) -> None:
+    err = _rejects(
+        tmp_path,
+        "metrics.done_step references unknown step 'mrege'",
+        code="CONFIG_ERROR",
+        steps={"merge": {}},
+        metrics={"done_step": "mrege"},
+    )
+    assert "merge" in (err.hint or "")
+
+
+def test_done_step_unknown_without_close_match_lists_steps(tmp_path: Path) -> None:
+    err = _rejects(
+        tmp_path,
+        "metrics.done_step references unknown step 'zzzzzz'",
+        steps={"merge": {}},
+        metrics={"done_step": "zzzzzz"},
+    )
+    assert "known steps:" in (err.hint or "")
+    assert "implement" in (err.hint or "")
+    assert "merge" in (err.hint or "")
+
+
+def test_done_step_may_name_a_phase_only_step(tmp_path: Path) -> None:
+    cfg = _load(
+        tmp_path,
+        phases=[_phase(steps=["implement", "ship"])],
+        metrics={"done_step": "ship"},
+    )
+    assert cfg.metrics.done_step == "ship"
+    assert "ship" not in cfg.steps
+
+
+def test_done_step_unset_loads(tmp_path: Path) -> None:
+    assert _load(tmp_path).metrics.done_step is None

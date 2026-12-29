@@ -319,3 +319,42 @@ def test_validator_rejects_wrong_type():
     assert validate({"lanes": {"a": ["x"]}}, load_schema("lanes-ledger"))
     assert validate({"allow_paths": 3}, load_schema("issue-metadata"))
     assert validate({"sub_plan_columns": ["a"]}, load_schema("language-pack"))
+
+
+# --- issuesmith-config ------------------------------------------------------------------
+
+
+def _bundled_develop_config() -> dict:
+    import issuesmith.lines.develop as develop
+
+    path = Path(develop.__file__).parent / "files" / "issuesmith.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_bundled_develop_config_passes_config_schema():
+    assert validate(_bundled_develop_config(), load_schema("issuesmith-config")) == []
+
+
+def test_config_schema_forbidden_pr_paths_except_is_a_list():
+    schema = load_schema("issuesmith-config")
+    base = _bundled_develop_config()
+    assert validate({**base, "forbidden_pr_paths_except": ["a/**"]}, schema) == []
+    assert validate({**base, "forbidden_pr_paths_except": {"a": "b"}}, schema)
+
+
+def test_config_schema_rejects_wrong_scalar_types():
+    schema = load_schema("issuesmith-config")
+    base = _bundled_develop_config()
+    assert validate({**base, "steps": {"x": {"module": 3}}}, schema)
+    assert validate({**base, "steps": {"x": {"module": None}}}, schema) == []
+    assert validate({**base, "metrics": {"done_step": 3}}, schema)
+    assert validate({**base, "metrics": {"done_step": None}}, schema) == []
+
+
+@pytest.mark.parametrize("route", [[["claude"]], [["claude", 4.7]], []])
+def test_config_schema_rejects_bad_engine_routes(route):
+    schema = load_schema("issuesmith-config")
+    base = _bundled_develop_config()
+    assert validate({**base, "engines": {"x": {"heavy": route}}}, schema)
+    good = {**base, "engines": {"x": {"heavy": [["claude", "4.7"]], "light": None}}}
+    assert validate(good, schema) == []

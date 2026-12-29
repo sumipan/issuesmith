@@ -25,6 +25,7 @@ def _config(pytestconfig: pytest.Config, tmp_path: Path, monkeypatch: pytest.Mon
         "metrics": str(tmp_path / "metrics.jsonl"),
     }
     data["metrics"] = {**(data.get("metrics") or {}), "done_step": "done"}
+    data["steps"] = {**(data.get("steps") or {}), "done": {}}
     (tmp_path / "issuesmith.yaml").write_text(yaml.safe_dump(data))
     for name in ("ISSUESMITH_QUEUE_DIR", "METRICS_JSONL_PATH"):
         monkeypatch.delenv(name, raising=False)

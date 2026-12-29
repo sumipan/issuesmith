@@ -6,6 +6,7 @@ config file so the package can be reused outside this repository.
 
 from __future__ import annotations
 
+import difflib
 import math
 import re
 import shlex
@@ -104,6 +105,29 @@ def _as_bool(value: Any, key_path: str) -> bool:
         f"{key_path} must be a boolean",
         hint=f"expected boolean, got {type(value).__name__}: {value!r}",
     )
+
+
+def _as_str(value: Any, key_path: str, *, expected: str) -> str:
+    """Return value when it is a str; otherwise raise ConfigError (CONFIG_ERROR)."""
+    if isinstance(value, str):
+        return value
+    hint = f"expected {expected}; got {value!r}"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        hint += '; quote numbers, e.g. "4.7"'
+    raise ConfigError(
+        f"{key_path} must be a string, got {type(value).__name__}",
+        hint=hint,
+    )
+
+
+def _str_items(raw: Any, key_path: str, *, expected: str) -> tuple[str, ...]:
+    """Strings of a list; None and "" items are dropped, other non-strings raise."""
+    out: list[str] = []
+    for j, x in enumerate(raw):
+        if x is None or x == "":
+            continue
+        out.append(_as_str(x, f"{key_path}[{j}]", expected=expected))
+    return tuple(out)
 
 
 def _optional_mapping(data: Mapping[str, Any], key: str) -> Mapping[str, Any] | None:
@@ -880,14 +904,14 @@ def _build_paths(raw: Mapping[str, Any] | None, root: Path) -> PathsConfig:
     if raw:
         for key in _DEFAULT_REL_PATHS:
             if key in raw and raw[key] is not None:
-                src[key] = str(raw[key])
+                src[key] = _as_str(raw[key], f"paths.{key}", expected="a path")
     resolved = {k: _abs(root, v) for k, v in src.items()}
     lanes: Path | None = None
     if raw and raw.get("lanes") is not None:
-        lanes = _abs(root, str(raw["lanes"]))
+        lanes = _abs(root, _as_str(raw["lanes"], "paths.lanes", expected="a path"))
     concurrency: Path | None = None
     if raw and raw.get("concurrency") is not None:
-        concurrency = _abs(root, str(raw["concurrency"]))
+        concurrency = _abs(root, _as_str(raw["concurrency"], "paths.concurrency", expected="a path"))
     return PathsConfig(**resolved, lanes=lanes, concurrency=concurrency)
 
 
@@ -961,13 +985,13 @@ def _parse_route_pairs(raw: Any, role: str, key: str) -> tuple[tuple[str, str], 
         raise ConfigError(f"engines.{role}.{key} must be a non-empty list of [engine, model] pairs")
     pairs: list[tuple[str, str]] = []
     seen: set[str] = set()
-    for item in raw:
+    for i, item in enumerate(raw):
         if not isinstance(item, (list, tuple)) or len(item) != 2:
             raise ConfigError(
                 f"engines.{role}.{key} entries must be [engine, model] pairs with two non-empty strings"
             )
-        engine = str(item[0]).strip()
-        model = str(item[1]).strip()
+        engine = _as_str(item[0], f"engines.{role}.{key}[{i}][0]", expected="an engine name").strip()
+        model = _as_str(item[1], f"engines.{role}.{key}[{i}][1]", expected="a model name").strip()
         if not engine or not model:
             raise ConfigError(
                 f"engines.{role}.{key} entries must be [engine, model] pairs with two non-empty strings"
@@ -1147,7 +1171,7 @@ def _label_list(raw: Any, *, field: str, index: int) -> tuple[str, ...]:
             f"phases[{index}].{field} must be a list of strings",
             hint="expected a list of strings",
         )
-    return tuple(str(x) for x in raw if x)
+    return _str_items(raw, f"phases[{index}].{field}", expected="a label")
 
 
 def _build_phases(
@@ -1180,7 +1204,15 @@ def _build_phases(
                 f"phases[{i}] requires non-empty name, role, and entry_step",
                 hint="set non-empty name, role, and entry_step",
             )
-        handler = str(item.get("handler") or "").strip()
+        name = _as_str(name, f"phases[{i}].name", expected="a phase name")
+        role = _as_str(role, f"phases[{i}].role", expected="a role name")
+        entry_step = _as_str(entry_step, f"phases[{i}].entry_step", expected="a step id")
+        handler_raw = item.get("handler")
+        handler = (
+            _as_str(handler_raw, f"phases[{i}].handler", expected="a handler name").strip()
+            if handler_raw
+            else ""
+        )
         if not handler:
             raise ConfigError(f"phases[{i}].handler is required")
         preconditions = _label_list(item.get("preconditions"), field="preconditions", index=i)
@@ -1189,7 +1221,7 @@ def _build_phases(
         if repos_raw is None:
             repos: tuple[str, ...] = ()
         elif isinstance(repos_raw, list):
-            repos = tuple(str(x) for x in repos_raw if x)
+            repos = _str_items(repos_raw, f"phases[{i}].repos", expected="owner/name")
             for value in repos:
                 if value not in known_repos:
                     raise ConfigError(
@@ -1217,7 +1249,7 @@ def _build_phases(
         if raw_steps is None:
             steps: tuple[str, ...] = ()
         elif isinstance(raw_steps, list):
-            steps = tuple(str(x) for x in raw_steps if x)
+            steps = _str_items(raw_steps, f"phases[{i}].steps", expected="a step id")
         else:
             raise ConfigError(
                 f"phases[{i}].steps must be a list of step ids",
@@ -1438,10 +1470,14 @@ def _build_review(raw: Any, step_id: str) -> ReviewConfig | None:
             f"steps.{step_id}.review.optional_variables must be a list of non-empty strings"
         )
     return ReviewConfig(
-        role=str(raw["role"]),
-        template=str(raw["template"]),
-        success_status=str(raw["success_status"]),
-        failure_status=str(raw["failure_status"]),
+        role=_as_str(raw["role"], f"steps.{step_id}.review.role", expected="a role name"),
+        template=_as_str(raw["template"], f"steps.{step_id}.review.template", expected="a template name"),
+        success_status=_as_str(
+            raw["success_status"], f"steps.{step_id}.review.success_status", expected="a status string"
+        ),
+        failure_status=_as_str(
+            raw["failure_status"], f"steps.{step_id}.review.failure_status", expected="a status string"
+        ),
         optional_variables=tuple(optional_raw),
     )
 
@@ -1453,7 +1489,11 @@ def _build_tier(raw: Any, step_id: str) -> TierConfig | None:
         raise ConfigError(f"steps.{step_id}.tier must be a mapping")
     _reject_unknown_keys(raw, _TIER_KEYS, f"steps.{step_id}.tier")
     kind_raw = raw.get("kind")
-    kind = str(kind_raw) if kind_raw is not None else ""
+    kind = (
+        _as_str(kind_raw, f"steps.{step_id}.tier.kind", expected="design_doc or pr_diff")
+        if kind_raw is not None
+        else ""
+    )
     if kind == "design_doc":
         tier_kind: Literal["design_doc", "pr_diff"] = "design_doc"
     elif kind == "pr_diff":
@@ -1553,7 +1593,7 @@ def _validate_andon_when(
 def _build_step_verify(raw: Any, step_id: str) -> Literal["design_doc"] | None:
     if raw is None:
         return None
-    verify = str(raw)
+    verify = _as_str(raw, f"steps.{step_id}.verify", expected="design_doc")
     if verify != "design_doc":
         raise ConfigError(
             f"steps.{step_id}.verify must be 'design_doc', got {verify!r}"
@@ -1575,9 +1615,17 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
         _reject_unknown_keys(conf, _STEP_CONFIG_KEYS, f"steps.{step_id}")
         module_raw = conf.get("module")
         # module is optional: absent/empty means LLM-only step (run via engine run-guarded)
-        module = str(module_raw).strip() if module_raw else ""
+        module = (
+            _as_str(module_raw, f"steps.{step_id}.module", expected="a module path").strip()
+            if module_raw is not None and module_raw != ""
+            else ""
+        )
         template_raw = conf.get("template")
-        template = None if template_raw is None else str(template_raw)
+        template = (
+            None
+            if template_raw is None
+            else _as_str(template_raw, f"steps.{step_id}.template", expected="a template name")
+        )
 
         # requires / input_kind are optional (backward compat). Builtin gate ids, external
         # refs (shape only), and andon_when prefixes are validated here without importing
@@ -1590,10 +1638,17 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
             requires_raw = conf["requires"]
             if not isinstance(requires_raw, list):
                 raise ConfigError(f"steps.{step_id}.requires must be a list")
-            requires = tuple(str(g) for g in requires_raw)
+            requires = tuple(
+                _as_str(g, f"steps.{step_id}.requires[{j}]", expected="a gate id")
+                for j, g in enumerate(requires_raw)
+            )
             requires_declared = True
         if "input_kind" in conf:
-            input_kind = str(conf["input_kind"])
+            input_kind = _as_str(
+                conf["input_kind"],
+                f"steps.{step_id}.input_kind",
+                expected=f"one of {sorted(_valid_input_kinds)}",
+            )
             if input_kind not in _valid_input_kinds:
                 raise ConfigError(
                     f"steps.{step_id}.input_kind must be one of"
@@ -1604,21 +1659,30 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
             recheck_raw = conf["recheck"]
             if not isinstance(recheck_raw, list):
                 raise ConfigError(f"steps.{step_id}.recheck must be a list")
-            recheck = tuple(str(g) for g in recheck_raw)
+            recheck = tuple(
+                _as_str(g, f"steps.{step_id}.recheck[{j}]", expected="a gate id")
+                for j, g in enumerate(recheck_raw)
+            )
         accepts: tuple[str, ...] = ()
         if "accepts" in conf:
             accepts_raw = conf["accepts"]
             if not isinstance(accepts_raw, list):
                 raise ConfigError(f"steps.{step_id}.accepts must be a list")
-            accepts = tuple(str(x) for x in accepts_raw)
+            accepts = tuple(
+                _as_str(x, f"steps.{step_id}.accepts[{j}]", expected="a gate id")
+                for j, x in enumerate(accepts_raw)
+            )
         andon_when: tuple[str, ...] = ()
         if "andon_when" in conf:
             andon_raw = conf["andon_when"]
             if not isinstance(andon_raw, list):
                 raise ConfigError(f"steps.{step_id}.andon_when must be a list")
             andon_when = tuple(
-                _reject_legacy_rule_id(str(x), field=f"steps.{step_id}.andon_when")
-                for x in andon_raw
+                _reject_legacy_rule_id(
+                    _as_str(x, f"steps.{step_id}.andon_when[{j}]", expected="a rule id"),
+                    field=f"steps.{step_id}.andon_when",
+                )
+                for j, x in enumerate(andon_raw)
             )
 
         _validate_step_gate_list(requires, str(step_id), "requires")
@@ -1799,7 +1863,9 @@ def _build_terminal_labels(raw: Any) -> tuple[str, ...]:
             "terminal_labels must be a list of strings",
             hint=f"expected a list, got {type(raw).__name__}",
         )
-    return tuple(str(x) for x in raw)
+    return tuple(
+        _as_str(x, f"terminal_labels[{i}]", expected="a label") for i, x in enumerate(raw)
+    )
 
 
 def _build_path_env_prefixes(raw: Any) -> tuple[str, ...]:
@@ -1859,7 +1925,11 @@ def _build_metrics(raw: Mapping[str, Any] | None) -> MetricsConfig:
         return defaults
     if "done_step" in raw:
         done_raw = raw.get("done_step")
-        done_step = None if done_raw is None else (str(done_raw).strip() or None)
+        done_step = (
+            None
+            if done_raw is None
+            else (_as_str(done_raw, "metrics.done_step", expected="a step id").strip() or None)
+        )
     else:
         done_step = defaults.done_step
     if "repair_templates" in raw:
@@ -1873,7 +1943,10 @@ def _build_metrics(raw: Mapping[str, Any] | None) -> MetricsConfig:
     if not isinstance(targets_raw, Mapping):
         raise ConfigError("metrics.cause_targets must be a mapping")
     cause_targets = {
-        _reject_legacy_rule_id(str(k), field="metrics.cause_targets"): str(v)
+        _reject_legacy_rule_id(
+            _as_str(k, f"metrics.cause_targets.{k}", expected="a rule id"),
+            field="metrics.cause_targets",
+        ): _as_str(v, f"metrics.cause_targets.{k}", expected="a step id or template name")
         for k, v in targets_raw.items()
     }
     return MetricsConfig(
@@ -2218,13 +2291,20 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
     _reject_legacy_vocab_keys(data)
     _reject_unknown_keys(data, _TOP_LEVEL_CONFIG_KEYS, "issuesmith.yaml")
     repo_raw = data.get("repo")
-    if not repo_raw or not str(repo_raw).strip():
+    if repo_raw is not None and repo_raw != "":
+        repo_raw = _as_str(repo_raw, "repo", expected="owner/name")
+    if not repo_raw or not repo_raw.strip():
         raise ConfigError(
             "issuesmith.yaml must set repo: owner/name",
             hint="set repo to owner/name",
         )
-    repo = str(repo_raw).strip()
-    label_namespace = str(data.get("label_namespace") or "issuesmith")
+    repo = repo_raw.strip()
+    ns_raw = data.get("label_namespace")
+    label_namespace = (
+        "issuesmith"
+        if ns_raw is None or ns_raw == ""
+        else _as_str(ns_raw, "label_namespace", expected="a label namespace")
+    )
     timezone = str(data.get("timezone") or "UTC")
     try:
         ZoneInfo(timezone)
@@ -2245,7 +2325,10 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
             ),
         )
     else:
-        supported = frozenset(str(x) for x in supported_raw)
+        supported = frozenset(
+            _as_str(x, f"supported_repos[{j}]", expected="owner/name")
+            for j, x in enumerate(supported_raw)
+        )
     paths_raw = _optional_mapping(data, "paths")
     engines_raw = _optional_mapping(data, "engines")
     concurrency_yaml = dict(_optional_mapping(data, "concurrency") or {})
@@ -2315,7 +2398,25 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         line_configs=_build_line_configs(data.get("line_configs"), root=root.resolve()),
     )
     _validate_split_settings(cfg)
+    _validate_done_step(cfg)
     return cfg
+
+
+def _validate_done_step(cfg: IssuesmithConfig) -> None:
+    name = cfg.metrics.done_step
+    if name is None:
+        return
+    known = set(cfg.steps)
+    for phase in cfg.phases:
+        known.update(phase.steps or (phase.entry_step,))
+    if name in known:
+        return
+    close = difflib.get_close_matches(name, sorted(known), n=1, cutoff=0.6)
+    hint = f"did you mean: {close[0]}" if close else f"known steps: {', '.join(sorted(known))}"
+    raise ConfigError(
+        f"metrics.done_step references unknown step {name!r}",
+        hint=hint,
+    )
 
 
 __all__ = [

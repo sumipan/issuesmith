@@ -102,6 +102,7 @@ def env(tmp_config: Path, tmp_path: Path) -> Env:
         "metrics": str(tmp_path / "metrics.jsonl"),
     }
     data["metrics"] = {**(data.get("metrics") or {}), "done_step": "test-done"}
+    data["steps"] = {**(data.get("steps") or {}), "test-done": {}}
     tmp_config.write_text(yaml.safe_dump(data))
     reset_config_cache()
     config = get_config()

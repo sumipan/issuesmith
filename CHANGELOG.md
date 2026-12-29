@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - The minimum ghdag version is now 0.169.0, the first release whose `ghdag.github_cli` prints coded `error[CODE]:` lines. The not-found hint of `issuesmith gh` depends on them.
+- `load_config` rejects a mapping, list or number where a string key is expected (for example `repo`, `paths.*`, `terminal_labels[i]`, engine pairs, step and phase names) with a `CONFIG_ERROR` that names the key path, instead of storing its text form. It also rejects a `metrics.done_step` that no step or phase runs, with a "did you mean" hint. Migration: write plain strings, quote numbers (for example model `"4.7"`), and fix the step name named in the error.
+- The `issuesmith-config` schema now types `steps.*.module` and `metrics.done_step`, requires `engines.*.heavy` / `light` to be lists of `[engine, model]` string pairs, and declares `forbidden_pr_paths_except` as a list of glob patterns, as the loader reads it.
 ### Fixed
 
 - `andon answer` refuses `resume`, `resume_from_<step>`, `premise_confirmed` and `widen:<files>` when the design changed since the worktree was created: nothing is recorded, the andon stays open, and the error names `design_changed`. An andon that was already answered is refused with `Andon already answered`, and two answers to the same Issue on one machine are serialized so only one resume runs.
