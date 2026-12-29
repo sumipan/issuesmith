@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The `version` section of `issuesmith.yaml` (`version.policy`) was removed because it had no effect. Delete the `version:` section from the config; otherwise loading fails with `CONFIG_UNKNOWN_KEY`.
 - The old rule ids `b1_ac_format`, `b1_migration`, `b1_milestone_subdesign` and `b1_verify` (also as prefixes such as `b1_verify.x`) are no longer translated. Use `ac_format`, `migration_plan`, `milestone_subdesign` and `step_verify`. `steps.<id>.andon_when`, the keys of `metrics.cause_targets` and `andon.auto_answer[...].match.rule_id` now raise `ConfigError` with a hint that names the new id. `RULE_ID_ALIASES` and `normalize_rule_id` were removed from `issuesmith.rule_ids` together with the `DeprecationWarning`. Old ids inside metrics rows that were already written are no longer mapped to targets.
 
+### Changed
+
+- The local forge settings belong in `.ghdag/config.yml` (`forge: local`, `forge_root`) instead of `GHDAG_FORGE` / `GHDAG_FORGE_ROOT`. Extracted workflows no longer pass those two variables in `env_passthrough`, the README Quick Start writes the file, and `queue doctor` hints at it. `rehearse check-steps` runs in a temporary working directory with its own `.ghdag/config.yml` and stops with an error if the process environment selects another forge. Known limit: a process started in another working directory (for example an engine with `--cwd <worktree>`) reads `.ghdag/config.yml` of that directory.
+
 ### Added
 
 - A design reply that ends with an unreadable reply block (for example `status: success`) raises the blocked andon `design.reply_invalid` with the parse error, instead of `design.declined`. Its cause is `transient`. The design prompt now says to end without a reply block when the design is written.

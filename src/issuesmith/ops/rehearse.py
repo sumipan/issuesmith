@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import shutil
 import subprocess
 import sys
@@ -13,14 +15,17 @@ from string import Template
 from tempfile import TemporaryDirectory
 from typing import Iterator, Literal
 
+import yaml
+from ghdag.config import load_project_config
 from ghdag.dag import split_reply_block
-from ghdag.forge import get_forge
+from ghdag.forge import LocalForge, get_forge
 
 from issuesmith import env as env_vars
 from issuesmith.andon import AndonRecord, list_open
 from issuesmith.config import (
     IssuesmithConfig,
     StepConfig,
+    current_config_path,
     get_config,
     isolated_config_cache,
     load_config,
@@ -257,19 +262,54 @@ def _prepare_branch(worktree: Path) -> None:
     _git_run("commit", "-q", "-m", "rehearse", cwd=worktree)
 
 
+def _write_rehearsal_project_config(
+    project: object, root: Path, forge_root: Path
+) -> None:
+    data: dict[str, object] = {}
+    for field in dataclasses.fields(project):  # type: ignore[arg-type]
+        key = field.name
+        value = getattr(project, key)
+        if value is None:
+            continue
+        if isinstance(value, tuple):
+            if not value:
+                continue
+            value = [str(v) for v in value]
+        elif isinstance(value, Path):
+            value = str(value)
+        data[key] = value
+    data["forge"] = "local"
+    data["forge_root"] = str(forge_root)
+    target = root / ".ghdag" / "config.yml"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(yaml.safe_dump(data, sort_keys=True), encoding="utf-8")
+
+
 @contextmanager
-def _env_overlay(
+def _rehearsal_scope(
     *,
-    config_path: Path | None,
+    config_path: Path,
+    root: Path,
     forge_root: Path,
 ) -> Iterator[None]:
-    values: dict[str, str | None] = {
-        env_vars.FORGE: "local",
-        env_vars.FORGE_ROOT: str(forge_root),
-    }
-    if config_path is not None:
-        values[env_vars.CONFIG] = str(config_path)
-    with env_vars.scoped(values), isolated_config_cache():
+    project = load_project_config()
+    _write_rehearsal_project_config(project, root, forge_root)
+    with (
+        contextlib.chdir(root),
+        env_vars.scoped({env_vars.CONFIG: str(config_path)}),
+        isolated_config_cache(),
+    ):
+        selected = load_project_config()
+        if (
+            selected.forge != "local"
+            or selected.forge_root is None
+            or Path(selected.forge_root) != forge_root
+            or not isinstance(get_forge(), LocalForge)
+        ):
+            raise RuntimeError(
+                "rehearsal could not select the temporary local forge from "
+                ".ghdag/config.yml; the process environment selects another forge"
+            )
         yield
 
 
@@ -355,7 +395,10 @@ def _run_scenario(
 
 def rehearse_check_steps(config_path: Path | None) -> tuple[ScenarioResult, ...]:
     """Evaluate PASS/FAIL scenarios for each configured check_of step."""
-    targets = _check_of_step_ids(load_config(config_path))
+    config_file = (
+        config_path.resolve() if config_path is not None else current_config_path()
+    )
+    targets = _check_of_step_ids(load_config(config_file))
     if not targets:
         return ()
 
@@ -367,7 +410,9 @@ def rehearse_check_steps(config_path: Path | None) -> tuple[ScenarioResult, ...]
         worktree = root / "repo"
         origin = root / "origin.git"
         try:
-            with _env_overlay(config_path=config_path, forge_root=forge_root):
+            with _rehearsal_scope(
+                config_path=config_file, root=root, forge_root=forge_root
+            ):
                 _init_repo(worktree, origin)
                 _prepare_branch(worktree)
                 cfg = get_config()

@@ -8,8 +8,11 @@ there and the review reply is the rehearsal's own scripted reply.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import yaml
+from ghdag.config import load_project_config
 
 from issuesmith import env as env_vars
 from issuesmith.config import ConfigError, get_config, reset_config_cache
@@ -41,8 +44,9 @@ def write_config(tmp_path, monkeypatch):
     templates = tmp_path / "templates"
     templates.mkdir()
     (templates / "review.md").write_text("Review issue $issue_number\n", encoding="utf-8")
-    monkeypatch.setenv(env_vars.FORGE, "local")
-    monkeypatch.setenv(env_vars.FORGE_ROOT, str(tmp_path / "unused-forge"))
+    monkeypatch.delenv("GHDAG_FORGE", raising=False)
+    monkeypatch.delenv("GHDAG_FORGE_ROOT", raising=False)
+    monkeypatch.chdir(tmp_path)
 
     def _write(steps: dict):
         data = {
@@ -225,3 +229,86 @@ def test_config_cache_restored_after_raise(write_config, tmp_path, monkeypatch):
     with pytest.raises(KeyError):
         rehearse_check_steps(b)
     assert get_config() is cfg_a
+
+
+_CHECK_ONLY = {"chk": {"module": "x.y", "check_of": "work", "requires": ["pr_scope"]}}
+_REVIEW_STEP = {
+    "chk": {
+        "module": "x.y",
+        "check_of": "work",
+        "requires": ["review"],
+        "accepts": ["ac_complete"],
+        "review": _REVIEW,
+    }
+}
+
+
+def _forbid_github(monkeypatch):
+    from ghdag.forge import GitHubClient
+
+    def boom(*args, **kwargs):
+        raise AssertionError("GitHubClient must not be used")
+
+    monkeypatch.setattr(GitHubClient, "__init__", boom)
+
+
+@pytest.mark.parametrize("steps", [_CHECK_ONLY, _REVIEW_STEP])
+def test_rehearsal_selects_local_forge_without_variables(write_config, monkeypatch, steps):
+    _forbid_github(monkeypatch)
+    path = write_config(steps)
+    results = rehearse_check_steps(path)
+    assert len(results) == 2
+    assert all(r.matched for r in results), [r.detail for r in results]
+
+
+def test_relative_config_path_resolves_and_cwd_is_restored(write_config, tmp_path, monkeypatch):
+    write_config(_CHECK_ONLY)
+    monkeypatch.delenv(env_vars.CONFIG, raising=False)
+    monkeypatch.chdir(tmp_path)
+    results = rehearse_check_steps(Path("issuesmith.yaml"))
+    assert all(r.matched for r in results)
+    assert Path.cwd() == tmp_path
+
+
+def test_project_config_untouched_and_relative_paths_resolve_to_project(
+    write_config, tmp_path, monkeypatch
+):
+    path = write_config(_CHECK_ONLY)
+    ghdag_dir = tmp_path / ".ghdag"
+    ghdag_dir.mkdir()
+    cfg_file = ghdag_dir / "config.yml"
+    cfg_file.write_text("forge: github\naudit_path: audit/log.jsonl\n", encoding="utf-8")
+    before = cfg_file.read_bytes()
+    seen = []
+    real = rehearse_module.run_check
+
+    def spy(*args, **kwargs):
+        seen.append(load_project_config().audit_path)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(rehearse_module, "run_check", spy)
+    results = rehearse_check_steps(path)
+    assert all(r.matched for r in results)
+    assert cfg_file.read_bytes() == before
+    assert seen
+    assert all(Path(p) == tmp_path / "audit" / "log.jsonl" for p in seen)
+
+
+def test_overriding_environment_stops_rehearsal(write_config, monkeypatch):
+    from ghdag.forge import GitHubClient
+
+    calls: list[str] = []
+    monkeypatch.setattr(GitHubClient, "__init__", lambda self, *a, **k: None)
+    for name in ("create_issue", "get_issue", "list_issues", "add_comment", "comment"):
+        if hasattr(GitHubClient, name):
+            monkeypatch.setattr(
+                GitHubClient, name, lambda *a, _n=name, **k: calls.append(_n)
+            )
+    path = write_config(_CHECK_ONLY)
+    monkeypatch.setenv("GHDAG_FORGE", "github")
+    results = rehearse_check_steps(path)
+    assert results
+    for r in results:
+        assert r.actual == "error"
+        assert "could not select the temporary local forge" in r.detail
+    assert calls == []

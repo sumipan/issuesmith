@@ -43,10 +43,15 @@ def test_quick_start_commands_run_with_local_forge(pytestconfig, tmp_path):
     work.mkdir()
 
     env = dict(os.environ)
-    for name in ("GITHUB_TOKEN", "GH_TOKEN", issuesmith_env.CONFIG):
+    for name in (
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "GHDAG_FORGE",
+        "GHDAG_FORGE_ROOT",
+        issuesmith_env.CONFIG,
+    ):
         env.pop(name, None)
-    env[issuesmith_env.FORGE] = "local"
-    env[issuesmith_env.FORGE_ROOT] = str(tmp_path / "forge")
+    assert not any("GHDAG_" in c for c in commands)
     src = str(root / "src")
     old_pp = env.get("PYTHONPATH")
     env["PYTHONPATH"] = src + (os.pathsep + old_pp if old_pp else "")

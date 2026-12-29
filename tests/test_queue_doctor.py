@@ -57,6 +57,9 @@ def test_doctor_forge_unavailable_prints_error_and_hint_not_ok(cfg_env, monkeypa
     assert "doctor ok" not in out.out
     assert "error[" in out.err
     assert "hint:" in out.err
+    assert ".ghdag/config.yml" in out.err
+    assert "forge_root" in out.err
+    assert "forge: local" in out.err
 
 
 def test_doctor_json_keys_unchanged_when_forge_unavailable(cfg_env, monkeypatch, capsys):

@@ -3114,8 +3114,8 @@ def _queue_doctor_collect(
         _doctor_unavailable(
             raise_errors,
             f"forge client unavailable: {exc}",
-            "set GITHUB_TOKEN (or GH_TOKEN), or set GHDAG_FORGE=local with "
-            "GHDAG_FORGE_ROOT, then rerun 'issuesmith queue doctor'",
+            "set GITHUB_TOKEN (or GH_TOKEN), or set forge: local and "
+            "forge_root in .ghdag/config.yml, then rerun 'issuesmith queue doctor'",
         )
         return 1, {
             "ok": False,

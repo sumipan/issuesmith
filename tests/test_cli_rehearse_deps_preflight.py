@@ -90,8 +90,8 @@ def rehearse_config(tmp_path, monkeypatch):
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(scratch))
-    monkeypatch.setenv(env_vars.FORGE, "local")
-    monkeypatch.setenv(env_vars.FORGE_ROOT, str(tmp_path / "unused-forge"))
+    monkeypatch.delenv("GHDAG_FORGE", raising=False)
+    monkeypatch.delenv("GHDAG_FORGE_ROOT", raising=False)
 
     def _write(steps):
         data = {

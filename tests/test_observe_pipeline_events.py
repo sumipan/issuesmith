@@ -16,7 +16,6 @@ from ghdag.forge import LocalForge
 from ghdag.quota import QuotaGate
 
 from issuesmith import config as config_mod
-from issuesmith import env as env_mod
 from issuesmith.config import IssuesmithConfig, get_config
 from issuesmith.contract import PHASE_STATUSES
 from issuesmith.observe import github_api_status, observe
@@ -51,7 +50,7 @@ api_brake:
 
 @pytest.fixture(autouse=True)
 def _local_forge(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(env_mod.FORGE, "local")
+    monkeypatch.setenv("GHDAG_FORGE", "local")
 
 
 @pytest.fixture

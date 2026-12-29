@@ -36,8 +36,8 @@ See [TESTING.md](./TESTING.md) for what tests should and should not pin.
 Work in an empty directory. This walkthrough uses the local forge, so it needs no GitHub token and no engine CLI:
 
 ```bash
-export GHDAG_FORGE=local
-export GHDAG_FORGE_ROOT="$PWD/forge"
+mkdir -p .ghdag
+printf 'forge: local\nforge_root: forge\n' > .ghdag/config.yml
 python3 -m issuesmith config extract-line develop .
 python3 -m issuesmith doctor
 python3 -m issuesmith config show
@@ -46,6 +46,8 @@ python3 -m issuesmith andon list
 python3 -m issuesmith observe --json
 python3 -m issuesmith queue tick
 ```
+
+The local forge is selected by `forge` / `forge_root` in `.ghdag/config.yml` in the working directory.
 
 `config extract-line` fails if its target files exist. It writes:
 

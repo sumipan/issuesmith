@@ -24,8 +24,6 @@ REDO_PREVIOUS_RESULT = "GHDAG_REDO_PREVIOUS_RESULT"
 # Only written by issuesmith for ghdag (during rehearse); never read.
 ANDON_ID = "ISSUESMITH_ANDON_ID"
 ANDON_ISSUE = "ISSUESMITH_ANDON_ISSUE"
-FORGE = "GHDAG_FORGE"
-FORGE_ROOT = "GHDAG_FORGE_ROOT"
 
 
 @dataclass(frozen=True)
