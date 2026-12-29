@@ -259,7 +259,7 @@ def test_run_bump_patch(tmp_path, capsys):
     assert 'version = "3.14.8"' in (repo / "pyproject.toml").read_text(encoding="utf-8")
 
 
-def test_run_bump_without_pyproject(tmp_path, capsys):
+def test_run_bump_without_pyproject_fails(tmp_path, capsys):
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "-q")
@@ -270,9 +270,29 @@ def test_run_bump_without_pyproject(tmp_path, capsys):
     base = git(repo, "rev-parse", "HEAD")
     commit(repo, "feat!: x")
     head = git(repo, "rev-parse", "HEAD")
-    assert run_bump(repo, base) == 0
+    assert run_bump(repo, base) == 1
     assert git(repo, "rev-parse", "HEAD") == head
-    assert "VERSION_BUMP_TYPE" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "VERSION_BUMP_TYPE" not in captured.out
+    assert "error[NOT_FOUND]" in captured.err
+    assert "pyproject.toml" in captured.err
+
+
+def test_run_bump_missing_worktree_fails(tmp_path, capsys):
+    missing = tmp_path / "nope"
+    assert run_bump(missing, "HEAD") == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    errors = [ln for ln in captured.err.splitlines() if ln.startswith("error[")]
+    assert len(errors) == 1
+    assert errors[0].startswith("error[NOT_FOUND]:")
+    assert str(missing) in errors[0]
+
+
+def test_main_missing_worktree_fails(tmp_path, capsys):
+    missing = tmp_path / "nope"
+    assert main(["--worktree", str(missing), "--base", "HEAD"]) == 1
+    assert capsys.readouterr().out == ""
 
 
 def test_run_bump_without_version_line(tmp_path, capsys):

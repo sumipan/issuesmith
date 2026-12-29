@@ -628,11 +628,22 @@ def fold_unreleased(
 
 
 def run_bump(worktree: Path, base: str) -> int:
+    from issuesmith.cli_errors import fail
+
     pyproject = worktree / "pyproject.toml"
+    if not worktree.is_dir():
+        return fail(
+            "NOT_FOUND",
+            f"--worktree directory does not exist: {worktree}",
+            "pass the absolute path of the repository root to --worktree",
+        )
     if not pyproject.is_file():
-        print("VERSION_BUMP_TYPE: Z")
-        print("VERSION_BUMP_REASON: Z — pyproject.toml missing; skip")
-        return 0
+        return fail(
+            "NOT_FOUND",
+            f"pyproject.toml not found in --worktree: {pyproject}",
+            "--worktree must be the repository root that contains pyproject.toml; "
+            "pass its absolute path",
+        )
 
     decision = decide_bump(worktree, base)
     print(f"VERSION_BUMP_TYPE: {decision.bump_type}")

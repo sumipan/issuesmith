@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- `version-bump` now fails with `NOT_FOUND` (exit 1, nothing on stdout) when `--worktree` does not exist or has no `pyproject.toml`, instead of reporting a Z skip with exit 0. Callers that ran it on repositories without `pyproject.toml` must check for the file first.
 - The local forge settings belong in `.ghdag/config.yml` (`forge: local`, `forge_root`) instead of `GHDAG_FORGE` / `GHDAG_FORGE_ROOT`. Extracted workflows no longer pass those two variables in `env_passthrough`, the README Quick Start writes the file, and `queue doctor` hints at it. `rehearse check-steps` runs in a temporary working directory with its own `.ghdag/config.yml` and stops with an error if the process environment selects another forge. Known limit: a process started in another working directory (for example an engine with `--cwd <worktree>`) reads `.ghdag/config.yml` of that directory.
 
 ### Added
