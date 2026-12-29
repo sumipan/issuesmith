@@ -19,6 +19,7 @@ import yaml
 
 from issuesmith import config as config_mod
 from issuesmith import env as env_mod
+from issuesmith import target_checks as target_checks_mod
 
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
 
@@ -37,6 +38,12 @@ def _isolate_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     config_mod.reset_config_cache()
     yield
     config_mod.reset_config_cache()
+
+
+@pytest.fixture(autouse=True)
+def _no_setup_retry_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the wait between setup attempts off the real clock."""
+    monkeypatch.setattr(target_checks_mod, "_sleep", lambda seconds: None)
 
 
 @pytest.fixture

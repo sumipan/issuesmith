@@ -426,40 +426,61 @@ def _setup_command_timeout_sec() -> float:
     return _PYTEST_TIMEOUT_DEFAULT_SEC
 
 
+_SETUP_ATTEMPTS = 2
+_SETUP_RETRY_WAIT_SEC = 5.0
+
+
+def _sleep(seconds: float) -> None:
+    import time
+
+    time.sleep(seconds)
+
+
 def _run_setup_command(worktree: Path, command: tuple[str, ...]) -> None:
     limit = _setup_command_timeout_sec()
-    try:
-        proc = subprocess.run(
-            list(command),
-            capture_output=True,
-            text=True,
-            check=False,
-            cwd=str(worktree),
-            env=child_env(os.environ, ()),
-            timeout=limit,
-        )
-    except subprocess.TimeoutExpired as exc:
-        partial = (exc.stdout or "") if isinstance(exc.stdout, str) else (
-            (exc.stdout or b"").decode(errors="replace")
-        )
-        err = (exc.stderr or "") if isinstance(exc.stderr, str) else (
-            (exc.stderr or b"").decode(errors="replace")
-        )
-        tail = (partial + err)[-_OUTPUT_TAIL:]
+    for attempt in range(1, _SETUP_ATTEMPTS + 1):
+        try:
+            proc = subprocess.run(
+                list(command),
+                capture_output=True,
+                text=True,
+                check=False,
+                cwd=str(worktree),
+                env=child_env(os.environ, ()),
+                timeout=limit,
+            )
+        except subprocess.TimeoutExpired as exc:
+            partial = (exc.stdout or "") if isinstance(exc.stdout, str) else (
+                (exc.stdout or b"").decode(errors="replace")
+            )
+            err = (exc.stderr or "") if isinstance(exc.stderr, str) else (
+                (exc.stderr or b"").decode(errors="replace")
+            )
+            tail = (partial + err)[-_OUTPUT_TAIL:]
+            raise TargetSetupError(
+                f"setup command {list(command)!r} timed out after {limit:.0f} s: {tail}"
+            ) from exc
+        except OSError as exc:
+            raise TargetSetupError(
+                f"setup command could not be started: {command!r}: {exc}",
+            ) from exc
+        if proc.returncode == 0:
+            return
+        if attempt < _SETUP_ATTEMPTS:
+            print(
+                f"{_STDERR_LOG_TAG}: setup command failed with exit code "
+                f"{proc.returncode}; retrying (attempt {attempt + 1} of "
+                f"{_SETUP_ATTEMPTS})",
+                file=sys.stderr,
+            )
+            _sleep(_SETUP_RETRY_WAIT_SEC)
+            continue
+        output = (proc.stdout or "") + (proc.stderr or "")
+        tail = output[-_OUTPUT_TAIL:]
         raise TargetSetupError(
-            f"setup command {list(command)!r} timed out after {limit:.0f} s: {tail}"
-        ) from exc
-    except OSError as exc:
-        raise TargetSetupError(
-            f"setup command could not be started: {command!r}: {exc}",
-        ) from exc
-    if proc.returncode == 0:
-        return
-    output = (proc.stdout or "") + (proc.stderr or "")
-    tail = output[-_OUTPUT_TAIL:]
-    raise TargetSetupError(
-        f"setup command {list(command)!r} failed with exit code {proc.returncode}: {tail}"
-    )
+            f"setup command {list(command)!r} failed with exit code "
+            f"{proc.returncode} after {_SETUP_ATTEMPTS} attempts: {tail}"
+        )
 
 
 def ensure_setup(worktree: Path) -> tuple[Path, ...]:
