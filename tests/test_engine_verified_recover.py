@@ -172,6 +172,22 @@ def test_main_order_rejection_skips_verification_and_notifies(env):
     assert [f.kind for f in failures] == ["declined"]
 
 
+def test_main_order_unreadable_reply_block_is_reply_invalid(env):
+    setup = _Setup(env, failing_runs=0)
+    failures: list[engine.VerifiedFailure] = []
+    reply = "done\n```ghdag\nstatus: success\n```\n"
+    with engine.scripted_replies(setup.replies(main=reply)):
+        rc = engine.run_verified(
+            "review", str(setup.main), [], [_OK], _FAILED,
+            setup.verify_cmd, str(setup.recover), on_failure=failures.append,
+        )
+
+    assert rc == 1
+    assert not setup.counter.exists()
+    assert [f.kind for f in failures] == ["reply_invalid"]
+    assert failures[0].detail.startswith("REPLY_BLOCK_INVALID")
+
+
 def _stub_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str) -> None:
     """Put an ``sh`` stub named after the role's engine CLI first on PATH."""
     cli = ENGINE_SPECS[engine.resolve(role).engine].cli

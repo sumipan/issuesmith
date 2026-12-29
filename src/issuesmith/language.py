@@ -189,6 +189,10 @@ _EN_MESSAGES: dict[str, str] = {
     ),
     # lines/develop/design (#9643)
     "design.declined": "Design LLM stopped: {reason}",
+    "design.reply_invalid": (
+        "Design LLM ended with a reply block that cannot be read: {detail}. "
+        "The design may already be saved in the Issue; resume to run the design again."
+    ),
     "design.declined_no_reason": (
         "Design LLM stopped without returning a reason in the failure reply."
     ),

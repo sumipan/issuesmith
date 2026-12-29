@@ -45,6 +45,15 @@ def _andon_for_verified_failure(
 ) -> Andon:
     language = get_config().language
     resume = f"resume_from_{step_id}"
+    if failure.kind == "reply_invalid":
+        return Andon(
+            kind="blocked",
+            rule_id="design.reply_invalid",
+            summary=language.message(
+                "design.reply_invalid", detail=_truncate_summary(failure.detail)
+            ),
+            options=[resume],
+        )
     if failure.kind == "declined" and failure.code == DESIGN_NOT_NEEDED:
         reason = _truncate_summary(failure.detail)
         if reason:

@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- A design reply that ends with an unreadable reply block (for example `status: success`) raises the blocked andon `design.reply_invalid` with the parse error, instead of `design.declined`. Its cause is `transient`. The design prompt now says to end without a reply block when the design is written.
 - `main-health --rerun` runs the health command even when the base commit equals the saved state.
 - Open andons that belong to no Issue (`main_red`, `github_api_low`) are listed by `andon list` (with `issue: 0` and no actions) and by `queue status` (`observe_andons`). They disappear when the condition clears; `andon answer` refuses them.
 - Both repair oscillation andons (requires loop and redo check) have the rule id `repair.oscillation`, so an `andon.auto_answer` rule can match them. `facts.rule_ids` still lists the violation rule ids.

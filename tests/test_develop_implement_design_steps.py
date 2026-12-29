@@ -13,6 +13,7 @@ step (``design.misconfigured``, no ``tier`` and no recover template).
 from __future__ import annotations
 
 import dataclasses
+import importlib
 import io
 import os
 import stat
@@ -414,3 +415,61 @@ def test_design_long_detail_is_cut(env, worktree, issue):
 
     assert "a" * 1000 in result.andon.summary
     assert "a" * 1001 not in result.andon.summary
+
+
+# --- design reply parsing through the real run_verified --------------------
+
+
+def _scripted_design(env, worktree, issue, reply: str):
+    step = get_config().steps["design"]
+    template = env / "prompts" / step.template
+    template.write_text("design $issue_number\n")
+    key = f"design:{template.name}"
+    with engine.scripted_replies({key: reply}):
+        return design.run(_ctx(worktree, issue), step)
+
+
+def _fence(*lines: str) -> str:
+    return "text before\n```ghdag\n" + "\n".join(lines) + "\n```\n"
+
+
+def test_design_reply_with_success_status_is_reply_invalid(env, worktree, issue):
+    # ghdag exposes the status words only in this module; read them, do not copy them.
+    words = importlib.import_module("ghdag.core.vocabulary").REPLY_STATUS_VALUES
+
+    result = _scripted_design(env, worktree, issue, _fence("status: success"))
+
+    assert result.status == "andon"
+    assert result.andon.rule_id == "design.reply_invalid"
+    assert result.andon.kind == "blocked"
+    assert result.andon.options == ["resume_from_design"]
+    assert "success" in result.andon.summary
+    for word in words:
+        assert word in result.andon.summary
+    assert "Design LLM stopped" not in result.andon.summary
+
+
+def test_design_reply_not_needed_through_real_parsing(env, worktree, issue):
+    reply = _fence("status: failed", "code: DESIGN_NOT_NEEDED", "reason: gone")
+    result = _scripted_design(env, worktree, issue, reply)
+
+    assert result.andon.rule_id == "design.not_needed"
+    assert result.andon.options == ["reject", "premise_confirmed", "resume_from_design"]
+
+
+def test_design_reply_other_code_through_real_parsing(env, worktree, issue):
+    reply = _fence("status: failed", "code: OTHER", "reason: not wanted")
+    result = _scripted_design(env, worktree, issue, reply)
+
+    assert result.andon.rule_id == "design.declined"
+    assert result.andon.options == ["resume_from_design", "reject"]
+
+
+def test_design_reply_invalid_cause_is_transient():
+    from issuesmith.andon import AndonRecord, classify_cause
+
+    record = AndonRecord(
+        id="a", kind="blocked", issue=1, step="design", summary="x",
+        rule_id="design.reply_invalid",
+    )
+    assert classify_cause(record) == "transient"

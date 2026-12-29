@@ -111,6 +111,7 @@ _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("review.", "review_failed"),
     ("repair.gave_up", "issue_design"),
     ("design.declined", "issue_design"),
+    ("design.reply_invalid", "transient"),
     ("design.not_needed", "issue_design"),
     ("design.verify_failed", "issue_design"),
     ("design.misconfigured", "line_defect"),

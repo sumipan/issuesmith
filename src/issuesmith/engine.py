@@ -1713,7 +1713,7 @@ def text_without_reply_block(text: str) -> str:
 
 @dataclass(frozen=True)
 class VerifiedFailure:
-    kind: Literal["declined", "process_failed", "verify_failed"]
+    kind: Literal["declined", "process_failed", "verify_failed", "reply_invalid"]
     detail: str
     code: str = ""
 
@@ -1762,6 +1762,9 @@ def failure_reason(text: str) -> str:
 
 
 def _verified_main_order_failure(stdout: str) -> VerifiedFailure:
+    invalid = _reply_block_error_detail(stdout)
+    if invalid:
+        return VerifiedFailure("reply_invalid", invalid)
     if extract_status_values(stdout):
         code = ""
         try:
