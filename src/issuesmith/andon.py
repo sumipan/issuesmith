@@ -1788,9 +1788,11 @@ def note(client: Any, andon_id: str, key: str, value: str) -> None:
 
 def _answered_action_on_named_issue(client: Any, andon_id: str) -> str | None:
     """Closing answer for ``andon_id`` found on the Issue its id names, if any."""
+    named = _resume_target(andon_id, "resume")
+    if named is None:
+        return None
     try:
-        issue_num = int(andon_id.split(":")[1])
-        comments = list(client.get_issue_comments(issue_num))
+        comments = list(client.get_issue_comments(named[0]))
     except Exception:
         return None
     return _last_answer_action(comments, andon_id)
