@@ -385,3 +385,35 @@ def test_andon_answer_with_by_works_without_a_terminal(env, monkeypatch, capsys,
     assert code == 0
     bodies = [c["body"] for c in client.get_issue_comments(andon.issue)]
     assert any(f"<!-- andon-answered-by: {by} -->" in b for b in bodies)
+
+
+def test_andon_answer_failed_redirected_widen_hint_names_redirect_step(env, capsys, monkeypatch):
+    client = get_forge()
+    number = client.issue_create(
+        ISSUE_TITLE, "```yaml\ntarget_repo: o/r\nallow_paths:\n  - a.py\n```\n"
+    )
+    andon = AndonRecord(
+        id=f"issuesmith:{number}:review:0",
+        kind="decision",
+        issue=number,
+        step="review",
+        summary="needs a call",
+        options=["widen:b.py", "reject"],
+    )
+    raise_andon(client, andon)
+
+    class _Blocker:
+        def __init__(self, step_name):
+            self.step_name = step_name
+            self.status = "failed"
+
+    monkeypatch.setattr(
+        "issuesmith.andon.resume_blockers",
+        lambda issue, step: [_Blocker("implement")] if step == "review" else [],
+    )
+    monkeypatch.setattr("issuesmith.andon.resume", lambda *a, **k: 1)
+    code, _out, err = run(["andon", "answer", andon.id, "widen:b.py", "--by", "human"], capsys)
+    assert code == 1
+    assert "error[FAILED]" in err
+    hint = next(line for line in err.splitlines() if line.startswith("hint:"))
+    assert "--from implement" in hint

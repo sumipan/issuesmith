@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- A `widen:<files>` answer is no longer refused when an upstream step has not succeeded: it adds the files and resumes from the first failed upstream step (like `resume_from_<step>`). `actions[]` of `andon list --json` no longer offers a `widen:` answer that cannot be resumed, and the failure hint names the step used.
+
 ### Breaking
 
 - The `version` section of `issuesmith.yaml` (`version.policy`) was removed because it had no effect. Delete the `version:` section from the config; otherwise loading fails with `CONFIG_UNKNOWN_KEY`.

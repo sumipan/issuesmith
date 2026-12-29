@@ -309,3 +309,91 @@ def test_apply_auto_answers_escalates_blocked_entry(monkeypatch, capsys):
     assert esc["kind"] == "resume_blocked"
     assert esc["andon_id"] == blocked_id
     assert esc["rule"] == "rerun"
+
+_WIDEN_BODY = "```yaml\ntarget_repo: o/r\nallow_paths:\n  - a.py\n```\n"
+
+
+class _WidenClient(_OpenAndonClient):
+    def __init__(self, andon):
+        super().__init__(andon)
+        self.body = _WIDEN_BODY
+        self.updates: list[str] = []
+
+    def issue_get(self, number, fields=None):
+        return {"body": self.body}
+
+    def issue_update(self, number, **kwargs):
+        self.updates.append(kwargs["body"])
+        self.body = kwargs["body"]
+
+
+def _widen_andon():
+    return _review_andon(options=["widen:b.py", "reject"])
+
+
+def _patch_widen(monkeypatch, blockers_by_step, resume_calls):
+    monkeypatch.setattr(
+        "issuesmith.andon.resume_blockers",
+        lambda issue, from_step: blockers_by_step.get(from_step),
+    )
+    monkeypatch.setattr("issuesmith.andon.project_issue", lambda *a, **k: ([], []))
+
+    def _resume(issue, **kwargs):
+        resume_calls.append((issue, kwargs))
+        return 0
+
+    monkeypatch.setattr("issuesmith.andon.resume", _resume)
+
+
+def test_widen_redirects_to_root_failed_step(monkeypatch, tmp_path):
+    from issuesmith.andon import answer, widen_resume_step
+
+    client = _WidenClient(_widen_andon())
+    calls: list[tuple] = []
+    _patch_widen(monkeypatch, {"review": _implement_blocker(), "implement": []}, calls)
+    assert widen_resume_step(_widen_andon()) == "implement"
+    assert answer(client, ANDON_ID, "widen:b.py", metrics_path=tmp_path / "m.jsonl") is None
+    assert calls == [(ISSUE, {"from_step": "implement", "force": True})]
+    assert "b.py" in client.body
+    assert len(client.issue_comments) == 1
+
+
+@pytest.mark.parametrize("blockers", [[], None])
+def test_widen_without_blockers_resumes_without_force(monkeypatch, tmp_path, blockers):
+    from issuesmith.andon import answer
+
+    client = _WidenClient(_widen_andon())
+    calls: list[tuple] = []
+    _patch_widen(monkeypatch, {"review": blockers}, calls)
+    answer(client, ANDON_ID, "widen:b.py", metrics_path=tmp_path / "m.jsonl")
+    assert calls == [(ISSUE, {"from_step": "review"})]
+
+
+@pytest.mark.parametrize(
+    "blockers_by_step",
+    [
+        {"review": [_step("implement", "dep_failed")]},
+        {"review": _implement_blocker(), "implement": [_step("prepare", "failed")]},
+    ],
+)
+def test_widen_refused_when_root_cannot_be_resumed(monkeypatch, tmp_path, blockers_by_step):
+    from issuesmith.andon import ResumeBlockedError, answer, answer_actions
+
+    client = _WidenClient(_widen_andon())
+    calls: list[tuple] = []
+    _patch_widen(monkeypatch, blockers_by_step, calls)
+    assert not [a for a in answer_actions(_widen_andon()) if a.get("op") == "widen"]
+    with pytest.raises(ResumeBlockedError):
+        answer(client, ANDON_ID, "widen:b.py", metrics_path=tmp_path / "m.jsonl")
+    assert client.body == _WIDEN_BODY
+    assert client.updates == []
+    assert client.issue_comments == []
+    assert calls == []
+
+
+def test_widen_listed_when_redirect_possible(monkeypatch):
+    from issuesmith.andon import answer_actions
+
+    _patch_widen(monkeypatch, {"review": _implement_blocker(), "implement": []}, [])
+    actions = answer_actions(_widen_andon())
+    assert any(a["action"] == "widen:b.py" for a in actions)

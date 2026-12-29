@@ -378,13 +378,62 @@ def _resume_target(
     return None
 
 
+def _root_resume_step(blockers: list[Any]) -> str | None:
+    """``step_name`` of the first blocker that did not fail only through a dependency."""
+    for b in blockers:
+        if b.status != "dep_failed":
+            return b.step_name
+    return None
+
+
+def _widen_redirect(
+    step: str,
+    blockers: list[Any] | None,
+    blockers_of: Callable[[str], list[Any] | None],
+) -> tuple[str, bool] | None:
+    """``(from_step, force)`` for a ``widen:`` answer, or None when it would be refused."""
+    if not blockers:
+        return step, False
+    root = _root_resume_step(blockers)
+    if root is None or blockers_of(root):
+        return None
+    return root, True
+
+
+def widen_resume_step(andon: AndonRecord) -> str | None:
+    """Step a ``widen:`` answer on ``andon`` resumes from, or None when it would be refused."""
+    step = _widen_resume_step(andon.step, andon)
+    plan = _widen_redirect(
+        step,
+        resume_blockers(andon.issue, step),
+        lambda s: resume_blockers(andon.issue, s),
+    )
+    return plan[0] if plan is not None else None
+
+
 def _actions_after_resume_blockers(
     andon: AndonRecord, actions: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     blocker_cache: dict[str, list[Any] | None] = {}
+
+    def _cached_blockers(step_name: str) -> list[Any] | None:
+        if step_name not in blocker_cache:
+            blocker_cache[step_name] = resume_blockers(andon.issue, step_name)
+        return blocker_cache[step_name]
+
     known_actions = {str(a.get("action")) for a in actions if a.get("action")}
     adjusted: list[dict[str, Any]] = []
     for entry in actions:
+        if entry.get("op") == "widen":
+            target = _resume_target(andon.id, str(entry.get("action") or ""), andon)
+            if target is not None:
+                step_name = target[1]
+                if _widen_redirect(
+                    step_name, _cached_blockers(step_name), _cached_blockers
+                ) is None:
+                    continue
+            adjusted.append(entry)
+            continue
         if entry.get("op") != "resume":
             adjusted.append(entry)
             continue
@@ -392,16 +441,13 @@ def _actions_after_resume_blockers(
         if not isinstance(from_step, str) or not from_step:
             adjusted.append(entry)
             continue
-        if from_step not in blocker_cache:
-            blocker_cache[from_step] = resume_blockers(andon.issue, from_step)
-        blockers = blocker_cache[from_step]
+        blockers = _cached_blockers(from_step)
         if blockers is None or not blockers:
             adjusted.append(entry)
             continue
-        roots = [b for b in blockers if b.status != "dep_failed"]
-        if not roots:
+        root = _root_resume_step(blockers)
+        if root is None:
             continue
-        root = roots[0].step_name
         replacement = f"resume_from_{root}"
         original_action = entry.get("action")
         if replacement == original_action:
@@ -1317,7 +1363,12 @@ def _redesign(
 
 
 def _call_resume_hook(
-    client: Any, andon_id: str, action: str, andon: AndonRecord | None = None
+    client: Any,
+    andon_id: str,
+    action: str,
+    andon: AndonRecord | None = None,
+    *,
+    widen_plan: tuple[str, bool] | None = None,
 ) -> str | None:
     """Handle post-answer hooks for 'resume', 'widen:<files>' and 'redesign' actions.
 
@@ -1372,8 +1423,19 @@ def _call_resume_hook(
     if action.startswith("widen:"):
         files_str = action[len("widen:"):]
         new_files = [f.strip() for f in files_str.split(",") if f.strip()]
+        if widen_plan is None:
+            wstep = _widen_resume_step(step, andon)
+            widen_plan = _widen_redirect(
+                wstep,
+                resume_blockers(issue_num, wstep),
+                lambda s: resume_blockers(issue_num, s),
+            )
+            if widen_plan is None:
+                return format_blockers_message(
+                    issue_num, wstep, resume_blockers(issue_num, wstep)
+                ).splitlines()[0]
         return _handle_widen_action(
-            client, issue_num, _widen_resume_step(step, andon), new_files
+            client, issue_num, widen_plan[0], new_files, force=widen_plan[1]
         )
 
     if action == "redesign":
@@ -1397,6 +1459,8 @@ def _handle_widen_action(
     issue_num: int,
     step: str,
     new_files: list[str],
+    *,
+    force: bool = False,
 ) -> str | None:
     """Update allow_paths in issue body with new_files and call resume().
 
@@ -1463,7 +1527,10 @@ def _handle_widen_action(
 
     # Call resume
     try:
-        rc = resume(issue_num, from_step=step)
+        if force:
+            rc = resume(issue_num, from_step=step, force=True)
+        else:
+            rc = resume(issue_num, from_step=step)
     except Exception as exc:
         logger.warning(
             "widen: resume of issue #%s from step %s failed (%s)",
@@ -1741,11 +1808,20 @@ def answer(
     if target is None:
         raise AndonNotFoundError(andon_id)
 
+    widen_plan: tuple[str, bool] | None = None
     resume_target = _resume_target(andon_id, action, target)
     if resume_target is not None:
         issue_num, from_step = resume_target
         blockers = resume_blockers(issue_num, from_step)
-        if blockers:
+        if action.startswith("widen:"):
+            widen_plan = _widen_redirect(
+                from_step, blockers, lambda s: resume_blockers(issue_num, s)
+            )
+            if widen_plan is None:
+                raise ResumeBlockedError(
+                    format_blockers_message(issue_num, from_step, blockers)
+                )
+        elif blockers:
             raise ResumeBlockedError(
                 format_blockers_message(issue_num, from_step, blockers)
             )
@@ -1766,7 +1842,9 @@ def answer(
     if via_job:
         extra["via_job"] = via_job
     _write_metrics(path, "andon_answered", target, extra)
-    hook_result = _call_resume_hook(client, andon_id, action, target)
+    hook_result = _call_resume_hook(
+        client, andon_id, action, target, widen_plan=widen_plan
+    )
     if action == "reject":
         _close_rejected(client, target)
     return hook_result
@@ -2097,5 +2175,6 @@ __all__ = [
     "raise_andon",
     "raise_step_andon",
     "redesign_options",
+    "widen_resume_step",
     "write_closed_andons",
 ]
