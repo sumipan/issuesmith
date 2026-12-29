@@ -109,16 +109,49 @@ def test_verify_non_utf8_labels_and_prev_report(env, tmp_path, capsys):
     assert_clean_error(err, bad)
 
 
-def test_non_utf8_target_checks(env, tmp_path):
-    from issuesmith.errors import IssuesmithError
-    from issuesmith.target_checks import load_target_checks
+def test_non_utf8_target_checks(env, tmp_path, capsys):
+    import subprocess
 
-    wt = tmp_path / "wt"
-    (wt / ".issuesmith").mkdir(parents=True)
-    (wt / ".issuesmith" / "checks.yaml").write_bytes(BAD)
-    with pytest.raises(IssuesmithError) as info:
-        load_target_checks(wt)
-    assert info.value.hint and "UTF-8" in info.value.message
+    from ghdag.forge import get_forge
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=work, check=True, capture_output=True)
+
+    origin = tmp_path / "origin.git"
+    work = tmp_path / "target"
+    work.mkdir()
+    subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "t@example.invalid")
+    git("config", "user.name", "t")
+    (work / "a.txt").write_text("x")
+    git("add", "-A")
+    git("commit", "-q", "-m", "init")
+    git("remote", "add", "origin", str(origin))
+    git("push", "-q", "origin", "main")
+    git("fetch", "-q", "origin")
+    checks = work / ".issuesmith" / "checks.yaml"
+    checks.parent.mkdir()
+    checks.write_bytes(BAD)
+    issue = get_forge().issue_create("t", "body")
+
+    code, _o, err = run(
+        [
+            "dispatch",
+            "verify",
+            f"issue_number={issue}",
+            "base_branch=main",
+            f"worktree_path={work}",
+        ],
+        capsys,
+    )
+
+    assert code == 1
+    assert "Traceback" not in err
+    comments = get_forge().get_issue_comments(issue)
+    assert any(
+        str(checks) in c["body"] and "not valid UTF-8" in c["body"] for c in comments
+    )
 
 
 def test_preflight_missing_files_hint(env, tmp_path, capsys):
@@ -140,12 +173,14 @@ def test_not_found_issue_hint(env, capsys, argv):
     assert "hint:" in err and "repo" in err
 
 
-def test_non_utf8_workflow_file(env, tmp_path):
-    from issuesmith.config import ConfigError, get_config
+def test_non_utf8_workflow_file(env, tmp_path, capsys):
+    from ghdag.forge import get_forge
 
     bad = tmp_path / "workflow.yaml"
     bad.write_bytes(BAD)
     configure(env, workflow=str(bad))
-    with pytest.raises(ConfigError) as info:
-        get_config().workflow_name()
-    assert str(bad) in info.value.message and info.value.hint
+    issue = get_forge().issue_create("t", "body")
+    code, _o, err = run(["convert-to-milestone", str(issue)], capsys)
+    assert code == 1
+    assert "error[CONFIG_ERROR]:" in err
+    assert_clean_error(err, bad)

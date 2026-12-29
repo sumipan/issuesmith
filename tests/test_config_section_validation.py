@@ -609,3 +609,13 @@ def test_legacy_rule_id_replacement() -> None:
     assert f("b1_verify.some_rule") == "step_verify.some_rule"
     assert f("b1_verifyx") is None
     assert f("step_verify") is None
+
+
+def test_non_utf8_config_raises_config_error(tmp_path: Path):
+    path = tmp_path / "issuesmith.yaml"
+    path.write_bytes(b"\xff\xfe")
+    with pytest.raises(ConfigError) as info:
+        load_config(path)
+    assert str(path) in info.value.message
+    assert "UTF-8" in info.value.message
+    assert info.value.hint

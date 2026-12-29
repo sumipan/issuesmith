@@ -70,3 +70,22 @@ def test_lanes_check_reports_hint(tmp_path, monkeypatch, capsys):
     assert error["code"] == "CONFIG_ERROR"
     assert error["hint"]
     assert "Traceback" not in captured.out + captured.err
+
+
+def test_load_ledger_missing_file_is_not_found(tmp_path):
+    path = tmp_path / "nope.yaml"
+    with pytest.raises(ConfigError) as info:
+        load_ledger(path)
+    assert info.value.code == "NOT_FOUND"
+    assert str(path) in info.value.message
+    assert info.value.hint
+
+
+def test_load_ledger_non_utf8_raises_config_error(tmp_path):
+    path = tmp_path / "ledger.yaml"
+    path.write_bytes(b"\xff\xfe")
+    with pytest.raises(ConfigError) as info:
+        load_ledger(path)
+    assert str(path) in info.value.message
+    assert "UTF-8" in info.value.message
+    assert info.value.hint
