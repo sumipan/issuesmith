@@ -99,9 +99,12 @@
     "report_since": {
       "type": [
         "string",
+        "integer",
+        "number",
+        "boolean",
         "null"
       ],
-      "description": "Start of the report window."
+      "description": "Start of the report window. Non-string scalars are converted with str() by the loader."
     },
     "high": {
       "type": [
@@ -127,9 +130,14 @@
         "null"
       ],
       "items": {
-        "type": "string"
+        "type": [
+          "string",
+          "integer",
+          "number",
+          "boolean"
+        ]
       },
-      "description": "Labels that mark an issue as high priority."
+      "description": "Labels that mark an issue as high priority. Non-string items are converted with str() by the loader."
     },
     "workflows": {
       "type": [
@@ -158,9 +166,12 @@
     "default_workflow": {
       "type": [
         "string",
+        "integer",
+        "number",
+        "boolean",
         "null"
       ],
-      "description": "Workflow that owns the issues no workflows entry lists. Default issuesmith."
+      "description": "Workflow that owns the issues no workflows entry lists. Default issuesmith. Non-string scalars are converted with str() by the loader."
     }
   },
   "examples": [

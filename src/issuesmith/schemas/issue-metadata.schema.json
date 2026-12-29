@@ -19,13 +19,14 @@
           "type": "string"
         },
         {
+          "type": "null"
+        },
+        {
           "type": "array",
-          "items": {
-            "type": "string"
-          }
+          "items": {}
         }
       ],
-      "description": "Paths the change may touch: a string or a list of strings. Each element is checked by validate_context_hook_security."
+      "description": "Paths the change may touch: a string or a list of strings. Each element is checked by validate_context_hook_security. null is treated as empty, and non-string elements are converted with str() by the loader."
     },
     "host_allow_paths": {
       "anyOf": [
@@ -33,20 +34,27 @@
           "type": "string"
         },
         {
+          "type": "null"
+        },
+        {
           "type": "array",
-          "items": {
-            "type": "string"
-          }
+          "items": {}
         }
       ],
-      "description": "Paths in the host repository the change may touch: a string or a list of strings."
+      "description": "Paths in the host repository the change may touch: a string or a list of strings. null is treated as empty, and non-string elements are converted with str() by the loader."
     },
     "issue_repo": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "Repository that holds the Issue. validate_context_hook_security compares it with target_repo; default is the configured repo."
     },
     "source": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "Origin tag. validate_context_hook_security requires ^[A-Za-z0-9._/-]+$ when non-empty."
     },
     "scope_gate": {
@@ -95,7 +103,10 @@
       }
     },
     "split": {
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "description": "Only `atomic` passes design lint; the parser accepts any value."
     },
     "targets": {
