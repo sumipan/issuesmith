@@ -16,6 +16,7 @@ from issuesmith.config import get_config, reset_config_cache
 from issuesmith.errors import IssuesmithError
 from issuesmith.milestone import milestone_resume_payload, milestone_status_payload
 from issuesmith.queue_store import QueueStore
+from issuesmith.schemas import SCHEMA_NAMES
 
 
 @pytest.fixture
@@ -252,6 +253,9 @@ def test_labels_reconcile_matches_cli(env, capsys):
 def test_config_payloads_match_cli(env, capsys):
     assert silent(capsys, cli.config_show_payload) == cli_json(capsys, ["config", "show"])
     assert silent(capsys, cli.config_schema_payload) == cli_json(capsys, ["config", "schema"])
+    for name in SCHEMA_NAMES:
+        payload = silent(capsys, cli.config_schema_payload, name)
+        assert payload == cli_json(capsys, ["config", "schema", name])
 
 
 def test_raise_failures(capsys):

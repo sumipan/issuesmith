@@ -51,7 +51,7 @@ commands:
   resume --from <step> | --phase <phase> | --rebuild
   convert-to-milestone
   milestone  status / resume / consolidate <child> --into <sibling>
-  config show
+  config show | schema [<name>]
   observe [--apply] [--json]
   lanes check [--apply] [--json] [--out PATH]
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
@@ -944,14 +944,15 @@ def _json_default(o: object) -> object:
 
 
 def _config_subcommand_hint() -> str:
-    return "subcommands: show, schema, extract-line"
+    return "subcommands: show, schema [<name>], extract-line"
 
 
 def _config_parser() -> ContractParser:
     parser = ContractParser(command="config")
     sub = parser.add_subparsers(dest="subcmd", required=True)
     sub.add_parser("show")
-    sub.add_parser("schema")
+    schema = sub.add_parser("schema")
+    schema.add_argument("name", nargs="?", default=None)
     extract = sub.add_parser("extract-line")
     extract.add_argument("line_name")
     extract.add_argument("dest_dir")
@@ -968,11 +969,11 @@ def config_show_payload() -> dict[str, Any]:
     return json.loads(json.dumps(asdict(cfg), default=_json_default))
 
 
-def config_schema_payload() -> dict[str, Any]:
-    """Return the JSON schema ``config schema`` prints."""
+def config_schema_payload(name: str | None = None) -> dict[str, Any]:
+    """Return the JSON schema ``config schema [name]`` prints (default ``issuesmith-config``)."""
     from issuesmith.schemas import load_schema
 
-    return load_schema("issuesmith-config")
+    return load_schema(name or "issuesmith-config")
 
 
 def _cmd_config(argv: list[str]) -> int:
@@ -987,7 +988,11 @@ def _cmd_config(argv: list[str]) -> int:
         return parsed
     args = parsed
     if args.subcmd == "schema":
-        print(json.dumps(config_schema_payload(), indent=2))
+        try:
+            schema = config_schema_payload(args.name)
+        except IssuesmithError as exc:
+            return fail(exc.code, exc.message, exc.hint)
+        print(json.dumps(schema, indent=2))
         return 0
     if args.subcmd == "extract-line":
         from issuesmith.lines import LINES, extract_line

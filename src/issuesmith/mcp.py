@@ -14,6 +14,7 @@ from ghdag.mcp import McpServer
 
 from issuesmith.errors import IssuesmithError
 from issuesmith.operations import mcp_operations
+from issuesmith.schemas import SCHEMA_NAMES
 
 try:
     _PKG_VERSION = version("issuesmith")
@@ -42,6 +43,11 @@ src/issuesmith/skills/<name>/SKILL.md.
 """
 
 _ARG_SCHEMAS: dict[str, dict[str, Any]] = {
+    "name": {
+        "type": "string",
+        "enum": list(SCHEMA_NAMES),
+        "description": "Schema name; default issuesmith-config.",
+    },
     "since": {
         "type": "string",
         "description": "Inclusive start date (YYYY-MM-DD).",

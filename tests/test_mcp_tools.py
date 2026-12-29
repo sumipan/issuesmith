@@ -2,7 +2,9 @@ import io
 import json
 
 from issuesmith.mcp import serve
+from issuesmith.cli import config_schema_payload
 from issuesmith.operations import OPERATIONS, mcp_operations
+from issuesmith.schemas import SCHEMA_NAMES
 
 
 def _rpc(method: str, params: dict | None = None, msg_id: int = 1) -> str:
@@ -129,3 +131,32 @@ def test_tools_call_unknown_argument_returns_invalid_params():
         body = json.loads(out.getvalue())
         assert body["error"]["code"] == -32602
         assert body["error"]["message"] == f"Invalid params: unknown argument {extra}"
+
+
+def _call_config_schema(arguments: dict) -> dict:
+    out = io.StringIO()
+    params = {"name": "issuesmith_config_schema", "arguments": arguments}
+    serve(io.StringIO(_rpc("tools/call", params)), out)
+    return json.loads(out.getvalue())["result"]
+
+
+def test_config_schema_tool_has_only_optional_name():
+    op = next(o for o in mcp_operations() if o.mcp_tool == "issuesmith_config_schema")
+    assert op.mcp_required_args == ()
+    assert op.mcp_optional_args == ("name",)
+    tool = next(t for t in _list_tools() if t["name"] == "issuesmith_config_schema")
+    assert tool["inputSchema"]["properties"]["name"]["enum"] == list(SCHEMA_NAMES)
+
+
+def test_config_schema_tool_matches_command_with_and_without_name():
+    result = _call_config_schema({})
+    assert not result.get("isError")
+    assert json.loads(result["content"][0]["text"]) == config_schema_payload()
+    for name in SCHEMA_NAMES:
+        result = _call_config_schema({"name": name})
+        assert json.loads(result["content"][0]["text"]) == config_schema_payload(name)
+
+
+def test_config_schema_tool_unknown_name_is_a_tool_error():
+    result = _call_config_schema({"name": "no-such-schema"})
+    assert result.get("isError") or "error" in result

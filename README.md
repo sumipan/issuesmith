@@ -152,7 +152,7 @@ Run `python3 -m issuesmith tick --all` at a regular interval. For the current li
 
 ## Configuration
 ### Config file resolution
-`get_config()` loads the configuration once per process (to read the file again, call `load_config(path)`, which reads it on every call). `load_config(path)` looks for the file in this order: the `path` argument, `ISSUESMITH_CONFIG`, `issuesmith.yaml` in the current directory or a parent, then `issuesmith.yaml` at the root of the issuesmith source checkout. A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`); the bundled file is `src/issuesmith/schemas/issuesmith-config.schema.json`. Target repositories may supply `.issuesmith/checks.yaml` (keys `setup`, `lint`, `test`, `version`); the `lint` and `tests` worktree gates run them when it exists and are skipped otherwise.
+`get_config()` loads the configuration once per process (to read the file again, call `load_config(path)`, which reads it on every call). `load_config(path)` looks for the file in this order: the `path` argument, `ISSUESMITH_CONFIG`, `issuesmith.yaml` in the current directory or a parent, then `issuesmith.yaml` at the root of the issuesmith source checkout. A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`); `config schema <name>` prints another bundled schema (`issuesmith-config`, `lanes-ledger`, `target-checks`, `language-pack`, `issue-metadata`); the bundled file is `src/issuesmith/schemas/issuesmith-config.schema.json`. Target repositories may supply `.issuesmith/checks.yaml` (keys `setup`, `lint`, `test`, `version`; schema: `config schema target-checks`); the `lint` and `tests` worktree gates run them when it exists and are skipped otherwise.
 ### Environment variables
 | Name | Default | Description |
 |---|---|---|
@@ -263,7 +263,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 
 | Command | Description |
 |---|---|
-| `context <issue_number>` | ghdag context hook: Issue YAML metadata and step context |
+| `context <issue_number>` | ghdag context hook: Issue YAML metadata and step context (metadata schema: `config schema issue-metadata`) |
 | `gate-preflight (--gate G \| --step S) --body-file F [--labels-file F]` | Run a declared rule-class gate (`--gate`) or the Issue gates of `steps.<id>.requires` (`--step`) against an Issue body |
 | `verify <step_id> [<issue>] [--body-file F] [--labels-file F] [--prev-report F] [--json]` | Deterministic verify for a step with `steps.<id>.verify: design_doc` (`VERIFY_RECOVERY:` markers; `--prev-report` adds oscillation detection) |
 | `queue <subcommand>` | Request queue (see [queue](#queue-subcommands)) |
@@ -287,7 +287,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | `milestone status <parent> [--json]` | Show the milestone chain status |
 | `milestone resume <parent>` | Resume milestone chain progress |
 | `milestone consolidate <child> --into <sibling>` | Mark a child as consolidated into a sibling so the chain treats it as merged when the sibling merges |
-| `config show` / `config schema` | Print the resolved configuration / its schema (see [Configuration](#configuration)) |
+| `config show` / `config schema [<name>]` | Print the resolved configuration / a bundled schema (default `issuesmith-config`) (see [Configuration](#configuration)) |
 | `config extract-line <line_name> <dest_dir>` | Extract a bundled line configuration into a directory |
 | `observe [--apply] [--json]` | Collect observe events; `--apply` also runs the policy actions |
 | `lanes check [--apply] [--json] [--out PATH]` | Plan slots, candidates, enqueues and escalations per lane from the ledger at `paths.lanes` (an error when unset or invalid); `--apply` enqueues the plan (skipped while the GitHub API budget is low) |
@@ -302,7 +302,7 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 `version-bump` prints `VERSION_BUMP_TYPE` and `VERSION_BUMP_REASON`, then commits `chore: bump version to <new>`. It bumps Y (minor) only for a breaking commit marker (`type!:`, `BREAKING CHANGE:`), a name removed from a literal `__all__`, an incompatible parameter change of a public name, or an entry-point / `[project.scripts]` key that was removed or whose value changed; adding names or keys, and every other change, bumps Z (patch); never X. A `--worktree` that does not exist or has no `pyproject.toml` fails with `error[NOT_FOUND]` (exit 1) and prints nothing on stdout.
 A non-empty `## Unreleased` section in `CHANGELOG.md` becomes the release notes of the bumped version.
 
-Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow` (`issuesmith`). Any other key, a non-integer list item, a non-list `hold` / `backlog` / `high` / `high_labels` / lane value, a non-mapping `workflows`, a non-list `workflows.<name>` value, a non-integer item in a `workflows.<name>` list or broken YAML makes `load_ledger` raise `ConfigError` naming the key path.
+Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow` (`issuesmith`). Any other key, a non-integer list item, a non-list `hold` / `backlog` / `high` / `high_labels` / lane value, a non-mapping `workflows`, a non-list `workflows.<name>` value, a non-integer item in a `workflows.<name>` list or broken YAML makes `load_ledger` raise `ConfigError` naming the key path. The schema is `config schema lanes-ledger`.
 
 ### MCP tools
 
@@ -314,7 +314,7 @@ Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `h
 | `issuesmith_andon_diagnose` | yes | `andon diagnose [--apply] --json` |
 | `issuesmith_andon_list` | no | `andon list --json` |
 | `issuesmith_comments` | no | `comments` (body and comments as arguments instead of stdin) |
-| `issuesmith_config_schema` | no | `config schema` |
+| `issuesmith_config_schema` | no | `config schema [name]` |
 | `issuesmith_config_show` | no | `config show` |
 | `issuesmith_deps_check` | no | `deps check N` |
 | `issuesmith_doctor` | no | `doctor --json` |
@@ -494,7 +494,7 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 ### Language packs
 
 A language pack holds the words issuesmith reads in Issue bodies and the text it posts to GitHub. `issuesmith.language.EN` is the default; another language sets `language_pack: configs/issuesmith-lang.xx.yaml`.
-The pack file is a YAML mapping keyed by `LanguagePack` field names. Omitted fields and omitted `sections` / `messages` keys fall back to `EN`; unknown keys, wrong types and wrong list lengths raise `ConfigError`. The resolved pack is `get_config().language`.
+The pack file is a YAML mapping keyed by `LanguagePack` field names. Omitted fields and omitted `sections` / `messages` keys fall back to `EN`; unknown keys, wrong types and wrong list lengths raise `ConfigError`. The resolved pack is `get_config().language`. The schema is `config schema language-pack`.
 
 | Field | Type | `EN` value |
 |---|---|---|

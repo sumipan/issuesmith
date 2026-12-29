@@ -74,8 +74,12 @@ OPERATIONS: tuple[Operation, ...] = (
         name="config_schema",
         command=("config", "schema"),
         mcp_tool="issuesmith_config_schema",
-        mcp_description="Read-only: JSON schema of the config file (same JSON as config schema).",
+        mcp_description=(
+            "Read-only: JSON schema of an issuesmith file, issuesmith-config by default "
+            "(same JSON as config schema [name])."
+        ),
         mcp_handler="issuesmith.cli:config_schema_payload",
+        mcp_optional_args=("name",),
     ),
     Operation(
         name="config_show",

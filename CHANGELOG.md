@@ -7,6 +7,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- Bundled JSON Schemas for the lanes ledger (`lanes-ledger`), `.issuesmith/checks.yaml` (`target-checks`), language packs (`language-pack`) and Issue YAML metadata (`issue-metadata`), next to `issuesmith-config`.
+- `config schema` and the MCP tool `issuesmith_config_schema` take an optional `name` to print any bundled schema; an unknown name is a `NOT_FOUND` error whose hint lists the names. Without a name the output is unchanged.
+- `ISSUE_METADATA_KEYS` in `issuesmith.context_hook` lists the Issue metadata keys the schema describes.
+
 ### Changed
 
 - The minimum ghdag version is now 0.169.0, the first release whose `ghdag.github_cli` prints coded `error[CODE]:` lines. The not-found hint of `issuesmith gh` depends on them.

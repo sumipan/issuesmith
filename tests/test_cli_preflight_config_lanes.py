@@ -15,7 +15,7 @@ from issuesmith.cli import main
 from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.observe.main_health import log_path, state_path
-from issuesmith.schemas import load_schema
+from issuesmith.schemas import SCHEMA_NAMES, load_schema
 
 NAMESPACE = "preflighttest"
 FAILING_TEST_ID = "tests/test_sample.py::test_broken"
@@ -152,6 +152,20 @@ def test_config_schema_prints_the_packaged_schema(env, capsys):
     code, out, _err = run(["config", "schema"], capsys)
     assert code == 0
     assert json.loads(out) == load_schema("issuesmith-config")
+
+
+@pytest.mark.parametrize("name", SCHEMA_NAMES)
+def test_config_schema_prints_each_named_schema(env, capsys, name):
+    code, out, _err = run(["config", "schema", name], capsys)
+    assert code == 0
+    assert json.loads(out) == load_schema(name)
+
+
+def test_config_schema_unknown_name_is_not_found(env, capsys):
+    code, _out, err = run(["config", "schema", "no-such-schema"], capsys)
+    assert code == ERROR_EXIT["NOT_FOUND"]
+    assert_coded_error(err, "NOT_FOUND")
+    assert "lanes-ledger" in err
 
 
 def test_config_without_subcommand_is_a_missing_argument(env, capsys):
