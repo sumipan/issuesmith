@@ -24,6 +24,7 @@ from issuesmith.gates import (
     GateBuildError,
     review_model_unavailable_rule_id,
 )
+
 if TYPE_CHECKING:
     from issuesmith.engine import GuardedRun
 from issuesmith.pr_scope import DIFF_LINES_FALLBACK
@@ -284,7 +285,6 @@ class ReviewGate:
             )
         branch = str(merged.get("branch", "") or "")
         rc = 0
-        stdout = ""
         try:
             run = run_guarded_result(
                 self._review_cfg.role,
@@ -295,7 +295,7 @@ class ReviewGate:
                 cwd=str(self._worktree_path),
                 tier=engine_tier,
             )
-            rc, stdout = run.returncode, run.stdout
+            rc = run.returncode
         except BaseException:
             if pre is not None and _changed(self._worktree_path, pre):
                 detail = "revert failed: unknown error"
