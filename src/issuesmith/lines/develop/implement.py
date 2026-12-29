@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
@@ -13,7 +14,7 @@ from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import pre_llm_violations, run_order, text_without_reply_block
 from issuesmith.forge import get_forge
-from issuesmith.gates.worktree import count_commits_excluding_wip
+from issuesmith.gates.worktree import count_commits_excluding_wip, undo_wip_commits
 from issuesmith.lines.develop._shared import (
     WIDEN_LINE,
     parse_path_patterns,
@@ -66,11 +67,24 @@ def _findings_section(pending: PendingFindings) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _restored_wip_section(count: int) -> str:
+    return (
+        "## Unfinished work restored\n"
+        "\n"
+        "An earlier implementation run of this issue was interrupted. Its work was preserved\n"
+        f"as {count} wip commit(s) and has now been moved back into the working tree as\n"
+        "uncommitted changes. Check these changes, finish the implementation and commit\n"
+        "normally. Do not assume the work is done because the files already exist.\n"
+    )
+
+
 def _render_order(
     ctx: StepContext,
     step: StepConfig,
     body: str,
     pending: PendingFindings | None = None,
+    *,
+    restored_wip: int = 0,
 ) -> tuple[str | None, str | None, str | None]:
     """Render the implement template. Returns (order, issue_body_path, error_summary)."""
     if not step.template:
@@ -101,6 +115,8 @@ def _render_order(
         return None, issue_body_path, str(exc)
     if pending is not None:
         order = order.rstrip("\n") + "\n\n" + _findings_section(pending)
+    if restored_wip > 0:
+        order = order.rstrip("\n") + "\n\n" + _restored_wip_section(restored_wip)
     return order, issue_body_path, None
 
 
@@ -156,7 +172,15 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
     body = str(get_forge().issue_get(issue, fields=["body"]).get("body") or "")
     worktree = Path(ctx.worktree_path)
     pending = pending_findings(issue, "implement")
-    order, issue_body_path, render_err = _render_order(ctx, step, body, pending)
+    restored = undo_wip_commits(worktree, f"origin/{ctx.base_branch}")
+    if restored > 0:
+        print(
+            f"[issuesmith-implement] restored {restored} wip commit(s) into the working tree",
+            file=sys.stderr,
+        )
+    order, issue_body_path, render_err = _render_order(
+        ctx, step, body, pending, restored_wip=restored
+    )
     if render_err is not None:
         if issue_body_path is not None:
             Path(issue_body_path).unlink(missing_ok=True)

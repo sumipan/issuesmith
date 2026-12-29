@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- The `implement` step moves wip commits left at the branch tip by an interrupted run back into the working tree before the LLM runs, so a resumed run no longer stops with `implement.no_commit` when the work was already preserved.
+
 ### Fixed
 
 - A `widen:<files>` answer is no longer refused when an upstream step has not succeeded: it adds the files and resumes from the first failed upstream step (like `resume_from_<step>`). `actions[]` of `andon list --json` no longer offers a `widen:` answer that cannot be resumed, and the failure hint names the step used.

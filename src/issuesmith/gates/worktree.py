@@ -21,6 +21,9 @@ from issuesmith.worktree import fetch_base_gate_result
 
 logger = logging.getLogger(__name__)
 
+WIP_TRAILER = "Issuesmith-Wip: true"
+_WIP_GREP = f"--grep=^{WIP_TRAILER}$"
+
 if TYPE_CHECKING:
     from issuesmith.gates.command import CommandLintGate, CommandTestsGate
     from issuesmith.target_checks import SkippedGate
@@ -128,7 +131,7 @@ def count_commits_excluding_wip(worktree: Path, rev_range: str) -> int:
             "rev-list",
             "--count",
             "--invert-grep",
-            "--grep=^Issuesmith-Wip: true$",
+            _WIP_GREP,
             rev_range,
         ],
         cwd=worktree,
@@ -143,6 +146,70 @@ def count_commits_excluding_wip(worktree: Path, rev_range: str) -> int:
         return int(proc.stdout.strip() or "0")
     except ValueError:
         return 0
+
+
+def undo_wip_commits(worktree: Path, base_ref: str) -> int:
+    """Move preserved wip commits at the branch tip back into the working tree.
+
+    While HEAD is a wip preservation commit (trailer ``Issuesmith-Wip: true``) and is not
+    reachable from ``base_ref``, run ``git reset --mixed HEAD~1``. Returns how many commits
+    were undone. Stops at the first normal commit; wip commits below it stay. On a git
+    failure it logs a warning, stops and leaves HEAD where it is.
+    """
+    undone = 0
+
+    def _git(*args: str, timeout: int = 10) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args],
+            cwd=worktree,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+
+    while True:
+        try:
+            ahead = _git("rev-list", "--count", f"{base_ref}..HEAD")
+            if ahead.returncode != 0:
+                logger.warning(
+                    "undo of wip commit at %s skipped: %s",
+                    worktree,
+                    ahead.stderr.strip()[-300:],
+                )
+                return undone
+            try:
+                if int(ahead.stdout.strip() or "0") == 0:
+                    return undone
+            except ValueError:
+                logger.warning(
+                    "undo of wip commit at %s skipped: unexpected rev-list output %r",
+                    worktree,
+                    ahead.stdout.strip()[:100],
+                )
+                return undone
+            message = _git("log", "-1", "--format=%B", "HEAD")
+            if message.returncode != 0:
+                logger.warning(
+                    "undo of wip commit at %s skipped: %s",
+                    worktree,
+                    message.stderr.strip()[-300:],
+                )
+                return undone
+            if WIP_TRAILER not in (line.strip() for line in message.stdout.splitlines()):
+                return undone
+            reset = _git("reset", "--mixed", "-q", "HEAD~1")
+            if reset.returncode != 0:
+                logger.warning(
+                    "undo of wip commit at %s skipped: %s",
+                    worktree,
+                    reset.stderr.strip()[-300:],
+                )
+                return undone
+            undone += 1
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            logger.warning("undo of wip commit at %s skipped: %s", worktree, exc)
+            return undone
 
 
 def _baseline_ref(root: Path, base_branch: str) -> str:
@@ -1010,7 +1077,9 @@ __all__ = [
     "changed_files",
     "untracked_files",
     "untracked_or_ignored",
+    "WIP_TRAILER",
     "count_commits_excluding_wip",
+    "undo_wip_commits",
     "derive_static_test_allow_paths",
     "derive_static_ledger_allow_paths",
     "check_derived_test_guard",

@@ -227,3 +227,15 @@ def test_resume_from_implement_arms_findings_for_the_order(with_check, worktree,
     assert err is None
     for text in ("rev.one", "first problem", "rev.two", "second problem"):
         assert text in order
+
+
+def test_wip_on_rejected_head_still_gives_findings_unaddressed(with_check, worktree, issue):
+    _template(worktree.parent, "Issue $issue_number\n")
+    _commit(worktree)
+    _arm(issue, worktree)
+    (worktree / "extra.txt").write_text("x\n")
+    engine._try_wip_commit(worktree, "test")
+    with engine.scripted_replies({_KEY: "nothing\n"}):
+        result = implement.run(_ctx(worktree, issue), _step())
+    assert result.status == "andon"
+    assert result.andon.rule_id == "implement.findings_unaddressed"

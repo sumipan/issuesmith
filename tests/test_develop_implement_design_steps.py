@@ -473,3 +473,36 @@ def test_design_reply_invalid_cause_is_transient():
         rule_id="design.reply_invalid",
     )
     assert classify_cause(record) == "transient"
+
+
+# --- wip tip restored before the LLM runs -----------------------------------
+
+
+def _wip_tip(wt: Path) -> str:
+    (wt / "own.txt").write_text("own\n")
+    engine._try_wip_commit(wt, "test")
+    return _git(wt, "rev-parse", "HEAD")
+
+
+def test_wip_tip_is_restored_into_working_tree_before_llm(env, worktree, issue, monkeypatch):
+    _template(env, "Issue $issue_number\n")
+    wip = _wip_tip(worktree)
+    seen: dict = {}
+
+    def fake_run_order(role, order, **kwargs):
+        seen["order"] = order
+        seen["status"] = _git(worktree, "status", "--porcelain")
+        seen["reachable"] = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", wip, "HEAD"], cwd=worktree
+        ).returncode
+        _commit(worktree)
+        return engine.OrderRun(returncode=0, stdout="done\n", reported=())
+
+    monkeypatch.setattr(implement, "run_order", fake_run_order)
+    result = implement.run(_ctx(worktree, issue), _step())
+
+    assert "own.txt" in seen["status"]
+    assert seen["reachable"] != 0
+    assert "## Unfinished work restored" in seen["order"]
+    assert result.status == "done"
+    assert result.markers == ["IMPL_DONE"]

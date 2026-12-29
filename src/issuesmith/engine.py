@@ -64,7 +64,7 @@ from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route
 from issuesmith.errors import InvalidValueError, IssuesmithError, read_user_text
 from issuesmith.gate_registry import Violation
-from issuesmith.gates.worktree import count_commits_excluding_wip
+from issuesmith.gates.worktree import WIP_TRAILER, count_commits_excluding_wip
 from issuesmith.target_checks import (
     TargetChecksError,
     TargetSetupError,
@@ -181,7 +181,7 @@ def _try_wip_commit(worktree: Path, reason: str) -> None:
         return
     body = (
         f"wip: preserved from interrupted implementation ({reason})\n\n"
-        "Issuesmith-Wip: true\n"
+        f"{WIP_TRAILER}\n"
     )
     commit = subprocess.run(
         [

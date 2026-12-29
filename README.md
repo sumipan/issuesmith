@@ -83,7 +83,7 @@ Custom steps are described in [Protocols and extension points](#protocols-and-ex
 
 - design: the Issue body holds the design and Acceptance Criteria; `scope:milestone` Issues stop at `prepare`.
 - `prepare`: creates the worktree and branch, then runs the `prepare` gates; a stop raises an andon (see [Troubleshooting](#troubleshooting)).
-- `implement`: the agent edits files inside `allow_paths`, which is re-read from the Issue body on every dispatch; `target_repo` and `base_branch` keep their first-dispatch values.
+- `implement`: the agent edits files inside `allow_paths`, which is re-read from the Issue body on every dispatch; `target_repo` and `base_branch` keep their first-dispatch values. Before the LLM runs, wip commits that an interrupted run left at the branch tip (trailer `Issuesmith-Wip: true`) are moved back into the working tree as uncommitted changes, and the order says so.
 - `verify`: runs lint, tests and scope checks on the branch; a violation rejects the step and ghdag redoes from `implement` (the redone `implement` task runs the `repair` step with the violations), up to `redo.max` in the workflow. The andon limit comes from `steps.verify.repair.max`.
 - `review`: the `review` gate checks the pull request; a rejection makes ghdag redo `implement`, `verify` and `review` with the findings, up to `redo.max` in the workflow. The andon limit comes from `steps.review.repair.max`.
 - `merge`: the pull request is merged and the worktree and branch are cleaned up.
