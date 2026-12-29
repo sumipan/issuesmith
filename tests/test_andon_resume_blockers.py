@@ -397,3 +397,35 @@ def test_widen_listed_when_redirect_possible(monkeypatch):
     _patch_widen(monkeypatch, {"review": _implement_blocker(), "implement": []}, [])
     actions = answer_actions(_widen_andon())
     assert any(a["action"] == "widen:b.py" for a in actions)
+
+
+def test_second_answer_reports_already_answered_once_the_label_is_gone(monkeypatch):
+    import issuesmith.andon as andon_mod
+    from issuesmith.andon import AndonNotFoundError, answer
+
+    class _LabelFollowingClient(_OpenAndonClient):
+        labelled = True
+
+        def list_issues(self, label=None, state=None):
+            return super().list_issues(label, state) if self.labelled else []
+
+        def issue_comment(self, number, body):
+            super().issue_comment(number, body)
+            self.comments.append({"body": body, "created_at": "2026-01-02T00:00:00Z"})
+
+    client = _LabelFollowingClient(_review_andon())
+
+    def _drop_label(*_a, **_k):
+        client.labelled = False
+        return [], []
+
+    monkeypatch.setattr(andon_mod, "project_issue", _drop_label)
+    monkeypatch.setattr(andon_mod, "resume", lambda *_a, **_k: 0)
+    monkeypatch.setattr(andon_mod, "resume_blockers", lambda *_a, **_k: [])
+
+    answer(client, ANDON_ID, "resume")
+    with pytest.raises(AndonNotFoundError) as info:
+        answer(client, ANDON_ID, "resume_from_implement")
+    assert "already answered" in str(info.value)
+    assert "resume" in str(info.value)
+    assert len(client.issue_comments) == 1

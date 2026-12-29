@@ -1786,6 +1786,16 @@ def note(client: Any, andon_id: str, key: str, value: str) -> None:
     client.issue_comment(target.issue, _note_comment(andon_id, key, value))
 
 
+def _answered_action_on_named_issue(client: Any, andon_id: str) -> str | None:
+    """Closing answer for ``andon_id`` found on the Issue its id names, if any."""
+    try:
+        issue_num = int(andon_id.split(":")[1])
+        comments = list(client.get_issue_comments(issue_num))
+    except Exception:
+        return None
+    return _last_answer_action(comments, andon_id)
+
+
 def answer(
     client: Any,
     andon_id: str,
@@ -1814,6 +1824,8 @@ def answer(
             answered_action = last
 
     if target is None:
+        if answered_action is None:
+            answered_action = _answered_action_on_named_issue(client, andon_id)
         if answered_action is not None:
             raise AndonNotFoundError(andon_id, answered_action=answered_action)
         raise AndonNotFoundError(andon_id)
