@@ -1432,7 +1432,7 @@ def _call_resume_hook(
             )
             if widen_plan is None:
                 return format_blockers_message(
-                    issue_num, wstep, resume_blockers(issue_num, wstep)
+                    issue_num, wstep, resume_blockers(issue_num, wstep) or []
                 ).splitlines()[0]
         return _handle_widen_action(
             client, issue_num, widen_plan[0], new_files, force=widen_plan[1]
@@ -1819,7 +1819,7 @@ def answer(
             )
             if widen_plan is None:
                 raise ResumeBlockedError(
-                    format_blockers_message(issue_num, from_step, blockers)
+                    format_blockers_message(issue_num, from_step, blockers or [])
                 )
         elif blockers:
             raise ResumeBlockedError(
