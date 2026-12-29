@@ -130,13 +130,13 @@ def test_gate_preflight_missing_files_are_not_found(env, body_file, tmp_path, ca
     missing = str(tmp_path / "absent.txt")
     code, _out, err = run(["gate-preflight", "--step", "design", "--body-file", missing], capsys)
     assert code == ERROR_EXIT["NOT_FOUND"]
-    assert "error[NOT_FOUND]" in err
+    assert_coded_error(err, "NOT_FOUND")
     code, _out, err = run(
         ["gate-preflight", "--step", "design", "--body-file", str(body_file), "--labels-file", missing],
         capsys,
     )
     assert code == ERROR_EXIT["NOT_FOUND"]
-    assert "error[NOT_FOUND]" in err
+    assert_coded_error(err, "NOT_FOUND")
 
 
 # --- config ---------------------------------------------------------------

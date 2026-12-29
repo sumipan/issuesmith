@@ -15,6 +15,7 @@ from ghdag.forge import ForgePort
 
 from issuesmith.cli_errors import ContractParser
 from issuesmith.config import get_config
+from issuesmith.errors import InvalidValueError, read_user_text
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules import GATE_REGISTRY
 
@@ -274,32 +275,28 @@ def effective_limits(body: str) -> dict[str, dict[str, int | bool]]:
     return limits
 
 
-def _read_body_file_labels(body_file: str, labels_file: str | None) -> tuple[str, list[str]] | int:
-    from issuesmith.cli_errors import fail
-
-    body_path = Path(body_file)
-    if not body_path.exists():
-        return fail(
-            "NOT_FOUND",
-            f"body file {body_file!r} does not exist",
-            "check the path passed to --body-file; write the Issue body to that file first",
-        )
-
-    body = body_path.read_text(encoding="utf-8")
+def read_body_and_labels(
+    body_file: str, labels_file: str | None
+) -> tuple[str, list[str]]:
+    """Read a body file and optional labels file; raise ``InvalidValueError``."""
+    body = read_user_text(
+        body_file,
+        what="body file",
+        missing_hint=(
+            "check the path passed to --body-file; "
+            "write the Issue body to that file first"
+        ),
+        error=InvalidValueError,
+    )
     labels: list[str] = []
     if labels_file is not None:
-        labels_path = Path(labels_file)
-        if not labels_path.exists():
-            return fail(
-                "NOT_FOUND",
-                f"labels file {labels_file!r} does not exist",
-                "check the path passed to --labels-file, or drop --labels-file",
-            )
-        labels = [
-            line.strip()
-            for line in labels_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+        text = read_user_text(
+            labels_file,
+            what="labels file",
+            missing_hint="check the path passed to --labels-file, or drop --labels-file",
+            error=InvalidValueError,
+        )
+        labels = [line.strip() for line in text.splitlines() if line.strip()]
     return body, labels
 
 
@@ -343,10 +340,7 @@ def _validate_verify_cli_args(args: argparse.Namespace) -> int | None:
 
 
 def _verify_from_body_file(step_id: str, args: argparse.Namespace) -> int:
-    read = _read_body_file_labels(args.body_file, args.labels_file)
-    if isinstance(read, int):
-        return read
-    body, labels = read
+    body, labels = read_body_and_labels(args.body_file, args.labels_file)
 
     violations = collect_violations(
         body,
@@ -357,8 +351,9 @@ def _verify_from_body_file(step_id: str, args: argparse.Namespace) -> int:
         if args.prev_report == "-":
             prev_report = sys.stdin.read()
         else:
-            with open(args.prev_report, encoding="utf-8") as fh:
-                prev_report = fh.read()
+            prev_report = read_user_text(
+                args.prev_report, what="--prev-report file", error=InvalidValueError
+            )
         oscillation = detect_oscillation(violations, prev_report)
         if oscillation is not None:
             violations.append(oscillation)
@@ -504,6 +499,15 @@ def main(step_id: str, argv: list[str] | None = None) -> int:
     arg_error = _validate_verify_cli_args(args)
     if arg_error is not None:
         raise SystemExit(arg_error)
+    try:
+        return _verify_run(step_id, args)
+    except InvalidValueError as exc:
+        from issuesmith.cli_errors import fail
+
+        return fail(exc.code, exc.message, exc.hint, output_json=args.json)
+
+
+def _verify_run(step_id: str, args: argparse.Namespace) -> int:
     if args.body_file is not None:
         return _verify_from_body_file(step_id, args)
 
@@ -547,8 +551,11 @@ def main(step_id: str, argv: list[str] | None = None) -> int:
             if args.prev_report == "-":
                 prev_report = sys.stdin.read()
             else:
-                with open(args.prev_report, encoding="utf-8") as fh:
-                    prev_report = fh.read()
+                prev_report = read_user_text(
+                    args.prev_report,
+                    what="--prev-report file",
+                    error=InvalidValueError,
+                )
             oscillation = detect_oscillation(violations, prev_report)
             if oscillation is not None:
                 violations.append(oscillation)

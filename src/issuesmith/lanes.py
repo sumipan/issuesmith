@@ -19,6 +19,7 @@ from ghdag.forge import ForgePort
 from ghdag.io import atomic_write_text
 
 from issuesmith.config import ConfigError, IssuesmithConfig
+from issuesmith.errors import read_user_text
 from issuesmith.projection import IssueProgress, issue_progress
 from issuesmith.queue import phase_preconditions
 from issuesmith.queue_store import QueueSnapshot, in_flight_by_engine
@@ -217,8 +218,17 @@ def _int_value(raw: Mapping[str, Any], key: str, default: int) -> int:
 
 
 def load_ledger(path: Path, *, default_api_min: int = 800) -> Ledger:
+    text = read_user_text(
+        path,
+        what="lanes ledger",
+        missing_hint=(
+            "create the file named by paths.lanes in issuesmith.yaml, "
+            "or remove paths.lanes"
+        ),
+        error=ConfigError,
+    )
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        raw = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         line_hint = f"{path}:{mark.line + 1}" if mark is not None else str(path)

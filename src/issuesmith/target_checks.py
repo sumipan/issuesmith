@@ -15,7 +15,7 @@ from typing import Any, Literal, Mapping
 import yaml
 from ghdag.io import file_lock
 
-from issuesmith.errors import IssuesmithError
+from issuesmith.errors import IssuesmithError, read_user_text
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
 from issuesmith.gates.command import CommandStartError
@@ -46,9 +46,16 @@ class TargetChecksError(IssuesmithError, ValueError):
 
     code = "CONFIG_ERROR"
 
-    def __init__(self, message: str, *, hint: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        hint: str | None = None,
+        code: str | None = None,
+    ) -> None:
         super().__init__(
             message,
+            code=code,
             hint=hint or "fix .issuesmith/checks.yaml per the milestone design",
         )
 
@@ -525,12 +532,9 @@ def load_target_checks(worktree: Path) -> TargetChecks | None:
     path = _checks_file(worktree)
     if not path.is_file():
         return None
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise TargetChecksError(
-            f"{CHECKS_RELPATH.as_posix()}: cannot read file ({exc})",
-        ) from exc
+    text = read_user_text(
+        path, what=CHECKS_RELPATH.as_posix(), error=TargetChecksError
+    )
     return parse_target_checks(text)
 
 

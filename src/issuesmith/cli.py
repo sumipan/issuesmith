@@ -184,22 +184,9 @@ def _run_gate_preflight(argv: list[str]) -> int:
         return parsed
     args = parsed
 
-    body_path = Path(args.body_file)
-    if not body_path.exists():
-        return fail("NOT_FOUND", f"body file {args.body_file!r} does not exist")
+    from issuesmith import step_verify
 
-    body = body_path.read_text(encoding="utf-8")
-
-    labels: list[str] = []
-    if args.labels_file is not None:
-        labels_path = Path(args.labels_file)
-        if not labels_path.exists():
-            return fail("NOT_FOUND", f"labels file {args.labels_file!r} does not exist")
-        labels = [
-            line.strip()
-            for line in labels_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
+    body, labels = step_verify.read_body_and_labels(args.body_file, args.labels_file)
 
     if args.step is not None:
         if args.step not in get_config().steps:
@@ -946,6 +933,12 @@ def _cmd_milestone(argv: list[str]) -> int:
     return fail("UNKNOWN_COMMAND", f"unknown milestone subcommand: {args.cmd}")
 
 
+_NOT_FOUND_HINT = (
+    "check the Issue number, and that `repo` in issuesmith.yaml names the "
+    "repository that holds it"
+)
+
+
 def _json_default(o: object) -> object:
     if isinstance(o, (set, frozenset)):
         return sorted(o)
@@ -1185,7 +1178,7 @@ def _run_lanes_check() -> tuple[Any, bool]:
     try:
         ledger = load_ledger(ledger_path, default_api_min=cfg.api_brake.min_remaining)
     except ConfigError as exc:
-        raise IssuesmithError(str(exc), code="CONFIG_ERROR", hint=exc.hint) from exc
+        raise IssuesmithError(str(exc), code=exc.code, hint=exc.hint) from exc
 
     ledger = select_workflow(ledger, cfg.label_namespace)
 
@@ -1627,10 +1620,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         rc = handler(rest)
     except GhdagError as exc:
+        hint = exc.hint
+        if not hint and getattr(exc, "status_code", None) == 404:
+            from ghdag.forge import GitHubApiError
+
+            if isinstance(exc, GitHubApiError):
+                hint = _NOT_FOUND_HINT
         rc = fail(
             exc.code,
             exc.message,
-            exc.hint,
+            hint,
             output_json=("--json" in args),
         )
     raise SystemExit(rc)

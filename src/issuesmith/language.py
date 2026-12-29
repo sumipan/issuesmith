@@ -510,10 +510,12 @@ def language_pack_from_mapping(data: Any, *, source: str = "language pack") -> L
 def load_language_pack(path: str | Path) -> LanguagePack:
     """Load a language pack YAML file (keys are :class:`LanguagePack` field names)."""
     p = Path(path)
+    from issuesmith.config import ConfigError
+    from issuesmith.errors import read_user_text
+
+    text = read_user_text(p, what="language pack", error=ConfigError)
     try:
-        raw = yaml.safe_load(p.read_text(encoding="utf-8"))
-    except OSError as exc:
-        raise _config_error(f"cannot read language pack {p}: {exc}") from exc
+        raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise _config_error(f"invalid YAML in language pack {p}: {exc}") from exc
     return language_pack_from_mapping(raw, source=f"language pack {p}")

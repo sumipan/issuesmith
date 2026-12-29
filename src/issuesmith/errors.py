@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
+
 from ghdag import GhdagError
 
 from issuesmith.cli_errors import ERROR_EXIT
@@ -38,3 +41,43 @@ class InvalidValueError(IssuesmithError, ValueError):
     """User-facing input or CLI argument error."""
 
     code = "INVALID_VALUE"
+
+
+def read_user_text(
+    path: str | Path,
+    *,
+    what: str,
+    missing_hint: str | None = None,
+    error: Callable[..., IssuesmithError] = IssuesmithError,
+) -> str:
+    """Read a user-supplied UTF-8 file; raise ``error`` with a hint on failure."""
+    shown = str(path)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+    except FileNotFoundError as exc:
+        raise error(
+            f"{what} {shown!r} does not exist",
+            hint=missing_hint or "check the path",
+            code="NOT_FOUND",
+        ) from exc
+    except IsADirectoryError as exc:
+        raise error(
+            f"cannot read {what} {shown!r}: {exc.strerror}",
+            hint="pass a file, not a directory",
+        ) from exc
+    except PermissionError as exc:
+        raise error(
+            f"cannot read {what} {shown!r}: {exc.strerror}",
+            hint="make the file readable by this user",
+        ) from exc
+    except OSError as exc:
+        raise error(
+            f"cannot read {what} {shown!r}: {exc.strerror}",
+            hint="check the path",
+        ) from exc
+    except UnicodeDecodeError as exc:
+        raise error(
+            f"{what} {shown!r} is not valid UTF-8 (byte {exc.start})",
+            hint="save the file as UTF-8",
+        ) from exc

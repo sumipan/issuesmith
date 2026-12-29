@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 from issuesmith import env as env_vars
-from issuesmith.errors import IssuesmithError
+from issuesmith.errors import IssuesmithError, read_user_text
 from issuesmith.gate_registry import (
     BUILTIN_GATE_RULE_PREFIXES,
     EXTERNAL_GATE_REF_RE,
@@ -673,9 +673,12 @@ class IssuesmithConfig:
         """ghdag workflow name for idempotency keys and ``--workflow``."""
         path = self.paths.workflow
         if path.is_file():
+            text = read_user_text(
+                path, what="paths.workflow file", error=ConfigError
+            )
             try:
-                data = yaml.safe_load(path.read_text(encoding="utf-8"))
-            except (OSError, yaml.YAMLError):
+                data = yaml.safe_load(text)
+            except yaml.YAMLError:
                 data = None
             if isinstance(data, dict):
                 name = data.get("name")
@@ -840,8 +843,9 @@ def _find_upward(start: Path, filename: str) -> Path | None:
 
 
 def _read_yaml(path: Path) -> dict[str, Any]:
+    text = read_user_text(path, what="issuesmith config", error=ConfigError)
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        raw = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         if mark is not None:
@@ -896,9 +900,10 @@ def _load_concurrency_overlay(path: Path | None) -> dict[str, Any]:
     """Read and validate ``paths.concurrency``; return only keys present in the file."""
     if path is None or not path.is_file():
         return {}
+    text = read_user_text(path, what="paths.concurrency file", error=ConfigError)
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
         raise ConfigError(f"paths.concurrency {path}: invalid YAML: {exc}") from exc
     if raw is None:
         return {}
