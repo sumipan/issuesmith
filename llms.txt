@@ -19,6 +19,10 @@
 ## Schemas
 
 - `src/issuesmith/schemas/issuesmith-config.schema.json` — JSON Schema for `issuesmith.yaml`; `python3 -m issuesmith config schema` prints it
+- `src/issuesmith/schemas/lanes-ledger.schema.json` — JSON Schema for the lanes ledger file
+- `src/issuesmith/schemas/target-checks.schema.json` — JSON Schema for `.issuesmith/checks.yaml`
+- `src/issuesmith/schemas/language-pack.schema.json` — JSON Schema for a language pack file
+- `src/issuesmith/schemas/issue-metadata.schema.json` — JSON Schema for the leading YAML block of an Issue body
 
 ## Skills
 

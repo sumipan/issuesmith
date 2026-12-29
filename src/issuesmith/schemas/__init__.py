@@ -8,7 +8,13 @@ from typing import Any
 
 from issuesmith.errors import IssuesmithError
 
-SCHEMA_NAMES: tuple[str, ...] = ("issuesmith-config",)
+SCHEMA_NAMES: tuple[str, ...] = (
+    "issuesmith-config",
+    "lanes-ledger",
+    "target-checks",
+    "language-pack",
+    "issue-metadata",
+)
 
 
 def load_schema(name: str) -> dict[str, Any]:

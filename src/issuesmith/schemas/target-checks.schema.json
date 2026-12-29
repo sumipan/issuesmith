@@ -1,0 +1,274 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sumipan/issuesmith/schemas/target-checks.schema.json",
+  "title": "issuesmith target checks",
+  "description": "The .issuesmith/checks.yaml file of a target repository, parsed as a JSON-compatible mapping. A null section is the same as a missing one.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "lint": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "Lint command declaration.",
+      "properties": {
+        "command": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Lint command as an argv list."
+        },
+        "fix_command": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Command that fixes lint findings, as an argv list."
+        },
+        "report": {
+          "type": "string",
+          "description": "Report format. After stripping whitespace the loader accepts `sarif` or an empty string. Must be set together with report_path."
+        },
+        "report_path": {
+          "type": "string",
+          "description": "Report file path relative to the worktree root, without '..' and not absolute (checked by the loader). Must be set together with a non-empty report."
+        }
+      },
+      "if": {
+        "properties": {
+          "report": {
+            "minLength": 1
+          }
+        },
+        "required": [
+          "report"
+        ]
+      },
+      "then": {
+        "required": [
+          "report_path"
+        ]
+      },
+      "anyOf": [
+        {
+          "if": {
+            "required": [
+              "report_path"
+            ]
+          },
+          "then": {
+            "required": [
+              "report"
+            ],
+            "properties": {
+              "report": {
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "test": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "Test command declaration.",
+      "properties": {
+        "command": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Test command as an argv list."
+        },
+        "report": {
+          "type": "string",
+          "description": "Report format. After stripping whitespace the loader accepts `junit` or an empty string. Must be set together with report_path."
+        },
+        "report_path": {
+          "type": "string",
+          "description": "Report file path relative to the worktree root, without '..' and not absolute (checked by the loader). Must be set together with a non-empty report."
+        }
+      },
+      "if": {
+        "properties": {
+          "report": {
+            "minLength": 1
+          }
+        },
+        "required": [
+          "report"
+        ]
+      },
+      "then": {
+        "required": [
+          "report_path"
+        ]
+      },
+      "anyOf": [
+        {
+          "if": {
+            "required": [
+              "report_path"
+            ]
+          },
+          "then": {
+            "required": [
+              "report"
+            ],
+            "properties": {
+              "report": {
+                "minLength": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "setup": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "Setup command run before the checks.",
+      "properties": {
+        "command": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Setup command as an argv list."
+        },
+        "inputs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Files whose content decides whether setup runs again. Relative paths only: not absolute, no '..' (checked by the loader)."
+        },
+        "key_command": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Command whose output joins the setup cache key, as an argv list."
+        },
+        "path": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Paths the setup produces. Relative paths only: not absolute, no '..' (checked by the loader)."
+        }
+      }
+    },
+    "version": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "description": "Version bump policy.",
+      "properties": {
+        "policy": {
+          "type": "string",
+          "description": "One of `none`, `pyproject`, `command`; the loader strips whitespace first. Required when version is set."
+        },
+        "bump_command": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Command that bumps the version, as an argv list. Must be non-empty when policy is `command`."
+        }
+      },
+      "required": [
+        "policy"
+      ]
+    }
+  },
+  "examples": [
+    {
+      "lint": {
+        "command": [
+          "ruff",
+          "check",
+          "."
+        ],
+        "fix_command": [
+          "ruff",
+          "check",
+          "--fix",
+          "."
+        ],
+        "report": "sarif",
+        "report_path": "reports/lint.sarif"
+      },
+      "test": {
+        "command": [
+          "python3",
+          "-m",
+          "pytest"
+        ],
+        "report": "junit",
+        "report_path": "reports/junit.xml"
+      },
+      "setup": {
+        "command": [
+          "pip",
+          "install",
+          "-e",
+          "."
+        ],
+        "inputs": [
+          "pyproject.toml"
+        ],
+        "path": [
+          ".venv"
+        ]
+      },
+      "version": {
+        "policy": "pyproject"
+      }
+    },
+    {
+      "test": {
+        "command": [
+          "make",
+          "test"
+        ]
+      }
+    }
+  ]
+}

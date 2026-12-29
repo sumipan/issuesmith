@@ -399,6 +399,23 @@ _METADATA_SHAPE_HINT = (
 )
 
 
+# Keys of the leading YAML block that the package reads. The block itself may carry
+# other keys; they are accepted and ignored.
+ISSUE_METADATA_KEYS: frozenset[str] = frozenset(
+    {
+        "target_repo",
+        "base_branch",
+        "allow_paths",
+        "host_allow_paths",
+        "issue_repo",
+        "source",
+        "scope_gate",
+        "split",
+        "targets",
+    }
+)
+
+
 def parse_issue_metadata(body: str) -> dict:
     """Extract and return the YAML metadata from the leading ```yaml ... ``` block of an Issue body.
 

@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sumipan/issuesmith/schemas/issue-metadata.schema.json",
+  "title": "issuesmith Issue metadata",
+  "description": "The leading ```yaml block of an Issue body, parsed as a JSON-compatible mapping. Unknown keys are accepted and ignored, so the top level does not set additionalProperties: false.",
+  "type": "object",
+  "properties": {
+    "target_repo": {
+      "type": "string",
+      "description": "Repository the change lands in. validate_issue_metadata requires it and it must be in supported_repos (not expressed here)."
+    },
+    "base_branch": {
+      "type": "string",
+      "description": "Base branch. validate_context_hook_security requires ^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$ and no '..'. Default main."
+    },
+    "allow_paths": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "Paths the change may touch: a string or a list of strings. Each element is checked by validate_context_hook_security."
+    },
+    "host_allow_paths": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ],
+      "description": "Paths in the host repository the change may touch: a string or a list of strings."
+    },
+    "issue_repo": {
+      "type": "string",
+      "description": "Repository that holds the Issue. validate_context_hook_security compares it with target_repo; default is the configured repo."
+    },
+    "source": {
+      "type": "string",
+      "description": "Origin tag. validate_context_hook_security requires ^[A-Za-z0-9._/-]+$ when non-empty."
+    },
+    "scope_gate": {
+      "type": "object",
+      "description": "Per-issue override of the scope gate. Other keys are not rejected.",
+      "properties": {
+        "enabled": {
+          "description": "Any value; its truthiness is used (bool(...)). Use true or false."
+        },
+        "max_files": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*-?[0-9]+\\s*$"
+            }
+          ],
+          "description": "Integer or a string of digits (the code calls int(...))."
+        },
+        "max_lines": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*-?[0-9]+\\s*$"
+            }
+          ],
+          "description": "Integer or a string of digits (the code calls int(...))."
+        },
+        "hard_max_files": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string",
+              "pattern": "^\\s*-?[0-9]+\\s*$"
+            }
+          ],
+          "description": "Integer or a string of digits (the code calls int(...))."
+        }
+      }
+    },
+    "split": {
+      "type": "string",
+      "description": "Only `atomic` passes design lint; the parser accepts any value."
+    },
+    "targets": {
+      "type": "array",
+      "description": "Targets of a cross-repository Issue. Exactly one entry has primary: true (checked by targets_from_issue; JSON Schema cannot express it).",
+      "items": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "primary": {
+            "description": "Use true or false; the code uses truthiness (bool(...))."
+          },
+          "base": {
+            "type": "string",
+            "description": "Base branch of this target; default is the top-level base_branch."
+          },
+          "allow_paths": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "Paths this target may touch."
+          }
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "target_repo": "example/target-repo",
+      "base_branch": "main",
+      "allow_paths": [
+        "src/**"
+      ],
+      "split": "atomic",
+      "scope_gate": {
+        "enabled": true,
+        "max_files": 10,
+        "max_lines": "500"
+      },
+      "custom_note": "unknown keys are accepted"
+    },
+    {
+      "target_repo": "example/target-repo",
+      "source": "manual",
+      "allow_paths": "src/**",
+      "targets": [
+        {
+          "repo": "example/target-repo",
+          "primary": true,
+          "allow_paths": [
+            "src/**"
+          ]
+        },
+        {
+          "repo": "example/other-repo",
+          "base": "develop",
+          "allow_paths": "docs/**"
+        }
+      ]
+    }
+  ]
+}
