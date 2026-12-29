@@ -12,14 +12,20 @@ import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, Mapping
+from typing import TYPE_CHECKING, Literal, Mapping
 
 from ghdag.forge import get_forge
 
 from issuesmith.config import ReviewConfig, TierConfig, get_config
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules.ac_complete_rules import get_unchecked_count
-from issuesmith.gates import GateBuildContext, GateBuildError
+from issuesmith.gates import (
+    GateBuildContext,
+    GateBuildError,
+    review_model_unavailable_rule_id,
+)
+if TYPE_CHECKING:
+    from issuesmith.engine import GuardedRun
 from issuesmith.pr_scope import DIFF_LINES_FALLBACK
 from issuesmith.step_tier import pr_diff_tier
 
@@ -247,7 +253,7 @@ class ReviewGate:
         self.reverted: ReviewRevert | None = None
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
-        from issuesmith.engine import run_guarded_output
+        from issuesmith.engine import run_guarded_result
 
         self.reverted = None
         template_dir = get_config().paths.template_dir
@@ -280,7 +286,7 @@ class ReviewGate:
         rc = 0
         stdout = ""
         try:
-            rc, stdout = run_guarded_output(
+            run = run_guarded_result(
                 self._review_cfg.role,
                 str(template_dir / self._review_cfg.template),
                 variables,
@@ -289,6 +295,7 @@ class ReviewGate:
                 cwd=str(self._worktree_path),
                 tier=engine_tier,
             )
+            rc, stdout = run.returncode, run.stdout
         except BaseException:
             if pre is not None and _changed(self._worktree_path, pre):
                 detail = "revert failed: unknown error"
@@ -332,20 +339,47 @@ class ReviewGate:
                 violations = [_branch_change_violation(self._step_id, diff_text)]
                 violations.extend(extra)
                 return violations
-            block_violations = _violations_from_reply_block(stdout, self._step_id)
-            if block_violations is not None:
-                violations = block_violations
-            else:
-                violations = [_engine_error_violation(rc, stdout, self._step_id)]
+            violations = self._failure_violations(run, engine_tier)
             violations.extend(extra)
             return violations
 
         if rc == 0:
             return self._record_pass()
-        block_violations = _violations_from_reply_block(stdout, self._step_id)
+        return self._failure_violations(run, engine_tier)
+
+    def _failure_violations(
+        self, run: GuardedRun, tier: str | None
+    ) -> list[Violation]:
+        if run.model_unavailable:
+            return [self._model_unavailable_violation(run, tier)]
+        block_violations = _violations_from_reply_block(run.stdout, self._step_id)
         if block_violations is not None:
             return block_violations
-        return [_engine_error_violation(rc, stdout, self._step_id)]
+        return [_engine_error_violation(run.returncode, run.stdout, self._step_id)]
+
+    def _model_unavailable_violation(
+        self, run: GuardedRun, tier: str | None
+    ) -> Violation:
+        from issuesmith.engine import resolve
+
+        role = self._review_cfg.role
+        selection = resolve(role, tier)
+        engine = run.engine or selection.engine
+        model = run.model or selection.model
+        setting = f"engines.{role}.{tier}" if tier else f"engines.{role}"
+        detail = (
+            f"review engine {engine} refused model {model} "
+            f"(model not available); set an available model in {setting} "
+            f"and resume from {self._step_id}"
+        )
+        return Violation(
+            rule_id=review_model_unavailable_rule_id(self._step_id),
+            severity="fail",
+            message=detail,
+            location=None,
+            auto_fixable=False,
+            fix_hint=detail,
+        )
 
     def _record_pass(self) -> list[Violation]:
         issue_num = _parse_issue_number(self._variables)

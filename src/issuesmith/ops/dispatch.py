@@ -1133,6 +1133,7 @@ def _build_andon_options(
 
     pr_scope.out_of_allow → widen:<file1>,<file2> (sorted, deduplicated)
     review.<step>.engine_error → resume_from_<step> at the front.
+    review.<step>.model_unavailable gets no front resume (rerunning cannot help).
     Base catch-up failures (BASE_CATCH_UP_RULE_IDS) → resume_from_<step> at the front.
     Always append split and reject, after redesign for steps past the design phase.
     """

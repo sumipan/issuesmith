@@ -264,6 +264,42 @@ def test_engine_process_failure_is_engine_error(env, work, monkeypatch):
     violations = _gate("review", work, issue_number="1").check("body", [])
 
     assert [v.rule_id for v in violations] == ["review.review.engine_error"]
+    assert _cause_and_options(violations)[0] == "transient"
+    assert _cause_and_options(violations)[1][0] == "resume_from_review"
+
+
+def _cause_and_options(violations):
+    from issuesmith.andon import AndonRecord, classify_cause
+    from issuesmith.ops.dispatch import _build_andon_options
+
+    andon = AndonRecord(
+        id="a", kind="broken", issue=1, step="review", summary="x",
+        facts={"rule_ids": [v.rule_id for v in violations], "failed_step": "review"},
+    )
+    return classify_cause(andon), _build_andon_options(violations, "review")
+
+
+def test_unavailable_model_is_model_unavailable(env, work, monkeypatch):
+    selection = engine.resolve("review")
+    cli = ENGINE_SPECS[selection.engine].cli
+    (env / "bin").mkdir()
+    stub = env / "bin" / cli
+    stub.write_text(
+        "#!/bin/sh\necho \"There's an issue with the selected model (gone-model)."
+        " It may not exist\" >&2\nexit 1\n"
+    )
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{env / 'bin'}{os.pathsep}{os.environ['PATH']}")
+
+    violations = _gate("review", work, issue_number="1").check("body", [])
+
+    [v] = violations
+    assert v.rule_id == "review.review.model_unavailable"
+    assert selection.engine in v.message and selection.model in v.message
+    assert "engines.review" in v.message
+    cause, options = _cause_and_options(violations)
+    assert cause == "line_defect"
+    assert not options[0].startswith("resume_from_review")
 
 
 # 6-8: branch changes during review

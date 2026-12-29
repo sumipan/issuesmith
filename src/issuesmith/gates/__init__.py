@@ -35,7 +35,24 @@ def is_non_repairable_rule_id(rule_id: str) -> bool:
     if rule_id in ENVIRONMENT_RULE_IDS:
         return True
     return rule_id.startswith("review.") and rule_id.endswith(
-        (".engine_error", ".revert_failed", ".write_failed")
+        (".engine_error", ".revert_failed", ".write_failed", _MODEL_UNAVAILABLE)
+    )
+
+
+_MODEL_UNAVAILABLE = ".model_unavailable"
+
+
+def review_model_unavailable_rule_id(step_id: str) -> str:
+    """Rule id raised when the review engine refused an unavailable model."""
+    return f"review.{step_id}{_MODEL_UNAVAILABLE}"
+
+
+def is_review_model_unavailable_rule_id(rule_id: str) -> bool:
+    """True for ``review.<step>.model_unavailable``."""
+    return (
+        rule_id.startswith("review.")
+        and rule_id.endswith(_MODEL_UNAVAILABLE)
+        and len(rule_id) > len("review.") + len(_MODEL_UNAVAILABLE)
     )
 
 
@@ -52,6 +69,8 @@ __all__ = [
     "ENVIRONMENT_RULE_IDS",
     "Verdict",
     "is_non_repairable_rule_id",
+    "is_review_model_unavailable_rule_id",
+    "review_model_unavailable_rule_id",
     "resolve_gate",
     "validate_step_requires",
 ]

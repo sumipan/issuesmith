@@ -201,7 +201,19 @@ def _cause_table() -> list[tuple[str, str]]:
     return list(_BUILTIN_RULE_PREFIX_CAUSES)
 
 
+def _has_model_unavailable(andon: AndonRecord) -> bool:
+    from issuesmith.gates import is_review_model_unavailable_rule_id
+
+    return any(
+        is_review_model_unavailable_rule_id(r) for r in _rule_ids_from_andon(andon)
+    )
+
+
 def _rule_id_cause(rule_id: str) -> str | None:
+    from issuesmith.gates import is_review_model_unavailable_rule_id
+
+    if is_review_model_unavailable_rule_id(rule_id):
+        return "line_defect"
     if rule_id.startswith("review.") and rule_id.endswith(".engine_error"):
         return "transient"
     return _longest_prefix_cause(rule_id, _cause_table())
@@ -647,6 +659,13 @@ def answer_actions(
             if entry.get("op") == "resume" and entry.get("source") == "default":
                 entry["source"] = "repeated"
 
+    model_unavailable = _has_model_unavailable(andon)
+    if model_unavailable:
+        # Rerunning cannot help until the engine setting changes.
+        for entry in actions:
+            if entry.get("op") == "resume" and entry.get("source") == "default":
+                entry["source"] = "repeated"
+
     for entry in actions:
         op = entry.get("op")
         from_step = entry.get("from_step")
@@ -661,7 +680,7 @@ def answer_actions(
         # redesign discards an accepted design, so agents never answer it.
         if op == "redesign":
             entry["agent_may_answer"] = False
-        if no_default_resume:
+        if no_default_resume or model_unavailable:
             entry["agent_may_answer"] = False
 
     from issuesmith.config import get_config
@@ -2143,6 +2162,20 @@ def plan_auto_answers(
             )
             continue
         action = matched_rule.action
+        if _has_model_unavailable(andon) and (
+            action == "resume" or str(action).startswith("resume_from_")
+        ):
+            plan.escalations.append(
+                {
+                    "kind": "auto_answer_refused",
+                    "issue": andon.issue,
+                    "andon_id": andon.id,
+                    "rule": matched_rule.name,
+                    "reason": "model_unavailable",
+                    "summary": andon.summary,
+                }
+            )
+            continue
         if action == WIDEN_REPAIR_CANDIDATES:
             concrete, reason = _widen_candidates_action(
                 andon, int(getattr(matched_rule, "max_files", 5))

@@ -288,11 +288,13 @@ class _EngineProcess(subprocess.CompletedProcess[str]):
         *,
         failure_class: str | None,
         engine_used: str | None = None,
+        model_used: str | None = None,
         **kwargs: object,
     ) -> None:
         super().__init__(**kwargs)  # type: ignore[arg-type]
         self.failure_class = failure_class
         self.engine_used = engine_used
+        self.model_used = model_used
 
 
 # Permission for the claude attempt. codex / cursor do not take stream output, so
@@ -1270,6 +1272,7 @@ def _execute(
             stderr="",
             failure_class=None,
             engine_used=None,
+            model_used=None,
         )
     if engine is not None:
         if engine not in _setting("ROLE_ENGINES")[role]:
@@ -1297,6 +1300,7 @@ def _execute(
                     stderr=str(exc),
                     failure_class=FailureClass.ENGINE_ENVIRONMENT_ERROR.value,
                     engine_used=selection.engine,
+                    model_used=selection.model,
                 )
             print(
                 "[issuesmith-engine] setup failed; continuing without setup "
@@ -1401,6 +1405,7 @@ def _execute(
                 stderr=f"[issuesmith-engine] {timeout_detail}",
                 failure_class=FailureClass.TIMEOUT.value,
                 engine_used=selection.engine,
+                model_used=selection.model,
             )
 
         # F2: host-side workaround until ghdag classifies RATE_LIMIT.
@@ -1537,6 +1542,7 @@ def _execute(
         stderr=diagnostic_stderr,
         failure_class=failure_class_value,
         engine_used=result.engine_used,
+        model_used=getattr(result, "model_used", None) or selection.model,
     )
 
 
@@ -1874,7 +1880,39 @@ def _render_reply_retry_order(
     )
 
 
-def _run_guarded_order(
+@dataclass(frozen=True)
+class GuardedRun:
+    """Result of a guarded order: output plus failure class, engine and model.
+
+    ghdag produces ``FailureClass.REJECTED`` on an engine run only when the
+    configured model is not available (claude, codex and cursor adapters), and
+    the review path does not retry it, so ``REJECTED`` means exactly that here.
+    ``model_unavailable`` is the single place that decision is made.
+    """
+
+    returncode: int
+    stdout: str
+    failure_class: FailureClass | None
+    engine: str | None
+    model: str | None
+
+    @property
+    def model_unavailable(self) -> bool:
+        return (
+            self.returncode != 0 and self.failure_class is FailureClass.REJECTED
+        )
+
+
+def _guarded_failure_class(proc: object) -> FailureClass | None:
+    value = getattr(proc, "failure_class", None)
+    if isinstance(value, FailureClass):
+        return value
+    if not value:
+        return None
+    return _failure_class_from_value(value)
+
+
+def _run_guarded_order_run(
     role: str,
     template_path: str,
     variables: list[str],
@@ -1885,8 +1923,8 @@ def _run_guarded_order(
     out: TextIO | None = None,
     extra_env: Mapping[str, str] | None = None,
     require_setup: bool = True,
-) -> tuple[int, str]:
-    """Run an order and verify its marker. Returns (returncode, stdout).
+) -> GuardedRun:
+    """Run an order and verify its marker. Returns a GuardedRun.
 
     Success: exit 0 and exactly one reply block with an allowed status code.
     """
@@ -1919,7 +1957,7 @@ def _run_guarded_order(
                     f"REASON: issue body fetch failed for #{issue_num}",
                     file=sink,
                 )
-                return 1, ""
+                return GuardedRun(1, "", None, None, None)
             fd, issue_body_path = tempfile.mkstemp(
                 prefix="issuesmith-issue-", suffix=".md"
             )
@@ -2001,7 +2039,13 @@ def _run_guarded_order(
         and statuses[0] in success_statuses
     ):
         emit_pipeline_reply(statuses[0], sink=sink)
-        return 0, proc.stdout
+        return GuardedRun(
+            0,
+            proc.stdout,
+            _guarded_failure_class(proc),
+            getattr(proc, "engine_used", None),
+            getattr(proc, "model_used", None),
+        )
     emit_pipeline_reply(failure_status, sink=sink)
     if proc.returncode != 0:
         print(f"REASON: role process exited with code {proc.returncode}", file=sink)
@@ -2028,7 +2072,41 @@ def _run_guarded_order(
             if out_stdout and not out_stdout.endswith("\n"):
                 out_stdout += "\n"
             out_stdout += "\n".join(evidence_lines) + "\n"
-    return 1, out_stdout
+    return GuardedRun(
+        1,
+        out_stdout,
+        _guarded_failure_class(proc),
+        getattr(proc, "engine_used", None),
+        getattr(proc, "model_used", None),
+    )
+
+
+def _run_guarded_order(
+    role: str,
+    template_path: str,
+    variables: list[str],
+    success_statuses: list[str],
+    failure_status: str,
+    cwd: str | None = None,
+    tier: str | None = None,
+    out: TextIO | None = None,
+    extra_env: Mapping[str, str] | None = None,
+    require_setup: bool = True,
+) -> tuple[int, str]:
+    """Run an order and verify its marker. Returns (returncode, stdout)."""
+    run = _run_guarded_order_run(
+        role,
+        template_path,
+        variables,
+        success_statuses,
+        failure_status,
+        cwd=cwd,
+        tier=tier,
+        out=out,
+        extra_env=extra_env,
+        require_setup=require_setup,
+    )
+    return run.returncode, run.stdout
 
 
 def run_guarded_output(
@@ -2044,6 +2122,32 @@ def run_guarded_output(
 ) -> tuple[int, str]:
     """Like run_guarded but writes LLM output and failure markers only to stderr."""
     return _run_guarded_order(
+        role,
+        template_path,
+        variables,
+        success_statuses,
+        failure_status,
+        cwd=cwd,
+        tier=tier,
+        out=sys.stderr,
+        extra_env=extra_env,
+        require_setup=require_setup,
+    )
+
+
+def run_guarded_result(
+    role: str,
+    template_path: str,
+    variables: list[str],
+    success_statuses: list[str],
+    failure_status: str,
+    cwd: str | None = None,
+    tier: str | None = None,
+    extra_env: Mapping[str, str] | None = None,
+    require_setup: bool = True,
+) -> GuardedRun:
+    """Like run_guarded_output but returns a GuardedRun with the failure class, engine and model."""
+    return _run_guarded_order_run(
         role,
         template_path,
         variables,

@@ -179,3 +179,59 @@ def test_gave_up_is_base_failure_only_with_base_ids():
     actions = answer_actions(based)
     assert not any(a.get("agent_may_answer") for a in actions)
     assert fix_kinds_for(based, actions) == ["fix_line"]
+
+
+_MODEL_ID = "review.review.model_unavailable"
+
+
+def _model_andon(rule_id=_MODEL_ID, options=()):
+    return _record(
+        kind="broken",
+        rule_id="",
+        options=list(options),
+        facts={"rule_ids": [rule_id], "failed_step": "review"},
+    )
+
+
+def test_model_unavailable_is_line_defect_without_default_resume():
+    from issuesmith.andon import answer_actions, classify_cause, fix_kinds_for
+
+    andon = _model_andon()
+    assert classify_cause(andon) == "line_defect"
+    actions = answer_actions(andon)
+    assert not [a for a in actions if a["op"] == "resume" and a["source"] == "default"]
+    assert any(a["action"] == "resume_from_review" for a in actions)
+    assert not any(a["agent_may_answer"] for a in actions)
+    assert fix_kinds_for(andon, actions) == ["fix_line"]
+
+
+def test_engine_error_stays_transient_with_default_resume():
+    from issuesmith.andon import answer_actions, classify_cause
+
+    andon = _model_andon("review.review.engine_error")
+    assert classify_cause(andon) == "transient"
+    [resume] = [a for a in answer_actions(andon) if a["action"] == "resume_from_review"]
+    assert resume["source"] == "default" and resume["agent_may_answer"] is True
+
+
+def test_auto_answer_refuses_resume_for_model_unavailable():
+    from types import SimpleNamespace
+
+    from issuesmith.andon import plan_auto_answers, to_comment
+
+    andon = _model_andon()
+
+    class Client:
+        def list_issues(self, label=None, state=None):
+            return [{"number": ISSUE}] if label and label.startswith("issuesmith:andon-") else []
+
+        def get_issue_comments(self, number):
+            return [{"body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
+
+    rule = SimpleNamespace(
+        name="r", match={"step": "s"}, action="resume_from_review", max_per_issue=1
+    )
+    plan = plan_auto_answers(Client(), (rule,))
+    assert plan.answers == []
+    [esc] = plan.escalations
+    assert (esc["kind"], esc["reason"]) == ("auto_answer_refused", "model_unavailable")

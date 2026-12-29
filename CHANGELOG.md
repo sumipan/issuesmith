@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `engine.run_guarded_result` and `engine.GuardedRun`: like `run_guarded_output`, with the failure class, engine and model.
 - Bundled JSON Schemas for the lanes ledger (`lanes-ledger`), `.issuesmith/checks.yaml` (`target-checks`), language packs (`language-pack`) and Issue YAML metadata (`issue-metadata`), next to `issuesmith-config`.
 - `config schema` and the MCP tool `issuesmith_config_schema` take an optional `name` to print any bundled schema; an unknown name is a `NOT_FOUND` error whose hint lists the names. Without a name the output is unchanged.
 - `ISSUE_METADATA_KEYS` in `issuesmith.context_hook` lists the Issue metadata keys the schema describes.
@@ -26,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - A failing target `setup` command is run a second time (after a short wait) before `TargetSetupError` is raised, so one bad response from a package index no longer stops the step. A timeout or a command that cannot be started is not retried. The error message now says `after 2 attempts` and carries the output of the last run.
+- A review engine refused for an unavailable model raises `review.<step>.model_unavailable` (cause `line_defect`, naming the engine, the model and `engines.<role>`), with no default, agent or automatic resume. Other engine failures keep `review.<step>.engine_error`.
 - The minimum ghdag version is now 0.169.0, the first release whose `ghdag.github_cli` prints coded `error[CODE]:` lines. The not-found hint of `issuesmith gh` depends on them.
 - `load_config` rejects a mapping, list or number where a string key is expected (for example `repo`, `paths.*`, `terminal_labels[i]`, engine pairs, step and phase names) with a `CONFIG_ERROR` that names the key path, instead of storing its text form. It also rejects a `metrics.done_step` that no step or phase runs, with a "did you mean" hint. Migration: write plain strings, quote numbers (for example model `"4.7"`), and fix the step name named in the error.
 - The `issuesmith-config` schema now types `steps.*.module` and `metrics.done_step`, requires `engines.*.heavy` / `light` to be lists of `[engine, model]` string pairs, and declares `forbidden_pr_paths_except` as a list of glob patterns, as the loader reads it.
