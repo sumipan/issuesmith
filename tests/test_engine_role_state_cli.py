@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 from datetime import datetime, timedelta, timezone
@@ -9,13 +10,14 @@ from pathlib import Path
 
 import pytest
 import yaml
+from ghdag.llm import ENGINE_SPECS
 from ghdag.quota import QuotaGate
 
 from issuesmith import engine
 from issuesmith.config import get_config, reset_config_cache
 
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
-COMMANDS = {"claude": "claude", "codex": "codex", "cursor": "agent"}
+COMMANDS = {name: ENGINE_SPECS[name].cli for name in ("claude", "codex", "cursor")}
 ALL_ENGINES = tuple(COMMANDS)
 
 
@@ -199,7 +201,7 @@ def test_check_accepts_light_model_in_allowlist(
 def test_check_reports_unavailable_cursor_model(
     root: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (bin_dir / "agent").write_text("#!/bin/sh\necho 'listed-model - Listed'\n")
+    (bin_dir / COMMANDS["cursor"]).write_text("#!/bin/sh\necho 'listed-model - Listed'\n")
     assert engine.resolve("implementation").engine == "cursor"
     assert engine.main(["switch", "implementation", "cursor", "--model", "gone"]) == 0
     capsys.readouterr()
@@ -211,10 +213,103 @@ def test_check_reports_unavailable_cursor_model(
 def test_check_reports_failing_cursor_model_listing(
     root: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (bin_dir / "agent").write_text("#!/bin/sh\necho boom >&2\nexit 3\n")
+    (bin_dir / COMMANDS["cursor"]).write_text("#!/bin/sh\necho boom >&2\nexit 3\n")
     assert engine.main(["check", "--json"]) == 1
     errors = json.loads(capsys.readouterr().out)["errors"]
     assert any("implementation:" in e and "boom" in e for e in errors)
+
+
+def _use_heavy_routes(
+    root: Path, routes: list[list[str]], *, roles: tuple[str, ...] | None = None
+) -> None:
+    """Rewrite the config so the roles use the given heavy routes and no light route."""
+    cfg_path = root / "issuesmith.yaml"
+    data = yaml.safe_load(cfg_path.read_text())
+    for name, role_cfg in data["engines"].items():
+        if roles is not None and name not in roles:
+            continue
+        role_cfg["heavy"] = [list(pair) for pair in routes]
+        role_cfg.pop("light", None)
+    cfg_path.write_text(yaml.safe_dump(data))
+    reset_config_cache()
+
+
+def _register_custom(monkeypatch: pytest.MonkeyPatch) -> str:
+    spec = dataclasses.replace(ENGINE_SPECS["claude"], name="custom", cli="custom-cli")
+    monkeypatch.setitem(ENGINE_SPECS, "custom", spec)
+    return spec.cli
+
+
+def _stub(bin_dir: Path, command: str) -> None:
+    path = bin_dir / command
+    path.write_text("#!/bin/sh\nexit 0\n")
+    path.chmod(0o755)
+
+
+def test_check_accepts_registered_engine_with_command(
+    root: Path,
+    bin_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _stub(bin_dir, _register_custom(monkeypatch))
+    _use_heavy_routes(root, [["custom", "custom-model"]])
+    assert engine.main(["check", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"ok": True, "errors": []}
+
+
+def test_check_reports_missing_command_of_registered_engine(
+    root: Path,
+    bin_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _register_custom(monkeypatch)
+    _use_heavy_routes(root, [["custom", "custom-model"]])
+    assert engine.main(["check", "--json"]) == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    role = next(iter(engine.ROLE_ENGINES))
+    assert any(role in e and "custom-cli" in e for e in errors)
+
+
+def test_check_reports_unregistered_engine(
+    root: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _use_heavy_routes(root, [["custom", "custom-model"]])
+    assert engine.main(["check", "--json"]) == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    role = next(iter(engine.ROLE_ENGINES))
+    assert any(role in e and "not registered" in e and "custom" in e for e in errors)
+
+
+def test_check_reports_missing_fallback_command(
+    root: Path,
+    bin_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    command = _register_custom(monkeypatch)
+    _stub(bin_dir, command)
+    _use_heavy_routes(root, [["claude", "m1"], ["custom", "custom-model"]])
+    (bin_dir / command).unlink()
+    assert engine.main(["check", "--json"]) == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    role = next(iter(engine.ROLE_ENGINES))
+    assert any(role in e and command in e for e in errors)
+
+
+def test_check_rejects_heavy_model_outside_allowlist(
+    root: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _use_heavy_routes(root, [["claude", "unlisted-heavy"]])
+    _write_models(root, {e: ["listed-model"] for e in ALL_ENGINES})
+    assert engine.main(["check", "--json"]) == 1
+    errors = json.loads(capsys.readouterr().out)["errors"]
+    role = next(iter(engine.ROLE_ENGINES))
+    assert any(
+        role in e and "heavy" in e and "claude" in e and "unlisted-heavy" in e
+        for e in errors
+    )
 
 
 def test_check_plain_output_marks_rejections(

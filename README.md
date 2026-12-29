@@ -341,7 +341,7 @@ Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `h
 | Subcommand | Description |
 |---|---|
 | `engine show [--json]` | Print the effective engine and model per role |
-| `engine check [--json]` | Validate commands, models and workflow drift |
+| `engine check [--json]` | Validate the command of every engine in each role's routes (from the ghdag engine registry), heavy and light models against the allowlist, and workflow drift |
 | `engine clear <engine> [--kind {budget,failure,manual,drain}]` | Clear quota pause sources for an engine (all kinds when `--kind` is omitted) |
 | `engine switch <role> <engine> [--model M] [--light-model M]` | Switch one role (`design`, `implementation` or `review`) |
 | `engine run-guarded <role> <template> --failure-status S [--cwd D] [--tier T] [--success S] [--emit-status S] [--requires-step ID] [vars...]` | Run an LLM template, then evaluate the step's `requires` gates |

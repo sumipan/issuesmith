@@ -96,6 +96,8 @@ issuesmith engine switch {design|implementation|review} <engine> [--model …]
 issuesmith engine clear <engine> [--kind budget|failure|manual|drain]
 ```
 
+`engine check` checks the command of every engine in each role's routes and the models of both tiers (heavy and light) against the allowlist. An engine registered through `engine_modules` is checked like a built-in one.
+
 MCP: `issuesmith_engine_show`, `issuesmith_engine_check`. `engine switch` and `engine clear` have no MCP tool; a person runs them.
 
 Never edit engine state files by hand. When `queue status` `plan[].detail` mentions a paused engine, read `engine show`, then ask a person to run `clear` or `switch`.

@@ -45,7 +45,13 @@ from ghdag.dag import (
 )
 from ghdag.forge import get_forge
 from ghdag.io import atomic_write_text, file_lock
-from ghdag.llm import DANGEROUS_FULL_ACCESS, Permission, call, load_engine_models
+from ghdag.llm import (
+    DANGEROUS_FULL_ACCESS,
+    ENGINE_SPECS,
+    Permission,
+    call,
+    load_engine_models,
+)
 from ghdag.metrics import FailureClass, MetricsRecorder, TaskMetrics
 from ghdag.quota import QuotaGate, task_quota
 from ruamel.yaml import YAML
@@ -574,7 +580,7 @@ def resolve(role: str, tier: str | None = None) -> RoleSelection:
         engine = str(selected["engine"])
         light_model, source = _effective_light_model(selected, role, engine)
         if light_model and head.engine == engine and head.model != light_model:
-            if not _light_model_allowed(engine, light_model):
+            if not _model_allowed(engine, light_model):
                 _apply_light_or_fallback(
                     role=role,
                     engine=engine,
@@ -623,7 +629,7 @@ def _build_role_route(
         selected_light_model=selected_light,
         tier=tier,
         paused=paused,
-        model_allowed=_light_model_allowed if tier == "light" else lambda _e, _m: True,
+        model_allowed=_model_allowed if tier == "light" else lambda _e, _m: True,
     )
 
 
@@ -650,7 +656,7 @@ def _effective_light_model(
     return None, ""
 
 
-def _light_model_allowed(engine: str, model: str) -> bool:
+def _model_allowed(engine: str, model: str) -> bool:
     """Skip the check and allow when the allowlist cannot be read."""
     allowed = _allowed_models(engine)
     return allowed is None or model in allowed
@@ -672,7 +678,7 @@ def _apply_light_or_fallback(
             file=sys.stderr,
         )
         return heavy_model
-    if not _light_model_allowed(engine, light_model):
+    if not _model_allowed(engine, light_model):
         # The light tier is an optimization, not a requirement. Rather than starting a
         # non-allowlisted model and stopping the pipeline with EngineModelError, fall
         # back to heavy and continue (2026-09-09, prevents #2968 / #2986 / #2981).
@@ -694,7 +700,7 @@ def light_allowlist_status(role: str) -> tuple[bool, str | None]:
     light_model, source = _effective_light_model(selected, role, engine)
     if not light_model:
         return True, None
-    if _light_model_allowed(engine, light_model):
+    if _model_allowed(engine, light_model):
         return True, None
     reason = (
         f"light model {light_model!r} ({source}) is not in "
@@ -712,7 +718,7 @@ def light_model_errors(state: dict[str, dict[str, Any]] | None = None) -> list[s
         if not light_route:
             continue
         for eng, model in light_route:
-            if _light_model_allowed(eng, model):
+            if _model_allowed(eng, model):
                 continue
             yaml_key = f"engines.{role}.light ({eng})"
             errors.append(
@@ -728,11 +734,41 @@ def light_model_errors(state: dict[str, dict[str, Any]] | None = None) -> list[s
         from_state = selected.get("light_model")
         if not from_state:
             continue
-        if not _light_model_allowed(eng, str(from_state)):
+        if not _model_allowed(eng, str(from_state)):
             errors.append(
                 f"{role}: light_model (state) not in the ghdag model allowlist "
                 f"(.ghdag/models.yml) for {eng}: {from_state}"
             )
+    return errors
+
+
+def heavy_model_errors(state: dict[str, dict[str, Any]] | None = None) -> list[str]:
+    """Check every heavy-route pair and the state model against the allowlist."""
+    state = state if state is not None else load_state()
+    errors: list[str] = []
+    heavy_routes = _setting("HEAVY_ROUTES")
+    has_state_file = _resolve_state_path() is not None
+    for role in _setting("ROLE_ENGINES"):
+        pairs = [(str(e), str(m)) for e, m in heavy_routes[role]]
+        for eng, model in pairs:
+            if _model_allowed(eng, model):
+                continue
+            errors.append(
+                f"{role}: heavy model (config default) not in the ghdag model allowlist "
+                f"(.ghdag/models.yml) for {eng}: {model}; "
+                f"fix issuesmith.yaml `engines.{role}.heavy ({eng})` to an allowlisted model"
+            )
+        if not has_state_file:
+            continue
+        pair = (str(state[role]["engine"]), str(state[role]["model"]))
+        if pair in pairs or _model_allowed(*pair):
+            continue
+        errors.append(
+            f"{role}: heavy model (state) not in the ghdag model allowlist "
+            f"(.ghdag/models.yml) for {pair[0]}: {pair[1]}; "
+            f"rewrite it with: issuesmith engine switch {role} {pair[0]} "
+            f"--model <allowlisted model>"
+        )
     return errors
 
 
@@ -793,16 +829,22 @@ def switch_role(
     return 0
 
 
-def _cursor_models() -> set[str]:
+def _engine_command(engine: str) -> str | None:
+    """CLI command ghdag starts for engine; None when the engine is not registered."""
+    spec = ENGINE_SPECS.get(engine)
+    return spec.cli if spec is not None else None
+
+
+def _cursor_models(command: str) -> set[str]:
     proc = subprocess.run(
-        ["agent", "--list-models"],
+        [command, "--list-models"],
         capture_output=True,
         text=True,
         check=False,
     )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()
-        raise RuntimeError(f"agent --list-models failed: {detail}")
+        raise RuntimeError(f"{command} --list-models failed: {detail}")
     models: set[str] = set()
     for line in proc.stdout.splitlines():
         if " - " in line:
@@ -833,21 +875,37 @@ def _allowed_models(engine: str) -> set[str] | None:
 
 def check_state() -> list[str]:
     errors: list[str] = []
-    command_for_engine = {"claude": "claude", "codex": "codex", "cursor": "agent"}
     state = load_state()
-    for role in _setting("ROLE_ENGINES"):
-        selection = resolve(role)
-        command = command_for_engine[selection.engine]
-        if shutil.which(command) is None:
-            errors.append(f"{role}: command not found: {command}")
+    for role, engines in _setting("ROLE_ENGINES").items():
+        seen_commands: set[str] = set()
+        for engine in dict.fromkeys(engines):
+            command = _engine_command(engine)
+            if command is None:
+                errors.append(
+                    f"{role}: engine not registered in ghdag: {engine}; register it "
+                    f"through engine_modules in .ghdag/config.yml or remove it from "
+                    f"issuesmith.yaml `engines.{role}`"
+                )
+                continue
+            if command in seen_commands:
+                continue
+            seen_commands.add(command)
+            if shutil.which(command) is None:
+                errors.append(f"{role}: command not found: {command} (engine {engine})")
 
+    errors.extend(heavy_model_errors(state))
     errors.extend(light_model_errors(state))
 
     if "implementation" in _setting("ROLE_ENGINES"):
         implementation = resolve("implementation")
-        if implementation.engine == "cursor" and shutil.which("agent") is not None:
+        cursor_command = _engine_command("cursor")
+        if (
+            implementation.engine == "cursor"
+            and cursor_command is not None
+            and shutil.which(cursor_command) is not None
+        ):
             try:
-                models = _cursor_models()
+                models = _cursor_models(cursor_command)
             except RuntimeError as exc:
                 errors.append(f"implementation: {exc}")
             else:
