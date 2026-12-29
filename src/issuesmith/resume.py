@@ -493,6 +493,7 @@ def _catch_up_base_before_resume(issue: int, *, caller_step: str) -> int:
         issue,
         stale_base_comment_template=_STALE_BASE_COMMENT_TEMPLATE,
         caller_step=caller_step,
+        discard_local_only=False,
     )
     if step_result is None:
         if push_after_catch_up and branch and old_head:

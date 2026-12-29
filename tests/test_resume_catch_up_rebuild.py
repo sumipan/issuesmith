@@ -185,9 +185,13 @@ def test_worktree_found_through_an_order_file(env, route):
     assert is_ancestor(env.worktree, base)
 
 
-def test_rebase_conflict_raises_andon_and_leaves_worktree_untouched(env, capsys):
+@pytest.mark.parametrize("where", ["pushed", "local_only"])
+def test_rebase_conflict_raises_andon_and_leaves_worktree_untouched(env, capsys, where):
     commit_file(env.worktree, "shared.txt", "branch line\n", "branch edit")
-    git(env.worktree, "push", "-q", "origin", BRANCH)
+    if where == "pushed":
+        git(env.worktree, "push", "-q", "origin", BRANCH)
+    else:
+        git(env.origin, "update-ref", "-d", f"refs/heads/{BRANCH}")
     head = git(env.worktree, "rev-parse", "HEAD")
     advance_main(env, "shared.txt", "main line\n")
 
@@ -195,9 +199,10 @@ def test_rebase_conflict_raises_andon_and_leaves_worktree_untouched(env, capsys)
     assert git(env.worktree, "rev-parse", "HEAD") == head
     assert not Path(git(env.worktree, "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge")).exists()
     assert git(env.worktree, "status", "--porcelain") == ""
-    assert any("```andon" in c["body"] for c in env.forge.get_issue_comments(env.issue))
+    andons = [c for c in env.forge.get_issue_comments(env.issue) if "```andon" in c["body"]]
+    assert len(andons) == 1
     assert env.calls.recovers == []
-    assert remote_ref(env) == head
+    assert remote_ref(env) == (head if where == "pushed" else "")
 
 
 def test_failing_fetch_stops_the_restart(env, capsys):

@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The `issuesmith-config` schema now types `steps.*.module` and `metrics.done_step`, requires `engines.*.heavy` / `light` to be lists of `[engine, model]` string pairs, and declares `forbidden_pr_paths_except` as a list of glob patterns, as the loader reads it.
 ### Fixed
 
+- A resume whose catch-up rebase onto the base branch conflicts now keeps a branch that is not on the remote and raises an andon, instead of resetting it to the base branch.
 - `andon answer` refuses `resume`, `resume_from_<step>`, `premise_confirmed` and `widen:<files>` when the design changed since the worktree was created: nothing is recorded, the andon stays open, and the error names `design_changed`. An andon that was already answered is refused with `Andon already answered`, and two answers to the same Issue on one machine are serialized so only one resume runs.
 
 ## 0.248.0 - 2026-12-29
