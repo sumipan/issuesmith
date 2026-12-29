@@ -7,7 +7,6 @@ from typing import Mapping
 from issuesmith.config import REPAIR_STEP_ID, StepConfig
 
 
-
 def validate_requires_chain(steps: Mapping[str, StepConfig]) -> list[str]:
     """Return a list of violation messages for steps that are missing requires.
 
