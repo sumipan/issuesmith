@@ -5,6 +5,7 @@ id format: <workflow>:<issue>:<step>:<gen>
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import re
@@ -13,8 +14,6 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runtime_checkable
-
-import contextlib
 
 import yaml
 
