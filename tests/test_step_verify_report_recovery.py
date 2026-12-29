@@ -54,10 +54,8 @@ def _write_config(tmp_path: Path, where: Path | None = None, **extra) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, local_forge_root):
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(_write_config(tmp_path)))
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     reset_config_cache()

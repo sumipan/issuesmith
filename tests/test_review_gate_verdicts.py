@@ -63,7 +63,7 @@ def _failed_block(*problems: str) -> str:
 
 
 @pytest.fixture
-def env(tmp_path, tmp_config, monkeypatch):
+def env(tmp_path, tmp_config, monkeypatch, use_local_forge):
     data = yaml.safe_load(tmp_config.read_text())
     root = tmp_path
     data["paths"] = {
@@ -90,8 +90,7 @@ def env(tmp_path, tmp_config, monkeypatch):
     tmp_config.write_text(yaml.safe_dump(data))
     (root / "tpl").mkdir()
     (root / "tpl" / "review.md").write_text("review the change\n")
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(root / "forge"))
+    use_local_forge(root / "forge")
     reset_config_cache()
     yield root
     reset_config_cache()

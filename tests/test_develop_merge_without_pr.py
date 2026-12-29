@@ -35,8 +35,8 @@ needs_non_root = pytest.mark.skipif(os.geteuid() == 0, reason="file permissions 
 
 
 class Setup(PrSetup):
-    def __init__(self, tmp_path, monkeypatch, tmp_config):
-        super().__init__(tmp_path, monkeypatch, tmp_config)
+    def __init__(self, tmp_path, monkeypatch, tmp_config, use_local_forge):
+        super().__init__(tmp_path, monkeypatch, tmp_config, use_local_forge)
         edit_config(tmp_config, target_remotes={REPO: str(self.origin)})
         self.gone = tmp_path / "gone"
 
@@ -59,8 +59,8 @@ done
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch, tmp_config):
-    return Setup(tmp_path, monkeypatch, tmp_config)
+def setup(tmp_path, monkeypatch, tmp_config, use_local_forge):
+    return Setup(tmp_path, monkeypatch, tmp_config, use_local_forge)
 
 
 # -- lost push race (behavior 4) --------------------------------------------------------

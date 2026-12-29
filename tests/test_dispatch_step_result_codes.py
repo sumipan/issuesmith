@@ -46,7 +46,7 @@ _AFTER = datetime(2030, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-def env(tmp_path, tmp_config, monkeypatch):
+def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     data = yaml.safe_load(tmp_config.read_text())
     data["paths"] = {
         **(data.get("paths") or {}),
@@ -64,8 +64,6 @@ def env(tmp_path, tmp_config, monkeypatch):
     (pkg / "runner.py").write_text(_RETRY_STEP, encoding="utf-8")
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(dispatch, "_STEP_MODULES", {_STEP_ID: _STEP_MODULE})
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     reset_config_cache()

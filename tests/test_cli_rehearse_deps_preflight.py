@@ -27,7 +27,7 @@ MATCH_RULE = "design_lint"
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     data = yaml.safe_load(tmp_config.read_text())
     data.setdefault("paths", {}).update(
         {
@@ -41,8 +41,6 @@ def env(tmp_config, tmp_path, monkeypatch):
     )
     tmp_config.write_text(yaml.safe_dump(data))
     reset_config_cache()
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS", "ISSUESMITH_READ_ONLY"):
         monkeypatch.delenv(name, raising=False)
     return tmp_config
@@ -90,8 +88,6 @@ def rehearse_config(tmp_path, monkeypatch):
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(scratch))
-    monkeypatch.delenv("GHDAG_FORGE", raising=False)
-    monkeypatch.delenv("GHDAG_FORGE_ROOT", raising=False)
 
     def _write(steps):
         data = {

@@ -96,7 +96,7 @@ class Line:
 
 
 @pytest.fixture
-def line(tmp_path, monkeypatch):
+def line(tmp_path, monkeypatch, local_forge_root):
     root = tmp_path / "line"
     extract_line("develop", root)
     cfg_path = root / "issuesmith.yaml"
@@ -109,8 +109,6 @@ def line(tmp_path, monkeypatch):
     data["paths"]["queue_lock"] = str(tmp_path / "state" / "queue.lock")
     cfg_path.write_text(yaml.safe_dump(data))
     monkeypatch.setenv(env_vars.CONFIG, str(cfg_path))
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS", "GHDAG_TASK_UUID"):
         monkeypatch.delenv(name, raising=False)
     reset_config_cache()

@@ -19,9 +19,7 @@ from issuesmith.queue_store import QueueBlock, QueueStore
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     cfg = get_config()
     phase = next(p for p in cfg.phases if p.writes_files)
     design = next(p for p in cfg.phases if p.role == "design")

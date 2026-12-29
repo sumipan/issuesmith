@@ -14,10 +14,8 @@ BAD = b"\xff\xfe"
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     reset_config_cache()
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "ISSUESMITH_READ_ONLY"):
         monkeypatch.delenv(name, raising=False)
     return tmp_config

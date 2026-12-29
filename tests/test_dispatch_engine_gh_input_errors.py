@@ -21,9 +21,8 @@ def main(args):
 
 
 @pytest.fixture
-def local_forge(tmp_config, tmp_path, monkeypatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def local_forge(tmp_config, local_forge_root):
+    """Use the bundled config and the local forge."""
 
 
 @pytest.fixture

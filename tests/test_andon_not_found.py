@@ -17,7 +17,7 @@ BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, local_forge_root):
     data = yaml.safe_load((_REPO_ROOT / BUNDLED).read_text())
     data.setdefault("paths", {}).update(
         {
@@ -30,8 +30,6 @@ def env(tmp_path, monkeypatch):
     path.write_text(yaml.safe_dump(data))
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(path))
     reset_config_cache()
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     yield tmp_path

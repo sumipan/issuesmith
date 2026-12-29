@@ -44,8 +44,6 @@ def write_config(tmp_path, monkeypatch):
     templates = tmp_path / "templates"
     templates.mkdir()
     (templates / "review.md").write_text("Review issue $issue_number\n", encoding="utf-8")
-    monkeypatch.delenv("GHDAG_FORGE", raising=False)
-    monkeypatch.delenv("GHDAG_FORGE_ROOT", raising=False)
     monkeypatch.chdir(tmp_path)
 
     def _write(steps: dict):
@@ -305,7 +303,7 @@ def test_overriding_environment_stops_rehearsal(write_config, monkeypatch):
                 GitHubClient, name, lambda *a, _n=name, **k: calls.append(_n)
             )
     path = write_config(_CHECK_ONLY)
-    monkeypatch.setenv("GHDAG_FORGE", "github")
+    monkeypatch.setattr(rehearse_module, "get_forge", lambda *a, **k: GitHubClient())
     results = rehearse_check_steps(path)
     assert results
     for r in results:

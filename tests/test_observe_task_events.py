@@ -47,7 +47,7 @@ def _stamp(dt: datetime) -> str:
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     data = yaml.safe_load(tmp_config.read_text())
     jobs = tmp_path / "jobs"
     jobs.mkdir()
@@ -60,8 +60,6 @@ def env(tmp_config, tmp_path, monkeypatch):
     )
     tmp_config.write_text(yaml.safe_dump(data))
     config_mod.reset_config_cache()
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
 

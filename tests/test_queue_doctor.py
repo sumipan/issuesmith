@@ -44,13 +44,14 @@ def cfg_env(tmp_path, monkeypatch):
 
     for mod in (config_mod, milestone_mod, queue_mod):
         monkeypatch.setattr(mod, "get_config", lambda: cfg)
-    for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_FORGE", "GHDAG_FORGE_ROOT"):
+    for name in ("GITHUB_TOKEN", "GH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".ghdag").mkdir()
+    (tmp_path / ".ghdag" / "config.yml").write_text("forge: github\n")
     return tmp_path
 
 
 def test_doctor_forge_unavailable_prints_error_and_hint_not_ok(cfg_env, monkeypatch, capsys):
-    monkeypatch.setenv("GHDAG_FORGE", "github")
     rc = queue_mod.main(["doctor"])
     out = capsys.readouterr()
     assert rc == 1
@@ -63,7 +64,6 @@ def test_doctor_forge_unavailable_prints_error_and_hint_not_ok(cfg_env, monkeypa
 
 
 def test_doctor_json_keys_unchanged_when_forge_unavailable(cfg_env, monkeypatch, capsys):
-    monkeypatch.setenv("GHDAG_FORGE", "github")
     rc = queue_mod.main(["doctor", "--json"])
     out = capsys.readouterr()
     assert rc == 1
@@ -72,9 +72,8 @@ def test_doctor_json_keys_unchanged_when_forge_unavailable(cfg_env, monkeypatch,
     assert payload["ok"] is False
 
 
-def test_doctor_ok_with_local_forge(cfg_env, monkeypatch, capsys):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(cfg_env / "forge"))
+def test_doctor_ok_with_local_forge(cfg_env, use_local_forge, capsys):
+    use_local_forge(cfg_env / "forge")
     assert queue_mod.main(["doctor"]) == 0
     assert "doctor ok" in capsys.readouterr().out
     assert queue_mod.main(["doctor", "--json"]) == 0

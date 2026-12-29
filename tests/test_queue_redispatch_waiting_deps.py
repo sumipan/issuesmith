@@ -17,9 +17,7 @@ WORKFLOW = "src/issuesmith/lines/develop/files/workflows/develop/workflow.yml"
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     cfg = get_config()
     store = QueueStore(
         queue_path=cfg.paths.queue,

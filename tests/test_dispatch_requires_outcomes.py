@@ -82,7 +82,7 @@ def _make_repo(root: Path, checks: dict) -> Path:
 
 
 @pytest.fixture
-def env(tmp_path, tmp_config, monkeypatch):
+def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     data = yaml.safe_load(tmp_config.read_text())
     data["paths"] = {
         **(data.get("paths") or {}),
@@ -98,8 +98,6 @@ def env(tmp_path, tmp_config, monkeypatch):
         "design_step": {"module": "x.y", "requires": ["design_lint"]},
     }
     tmp_config.write_text(yaml.safe_dump(data))
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     reset_config_cache()

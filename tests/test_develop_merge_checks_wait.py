@@ -92,7 +92,9 @@ def edit_config(path: Path, **top) -> None:
 
 
 class Setup:
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_config: Path):
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_config: Path, use_local_forge
+    ):
         self.tmp_path = tmp_path
         self.monkeypatch = monkeypatch
         self.tmp_config = tmp_config
@@ -115,8 +117,7 @@ class Setup:
         git(self.worktree, "checkout", "-b", BRANCH)
         self.feature_sha = commit_file(self.worktree, "feature.txt", "feature\n")
         config_mod.reset_config_cache()
-        monkeypatch.setenv("GHDAG_FORGE", "local")
-        monkeypatch.setenv("GHDAG_FORGE_ROOT", str(self.forge_root))
+        use_local_forge(self.forge_root)
         for name in ("GHDAG_REDO_ATTEMPT", "GHDAG_REDO_REASON_PATH", "GHDAG_REDO_PREVIOUS_RESULT"):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(merge, "_CHECK_WAIT_SECONDS", 0)
@@ -185,8 +186,8 @@ class Setup:
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch, tmp_config):
-    return Setup(tmp_path, monkeypatch, tmp_config)
+def setup(tmp_path, monkeypatch, tmp_config, use_local_forge):
+    return Setup(tmp_path, monkeypatch, tmp_config, use_local_forge)
 
 
 def ran(count: Path) -> int:

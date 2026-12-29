@@ -230,11 +230,9 @@ LIST_PATH = f"repos/{REPO}/pulls?state=open&per_page=100"
 
 
 @pytest.fixture
-def forge(tmp_config, tmp_path, monkeypatch):
+def forge(tmp_config, tmp_path, monkeypatch, local_forge_root):
     from ghdag.forge import get_forge
 
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN"):
         monkeypatch.delenv(name, raising=False)
     return get_forge()

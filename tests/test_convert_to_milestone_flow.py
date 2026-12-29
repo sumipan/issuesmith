@@ -41,10 +41,8 @@ def _write_cfg(path, tmp_path, *, drop_milestone=False):
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     _write_cfg(tmp_config, tmp_path)
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS", "ISSUESMITH_READ_ONLY"):
         monkeypatch.delenv(name, raising=False)
     return tmp_path

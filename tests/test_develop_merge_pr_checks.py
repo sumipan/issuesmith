@@ -50,7 +50,9 @@ def commit_file(repo: Path, name: str, text: str) -> str:
 
 
 class Setup:
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_config: Path):
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_config: Path, use_local_forge
+    ):
         self.origin = tmp_path / "origin"
         self.worktree = tmp_path / "work"
         self.origin.mkdir()
@@ -62,8 +64,7 @@ class Setup:
         git(self.worktree, "checkout", "-b", BRANCH)
         commit_file(self.worktree, "feature.txt", "feature\n")
         config_mod.reset_config_cache()
-        monkeypatch.setenv("GHDAG_FORGE", "local")
-        monkeypatch.setenv("GHDAG_FORGE_ROOT", str(self.origin))
+        use_local_forge(self.origin)
         for name in ("GHDAG_REDO_ATTEMPT", "GHDAG_REDO_REASON_PATH", "GHDAG_REDO_PREVIOUS_RESULT"):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(merge, "_CHECK_WAIT_SECONDS", 0)
@@ -98,8 +99,8 @@ class Setup:
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch, tmp_config):
-    return Setup(tmp_path, monkeypatch, tmp_config)
+def setup(tmp_path, monkeypatch, tmp_config, use_local_forge):
+    return Setup(tmp_path, monkeypatch, tmp_config, use_local_forge)
 
 
 def test_pr_path_creates_pr_waits_for_checks_and_merges(setup):

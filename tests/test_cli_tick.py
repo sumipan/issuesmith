@@ -14,9 +14,7 @@ from issuesmith.ops.tick import STEPS, collect_lines, run_pass
 
 
 @pytest.fixture
-def lines(tmp_config, tmp_path, monkeypatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def lines(tmp_config, tmp_path, monkeypatch, local_forge_root):
     monkeypatch.delenv("ISSUESMITH_READ_ONLY", raising=False)
     base = yaml.safe_load(tmp_config.read_text())
     base.get("paths", {}).pop("lanes", None)

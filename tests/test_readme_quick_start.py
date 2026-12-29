@@ -46,8 +46,6 @@ def test_quick_start_commands_run_with_local_forge(pytestconfig, tmp_path):
     for name in (
         "GITHUB_TOKEN",
         "GH_TOKEN",
-        "GHDAG_FORGE",
-        "GHDAG_FORGE_ROOT",
         issuesmith_env.CONFIG,
     ):
         env.pop(name, None)

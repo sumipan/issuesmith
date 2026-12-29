@@ -108,10 +108,8 @@ def _write_config(path: Path, base: dict, root: Path) -> None:
 
 
 @pytest.fixture
-def env(tmp_path, tmp_config, monkeypatch):
+def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     _write_config(tmp_config, yaml.safe_load(tmp_config.read_text()), tmp_path)
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in (
         "GHDAG_TASK_UUID",
         "ISSUESMITH_TIMEOUT_SEC",

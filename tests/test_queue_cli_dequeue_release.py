@@ -15,7 +15,7 @@ from issuesmith.queue_store import QueueStore, WaitingDepsEntry, WaitingDepsTran
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     data = yaml.safe_load(tmp_config.read_text())
     data.setdefault("paths", {}).update(
         {
@@ -29,8 +29,6 @@ def env(tmp_config, tmp_path, monkeypatch):
     tmp_config.write_text(yaml.safe_dump(data))
     monkeypatch.setenv("ISSUESMITH_CONFIG", str(tmp_config))
     reset_config_cache()
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
     monkeypatch.delenv("GH_TOKEN", raising=False)
     cfg = get_config()

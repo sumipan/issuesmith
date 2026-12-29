@@ -49,7 +49,7 @@ def run_cli(argv, capsys):
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     queue_dir = tmp_path / "q"
     queue_dir.mkdir()
     (tmp_path / "forge").mkdir()
@@ -65,8 +65,6 @@ def env(tmp_config, tmp_path, monkeypatch):
     )
     tmp_config.write_text(yaml.safe_dump(data))
     reset_config_cache()
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS", "ISSUESMITH_READ_ONLY"):
         monkeypatch.delenv(name, raising=False)
     return tmp_path

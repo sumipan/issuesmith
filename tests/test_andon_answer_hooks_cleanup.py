@@ -98,10 +98,8 @@ def _configure(tmp_path: Path, monkeypatch, *, drop_design: bool = False) -> Non
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, local_forge_root):
     _configure(tmp_path, monkeypatch)
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     yield tmp_path

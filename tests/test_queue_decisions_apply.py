@@ -23,9 +23,8 @@ OTHER_REPO = "example/other-repo"
 SECOND_REPO = "example/second-repo"
 
 
-def build_env(tmp_path, monkeypatch, *, design_repos=None):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def build_env(tmp_path, monkeypatch, use_local_forge, *, design_repos=None):
+    use_local_forge()
     if design_repos is not None:
         path = tmp_path / "issuesmith.yaml"
         data = yaml.safe_load(path.read_text())
@@ -56,8 +55,8 @@ def build_env(tmp_path, monkeypatch, *, design_repos=None):
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
-    return build_env(tmp_path, monkeypatch)
+def env(tmp_config, tmp_path, monkeypatch, use_local_forge):
+    return build_env(tmp_path, monkeypatch, use_local_forge)
 
 
 def body_for(repo, *, complete=True) -> str:
@@ -126,8 +125,8 @@ def test_closed_issue_request_completes_as_closed_without_rejected_label(env):
     assert len(marker_comments(env, issue, rid, "closed")) == 1
 
 
-def test_phase_limited_to_other_repos_passes_through_to_next_phase(tmp_config, tmp_path, monkeypatch):
-    env = build_env(tmp_path, monkeypatch, design_repos=[SECOND_REPO])
+def test_phase_limited_to_other_repos_passes_through_to_next_phase(tmp_config, tmp_path, monkeypatch, use_local_forge):
+    env = build_env(tmp_path, monkeypatch, use_local_forge, design_repos=[SECOND_REPO])
     issue = make_issue(env)
     rid = enqueue(env, issue, env.design)
 

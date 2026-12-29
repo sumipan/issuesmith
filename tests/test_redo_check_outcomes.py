@@ -74,7 +74,7 @@ def _step(requires, *, repair_max: int = 2, accepts=()) -> dict:
 
 
 @pytest.fixture
-def make_env(tmp_path, monkeypatch):
+def make_env(tmp_path, monkeypatch, use_local_forge):
     """Write a config with step ``chk`` and return ``(context, issue)``."""
 
     def _make(requires, *, repair_max: int = 2, accepts=(), forbidden=("*.pid",)):
@@ -94,8 +94,7 @@ def make_env(tmp_path, monkeypatch):
         cfg_path = tmp_path / "issuesmith.yaml"
         cfg_path.write_text(yaml.safe_dump(data), encoding="utf-8")
         monkeypatch.setenv(env_vars.CONFIG, str(cfg_path))
-        monkeypatch.setenv("GHDAG_FORGE", "local")
-        monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+        use_local_forge()
         reset_config_cache()
         issue = int(get_forge().issue_create(get_config().repo, "plain body\n"))
         return issue

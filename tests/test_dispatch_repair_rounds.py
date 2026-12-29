@@ -145,7 +145,7 @@ def _make_repo(root: Path, checks: dict) -> Path:
 
 
 @pytest.fixture
-def env(tmp_path, tmp_config, monkeypatch):
+def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     mods = tmp_path / "mods" / "repair_probe_mods"
     mods.mkdir(parents=True)
     (mods / "__init__.py").write_text("")
@@ -176,8 +176,6 @@ def env(tmp_path, tmp_config, monkeypatch):
         "repair": {"module": "repair_probe_mods.repair_step"},
     }
     tmp_config.write_text(yaml.safe_dump(data))
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     reset_config_cache()

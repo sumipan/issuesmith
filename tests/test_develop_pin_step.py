@@ -42,9 +42,7 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def env(tmp_path, tmp_config, monkeypatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     reset_config_cache()

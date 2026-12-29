@@ -49,11 +49,9 @@ def _runtime_path() -> str:
 
 
 @pytest.fixture
-def world(tmp_path, monkeypatch, tmp_config):
+def world(tmp_path, monkeypatch, tmp_config, local_forge_root):
     for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     origin = tmp_path / "origin.git"
     subprocess.run(
         ["git", "init", "-q", "--bare", "-b", BASE, str(origin)], check=True, capture_output=True
@@ -302,9 +300,7 @@ def test_cli_main_failure_returns_one(world, capsys):
     assert "PR_URL" not in captured.out
 
 
-def test_cli_main_reports_git_command_failure(tmp_path, capsys, tmp_config, monkeypatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def test_cli_main_reports_git_command_failure(tmp_path, capsys, tmp_config, monkeypatch, local_forge_root):
     missing = tmp_path / "not-a-repo"
     missing.mkdir()
     argv = [

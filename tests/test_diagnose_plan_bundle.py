@@ -26,11 +26,9 @@ ALLOW_BODY = "```yaml\nallow_paths:\n  - src/app/**\n```\n\n" + BODY
 
 
 @pytest.fixture
-def forge(tmp_config, tmp_path, monkeypatch):
+def forge(tmp_config, tmp_path, monkeypatch, local_forge_root):
     from ghdag.forge import get_forge
 
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     return get_forge()

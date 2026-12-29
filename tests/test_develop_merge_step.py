@@ -42,7 +42,9 @@ def commit_file(repo: Path, name: str, text: str) -> str:
 
 
 class Setup:
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_config: Path):
+    def __init__(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tmp_config: Path, use_local_forge
+    ):
         self.origin = tmp_path / "origin.git"
         self.forge_root = tmp_path / "forge"
         self.forge_root.mkdir()
@@ -65,8 +67,7 @@ class Setup:
             tmp_config.read_text() + f"\ntarget_remotes:\n  {REPO}: {self.origin}\n"
         )
         config_mod.reset_config_cache()
-        monkeypatch.setenv("GHDAG_FORGE", "local")
-        monkeypatch.setenv("GHDAG_FORGE_ROOT", str(self.forge_root))
+        use_local_forge(self.forge_root)
         for name in ("GHDAG_REDO_ATTEMPT", "GHDAG_REDO_REASON_PATH", "GHDAG_REDO_PREVIOUS_RESULT"):
             monkeypatch.delenv(name, raising=False)
         monkeypatch.setattr(merge, "_CHECK_WAIT_SECONDS", 0)
@@ -107,8 +108,8 @@ class Setup:
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch, tmp_config):
-    return Setup(tmp_path, monkeypatch, tmp_config)
+def setup(tmp_path, monkeypatch, tmp_config, use_local_forge):
+    return Setup(tmp_path, monkeypatch, tmp_config, use_local_forge)
 
 
 def test_no_pr_rebases_and_fast_forwards_base(setup):
@@ -299,7 +300,9 @@ def test_wait_pr_checks_accepts_no_checks_after_grace(monkeypatch):
     assert res is None
 
 
-def _host_with_worktrees(tmp_path: Path, tmp_config: Path, monkeypatch, rel_dir: str):
+def _host_with_worktrees(
+    tmp_path: Path, tmp_config: Path, use_local_forge, rel_dir: str
+):
     host = tmp_path / "host"
     host.mkdir()
     git(host, "init", "-b", "main")
@@ -316,8 +319,7 @@ def _host_with_worktrees(tmp_path: Path, tmp_config: Path, monkeypatch, rel_dir:
     config_mod.reset_config_cache()
     forge_root = tmp_path / "forge"
     forge_root.mkdir()
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(forge_root))
+    use_local_forge(forge_root)
     forge = LocalForge(forge_root)
     return host, wt_dir, forge, forge.issue_create("t", "b")
 
@@ -340,9 +342,9 @@ def _ctx7(worktree: Path) -> StepContext:
 
 @pytest.mark.parametrize("rel_dir", [".worktrees", ".claude/worktrees"])
 def test_cleanup_removes_linked_worktree_and_branch_of_the_issue_only(
-    tmp_path, monkeypatch, tmp_config, rel_dir
+    tmp_path, tmp_config, use_local_forge, rel_dir
 ):
-    host, wt_dir, forge, issue = _host_with_worktrees(tmp_path, tmp_config, monkeypatch, rel_dir)
+    host, wt_dir, forge, issue = _host_with_worktrees(tmp_path, tmp_config, use_local_forge, rel_dir)
     result = merge._cleanup_and_close_issue(
         _ctx7(wt_dir / "issue-7-aaaa"),
         wt_dir / "issue-7-aaaa",
@@ -358,8 +360,8 @@ def test_cleanup_removes_linked_worktree_and_branch_of_the_issue_only(
     assert "feat/issue-70-bbbb" in git(host, "branch", "--list", "feat/issue-70-*")
 
 
-def test_cleanup_reports_skipped_branch(tmp_path, monkeypatch, tmp_config, capsys):
-    host, wt_dir, forge, issue = _host_with_worktrees(tmp_path, tmp_config, monkeypatch, ".worktrees")
+def test_cleanup_reports_skipped_branch(tmp_path, tmp_config, use_local_forge, capsys):
+    host, wt_dir, forge, issue = _host_with_worktrees(tmp_path, tmp_config, use_local_forge, ".worktrees")
     elsewhere = tmp_path / "elsewhere"
     git(host, "worktree", "add", str(elsewhere), "-b", "feat/issue-7-cccc")
     from issuesmith.verbs.finalize import cleanup_worktrees

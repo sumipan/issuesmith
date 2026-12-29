@@ -104,10 +104,8 @@ def _write_config(path: Path, root: Path) -> None:
 
 
 @pytest.fixture
-def env(tmp_path, tmp_config, monkeypatch):
+def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     _write_config(tmp_config, tmp_path)
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     for name in (
         "GHDAG_TASK_UUID",

@@ -50,7 +50,7 @@ def _block(status: str) -> str:
 
 
 @pytest.fixture
-def env(tmp_path, tmp_config, monkeypatch):
+def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     data = yaml.safe_load(tmp_config.read_text())
     data["paths"] = {
         **(data.get("paths") or {}),
@@ -63,8 +63,6 @@ def env(tmp_path, tmp_config, monkeypatch):
         "worktrees_dir": str(tmp_path / "worktrees"),
     }
     tmp_config.write_text(yaml.safe_dump(data))
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in (
         "GHDAG_TASK_UUID",
         "ISSUESMITH_TIMEOUT_SEC",

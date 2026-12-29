@@ -39,9 +39,7 @@ def test_bad_context_file_raises_value_error_with_path(tmp_path, content):
 
 def test_main_reports_invalid_value_for_a_missing_context_file(
     tmp_config, tmp_path, monkeypatch, capsys
-):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+, local_forge_root):
 
     rc = dispatch.main(["review", "issue_number=1", f"context_file={tmp_path / 'nope.json'}"])
 

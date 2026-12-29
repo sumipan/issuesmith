@@ -128,13 +128,11 @@ def test_wrappers_return_empty_when_reads_fail():
     assert _find_merged_prs_closing_issue(client, N) == []
 
 
-def test_issue_state_with_unreadable_open_list(tmp_config, tmp_path, monkeypatch):
+def test_issue_state_with_unreadable_open_list(tmp_config, tmp_path, monkeypatch, local_forge_root):
     from ghdag.forge import get_forge
 
     from issuesmith.diagnose import issue_state
 
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)
     forge = get_forge()

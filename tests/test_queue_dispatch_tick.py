@@ -22,9 +22,7 @@ WINDOW = {"start": "01:00", "end": "02:00"}
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     cfg = get_config()
     phase = next(p.name for p in cfg.phases if p.writes_files)
     seed = tmp_path / "seed.yaml"

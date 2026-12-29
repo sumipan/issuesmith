@@ -49,8 +49,8 @@ api_brake:
 
 
 @pytest.fixture(autouse=True)
-def _local_forge(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GHDAG_FORGE", "local")
+def _local_forge(local_forge_root: Path) -> None:
+    pass
 
 
 @pytest.fixture

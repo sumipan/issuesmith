@@ -75,9 +75,7 @@ def _children(client: LocalForge, parent: int) -> list[dict]:
 
 
 @pytest.fixture
-def forge(tmp_path: Path, tmp_config: Path, monkeypatch: pytest.MonkeyPatch) -> LocalForge:
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def forge(tmp_path: Path, tmp_config: Path, monkeypatch: pytest.MonkeyPatch, local_forge_root) -> LocalForge:
     config_mod.reset_config_cache()
     client = get_forge()
     # Resolved dependency refs need three digits; start real issues past 99.

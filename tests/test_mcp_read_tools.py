@@ -46,9 +46,7 @@ def cli_json(argv, capsys, stdin=None, monkeypatch=None):
 
 
 @pytest.fixture
-def env(tmp_config, tmp_path, monkeypatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
     reset_config_cache()
     return tmp_config
 
@@ -149,8 +147,6 @@ def rehearse_config(tmp_path, monkeypatch):
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr("tempfile.tempdir", str(scratch))
-    monkeypatch.delenv("GHDAG_FORGE", raising=False)
-    monkeypatch.delenv("GHDAG_FORGE_ROOT", raising=False)
     data = {
         "repo": "o/a",
         "supported_repos": ["o/a"],

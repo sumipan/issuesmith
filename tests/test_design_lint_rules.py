@@ -14,9 +14,8 @@ PREFIX = "design_lint."
 
 
 @pytest.fixture(autouse=True)
-def _local_env(tmp_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("GHDAG_FORGE", "local")
-    monkeypatch.setenv("GHDAG_FORGE_ROOT", str(tmp_path / "forge"))
+def _local_env(tmp_config: Path, local_forge_root: Path) -> None:
+    """Use the bundled config and the local forge."""
 
 
 def _meta(extra: str = "") -> str:
