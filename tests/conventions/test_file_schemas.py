@@ -7,7 +7,6 @@ keyword, so the validator never skips a rule silently.
 
 from __future__ import annotations
 
-import dataclasses
 import re
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,7 @@ from typing import Any
 import pytest
 import yaml
 
-from issuesmith import context_hook, language, lanes, target_checks
+from issuesmith import context_hook, lanes, language, target_checks
 from issuesmith.config import get_config
 from issuesmith.schemas import SCHEMA_NAMES, load_schema
 
