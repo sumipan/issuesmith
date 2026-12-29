@@ -417,7 +417,7 @@ Gate ids in `GATE_REGISTRY` are usable in `steps.*.requires`. `input_kind` is th
 ### Output contract
 
 Commands routed through `issuesmith.cli` print errors to **stderr** (or as `{"error": {"code", "message", "hint"}}` on stdout with `--json`). Invalid user input never prints a Python traceback.
-The first line is `error[<CODE>]: <message>`; when a fix is obvious, `hint: <text>` lines follow (for example the valid commands or options). `issuesmith --help` prints the usage on stdout and exits 0. `gh` forwards everything except its own ready-label and `--repo` checks to `ghdag.github_cli`, which keeps ghdag's stderr shapes.
+The first line is `error[<CODE>]: <message>`; when a fix is obvious, `hint: <text>` lines follow (for example the valid commands or options). `issuesmith --help` prints the usage on stdout and exits 0. `gh` forwards everything except its own ready-label and `--repo` checks to `ghdag.github_cli`; it keeps ghdag's stderr and adds one `hint:` line when ghdag reports a not-found error without a hint. `dispatch` requires `issue_number=<N>` (a positive integer, also accepted from `context_file`) for every step. A user file that cannot be read or is not UTF-8 is reported as an L1 error with a hint, never a traceback.
 
 #### Pipeline status (ghdag reply blocks)
 
@@ -433,7 +433,7 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 | `UNKNOWN_ARGUMENT` | 2 | Undeclared option or extra positional argument |
 | `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted command or subcommand) |
 | `INVALID_VALUE` | 2 | Value shape is wrong (for example a non-integer Issue number) |
-| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, config file, queue entry, …) |
+| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, config file, lanes ledger, template, queue entry, …) |
 | `CONFIG_ERROR` | 1 | Resolved configuration fails validation |
 | `CONFIG_UNKNOWN_GATE` | 1 | Configuration names a gate that is not registered |
 | `CONFIG_UNKNOWN_KEY` | 1 | Unknown key in a strict config section |

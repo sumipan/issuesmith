@@ -41,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `dispatch` checks `issue_number` once before any step code runs: a missing value fails with `MISSING_ARGUMENT`, a non-integer or non-positive one with `INVALID_VALUE`, both with a hint. `engine run`, `run-guarded` and `run-verified` report a missing or non-UTF-8 template as `NOT_FOUND` / an L1 error with a hint instead of `REJECTED:`, and `run-guarded` reads the template before any `--requires-step` gate. `gh` keeps ghdag's stderr and adds a `hint:` line for a not-found error.
 - `main-health` no longer records pytest captured ERROR log lines (`ERROR    logger:file.py:10 ...`) as failing tests; only `FAILED` / `ERROR` summary entries count.
 - `engine check` no longer reports the `repair` step as missing from the workflow; the repair step is started by dispatch, not by the workflow.
 - `engine check` no longer ends with `KeyError` for an engine registered through `engine_modules`; an unregistered engine is an error line.

@@ -62,7 +62,7 @@ from issuesmith.andon import raise_step_andon as _raise_andon
 from issuesmith.config import REPAIR_STEP_ID, ConfigError, current_config_path, get_config
 from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route
-from issuesmith.errors import InvalidValueError, IssuesmithError
+from issuesmith.errors import InvalidValueError, IssuesmithError, read_user_text
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.worktree import count_commits_excluding_wip
 from issuesmith.target_checks import (
@@ -955,11 +955,21 @@ def _issue_number_from_variables(variables: list[str]) -> int | None:
         return None
 
 
+def _read_template(template_path: str) -> str:
+    return read_user_text(
+        template_path,
+        what="template",
+        missing_hint=(
+            "pass an existing template file; step templates live in "
+            f"{get_config().paths.template_dir}"
+        ),
+    )
+
+
 def _render_template(template_path: str, variables: list[str]) -> str:
     from ghdag.pipeline import TemplateVariableError
 
-    path = Path(template_path)
-    template = string.Template(path.read_text(encoding="utf-8"))
+    template = string.Template(_read_template(template_path))
     parsed_variables = _parse_variables(variables)
     missing = sorted(set(template.get_identifiers()) - set(parsed_variables))
     if missing:
@@ -2730,6 +2740,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "run-guarded":
             from issuesmith.metrics_events import record_step_started
 
+            _read_template(args.template_path)
             record_step_started(
                 get_config().paths,
                 step=getattr(args, "requires_step", None),

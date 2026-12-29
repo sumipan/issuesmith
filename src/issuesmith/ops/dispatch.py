@@ -2227,16 +2227,6 @@ def main(argv: list[str]) -> int:
         )
 
     step_id, raw_context = argv[0], argv[1:]
-    issue_for_metrics: int | None = None
-    try:
-        issue_for_metrics = _issue_number(parse_context(raw_context))
-    except ValueError:
-        pass
-
-    from issuesmith.metrics_events import record_step_started
-
-    record_step_started(get_config().paths, step=step_id, issue=issue_for_metrics)
-
     try:
         context = expand_context_file(parse_context(raw_context))
     except ValueError as exc:
@@ -2246,9 +2236,26 @@ def main(argv: list[str]) -> int:
             "check dispatch context key=value pairs and the context_file passed on the command line",
         )
 
-    _refresh_allow_paths(context)
+    raw_issue = (context.get("issue_number") or "").strip()
+    if not raw_issue:
+        return fail(
+            "MISSING_ARGUMENT",
+            "dispatch: issue_number is required",
+            "pass issue_number=<N>, e.g. issuesmith dispatch <step> issue_number=123",
+        )
+    if not (raw_issue.isascii() and raw_issue.isdecimal() and int(raw_issue) > 0):
+        return fail(
+            "INVALID_VALUE",
+            f"dispatch: issue_number must be a positive integer, got {raw_issue!r}",
+            "pass the Issue number as digits, e.g. issue_number=123",
+        )
+    issue_number = int(raw_issue)
 
-    issue_number = _issue_number(context)
+    from issuesmith.metrics_events import record_step_started
+
+    record_step_started(get_config().paths, step=step_id, issue=issue_number)
+
+    _refresh_allow_paths(context)
 
     steps = get_config().steps
     step_entry = steps.get(step_id)

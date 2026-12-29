@@ -56,6 +56,16 @@ def _inject_issue_create_repo(argv: list[str], configured_repo: str) -> list[str
     return [*argv, "--repo", configured_repo]
 
 
+def _wants_not_found_hint(stderr: str) -> bool:
+    lines = stderr.splitlines()
+    if any(line.startswith("hint:") for line in lines):
+        return False
+    return any(
+        line.startswith("error[GITHUB_API_ERROR]:") and "not found" in line.lower()
+        for line in lines
+    )
+
+
 def main() -> None:
     cfg = get_config()
     argv = sys.argv[1:]
@@ -82,7 +92,17 @@ def main() -> None:
     completed = subprocess.run(
         [sys.executable, "-m", "ghdag.github_cli", *argv],
         check=False,
+        stderr=subprocess.PIPE,
+        text=True,
     )
+    stderr = completed.stderr or ""
+    if stderr:
+        sys.stderr.write(stderr)
+    if completed.returncode != 0 and _wants_not_found_hint(stderr):
+        sys.stderr.write(
+            "hint: check the Issue or pull request number; "
+            f"gh uses {cfg.repo} unless --repo is given\n"
+        )
     sys.exit(completed.returncode)
 
 
