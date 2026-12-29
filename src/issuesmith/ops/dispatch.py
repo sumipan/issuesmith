@@ -49,7 +49,7 @@ from issuesmith import env as env_vars
 from issuesmith.andon import AndonRecord, redesign_options
 from issuesmith.andon import raise_step_andon as _raise_andon
 from issuesmith.cli_errors import fail
-from issuesmith.config import StepConfig, get_config
+from issuesmith.config import REPAIR_STEP_ID, StepConfig, get_config
 from issuesmith.contract import Andon, LabelWriteForbidden, StepContext, StepResult, StepVerdict
 from issuesmith.engine import RetrySignal, emit_pipeline_reply, write_reply_block
 from issuesmith.forge_guard import guard_step_forge
@@ -88,13 +88,9 @@ def _setting(name: str) -> Any:
 # None = use get_config().steps. Tests may set a dict (incl. {}) to override.
 _STEP_MODULES: dict[str, str] | None = None
 
-# Maximum number of LLM repair cycles before raising andon(decision).
-# Step ID used for the host-side repair workflow template.
-_REPAIR_STEP_ID: str = "repair"
-
 
 def _failed_step_for_context(step_id: str, context: Mapping[str, str]) -> str:
-    if step_id == _REPAIR_STEP_ID:
+    if step_id == REPAIR_STEP_ID:
         origin = str(context.get("repair_step_origin") or "").strip()
         return origin or step_id
     return step_id
@@ -517,14 +513,14 @@ def map_step_result(
 
         return run_check(step_id, cfg, context)
 
-    if cfg.requires and step_id != _REPAIR_STEP_ID:
+    if cfg.requires and step_id != REPAIR_STEP_ID:
         rc = run_requires_loop(
             cfg, step_id, context, repair_count=_repair_count
         )
         if rc is not None:
             return rc
 
-    if cfg.accepts and step_id != _REPAIR_STEP_ID:
+    if cfg.accepts and step_id != REPAIR_STEP_ID:
         rc = run_requires_loop(
             cfg, step_id, context, origin="accepts"
         )
@@ -960,13 +956,13 @@ def _run_repair_step(
     repair_ctx["repair_step_origin"] = step_id
     repair_ctx["previous_commits"] = _get_previous_commits(context)
 
-    rc = _try_python_step(_REPAIR_STEP_ID, repair_ctx)
+    rc = _try_python_step(REPAIR_STEP_ID, repair_ctx)
     if rc is None:
         # Bash fallback: mark repair active so a template that calls
         # `dispatch repair` again stops at the main() guard instead of recursing.
         with env_vars.scoped({env_vars.REPAIR_ACTIVE: "1"}):
             try:
-                rc = _run_bash_step(_REPAIR_STEP_ID, repair_ctx)
+                rc = _run_bash_step(REPAIR_STEP_ID, repair_ctx)
             except (KeyError, FileNotFoundError):
                 return None  # no template → treat as success, re-evaluate
     return rc if rc != 0 else None
@@ -2280,7 +2276,7 @@ def main(argv: list[str]) -> int:
 
     # Repair recursion guard: if ISSUESMITH_REPAIR_ACTIVE is set and we are asked to
     # run the repair step again, stop immediately with andon(broken).
-    if step_id == _REPAIR_STEP_ID and env_vars.repair_active():
+    if step_id == REPAIR_STEP_ID and env_vars.repair_active():
         summary = "repair step re-entered itself (ISSUESMITH_REPAIR_ACTIVE is set)"
         broken = StepResult(
             status="andon",

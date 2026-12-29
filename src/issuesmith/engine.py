@@ -59,7 +59,7 @@ from ruamel.yaml import YAML
 from issuesmith import env as env_vars
 from issuesmith.andon import AndonRecord, redesign_options
 from issuesmith.andon import raise_step_andon as _raise_andon
-from issuesmith.config import ConfigError, current_config_path, get_config
+from issuesmith.config import REPAIR_STEP_ID, ConfigError, current_config_path, get_config
 from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route
 from issuesmith.errors import InvalidValueError, IssuesmithError
@@ -927,7 +927,7 @@ def check_state() -> list[str]:
                 f"workflow drift: {handler_name}.{step_id}="
                 f"{step.get('engine')}/{step.get('model')} expected shell/bash"
             )
-    missing = sorted(module_steps - found)
+    missing = sorted(module_steps - {REPAIR_STEP_ID} - found)
     if missing:
         errors.append(
             f"module-declared steps missing from workflow: {', '.join(missing)}"

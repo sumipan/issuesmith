@@ -185,6 +185,8 @@ _PHASE_KEYS = frozenset({
     "then",
     "writes_files",
 })
+# step id started by dispatch from inside other steps, not by the workflow
+REPAIR_STEP_ID: str = "repair"
 _STEP_CONFIG_KEYS = frozenset({
     "accepts",
     "andon_when",
@@ -2320,6 +2322,7 @@ __all__ = [
     "MilestoneChainConfig",
     "ObserveConfig",
     "PhaseConfig",
+    "REPAIR_STEP_ID",
     "ReviewConfig",
     "ScopeGateConfig",
     "ScopeSizeConfig",

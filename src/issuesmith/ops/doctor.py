@@ -4,10 +4,8 @@ from __future__ import annotations
 
 from typing import Mapping
 
-from issuesmith.config import StepConfig
+from issuesmith.config import REPAIR_STEP_ID, StepConfig
 
-# Step IDs that are exempt from the "must have requires" check.
-_REPAIR_EXEMPT_IDS: frozenset[str] = frozenset({"repair"})
 
 
 def validate_requires_chain(steps: Mapping[str, StepConfig]) -> list[str]:
@@ -18,7 +16,7 @@ def validate_requires_chain(steps: Mapping[str, StepConfig]) -> list[str]:
     """
     violations: list[str] = []
     for step_id, step in steps.items():
-        if step_id in _REPAIR_EXEMPT_IDS:
+        if step_id == REPAIR_STEP_ID:
             continue
         declared = getattr(step, "requires_declared", False)
         if not declared and not step.requires:

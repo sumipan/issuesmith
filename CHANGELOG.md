@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `engine check` no longer reports the `repair` step as missing from the workflow; the repair step is started by dispatch, not by the workflow.
 - `engine check` no longer ends with `KeyError` for an engine registered through `engine_modules`; an unregistered engine is an error line.
 - `lanes check --json`, `milestone status --json` and `rehearse check-steps --json` print failures as a JSON error object on stdout, as the output contract says. `rehearse check-steps --json` reports the original code and hint of a config error (for example `NOT_FOUND` for a missing `--config` file). Plain-text output and exit codes do not change.
 - Engine commands now fail with `ConfigError` (`NOT_FOUND`) when `ISSUESMITH_CONFIG` names a missing file or no config exists, instead of silently using every configured engine role. The engine no longer has its own config search; it uses `current_config_path()`, so the test isolation of the package fallback covers it too.
