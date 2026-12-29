@@ -1619,16 +1619,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     try:
         rc = handler(rest)
     except GhdagError as exc:
-        hint = exc.hint
-        if not hint and getattr(exc, "status_code", None) == 404:
+        err_hint = exc.hint
+        if not err_hint and getattr(exc, "status_code", None) == 404:
             from ghdag.forge import GitHubApiError
 
             if isinstance(exc, GitHubApiError):
-                hint = _NOT_FOUND_HINT
+                err_hint = _NOT_FOUND_HINT
         rc = fail(
             exc.code,
             exc.message,
-            hint,
+            err_hint,
             output_json=("--json" in args),
         )
     raise SystemExit(rc)
