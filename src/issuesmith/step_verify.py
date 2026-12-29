@@ -9,7 +9,6 @@ import logging
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
-from pathlib import Path
 
 from ghdag.forge import ForgePort
 

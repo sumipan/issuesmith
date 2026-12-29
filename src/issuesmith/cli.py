@@ -167,7 +167,6 @@ def _preflight_violations_exit_code(violations: list[dict[str, Any]]) -> int:
 
 
 def _run_gate_preflight(argv: list[str]) -> int:
-    from pathlib import Path
 
     import issuesmith.gate_rules  # noqa: F401 — populates GATE_REGISTRY
     from issuesmith.config import get_config
