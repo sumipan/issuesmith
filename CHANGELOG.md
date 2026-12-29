@@ -7,13 +7,108 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.248.0 - 2026-12-29
+
 ### Changed
 
 - The `implement` step moves wip commits left at the branch tip by an interrupted run back into the working tree before the LLM runs, so a resumed run no longer stops with `implement.no_commit` when the work was already preserved.
+- remove runtime task-record artifact
+- timestamps: parse Z-suffixed timestamps without rewriting to +00:00
+- remove stray task record from branch
+- labels: remove unused run_hygiene and its helpers
+- gate: remove unused ac_complete_entry and design_lint_entry modules
+- dead-code: remove ten unused names and their orphaned helpers
+- merge: remove unused merge polling, post-merge pytest and companion helpers
+- core: remove unused constants and helpers
+- dead-code: remove twelve unused names and their orphaned helpers
+- worktree: remove unused cross-repo and milestone helpers
+- dead-code: remove eight unused post-merge and rule-id functions
+- gate-rules: share metadata path readers through gate_rules.common
+- gitcmd: share one run_git helper across five modules
+- develop: share step helpers in one internal module
+- readme: reorder sections and drop repeated and historical text
+- readme: rewrite intro, status, installation and quick start to match the code
+- readme: split concepts into term table and flow, add troubleshooting table
+- readme: rewrite configuration section to match schema and code
+- readme: shorten configuration section by merging rows and prose
+- readme: restore per-variable, per-key and after_issue_edit rows in configuration tables
+- readme: rewrite CLI Reference and Error Reference to match the source
+- readme: rewrite second half and llms.txt from the source, check llms anchors
+- readme: shorten the Extending section to fit the line limit
+- env: move rehearse environment restore into env.snapshot
+- develop: read exec.jsonl with read_jsonl and log hook failures
+- contract: list shared names in __all__ and drop SUB_HEADER_RE
+- config: align __all__ with imported names and restore cache after rehearsal
+- api: list cross-module names in __all__ and rename private imports
+- io: read JSONL through ghdag.io instead of local line loops
+- children: reuse milestone child-listing helpers instead of private copies
+- readme: cut the Public API table from 107 names to 39
+- cleanup: remove functions that have no caller
+- readme: state when andon answer requires --by
+- readme: correct watch directory and version bump descriptions
+- readme: correct accepts, version-bump and gate_rules references
+- observe: remove event types that no code creates
+- readme: explain labels, andon causes, milestones and the periodic pass
+- readme: describe step results, repair loop, queue tick and engine pauses
+- rehearse: select the local forge from .ghdag/config.yml instead of environment variables
+- note upstream resume for implement.no_commit widen answers
 
 ### Fixed
 
 - A `widen:<files>` answer is no longer refused when an upstream step has not succeeded: it adds the files and resumes from the first failed upstream step (like `resume_from_<step>`). `actions[]` of `andon list --json` no longer offers a `widen:` answer that cannot be resumed, and the failure hint names the step used.
+- develop-line: set metrics.done_step in bundled config
+- metrics: report rework and leadtime errors through the CLI error contract
+- queue: stop printing doctor ok after forge failure and add hints
+- cli: report GhdagError as error line instead of traceback
+- cli: report missing subcommand for bare deps as MISSING_ARGUMENT
+- contract: take change-table path from the first code span
+- repair: catch up to base before the LLM and push with a lease
+- labels: stop reading the config at import time
+- resume: print error codes and hints for resume failures
+- cli: print usage for --help on commands that ran or failed instead
+- andon: report unknown andon id as error[NOT_FOUND] instead of a traceback
+- cli: print hints for verify input errors and queue dequeue/enqueue errors
+- targets: raise InvalidValueError with hints for malformed targets
+- cli: register READ_ONLY in ERROR_EXIT statically and test the table
+- comments: validate comments shape and log comment fetch failures
+- queue: fail on a broken queue state file instead of reading it as empty
+- review: carry review context in a file and raise an andon for unretried task failures
+- resume: carry review findings into the resumed implement step and restart the redo count
+- resume: satisfy mypy for the default downstream walker
+- dispatch: turn a pause during the redo repair into a wait reply
+- lanes: raise ConfigError for wrong workflows and high_labels shapes
+- step_tier: narrow body_file type before open
+- cli: restore full os.environ after rehearse check-steps payload
+- resume: use configured workflow name and exec_jsonl directory for frozen orders
+- docs: restore README table rows overwritten by __all__ lists
+- docs: restore andon and queue overview rows in README
+- affected-tests: launch pytest console script and collect the whole suite
+- andon: apply the widen restriction to every implement.no_commit andon
+- resume: release the in-flight slot on raised failures and keep the original exit code
+- develop: park an unadmitted prepare on open dependencies and copy named parent sections into split children
+- dispatch: type the park origin as the requires/accepts literal
+- tests: drop unused import in redo flow test
+- develop: leave untracked and git-ignored files out of widen candidates
+- observe: do not raise dag_terminated for a task that an andon answer ended
+- observe: satisfy type check for andon answer issue lookup
+- preconditions: report an unreadable PR list in closing_pr_exists
+- merge: clean up worktree and branch when paths.worktrees_dir is not the default
+- queue: refuse config default queue paths inside the installed package
+- andon: keep unanswered andon labels, report failed widen, release closed in_flight
+- engine: use current_config_path for config discovery
+- logging: warn when swallowed forge and metrics errors change a result
+- cli: print lanes, milestone status and rehearse failures as JSON errors with --json
+- engine: check every route engine's command and heavy models in engine check
+- engine: report an unreadable design reply block as its own andon
+- engine: do not report the repair step as missing from the workflow in engine check
+- observe: ignore captured ERROR log lines as failing tests in main-health
+- cli: report unreadable or non-UTF-8 user files as coded errors with hints
+- cli: avoid reusing hint variable with a different type in main
+- cli: check dispatch issue_number up front, report missing templates, and hint on gh not-found
+- version-bump: fail with NOT_FOUND when worktree or pyproject.toml is missing
+- andon: resume a blocked widen answer from the first failed upstream step
+- andon: pass an empty list when widen blockers are unavailable
+- implement: move wip commits at the branch tip back into the working tree before the LLM runs
 
 ### Breaking
 
@@ -33,6 +128,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Both repair oscillation andons (requires loop and redo check) have the rule id `repair.oscillation`, so an `andon.auto_answer` rule can match them. `facts.rule_ids` still lists the violation rule ids.
 - The cause `base_failure` for a `repair.gave_up` andon whose violations are all tests that already fail on the base branch (`facts.base_failure_test_ids`). Its `fix_kinds` is `fix_line` and no agent answers it.
 - The `task.failed` andon has the facts `failure_class` and `stderr_tail`. Its cause is `line_defect` for `error[CONFIG_ERROR]` (also `CONFIG_UNKNOWN_KEY`, `CONFIG_UNKNOWN_GATE`) and `transient` when all engines are paused.
+- andon: auto-answer widen_repair_candidates from repair facts
+- andon: start andon.on_raise command when an andon is raised
+- tick: add tick --all pass over every configured line
+- config: reject unknown keys, bad shapes and out-of-range timeouts
+- mcp: add read-only tools for deps, tier, comments, doctor and rehearse
+- develop: let implement ask to widen allow_paths when it makes no commit
+- **Breaking:** env: remove ISSUESMITH_TIMEOUT_SEC and automatic .env loading
+- cli: add payload functions behind the command branches
+- mcp: add sixteen tools and rewrite OPERATIONS into leaf rows
+- develop: redo verify and review through check_of with the in-step loop's bookkeeping
+- design: stop the design step when the Issue premise does not hold
+- andon: drop the default resume for repair_limit review_failed
+- skills: bundle skills in the package and name MCP tools
+- andon: classify task.failed, oscillation and base-branch repair failures
+- errors: raise InvalidValueError with hints for StepResult and issue metadata parse errors
+- deps: declare lower bounds for runtime dependencies and test them in CI
+- **Breaking:** config: reject old rule ids instead of translating them
+- cli: require --by for andon answer unless stdin is a terminal outside a DAG job
+- queue: start the then phase through the queue instead of ghdag trigger
+- andon: list open andons without an Issue in andon list and queue status
+- **Breaking:** config: remove the no-op version section from issuesmith.yaml
+- main-health: add --rerun and reject unknown arguments
 
 ### Changed
 
