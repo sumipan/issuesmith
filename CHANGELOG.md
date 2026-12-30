@@ -7,11 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.248.1 - 2026-12-30
+
 ### Added
 
 - Bundled JSON Schemas for the lanes ledger (`lanes-ledger`), `.issuesmith/checks.yaml` (`target-checks`), language packs (`language-pack`) and Issue YAML metadata (`issue-metadata`), next to `issuesmith-config`.
 - `config schema` and the MCP tool `issuesmith_config_schema` take an optional `name` to print any bundled schema; an unknown name is a `NOT_FOUND` error whose hint lists the names. Without a name the output is unchanged.
 - `ISSUE_METADATA_KEYS` in `issuesmith.context_hook` lists the Issue metadata keys the schema describes.
+- schemas: add schemas for lanes ledger, target checks, language pack and Issue metadata
+- cli: let config schema print any bundled schema by name
+- config: reject non-string values and unknown metrics.done_step at load
+- target_checks: retry a failing setup command once before raising
 
 ### Changed
 
@@ -19,10 +25,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The minimum ghdag version is now 0.169.0, the first release whose `ghdag.github_cli` prints coded `error[CODE]:` lines. The not-found hint of `issuesmith gh` depends on them.
 - `load_config` rejects a mapping, list or number where a string key is expected (for example `repo`, `paths.*`, `terminal_labels[i]`, engine pairs, step and phase names) with a `CONFIG_ERROR` that names the key path, instead of storing its text form. It also rejects a `metrics.done_step` that no step or phase runs, with a "did you mean" hint. Migration: write plain strings, quote numbers (for example model `"4.7"`), and fix the step name named in the error.
 - The `issuesmith-config` schema now types `steps.*.module` and `metrics.done_step`, requires `engines.*.heavy` / `light` to be lists of `[engine, model]` string pairs, and declares `forbidden_pr_paths_except` as a list of glob patterns, as the loader reads it.
+- andon: take the named issue number from the resume target parse
 ### Fixed
 
 - A resume whose catch-up rebase onto the base branch conflicts now keeps a branch that is not on the remote and raises an andon, instead of resetting it to the base branch.
 - `andon answer` refuses `resume`, `resume_from_<step>`, `premise_confirmed` and `widen:<files>` when the design changed since the worktree was created: nothing is recorded, the andon stays open, and the error names `design_changed`. An andon that was already answered is refused with `Andon already answered`, and two answers to the same Issue on one machine are serialized so only one resume runs.
+- andon: refuse resume answers while the design changed and a second answer to the same andon
+- andon: report an already answered andon when the label is gone
+- schemas: accept the values the ledger and Issue metadata loaders accept
+- resume: keep a local-only branch when the catch-up rebase conflicts
 
 ## 0.248.0 - 2026-12-29
 
