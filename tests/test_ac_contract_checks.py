@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
 from issuesmith.ac_contract import (
     AcContractError,
-    GateMaterializationError,
     GrepError,
-    dual_gate_roots,
     extract_contract_from_body,
     grep_matches,
     run_checks,
@@ -282,60 +279,6 @@ def test_empty_string_under_key_path_is_not_a_reference(tmp_path):
 def test_url_under_key_path_is_not_a_reference(tmp_path):
     repo = refs_repo(tmp_path, "items:\n  one: https://example.com/a\n")
     assert run_checks(ref("items.*"), repo) == []
-
-
-# --- behaviour 5: dual_gate_roots ---------------------------------------------
-
-
-def make_origin(tmp_path: Path, name: str, branch: str) -> Path:
-    bare = tmp_path / f"{name}.git"
-    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(bare))
-    work = make_repo(tmp_path / f"{name}-work", {f"{name}.txt": name})
-    git(work, "checkout", "-q", "-B", branch)
-    commit_all(work)
-    git(work, "remote", "add", "origin", str(bare))
-    git(work, "push", "-q", "origin", branch)
-    clone = tmp_path / f"{name}-clone"
-    git(tmp_path, "clone", "-q", str(bare), str(clone))
-    return clone
-
-
-@pytest.fixture
-def gate_tmp(tmp_path, monkeypatch) -> Path:
-    d = tmp_path / "tmp"
-    d.mkdir()
-    monkeypatch.setattr(tempfile, "tempdir", str(d))
-    return d
-
-
-def test_dual_gate_roots_yield_base_branch_worktrees_and_clean_up(tmp_path, gate_tmp):
-    primary = make_origin(tmp_path, "primary", "main")
-    secondary = make_origin(tmp_path, "secondary", "main")
-    with dual_gate_roots(primary, secondary, "main") as (p, s):
-        assert (p / "primary.txt").read_text() == "primary"
-        assert (s / "secondary.txt").read_text() == "secondary"
-        assert p.parent == gate_tmp
-    assert list(gate_tmp.iterdir()) == []
-
-
-def test_dual_gate_roots_clean_up_when_body_raises(tmp_path, gate_tmp):
-    primary = make_origin(tmp_path, "primary", "main")
-    secondary = make_origin(tmp_path, "secondary", "main")
-    with pytest.raises(RuntimeError, match="boom"):
-        with dual_gate_roots(primary, secondary, "main"):
-            raise RuntimeError("boom")
-    assert list(gate_tmp.iterdir()) == []
-
-
-def test_dual_gate_roots_remove_primary_when_secondary_cannot_materialize(
-    tmp_path, gate_tmp
-):
-    primary = make_origin(tmp_path, "primary", "main")
-    secondary = make_origin(tmp_path, "secondary", "dev")
-    with pytest.raises(GateMaterializationError):
-        with dual_gate_roots(primary, secondary, "main"):
-            pytest.fail("body must not run")
-    assert list(gate_tmp.iterdir()) == []
 
 
 # --- behaviour 8: post_merge and removed_trees --------------------------------

@@ -173,7 +173,7 @@ def test_queue_doctor_lists_halted_chain(cfg, store, monkeypatch):
     _halt(store)
     monkeypatch.setattr(queue_mod, "_find_untracked_running", lambda *a, **k: [])
     args = argparse.Namespace()
-    code, payload = queue_mod._queue_doctor_payload(args)
+    code, payload = queue_mod._queue_doctor_collect(args)[:2]
     assert code == 1
     assert payload["ok"] is False
     assert payload["halted_chain_parents"] == [

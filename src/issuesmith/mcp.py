@@ -273,16 +273,6 @@ def _stdout_guard():
                 os.close(saved)
 
 
-def _error_payload(err: IssuesmithError) -> dict[str, Any]:
-    return {
-        "error": {
-            "code": err.code,
-            "message": err.message,
-            "hint": err.hint,
-        }
-    }
-
-
 class _ToolRegistry:
     """Tool registry consumed by ghdag.mcp.McpServer."""
 

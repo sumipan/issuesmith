@@ -3061,12 +3061,6 @@ def _cmd_status(args: argparse.Namespace, *, now: datetime | None = None) -> int
     return 0
 
 
-def _queue_doctor_payload(args: argparse.Namespace) -> tuple[int, dict[str, Any]]:
-    """Collect queue doctor findings and an exit code."""
-    code, payload, _check_ran = _queue_doctor_collect(args)
-    return code, payload
-
-
 def _doctor_unavailable(raise_errors: bool, message: str, hint: str) -> None:
     if raise_errors:
         raise IssuesmithError(message, code="FAILED", hint=hint)

@@ -17,6 +17,7 @@ from issuesmith import step_verify
 from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.gate_registry import Violation
+from issuesmith.gate_rules.scope_coupling import check_paths_must_not_exist_contract
 
 OSC = "step_verify.oscillation_detected"
 MISPLACED = "milestone_consistency.sub_plan_misplaced"
@@ -387,7 +388,7 @@ def _pme_body(path: str, *rows) -> str:
 
 
 def test_tracked_path_without_delete_row_is_reported(repo_root):
-    v = step_verify.check_paths_must_not_exist_validity(_pme_body("old.py"), [])
+    v = check_paths_must_not_exist_contract(_pme_body("old.py"), repo_root)
     assert [x.rule_id for x in v] == ["scope_coupling.paths_must_not_exist_unjustified"]
     assert v[0].location == "old.py"
     assert "old.py" in v[0].message
@@ -395,8 +396,8 @@ def test_tracked_path_without_delete_row_is_reported(repo_root):
 
 def test_delete_row_or_untracked_path_is_not_reported(repo_root):
     deleting = _pme_body("old.py", ("example/repo", "old.py", "delete"))
-    assert step_verify.check_paths_must_not_exist_validity(deleting, []) == []
-    assert step_verify.check_paths_must_not_exist_validity(_pme_body("never.py"), []) == []
+    assert check_paths_must_not_exist_contract(deleting, repo_root) == []
+    assert check_paths_must_not_exist_contract(_pme_body("never.py"), repo_root) == []
 
 
 def test_paths_must_not_exist_violation_reaches_the_verify_report(repo_root, tmp_path, capsys):
@@ -405,8 +406,8 @@ def test_paths_must_not_exist_violation_reaches_the_verify_report(repo_root, tmp
     assert "paths_must_not_exist lists `old.py`" in capsys.readouterr().out
 
 
-def test_unparseable_metadata_yields_no_paths_violations():
-    assert step_verify.check_paths_must_not_exist_validity("no metadata here", []) == []
+def test_unparseable_metadata_yields_no_paths_violations(tmp_path):
+    assert check_paths_must_not_exist_contract("no metadata here", tmp_path) == []
 
 
 # 8. limits -----------------------------------------------------------------

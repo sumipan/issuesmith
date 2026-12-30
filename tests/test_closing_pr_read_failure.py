@@ -10,7 +10,6 @@ from issuesmith import preconditions
 from issuesmith.preconditions import (
     PreconditionContext,
     _closing_pr_exists,
-    _find_merged_prs_closing_issue,
     find_open_prs_closing_issue,
 )
 
@@ -125,7 +124,7 @@ def test_wrappers_return_empty_when_reads_fail():
     err = RuntimeError("token expired")
     client = _Client(raw={"open": err, "closed": err}, listed={"open": err, "closed": err})
     assert find_open_prs_closing_issue(client, N) == []
-    assert _find_merged_prs_closing_issue(client, N) == []
+    assert preconditions._lookup_merged_prs_closing_issue(client, N)[0] == []
 
 
 def test_issue_state_with_unreadable_open_list(tmp_config, tmp_path, monkeypatch, local_forge_root):

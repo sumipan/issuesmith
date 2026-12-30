@@ -14,7 +14,7 @@ from ghdag.forge import get_forge
 from issuesmith.cli import main
 from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.config import get_config, reset_config_cache
-from issuesmith.observe.main_health import log_path, state_path
+from issuesmith.observe.main_health import LOG_FILENAME, state_path
 from issuesmith.schemas import SCHEMA_NAMES, load_schema
 
 NAMESPACE = "preflighttest"
@@ -295,7 +295,7 @@ def test_main_health_rerun_runs_again_on_same_commit(env, main_health_repo, caps
     assert f"main_health: green {red_sha[:12]}" in out
     assert state["status"] == "green"
     assert state["sha"] == red_sha
-    assert "exit=0" in log_path(get_config()).read_text().splitlines()[0]
+    assert "exit=0" in (state_path(get_config()).parent / LOG_FILENAME).read_text().splitlines()[0]
 
 
 def test_main_health_rejects_unknown_argument(env, main_health_repo, capsys):

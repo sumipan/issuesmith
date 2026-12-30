@@ -382,16 +382,6 @@ def _lookup_merged_prs_closing_issue(
     return matched, None
 
 
-def _find_merged_prs_closing_issue(
-    client: ForgePort,
-    issue_number: int,
-    *,
-    issue_repo: str | None = None,
-) -> list[dict[str, Any]]:
-    """Like ``_lookup_merged_prs_closing_issue`` but returns only the list."""
-    return _lookup_merged_prs_closing_issue(client, issue_number, issue_repo=issue_repo)[0]
-
-
 def _closing_pr_exists(ctx: PreconditionContext, config: IssuesmithConfig) -> tuple[bool, str]:
     from ghdag.forge import get_forge
 

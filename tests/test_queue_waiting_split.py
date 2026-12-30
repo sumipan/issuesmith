@@ -12,7 +12,7 @@ import yaml
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
 
 from issuesmith.config import load_config, reset_config_cache
-from issuesmith.queue import _queue_doctor_payload, status_payload, waiting_split_issues
+from issuesmith.queue import _queue_doctor_collect, status_payload, waiting_split_issues
 from issuesmith.queue_store import QueueStore
 
 
@@ -89,7 +89,7 @@ def test_waiting_split_in_status_and_doctor(manual_cfg, store, ready_parent):
     payload = status_payload(**_store_paths(store))
     assert payload["waiting_split"] == [42]
     args = argparse.Namespace()
-    code, doc = _queue_doctor_payload(args)
+    code, doc = _queue_doctor_collect(args)[:2]
     assert doc["waiting_split_issues"] == [42]
     assert doc["ok"] is True
     assert code == 0

@@ -59,10 +59,6 @@ def state_path(config: "IssuesmithConfig") -> Path:
     return config.paths.queue_state.parent / STATE_FILENAME
 
 
-def log_path(config: "IssuesmithConfig") -> Path:
-    return state_path(config).parent / LOG_FILENAME
-
-
 def _truncate_payload(payload: str) -> tuple[str, bool]:
     data = payload.encode("utf-8")
     if len(data) <= LOG_MAX_BYTES:
