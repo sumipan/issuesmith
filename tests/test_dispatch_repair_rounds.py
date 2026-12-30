@@ -175,6 +175,9 @@ def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
         },
         "repair": {"module": "repair_probe_mods.repair_step"},
     }
+    for _phase in data.get("phases", []):
+        for _name in _phase.get("steps", []):
+            data["steps"].setdefault(_name, {})
     tmp_config.write_text(yaml.safe_dump(data))
     for name in ("GITHUB_TOKEN", "GH_TOKEN", "GHDAG_TASK_RECORDS"):
         monkeypatch.delenv(name, raising=False)

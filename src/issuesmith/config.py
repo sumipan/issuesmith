@@ -2398,8 +2398,31 @@ def _build_config(data: Mapping[str, Any], *, root: Path) -> IssuesmithConfig:
         line_configs=_build_line_configs(data.get("line_configs"), root=root.resolve()),
     )
     _validate_split_settings(cfg)
+    _validate_phase_step_refs(cfg)
     _validate_done_step(cfg)
     return cfg
+
+
+def _unknown_phase_step_hint(name: str, declared: list[str]) -> str:
+    if not declared:
+        return f"no steps are declared under steps; declare {name} there or fix the name"
+    text = f"declare it under steps or fix the name; declared steps: {', '.join(declared)}"
+    close = difflib.get_close_matches(name, declared, n=1, cutoff=0.6)
+    if close:
+        return f"did you mean: {close[0]}; {text}"
+    return text
+
+
+def _validate_phase_step_refs(cfg: IssuesmithConfig) -> None:
+    declared = sorted(cfg.steps)
+    for i, phase in enumerate(cfg.phases):
+        for j, name in enumerate(phase.steps):
+            if name in cfg.steps:
+                continue
+            raise ConfigError(
+                f"phases[{i}].steps[{j}] references unknown step {name!r}",
+                hint=_unknown_phase_step_hint(name, declared),
+            )
 
 
 def _validate_done_step(cfg: IssuesmithConfig) -> None:

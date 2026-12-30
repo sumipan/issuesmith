@@ -200,6 +200,9 @@ def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
         "no_module_step": {"requires": []},
         "repair": {"module": "loop_probe_mods.repair_step"},
     }
+    for _phase in data.get("phases", []):
+        for _name in _phase.get("steps", []):
+            data["steps"].setdefault(_name, {})
     for name, step in data["steps"].items():
         if step.get("requires"):
             step["input_kind"] = "worktree"

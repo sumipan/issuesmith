@@ -104,6 +104,9 @@ def _write_config(path: Path, base: dict, root: Path) -> None:
         "lint_step": {"module": "x.y", "requires": ["lint"]},
         "scope_step": {"module": "x.y", "requires": ["scope_breadth"]},
     }
+    for _phase in data.get("phases", []):
+        for _name in _phase.get("steps", []):
+            data["steps"].setdefault(_name, {})
     path.write_text(yaml.safe_dump(data))
 
 

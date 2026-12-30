@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- config: `load_config` rejects a name in `phases[].steps` that is not declared under `steps`. Migration: a config that used to load can now fail with `ConfigError`; declare the step under `steps`, or fix the misspelled name.
 - target_checks: print the output tail of a failed setup run before retrying it
 
 ## 0.248.1 - 2026-12-30

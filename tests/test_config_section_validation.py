@@ -400,6 +400,7 @@ def test_phases_duplicate_name_is_rejected(tmp_path: Path) -> None:
 def test_phases_valid_optional_fields_load(tmp_path: Path) -> None:
     cfg = _load(
         tmp_path,
+        steps={"implement": {}, "extra": {}},
         phases=[
             _phase(name="a", repos=["o/b"], steps=["implement", "extra"], then="b"),
             _phase(
@@ -741,7 +742,7 @@ def test_done_step_unknown_without_close_match_lists_steps(tmp_path: Path) -> No
 def test_done_step_may_name_a_phase_only_step(tmp_path: Path) -> None:
     cfg = _load(
         tmp_path,
-        phases=[_phase(steps=["implement", "ship"])],
+        phases=[_phase(entry_step="ship", steps=_DROP)],
         metrics={"done_step": "ship"},
     )
     assert cfg.metrics.done_step == "ship"
@@ -750,3 +751,53 @@ def test_done_step_may_name_a_phase_only_step(tmp_path: Path) -> None:
 
 def test_done_step_unset_loads(tmp_path: Path) -> None:
     assert _load(tmp_path).metrics.done_step is None
+
+
+_BUNDLED = (
+    Path(__file__).resolve().parent.parent
+    / "src/issuesmith/lines/develop/files/issuesmith.yaml"
+)
+
+
+def _bundled_copy(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "issuesmith.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_bundled_develop_config_loads(tmp_path: Path) -> None:
+    cfg = load_config(_bundled_copy(tmp_path, _BUNDLED.read_text(encoding="utf-8")))
+    assert cfg.phases[2].steps == ("prepare", "implement", "verify", "review", "merge")
+
+
+def test_phase_step_typo_is_rejected_with_declared_steps(tmp_path: Path) -> None:
+    text = _BUNDLED.read_text(encoding="utf-8")
+    declared = list(
+        load_config(_bundled_copy(tmp_path, text)).steps
+    )
+    broken = text.replace(
+        "steps: [prepare, implement, verify, review, merge]",
+        "steps: [prepare, implment, verify, review, merge]",
+    )
+    assert broken != text
+    with pytest.raises(ConfigError) as exc:
+        load_config(_bundled_copy(tmp_path, broken))
+    err = exc.value
+    assert err.code == "CONFIG_ERROR"
+    assert "phases[2].steps[1]" in str(err)
+    assert "implment" in str(err)
+    for name in declared:
+        assert name in (err.hint or "")
+
+
+def test_phase_without_steps_loads_with_undeclared_entry_step(tmp_path: Path) -> None:
+    cfg = _load(tmp_path, phases=[_phase(entry_step="ship", steps=_DROP)])
+    assert cfg.phases[0].entry_step == "ship"
+    assert "ship" not in cfg.steps
+
+
+def test_phase_step_with_no_declared_steps_hint_says_so(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as exc:
+        _load(tmp_path, phases=[_phase(steps=["implement"])])
+    assert "phases[0].steps[0]" in str(exc.value)
+    assert "no steps are declared" in (exc.value.hint or "")
