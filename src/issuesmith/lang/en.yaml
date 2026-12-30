@@ -13,3 +13,12 @@ messages:
     push or reset the worktree before re-running review
   review.branch_check_failed: >-
     review could not verify the remote branch ({detail})
+  review.empty_diff: >-
+    review stopped before the review engine: branch {branch} has no diff against
+    origin/{base_branch} (HEAD {head}, origin/{base_branch} {base_head}); find where
+    the change was lost, or, if the change is already on {base_branch}, run
+    `python3 -m issuesmith resume {issue} --from merge --mark-done review` to close
+    the Issue without merging
+  review.diff_failed: >-
+    review stopped before the review engine: git diff origin/{base_branch}...HEAD
+    failed ({detail})

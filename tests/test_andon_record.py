@@ -163,6 +163,14 @@ def test_task_failed_failure_class_still_classifies():
     assert classify_cause(_task_failed(failure_class="AUTH")) == "environment"
 
 
+def test_review_diff_andons_have_their_own_causes():
+    from issuesmith.andon import classify_cause
+
+    assert classify_cause(_record(kind="blocked", rule_id="review.empty_diff")) == "contention"
+    assert classify_cause(_record(rule_id="review.diff_failed")) == "environment"
+    assert classify_cause(_record(rule_id="review.review")) == "review_failed"
+
+
 def test_gave_up_is_base_failure_only_with_base_ids():
     from issuesmith.andon import answer_actions, classify_cause, fix_kinds_for
 

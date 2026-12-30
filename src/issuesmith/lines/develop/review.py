@@ -203,28 +203,90 @@ def _commit_tracked_changes(worktree: str) -> str:
     return ""
 
 
+class _GitDiffFailed(Exception):
+    """``git diff`` against the base branch could not run or exited non-zero."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
 def _git_diff(worktree: str, base_branch: str) -> str:
-    proc = subprocess.run(
-        ["git", "diff", f"origin/{base_branch}...HEAD"],
-        cwd=worktree,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            ["git", "diff", f"origin/{base_branch}...HEAD"],
+            cwd=worktree,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise _GitDiffFailed(str(exc)) from exc
     if proc.returncode != 0:
-        return proc.stderr.strip() or "git diff failed"
+        raise _GitDiffFailed(
+            _tail_stderr(proc.stderr) or f"git diff exited {proc.returncode}"
+        )
     return proc.stdout
 
 
-def _enrich_review_context(context: dict[str, str]) -> dict[str, str]:
+def _diff_failed_andon(base_branch: str, detail: str) -> StepResult:
+    summary = _language_message(
+        "review.diff_failed", base_branch=base_branch, detail=detail
+    )
+    return StepResult(
+        status="andon",
+        andon=Andon(kind="broken", rule_id="review.diff_failed", summary=summary),
+    )
+
+
+def _rev_parse(worktree: Path, ref: str) -> str:
+    try:
+        proc = _git_in_worktree(worktree, ["rev-parse", ref])
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"unknown ({exc})"
+    if proc.returncode != 0:
+        return f"unknown ({_tail_stderr(proc.stderr)})"
+    return proc.stdout.strip()
+
+
+def _empty_diff_andon(worktree: Path, context: dict[str, str]) -> StepResult:
+    base_branch = context["base_branch"]
+    branch = (context.get("branch") or "").strip()
+    if not branch:
+        try:
+            proc = _git_in_worktree(worktree, ["branch", "--show-current"])
+            branch = proc.stdout.strip() if proc.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            branch = ""
+    branch = branch or "(detached)"
+    head = _rev_parse(worktree, "HEAD")
+    base_head = _rev_parse(worktree, f"origin/{base_branch}")
+    summary = _language_message(
+        "review.empty_diff",
+        branch=branch,
+        head=head,
+        base_branch=base_branch,
+        base_head=base_head,
+        issue=context["issue_number"],
+    )
+    return StepResult(
+        status="andon",
+        andon=Andon(
+            kind="blocked",
+            rule_id="review.empty_diff",
+            summary=summary,
+            facts={"branch": branch, "head": head, "base_head": base_head},
+        ),
+    )
+
+
+def _enrich_review_context(context: dict[str, str], diff: str) -> dict[str, str]:
     """Add ReviewGate optional variables for ``requires: [review]``."""
     merged = dict(context)
     issue = int(merged["issue_number"])
-    worktree = merged["worktree_path"]
-    base_branch = merged["base_branch"]
     body = str(get_forge().issue_get(issue, fields=["body"]).get("body") or "")
     merged["issue_body"] = body
-    merged["diff"] = _git_diff(worktree, base_branch)
+    merged["diff"] = diff
     return merged
 
 
@@ -314,7 +376,19 @@ def main(argv: list[str] | None = None) -> int:
             step_id="review",
             context=raw,
         )
-    context = _enrich_review_context(raw)
+    try:
+        diff = _git_diff(worktree, raw["base_branch"])
+    except _GitDiffFailed as exc:
+        return map_step_result(
+            _diff_failed_andon(raw["base_branch"], exc.detail),
+            step_id="review",
+            context=raw,
+        )
+    if diff == "":
+        return map_step_result(
+            _empty_diff_andon(Path(worktree), raw), step_id="review", context=raw
+        )
+    context = _enrich_review_context(raw, diff)
     small = {k: v for k, v in context.items() if k not in _CONTEXT_FILE_KEYS}
     big = {k: v for k, v in context.items() if k in _CONTEXT_FILE_KEYS}
     try:

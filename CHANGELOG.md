@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- review dispatch: stop before the review engine with the andon `review.empty_diff` (blocked) when the branch has no diff against the base, and `review.diff_failed` (broken) when `git diff` fails; the empty-diff andon records the branch, HEAD and base commits. When the change is already on the base branch, close the Issue without merging with `python3 -m issuesmith resume <issue> --from merge --mark-done review`.
+
 ### Changed
 
 - target_checks: print the output tail of a failed setup run before retrying it

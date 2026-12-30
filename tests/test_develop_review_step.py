@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 from ghdag.forge import get_forge
 
+from issuesmith.andon import from_comment
 from issuesmith.config import reset_config_cache
 from issuesmith.contract import StepContext
 from issuesmith.lines.develop import review as review_step
@@ -217,6 +218,45 @@ def test_dispatch_without_changes_makes_no_commit(work, execs):
     assert rc == 0
     assert _git(work, "rev-parse", "HEAD") == head
     assert len(execs) == 1
+
+
+def _andons(issue: int):
+    comments = get_forge().get_issue_comments(issue)
+    return [r for r in (from_comment(c["body"]) for c in comments) if r is not None]
+
+
+def test_dispatch_with_empty_diff_stops_with_an_andon(work, execs):
+    issue = get_forge().issue_create("t", "body")
+    _git(work, "reset", "-q", "--hard", "origin/main")
+
+    rc = review_step.main(_dispatch_args(work, issue))
+
+    assert rc == 1
+    assert execs == []
+    records = _andons(issue)
+    assert len(records) == 1
+    record = records[0]
+    assert record.rule_id == "review.empty_diff"
+    assert record.kind == "blocked"
+    assert _BRANCH in record.summary
+    assert _git(work, "rev-parse", "HEAD") in record.summary
+    assert _git(work, "rev-parse", "origin/main") in record.summary
+    assert "--from merge --mark-done review" in record.summary
+
+
+def test_dispatch_with_failed_diff_stops_with_an_andon(work, execs):
+    issue = get_forge().issue_create("t", "body")
+    _git(work, "update-ref", "-d", "refs/remotes/origin/main")
+
+    rc = review_step.main(_dispatch_args(work, issue))
+
+    assert rc == 1
+    assert execs == []
+    records = _andons(issue)
+    assert len(records) == 1
+    assert records[0].rule_id == "review.diff_failed"
+    assert records[0].kind == "broken"
+    assert "origin/main" in records[0].summary
 
 
 @pytest.mark.parametrize(

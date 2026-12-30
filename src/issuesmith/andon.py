@@ -101,6 +101,8 @@ _BUILTIN_RULE_PREFIX_CAUSES: tuple[tuple[str, str], ...] = (
     ("base_freshness.rebase_conflict", "contention"),
     ("base_freshness.rebase_failed", "environment"),
     ("review.branch_moved", "contention"),
+    ("review.empty_diff", "contention"),
+    ("review.diff_failed", "environment"),
     ("merge.rebase_conflict", "contention"),
     ("merge.push_rejected", "contention"),
     ("p0.base_rebase_conflict", "contention"),
