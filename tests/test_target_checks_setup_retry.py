@@ -20,6 +20,8 @@ with counter.open("a") as fh:
 runs = len(counter.read_text().splitlines())
 mode = sys.argv[1]
 if mode == "fail_once":
+    if runs == 1:
+        print("x" * 3000 + "first-run-marker")
     sys.exit(1 if runs == 1 else 0)
 if mode == "always_fail":
     print("setup-output-marker")
@@ -58,8 +60,12 @@ def test_fail_then_pass_retries_once(
     ensure_setup(root)
     assert _runs(root) == 2
     assert sleeps == [target_checks._SETUP_RETRY_WAIT_SEC]
-    err_lines = [ln for ln in capsys.readouterr().err.splitlines() if "retrying" in ln]
-    assert len(err_lines) == 1
+    err = capsys.readouterr().err
+    assert len([ln for ln in err.splitlines() if "retrying" in ln]) == 1
+    after = err.split("retrying", 1)[1].split("\n", 1)[1]
+    assert "first-run-marker" in after
+    assert len(after) <= target_checks._OUTPUT_TAIL + 1
+    assert after.rstrip("\n").endswith("first-run-marker")
     # Stamp written: a further call does not run the command again.
     ensure_setup(root)
     assert _runs(root) == 2

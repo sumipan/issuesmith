@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- target_checks: print the output tail of a failed setup run before retrying it
+
 ## 0.248.1 - 2026-12-30
 
 ### Added

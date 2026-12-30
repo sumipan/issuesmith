@@ -436,6 +436,10 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
+def _combined_tail(proc: subprocess.CompletedProcess[str]) -> str:
+    return ((proc.stdout or "") + (proc.stderr or ""))[-_OUTPUT_TAIL:]
+
+
 def _run_setup_command(worktree: Path, command: tuple[str, ...]) -> None:
     limit = _setup_command_timeout_sec()
     for attempt in range(1, _SETUP_ATTEMPTS + 1):
@@ -473,10 +477,12 @@ def _run_setup_command(worktree: Path, command: tuple[str, ...]) -> None:
                 f"{_SETUP_ATTEMPTS})",
                 file=sys.stderr,
             )
+            first_tail = _combined_tail(proc)
+            if first_tail.strip():
+                print(first_tail.rstrip("\n"), file=sys.stderr)
             _sleep(_SETUP_RETRY_WAIT_SEC)
             continue
-        output = (proc.stdout or "") + (proc.stderr or "")
-        tail = output[-_OUTPUT_TAIL:]
+        tail = _combined_tail(proc)
         raise TargetSetupError(
             f"setup command {list(command)!r} failed with exit code "
             f"{proc.returncode} after {_SETUP_ATTEMPTS} attempts: {tail}"
