@@ -21,7 +21,7 @@ PARENT = 100
 @pytest.fixture
 def cfg(pytestconfig, tmp_path, monkeypatch):
     data = yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text())
-    data["milestone_chain"] = {"enabled": True, "mode": "auto", "auto_develop": True}
+    data["milestone_chain"] = {"enabled": True, "auto_develop": True}
     data.setdefault("paths", {}).update(
         {
             "queue": str(tmp_path / "queue.jsonl"),

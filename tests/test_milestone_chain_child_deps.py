@@ -24,7 +24,7 @@ DEPS_BODY = "## Dependencies\n\n| Issue |\n|---|\n| #101 |\n"
 @pytest.fixture
 def cfg(pytestconfig, tmp_path, monkeypatch):
     data = yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text())
-    data["milestone_chain"] = {"enabled": True, "mode": "auto", "auto_develop": True}
+    data["milestone_chain"] = {"enabled": True, "auto_develop": True}
     path = tmp_path / "issuesmith.yaml"
     path.write_text(yaml.safe_dump(data))
     config = load_config(path)

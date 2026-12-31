@@ -38,7 +38,6 @@ def test_api_brake_config_default(pytestconfig, tmp_path):
 def test_extracted_develop_line_milestone_chain_enabled_auto(tmp_path):
     cfg = load_config((extract_line("develop", tmp_path), tmp_path / "issuesmith.yaml")[1])
     assert cfg.milestone_chain.enabled is True
-    assert cfg.milestone_chain.mode == "auto"
 
 
 @pytest.mark.parametrize(
@@ -50,18 +49,13 @@ def test_extracted_develop_line_milestone_chain_enabled_auto(tmp_path):
             "remove milestone_label",
         ),
         (
-            {"milestone_chain": {"enabled": False, "mode": "auto"}},
+            {"milestone_chain": {"enabled": False}},
             ("milestone_label", "milestone_chain.enabled"),
-            "milestone_chain.mode: manual",
+            "milestone_chain.enabled: true, or remove milestone_label",
         ),
         (
             {"milestone_label": None, "milestone_chain": {"enabled": True}},
             ("milestone_chain.enabled", "milestone_label"),
-            "milestone_chain.enabled: false",
-        ),
-        (
-            {"milestone_chain": {"enabled": True, "mode": "manual"}},
-            ("milestone_chain.enabled", "milestone_chain.mode"),
             "milestone_chain.enabled: false",
         ),
     ],
@@ -80,14 +74,9 @@ def test_split_settings_load_when_chain_enabled(pytestconfig, tmp_path):
     cfg = load_with(
         pytestconfig,
         tmp_path,
-        milestone_chain={"enabled": True, "mode": "auto"},
+        milestone_chain={"enabled": True},
     )
     assert cfg.milestone_chain.enabled and cfg.milestone_label
-
-
-def test_split_settings_load_manual_mode_with_label_and_split(pytestconfig, tmp_path):
-    cfg = load_with(pytestconfig, tmp_path, milestone_chain={"mode": "manual"})
-    assert cfg.milestone_chain.mode == "manual" and not cfg.milestone_chain.enabled
 
 
 def test_split_settings_load_when_none_configured(pytestconfig, tmp_path):
@@ -101,16 +90,6 @@ def test_split_settings_load_when_none_configured(pytestconfig, tmp_path):
     cfg = load_config(tmp_path / "issuesmith.yaml")
     assert cfg.milestone_label is None
 
-
-def test_invalid_milestone_chain_mode_raises_invalid_value(pytestconfig, tmp_path):
-    error = pytest.raises(
-        ConfigError,
-        load_with,
-        pytestconfig,
-        tmp_path,
-        milestone_chain={"mode": "bogus"},
-    ).value
-    assert error.code == "INVALID_VALUE" and "milestone_chain.mode" in error.message
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), -1, -0.5])
 def test_non_finite_or_negative_timeout_raises_config_error(pytestconfig, tmp_path, value):

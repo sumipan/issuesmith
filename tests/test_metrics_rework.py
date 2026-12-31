@@ -21,7 +21,7 @@ def _config(pytestconfig: pytest.Config, tmp_path: Path, monkeypatch: pytest.Mon
         "metrics": str(tmp_path / "metrics.jsonl"),
     }
     data["metrics"] = {**(data.get("metrics") or {}), "done_step": "done"}
-    data["steps"] = {**(data.get("steps") or {}), "done": {}}
+    data["steps"] = {**(data.get("steps") or {}), "done": {"module": "x.y"}}
     state = {"data": data}
 
     def write(done_step: str | None = "done") -> None:

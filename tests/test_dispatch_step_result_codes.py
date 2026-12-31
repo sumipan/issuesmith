@@ -59,7 +59,7 @@ def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     data["steps"] = {_STEP_ID: {"module": _STEP_MODULE, "requires": []}}
     for _phase in data.get("phases", []):
         for _name in _phase.get("steps", []):
-            data["steps"].setdefault(_name, {})
+            data["steps"].setdefault(_name, {"module": "x.y"})
     tmp_config.write_text(yaml.safe_dump(data))
     pkg = tmp_path / "probe_pkg"
     pkg.mkdir()

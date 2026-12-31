@@ -73,12 +73,6 @@ def test_top_level_version_section_is_rejected(tmp_path: Path) -> None:
         ("reuse_days", 0),
         ("role", 1),
         ("role", " "),
-        ("on_proposal", 5),
-        ("on_proposal", ""),
-        ("on_proposal", "no_colon"),
-        ("on_proposal", "a:b:c"),
-        ("on_proposal", ":func"),
-        ("on_proposal", "mod:"),
     ],
 )
 def test_andon_diagnose_rejects_wrong_value_naming_key(
@@ -101,14 +95,11 @@ def test_andon_diagnose_accepts_valid_values(tmp_path: Path) -> None:
                 "handler": "hx",
                 "reuse_days": 3,
                 "role": "design",
-                "on_proposal": "pkg.mod:hook",
             }
         },
     )
     d = cfg.andon.diagnose
-    assert (d.enabled, d.step, d.handler, d.reuse_days, d.on_proposal) == (
-        True, "dx", "hx", 3, "pkg.mod:hook",
-    )
+    assert (d.enabled, d.step, d.handler, d.reuse_days) == (True, "dx", "hx", 3)
 
 
 def test_andon_diagnose_rejects_unknown_key(tmp_path: Path) -> None:
@@ -141,22 +132,10 @@ def test_steps_external_gate_id_is_accepted(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("steps", "needle"),
     [
-        ({"a": {"module": "m", "redo_on_conflict": "missing"}}, "steps.a.redo_on_conflict"),
-        ({"a": {"module": "m", "redo_on_conflict": "a"}}, "steps.a.redo_on_conflict"),
-        (
-            {"a": {"module": "m", "redo_on_conflict": "b"}, "b": {"template": "t"}},
-            "steps.a.redo_on_conflict",
-        ),
         ({"a": {"module": "m", "check_of": "missing"}}, "steps.a.check_of"),
         ({"a": {"module": "m", "check_of": "a"}}, "steps.a.check_of"),
     ],
-    ids=[
-        "redo_missing",
-        "redo_self",
-        "redo_target_without_module",
-        "check_of_missing",
-        "check_of_self",
-    ],
+    ids=["check_of_missing", "check_of_self"],
 )
 def test_steps_cross_references_are_validated(
     tmp_path: Path, steps: dict[str, Any], needle: str
@@ -168,11 +147,10 @@ def test_steps_valid_cross_references_load(tmp_path: Path) -> None:
     cfg = _load(
         tmp_path,
         steps={
-            "a": {"module": "m", "redo_on_conflict": "b", "check_of": "b"},
+            "a": {"module": "m", "check_of": "b"},
             "b": {"module": "m2"},
         },
     )
-    assert cfg.steps["a"].redo_on_conflict == "b"
     assert cfg.steps["a"].check_of == "b"
 
 
@@ -194,51 +172,48 @@ def test_repair_with_check_of_loads(tmp_path: Path) -> None:
     assert cfg.steps["a"].repair.max == 4
 
 
+_REMOVED_KEYS = [
+    ("steps.s.redo_on_conflict", {"steps": {"s": {"module": "m", "redo_on_conflict": "x"}}}),
+    ("steps.s.andon_when", {"steps": {"s": {"module": "m", "andon_when": ["scope.x"]}}}),
+    (
+        "steps.s.repair.push",
+        {"steps": {"s": {"module": "m", "check_of": "t", "repair": {"push": True}}, "t": {"module": "m"}}},
+    ),
+    ("paths.night_state", {"paths": {"night_state": "x.json"}}),
+    ("milestone_chain.mode", {"milestone_chain": {"mode": "auto"}}),
+    ("andon.diagnose.on_proposal", {"andon": {"diagnose": {"on_proposal": "a:b"}}}),
+]
+
+
 @pytest.mark.parametrize(
-    "step",
-    [
-        {"module": "m", "requires": ["scope"], "andon_when": ["lint.x"]},
-        {"module": "m", "andon_when": ["scope.x"]},
-    ],
-    ids=["prefix_not_reported_by_gates", "step_without_gates"],
+    ("key_path", "sections"), _REMOVED_KEYS, ids=[k for k, _ in _REMOVED_KEYS]
 )
-def test_steps_andon_when_prefix_must_match_a_gate(
-    tmp_path: Path, step: dict[str, Any]
+def test_removed_key_is_an_unknown_key(
+    tmp_path: Path, key_path: str, sections: dict[str, Any]
 ) -> None:
-    _rejects(tmp_path, "steps.s1.andon_when", steps={"s1": step})
+    _rejects(tmp_path, key_path, code="CONFIG_UNKNOWN_KEY", **sections)
 
 
-@pytest.mark.parametrize("rule", ["noprefix", ".name", "scope.", "scope"])
-def test_steps_andon_when_requires_prefix_dot_name(tmp_path: Path, rule: str) -> None:
-    _rejects(
-        tmp_path,
-        "steps.s1.andon_when",
-        steps={"s1": {"module": "m", "requires": ["scope"], "andon_when": [rule]}},
+def test_step_without_module_and_check_of_is_rejected(tmp_path: Path) -> None:
+    err = _rejects(
+        tmp_path, "steps.s", code="CONFIG_ERROR", steps={"s": {"requires": []}}
     )
+    assert "neither module nor check_of" in err.message
+    assert err.hint
+    assert "steps.s.module" in err.hint
 
 
-def test_steps_andon_when_matching_prefix_is_accepted(tmp_path: Path) -> None:
+def test_step_with_empty_module_and_no_check_of_is_rejected(tmp_path: Path) -> None:
+    _rejects(tmp_path, "steps.s", code="CONFIG_ERROR", steps={"s": {"module": ""}})
+
+
+def test_step_with_check_of_and_no_module_loads(tmp_path: Path) -> None:
     cfg = _load(
         tmp_path,
-        steps={"s1": {"module": "m", "requires": ["scope"], "andon_when": ["scope.x"]}},
+        steps={"s": {"check_of": "t", "requires": ["scope"]}, "t": {"module": "m"}},
     )
-    assert cfg.steps["s1"].andon_when == ("scope.x",)
-
-
-def test_steps_andon_when_with_external_gate_accepts_any_well_formed_rule(
-    tmp_path: Path,
-) -> None:
-    cfg = _load(
-        tmp_path,
-        steps={
-            "s1": {
-                "module": "m",
-                "requires": ["scope", "pkg.mod:gate"],
-                "andon_when": ["anything.goes"],
-            }
-        },
-    )
-    assert cfg.steps["s1"].andon_when == ("anything.goes",)
+    assert cfg.steps["s"].module == ""
+    assert cfg.steps["s"].check_of == "t"
 
 
 # 3. observe.workflows ------------------------------------------------------
@@ -408,7 +383,7 @@ def test_phases_duplicate_name_is_rejected(tmp_path: Path) -> None:
 def test_phases_valid_optional_fields_load(tmp_path: Path) -> None:
     cfg = _load(
         tmp_path,
-        steps={"implement": {}, "extra": {}},
+        steps={"implement": {"module": "m"}, "extra": {"module": "m"}},
         phases=[
             _phase(name="a", repos=["o/b"], steps=["implement", "extra"], then="b"),
             _phase(
@@ -562,8 +537,6 @@ _LEGACY_PAIRS = [
 
 
 def _legacy_sections(place: str, rule: str) -> tuple[str, dict[str, Any]]:
-    if place == "andon_when":
-        return "steps.s1.andon_when", {"steps": {"s1": {"module": "m", "andon_when": [rule]}}}
     if place == "cause_targets":
         return "metrics.cause_targets", {"metrics": {"cause_targets": {rule: "t"}}}
     return (
@@ -572,7 +545,7 @@ def _legacy_sections(place: str, rule: str) -> tuple[str, dict[str, Any]]:
     )
 
 
-_PLACES = ["andon_when", "cause_targets", "auto_answer"]
+_PLACES = ["cause_targets", "auto_answer"]
 
 
 @pytest.mark.parametrize("place", _PLACES)
@@ -598,7 +571,7 @@ def test_new_rule_ids_load_unchanged_without_warning(tmp_path: Path) -> None:
         warnings.simplefilter("error")
         cfg = _load(
             tmp_path,
-            steps={"s1": {"module": "m", "requires": ["scope"], "andon_when": ["scope.x"]}},
+            steps={"s1": {"module": "m", "requires": ["pr_scope"]}},
             metrics={"cause_targets": {"step_verify.x": "t"}},
             andon={
                 "auto_answer": [
@@ -606,7 +579,7 @@ def test_new_rule_ids_load_unchanged_without_warning(tmp_path: Path) -> None:
                 ]
             },
         )
-    assert cfg.steps["s1"].andon_when == ("scope.x",)
+    assert cfg.steps["s1"].requires == ("pr_scope",)
     assert cfg.metrics.cause_targets == {"step_verify.x": "t"}
     assert cfg.andon.auto_answer[0].match == {"rule_id": "ac_format.x"}
 
@@ -641,7 +614,7 @@ _STEP_REVIEW = {
 
 
 def _step(**over: Any) -> dict[str, Any]:
-    return {"implement": over}
+    return {"implement": {"module": "m", **over}}
 
 
 _STRING_CASES = [
@@ -673,7 +646,6 @@ _STRING_CASES = [
     ("requires", "steps.implement.requires[0]", {"steps": _step(requires=[3])}, "a gate id"),
     ("recheck", "steps.implement.recheck[0]", {"steps": _step(recheck=[{"a": 1}])}, "a gate id"),
     ("accepts", "steps.implement.accepts[0]", {"steps": _step(accepts=[3])}, "a gate id"),
-    ("andon", "steps.implement.andon_when[0]", {"steps": _step(andon_when=[3])}, "a rule id"),
     ("verify", "steps.implement.verify", {"steps": _step(verify=3)}, "design_doc"),
     ("rev-role", "steps.implement.review.role", {"steps": _step(review={**_STEP_REVIEW, "role": 3})}, "a role name"),
     ("rev-tpl", "steps.implement.review.template", {"steps": _step(review={**_STEP_REVIEW, "template": 3})}, "a template name"),
@@ -710,7 +682,7 @@ def test_null_and_missing_string_keys_keep_old_result(tmp_path: Path) -> None:
         paths={"metrics": None},
         terminal_labels=None,
         metrics={"done_step": None},
-        steps={"implement": {"module": None, "template": None}},
+        steps={"implement": {"module": None, "check_of": "other", "template": None}, "other": {"module": "m"}},
         phases=[_phase(repos=[None, ""], steps=[None, "implement", ""])],
     )
     assert cfg.label_namespace == "issuesmith"
@@ -727,7 +699,7 @@ def test_done_step_unknown_with_close_match(tmp_path: Path) -> None:
         tmp_path,
         "metrics.done_step references unknown step 'mrege'",
         code="CONFIG_ERROR",
-        steps={"merge": {}},
+        steps={"merge": {"module": "m"}},
         metrics={"done_step": "mrege"},
     )
     assert "merge" in (err.hint or "")
@@ -737,7 +709,7 @@ def test_done_step_unknown_without_close_match_lists_steps(tmp_path: Path) -> No
     err = _rejects(
         tmp_path,
         "metrics.done_step references unknown step 'zzzzzz'",
-        steps={"merge": {}},
+        steps={"merge": {"module": "m"}},
         metrics={"done_step": "zzzzzz"},
     )
     assert "known steps:" in (err.hint or "")

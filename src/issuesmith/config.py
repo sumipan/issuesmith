@@ -213,14 +213,12 @@ _PHASE_KEYS = frozenset({
 REPAIR_STEP_ID: str = "repair"
 _STEP_CONFIG_KEYS = frozenset({
     "accepts",
-    "andon_when",
     "check_of",
     "conflict",
     "input_kind",
     "module",
     "recheck",
     "recover_template",
-    "redo_on_conflict",
     "repair",
     "requires",
     "review",
@@ -233,9 +231,7 @@ _MILESTONE_CHAIN_KEYS = frozenset({
     "auto_develop",
     "child_priority",
     "enabled",
-    "mode",
 })
-_MILESTONE_CHAIN_MODES = frozenset({"auto", "manual"})
 _MILESTONE_CHILD_PRIORITIES = frozenset({"high", "low", "normal"})
 _OBSERVE_KEYS = frozenset({
     "forge_max_consecutive_errors",
@@ -251,7 +247,7 @@ _SCOPE_SIZE_KEYS = frozenset({"max_concerns", "max_files"})
 _ANDON_KEYS = frozenset({"agent_answer", "auto_answer", "diagnose", "on_raise"})
 _ANDON_AGENT_ANSWER_KEYS = frozenset({"after_issue_edit"})
 _API_BRAKE_KEYS = frozenset({"enabled", "min_remaining"})
-_REPAIR_KEYS = frozenset({"max", "push"})
+_REPAIR_KEYS = frozenset({"max"})
 _REVIEW_KEYS = frozenset({
     "failure_status",
     "optional_variables",
@@ -294,7 +290,6 @@ _DEFAULT_REL_PATHS: dict[str, str] = {
     "queue_state": "logs/issuesmith-queue-state.json",
     "queue_lock": "logs/issuesmith-queue.lock",
     "seed": "configs/night-queue.yaml",
-    "night_state": "logs/night-queue-state.json",
     "exec_jsonl": "jobs/exec.jsonl",
     "done_dir": "jobs/done",
     "quota_state": "jobs/quota-gate.json",
@@ -350,7 +345,6 @@ class PathsConfig:
     queue_state: Path
     queue_lock: Path
     seed: Path
-    night_state: Path
     exec_jsonl: Path
     done_dir: Path
     quota_state: Path
@@ -370,7 +364,7 @@ _MAIN_HEALTH_KEYS = frozenset({
 })
 _OBSERVE_WORKFLOW_KEYS = frozenset({"label_namespace", "name"})
 _ANDON_DIAGNOSE_KEYS = frozenset({
-    "enabled", "handler", "on_proposal", "reuse_days", "role", "step",
+    "enabled", "handler", "reuse_days", "role", "step",
 })
 _AUTO_ANSWER_RULE_KEYS = frozenset({
     "action", "match", "max_files", "max_per_issue", "name",
@@ -393,7 +387,6 @@ class AndonDiagnoseConfig:
     handler: str = "diagnose"
     reuse_days: int = 7
     role: str = "design"
-    on_proposal: str | None = None
 
 
 @dataclass(frozen=True)
@@ -430,7 +423,6 @@ class ConcurrencyConfig:
 @dataclass(frozen=True)
 class MilestoneChainConfig:
     enabled: bool = False
-    mode: str = "auto"
     child_priority: str = "normal"
     auto_develop: bool = True
 
@@ -455,7 +447,6 @@ class PhaseConfig:
 @dataclass(frozen=True)
 class RepairConfig:
     max: int = 3
-    push: bool = False
 
 
 @dataclass(frozen=True)
@@ -482,10 +473,8 @@ class StepConfig:
     requires_declared: bool = False
     recheck: tuple[str, ...] = ()
     accepts: tuple[str, ...] = ()
-    andon_when: tuple[str, ...] = ()
     check_of: str | None = None
     conflict: Literal["reject"] | None = None
-    redo_on_conflict: str | None = None
     repair: RepairConfig = field(default_factory=RepairConfig)
     review: ReviewConfig | None = None
     tier: TierConfig | None = None
@@ -1105,16 +1094,8 @@ def _build_milestone_chain(raw: Mapping[str, Any] | None) -> MilestoneChainConfi
             code="INVALID_VALUE",
             hint="Allowed: high, low, normal",
         )
-    mode = str(raw.get("mode", "auto"))
-    if mode not in _MILESTONE_CHAIN_MODES:
-        raise ConfigError(
-            f"milestone_chain.mode must be one of {sorted(_MILESTONE_CHAIN_MODES)}, got {mode!r}",
-            code="INVALID_VALUE",
-            hint="Allowed: auto, manual",
-        )
     return MilestoneChainConfig(
         enabled=_as_bool(raw.get("enabled", False), "milestone_chain.enabled"),
-        mode=mode,
         child_priority=child_priority,
         auto_develop=_as_bool(raw.get("auto_develop", True), "milestone_chain.auto_develop"),
     )
@@ -1136,25 +1117,17 @@ def _validate_split_settings(cfg: IssuesmithConfig) -> None:
             f"milestone_label {label!r} is set but no phase lists it in preconditions (split phase)",
             hint=f"add {label!r} to the split phase preconditions, or remove milestone_label",
         )
-    if label and has_split and not chain.enabled and chain.mode == "auto":
+    if label and has_split and not chain.enabled:
         assert split_ph is not None
         raise ConfigError(
             f"milestone_label {label!r} and split phase {split_ph.name!r} are set but"
             " milestone_chain.enabled is false, so nothing starts the split",
-            hint=(
-                "set milestone_chain.enabled: true, set milestone_chain.mode: manual,"
-                " or remove milestone_label"
-            ),
+            hint="set milestone_chain.enabled: true, or remove milestone_label",
         )
     if chain.enabled and not label:
         raise ConfigError(
             "milestone_chain.enabled is true but milestone_label is not set",
             hint="set milestone_label and a split phase, or set milestone_chain.enabled: false",
-        )
-    if chain.enabled and chain.mode == "manual":
-        raise ConfigError(
-            "milestone_chain.enabled is true but milestone_chain.mode is manual",
-            hint="remove milestone_chain.mode, or set milestone_chain.enabled: false",
         )
 
 
@@ -1436,7 +1409,6 @@ def _build_repair(raw: Any, step_id: str) -> RepairConfig:
         raise ConfigError(f"steps.{step_id}.repair must be a mapping")
     _reject_unknown_keys(raw, _REPAIR_KEYS, f"steps.{step_id}.repair")
     max_val = defaults.max
-    push_val = defaults.push
     if "max" in raw:
         max_raw = raw["max"]
         if isinstance(max_raw, bool) or not isinstance(max_raw, int):
@@ -1444,12 +1416,7 @@ def _build_repair(raw: Any, step_id: str) -> RepairConfig:
         if max_raw < 0:
             raise ConfigError(f"steps.{step_id}.repair.max must be >= 0")
         max_val = max_raw
-    if "push" in raw:
-        push_raw = raw["push"]
-        if not isinstance(push_raw, bool):
-            raise ConfigError(f"steps.{step_id}.repair.push must be a bool")
-        push_val = push_raw
-    return RepairConfig(max=max_val, push=push_val)
+    return RepairConfig(max=max_val)
 
 
 def _build_review(raw: Any, step_id: str) -> ReviewConfig | None:
@@ -1537,59 +1504,6 @@ def _validate_step_gate_list(
         _validate_step_gate_ref(gate_id, f"steps.{step_id}.{field}")
 
 
-def _merged_rule_prefixes_for_step(
-    requires: tuple[str, ...],
-    recheck: tuple[str, ...],
-    accepts: tuple[str, ...],
-) -> frozenset[str]:
-    prefixes: set[str] = set()
-    for gate_id in (*requires, *recheck, *accepts):
-        if ":" in gate_id:
-            continue
-        gate_prefixes = BUILTIN_GATE_RULE_PREFIXES.get(gate_id)
-        if gate_prefixes is not None:
-            prefixes.update(gate_prefixes)
-    return frozenset(prefixes)
-
-
-def _validate_andon_when(
-    step_id: str,
-    andon_when: tuple[str, ...],
-    requires: tuple[str, ...],
-    recheck: tuple[str, ...],
-    accepts: tuple[str, ...],
-) -> None:
-    if not andon_when:
-        return
-    all_gates = (*requires, *recheck, *accepts)
-    has_external = any(":" in gate_id for gate_id in all_gates)
-    allowed = _merged_rule_prefixes_for_step(requires, recheck, accepts)
-
-    for rule_id in andon_when:
-        dot = rule_id.find(".")
-        if dot <= 0 or dot == len(rule_id) - 1:
-            raise ConfigError(
-                f"steps.{step_id}.andon_when: invalid rule id {rule_id!r}",
-                hint="rule ids must be PREFIX.name with non-empty prefix and name",
-            )
-        if has_external:
-            continue
-        prefix = rule_id[:dot]
-        if not all_gates:
-            raise ConfigError(
-                f"steps.{step_id}.andon_when: rule id {rule_id!r} does not match"
-                " any gate on this step",
-                hint="rule id prefixes this step can report: (none, the step declares no gates)",
-            )
-        if prefix not in allowed:
-            sorted_allowed = ", ".join(sorted(allowed))
-            raise ConfigError(
-                f"steps.{step_id}.andon_when: rule id {rule_id!r} does not match"
-                " any gate on this step",
-                hint=f"rule id prefixes this step can report: {sorted_allowed}",
-            )
-
-
 def _build_step_verify(raw: Any, step_id: str) -> Literal["design_doc"] | None:
     if raw is None:
         return None
@@ -1614,7 +1528,6 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
             )
         _reject_unknown_keys(conf, _STEP_CONFIG_KEYS, f"steps.{step_id}")
         module_raw = conf.get("module")
-        # module is optional: absent/empty means LLM-only step (run via engine run-guarded)
         module = (
             _as_str(module_raw, f"steps.{step_id}.module", expected="a module path").strip()
             if module_raw is not None and module_raw != ""
@@ -1628,7 +1541,7 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
         )
 
         # requires / input_kind are optional (backward compat). Builtin gate ids, external
-        # refs (shape only), and andon_when prefixes are validated here without importing
+        # refs (shape only) are validated here without importing
         # ``issuesmith.gates``. Registry resolution and input_kind pairing stay in
         # ``issuesmith.gates.validate_step_requires`` (doctor / dispatch / config show).
         requires: tuple[str, ...] = ()
@@ -1672,25 +1585,9 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
                 _as_str(x, f"steps.{step_id}.accepts[{j}]", expected="a gate id")
                 for j, x in enumerate(accepts_raw)
             )
-        andon_when: tuple[str, ...] = ()
-        if "andon_when" in conf:
-            andon_raw = conf["andon_when"]
-            if not isinstance(andon_raw, list):
-                raise ConfigError(f"steps.{step_id}.andon_when must be a list")
-            andon_when = tuple(
-                _reject_legacy_rule_id(
-                    _as_str(x, f"steps.{step_id}.andon_when[{j}]", expected="a rule id"),
-                    field=f"steps.{step_id}.andon_when",
-                )
-                for j, x in enumerate(andon_raw)
-            )
-
         _validate_step_gate_list(requires, str(step_id), "requires")
         _validate_step_gate_list(recheck, str(step_id), "recheck")
         _validate_step_gate_list(accepts, str(step_id), "accepts")
-        _validate_andon_when(
-            str(step_id), andon_when, requires, recheck, accepts
-        )
 
         repair = _build_repair(conf.get("repair"), str(step_id))
         review = _build_review(conf.get("review"), str(step_id))
@@ -1715,20 +1612,6 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
                 )
             recover_template = str(recover_raw)
 
-        redo_on_conflict: str | None = None
-        if "redo_on_conflict" in conf:
-            redo_raw = conf["redo_on_conflict"]
-            if not isinstance(redo_raw, str):
-                raise ConfigError(
-                    f"steps.{step_id}.redo_on_conflict must be a non-empty string"
-                )
-            redo_stripped = redo_raw.strip()
-            if not redo_stripped:
-                raise ConfigError(
-                    f"steps.{step_id}.redo_on_conflict must be a non-empty string"
-                )
-            redo_on_conflict = redo_stripped
-
         check_of: str | None = None
         if "check_of" in conf:
             check_raw = conf["check_of"]
@@ -1742,6 +1625,12 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
                     f"steps.{step_id}.check_of must be a non-empty string"
                 )
             check_of = check_stripped
+
+        if not module and check_of is None:
+            raise ConfigError(
+                f"steps.{step_id} has neither module nor check_of",
+                hint=f"set steps.{step_id}.module to a Python module with run(ctx, step)",
+            )
 
         if "repair" in conf and check_of is None:
             raise ConfigError(
@@ -1762,11 +1651,6 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
                 )
             conflict = "reject"
 
-        if redo_on_conflict and conflict is not None:
-            raise ConfigError(
-                f"steps.{step_id} must not set both redo_on_conflict and conflict"
-            )
-
         steps[str(step_id)] = StepConfig(
             module=module,
             template=template,
@@ -1775,40 +1659,16 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
             requires_declared=requires_declared,
             recheck=recheck,
             accepts=accepts,
-            andon_when=andon_when,
             check_of=check_of,
             conflict=conflict,
-            redo_on_conflict=redo_on_conflict,
             repair=repair,
             review=review,
             tier=tier,
             verify=verify,
             recover_template=recover_template,
         )
-    _validate_redo_on_conflict_refs(steps)
     _validate_check_of_refs(steps)
     return steps
-
-
-def _validate_redo_on_conflict_refs(steps: dict[str, StepConfig]) -> None:
-    for step_id, conf in steps.items():
-        target = conf.redo_on_conflict
-        if target is None:
-            continue
-        if target == step_id:
-            raise ConfigError(
-                f"steps.{step_id}.redo_on_conflict must not reference itself ({target!r})"
-            )
-        target_conf = steps.get(target)
-        if target_conf is None:
-            raise ConfigError(
-                f"steps.{step_id}.redo_on_conflict references unknown step {target!r}"
-            )
-        if not target_conf.module:
-            raise ConfigError(
-                f"steps.{step_id}.redo_on_conflict references step {target!r} "
-                f"with no module"
-            )
 
 
 def _validate_check_of_refs(steps: dict[str, StepConfig]) -> None:
@@ -2179,31 +2039,12 @@ def _build_andon_diagnose(raw: Any) -> AndonDiagnoseConfig:
     role = role_raw.strip()
     if not role:
         raise ConfigError("andon.diagnose.role must be a non-empty string")
-    on_proposal: str | None
-    if "on_proposal" not in raw:
-        on_proposal = defaults.on_proposal
-    elif raw["on_proposal"] is None:
-        on_proposal = None
-    else:
-        hook_raw = raw["on_proposal"]
-        if not isinstance(hook_raw, str):
-            raise ConfigError("andon.diagnose.on_proposal must be module:function or null")
-        hook = hook_raw.strip()
-        if not hook:
-            raise ConfigError("andon.diagnose.on_proposal must be module:function or null")
-        if ":" not in hook or hook.count(":") != 1:
-            raise ConfigError("andon.diagnose.on_proposal must be module:function or null")
-        mod, fn = hook.split(":", 1)
-        if not mod.strip() or not fn.strip():
-            raise ConfigError("andon.diagnose.on_proposal must be module:function or null")
-        on_proposal = hook
     return AndonDiagnoseConfig(
         enabled=enabled,
         step=step,
         handler=handler,
         reuse_days=reuse_raw,
         role=role,
-        on_proposal=on_proposal,
     )
 
 

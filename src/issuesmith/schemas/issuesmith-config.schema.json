@@ -66,13 +66,6 @@
             "role": {
               "type": "string",
               "default": "design"
-            },
-            "on_proposal": {
-              "type": [
-                "string",
-                "null"
-              ],
-              "default": null
             }
           }
         },
@@ -249,13 +242,6 @@
         },
         "enabled": {
           "description": "issuesmith.yaml key 'enabled'."
-        },
-        "mode": {
-          "type": "string",
-          "enum": [
-            "auto",
-            "manual"
-          ]
         }
       }
     },
@@ -362,9 +348,6 @@
           "type": "string"
         },
         "metrics": {
-          "type": "string"
-        },
-        "night_state": {
           "type": "string"
         },
         "queue": {
@@ -492,9 +475,6 @@
           "accepts": {
             "description": "issuesmith.yaml key 'accepts'."
           },
-          "andon_when": {
-            "description": "issuesmith.yaml key 'andon_when'."
-          },
           "check_of": {
             "description": "issuesmith.yaml key 'check_of'."
           },
@@ -511,18 +491,12 @@
           "recheck": {
             "description": "issuesmith.yaml key 'recheck'."
           },
-          "redo_on_conflict": {
-            "description": "issuesmith.yaml key 'redo_on_conflict'."
-          },
           "repair": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
               "max": {
                 "description": "issuesmith.yaml key 'max'."
-              },
-              "push": {
-                "description": "issuesmith.yaml key 'push'."
               }
             }
           },

@@ -93,7 +93,7 @@ def _make_repo(root: Path) -> Path:
 @pytest.fixture
 def forge(tmp_path: Path, tmp_config: Path, monkeypatch: pytest.MonkeyPatch, local_forge_root) -> LocalForge:
     data = yaml.safe_load(tmp_config.read_text())
-    data["milestone_chain"] = {"enabled": True, "mode": "auto", "auto_develop": True}
+    data["milestone_chain"] = {"enabled": True, "auto_develop": True}
     tmp_config.write_text(yaml.safe_dump(data))
     monkeypatch.setenv(env_mod.CONFIG, str(tmp_config))
     config_mod.reset_config_cache()

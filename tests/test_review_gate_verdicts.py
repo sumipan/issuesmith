@@ -89,7 +89,7 @@ def env(tmp_path, tmp_config, monkeypatch, use_local_forge):
     }
     for _phase in data.get("phases", []):
         for _name in _phase.get("steps", []):
-            data["steps"].setdefault(_name, {})
+            data["steps"].setdefault(_name, {"module": "x.y"})
     tmp_config.write_text(yaml.safe_dump(data))
     (root / "tpl").mkdir()
     (root / "tpl" / "review.md").write_text("review the change\n")
