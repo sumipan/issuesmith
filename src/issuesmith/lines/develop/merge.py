@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import re
 import subprocess
 import sys
@@ -48,7 +47,6 @@ _CHECK_GRACE_ATTEMPTS = 3
 _PASSING_CHECK_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 _ACTIONS_RUN_ID_RE = re.compile(r"/actions/runs/(\d+)")
 _BASE_CHANGED_MAX = 3
-_REDO_MAX = 2
 _REDOABLE_RULE_IDS = frozenset({"merge.rebase_conflict", "merge.push_rejected"})
 _PUSH_REJECT_MARKERS = ("non-fast-forward", "fetch first", "rejected")
 _AUTO_FIX_COMMIT_MESSAGE = "Apply gate auto-fixes"
@@ -412,10 +410,7 @@ def _wait_pr_checks(
                             andon=Andon(
                                 kind="blocked",
                                 rule_id="merge.pr_checks_timeout",
-                                summary=(
-                                    f"PR #{pr} checks not completed after {max_wait_seconds}s: "
-                                    f"{names_pending}"
-                                ),
+                                summary=(f"PR #{pr} checks not completed after {max_wait_seconds}s: {names_pending}"),
                             ),
                         ),
                         polls_left,
@@ -456,10 +451,7 @@ def _wait_pr_checks(
                         andon=Andon(
                             kind="blocked",
                             rule_id="merge.pr_checks_timeout",
-                            summary=(
-                                f"PR #{pr} checks not completed after {max_wait_seconds}s: "
-                                f"{names_pending}"
-                            ),
+                            summary=(f"PR #{pr} checks not completed after {max_wait_seconds}s: {names_pending}"),
                         ),
                     ),
                     polls_left,
@@ -559,9 +551,7 @@ def _merge_via_pr(
                         andon=Andon(
                             kind="blocked",
                             rule_id="merge.required_check_pending",
-                            summary=(
-                                f"PR #{pr} required status check not satisfied: {exc}"
-                            ),
+                            summary=(f"PR #{pr} required status check not satisfied: {exc}"),
                         ),
                     )
                 polls_left -= 1
@@ -722,62 +712,6 @@ def _prepare_redo(worktree: Path, base: str) -> str | None:
     return None
 
 
-def _invoke_redo_step(ctx: StepContext, step: StepConfig) -> StepResult:
-    redo_id = step.redo_on_conflict
-    if not redo_id:
-        return StepResult(
-            status="andon",
-            andon=Andon(
-                kind="broken",
-                rule_id="merge.redo_failed",
-                summary="redo_on_conflict is not configured",
-            ),
-        )
-    steps = get_config().steps
-    redo_step = steps.get(redo_id)
-    if redo_step is None or not redo_step.module:
-        return StepResult(
-            status="andon",
-            andon=Andon(
-                kind="broken",
-                rule_id="merge.redo_failed",
-                summary=f"redo step {redo_id!r} is not configured",
-            ),
-        )
-    try:
-        mod = importlib.import_module(redo_step.module)
-        run_fn = getattr(mod, "run", None)
-        if not callable(run_fn):
-            return StepResult(
-                status="andon",
-                andon=Andon(
-                    kind="broken",
-                    rule_id="merge.redo_failed",
-                    summary=f"redo step {redo_id!r} has no run()",
-                ),
-            )
-        result = run_fn(ctx, redo_step)
-    except Exception as exc:  # noqa: BLE001
-        return StepResult(
-            status="andon",
-            andon=Andon(
-                kind="broken",
-                rule_id="merge.redo_failed",
-                summary=str(exc),
-            ),
-        )
-    if not isinstance(result, StepResult):
-        return StepResult(
-            status="andon",
-            andon=Andon(
-                kind="broken",
-                rule_id="merge.redo_failed",
-                summary="redo step returned non-StepResult",
-            ),
-        )
-    return result
-
-
 def _is_redoable_conflict(result: StepResult) -> bool:
     if result.status != "andon" or result.andon is None:
         return False
@@ -788,24 +722,6 @@ def _is_redoable_conflict(result: StepResult) -> bool:
         return True
     summary = result.andon.summary.lower()
     return "not mergeable" in summary
-
-
-def _append_redo_exhausted(result: StepResult) -> StepResult:
-    andon = result.andon
-    assert andon is not None
-    extra = "redo attempts=2"
-    summary = andon.summary
-    if extra not in summary:
-        summary = f"{summary}; {extra}"
-    return StepResult(
-        status="andon",
-        andon=Andon(
-            kind=andon.kind,
-            rule_id=andon.rule_id,
-            summary=summary,
-            options=list(andon.options),
-        ),
-    )
 
 
 def _push_branch_with_lease(worktree: Path, branch: str, remote_sha: str) -> str | None:
@@ -1026,9 +942,7 @@ def _merge_pr_path(
                 andon=Andon(
                     kind="blocked",
                     rule_id="merge.push_rejected",
-                    summary=(
-                        f"push of {branch} after rebase onto origin/{base} was rejected: {exc.detail}"
-                    ),
+                    summary=(f"push of {branch} after rebase onto origin/{base} was rejected: {exc.detail}"),
                 ),
             )
         except RuntimeError as exc:
@@ -1204,7 +1118,6 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
     match_title = not repos_differ
     base = ctx.base_branch.strip() or "main"
 
-    redo_count = 0
     branch_lease_sha: str | None = None
     from issuesmith.engine import read_redo_env, read_redo_section
 
@@ -1214,109 +1127,68 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
         if prev_section and prev_section.get("lease"):
             branch_lease_sha = str(prev_section["lease"])
 
-    while True:
-        autofix_err = _commit_gate_autofixes(worktree)
-        if autofix_err:
-            return StepResult(
-                status="andon",
-                andon=Andon(
-                    kind="broken",
-                    rule_id="merge.autofix_commit_failed",
-                    summary=f"merge: could not commit gate auto-fixes: {autofix_err}",
-                ),
-            )
+    autofix_err = _commit_gate_autofixes(worktree)
+    if autofix_err:
+        return StepResult(
+            status="andon",
+            andon=Andon(
+                kind="broken",
+                rule_id="merge.autofix_commit_failed",
+                summary=f"merge: could not commit gate auto-fixes: {autofix_err}",
+            ),
+        )
 
-        ahead = _commits_ahead(worktree, base)
-        if ahead is None:
-            return StepResult(
-                status="andon",
-                andon=Andon(
-                    kind="broken",
-                    rule_id="merge.count_commits_failed",
-                    summary="merge: could not count commits ahead of base",
-                ),
-            )
-        if ahead == 0:
-            return _complete_no_diff_merge(
-                ctx,
-                worktree,
-                issue_client=issue_client,
-                issue=issue,
-                issue_repo=issue_repo,
-                cross=cross,
-            )
+    ahead = _commits_ahead(worktree, base)
+    if ahead is None:
+        return StepResult(
+            status="andon",
+            andon=Andon(
+                kind="broken",
+                rule_id="merge.count_commits_failed",
+                summary="merge: could not count commits ahead of base",
+            ),
+        )
+    if ahead == 0:
+        return _complete_no_diff_merge(
+            ctx,
+            worktree,
+            issue_client=issue_client,
+            issue=issue,
+            issue_repo=issue_repo,
+            cross=cross,
+        )
 
-        if use_no_pr:
-            result = _merge_without_pr_flow(
-                ctx,
-                worktree,
-                issue_repo=issue_repo,
-                issue_client=issue_client,
-                issue=issue,
-                cross=cross,
-            )
-        else:
-            lease = branch_lease_sha
-            result = _merge_pr_path(
-                ctx,
-                worktree,
-                issue_repo=issue_repo,
-                issue_client=issue_client,
-                issue=issue,
-                cross=cross,
-                pr_repo=pr_repo,
-                branch=branch,
-                match_title=match_title,
-                use_lease=lease,
-            )
+    if use_no_pr:
+        result = _merge_without_pr_flow(
+            ctx,
+            worktree,
+            issue_repo=issue_repo,
+            issue_client=issue_client,
+            issue=issue,
+            cross=cross,
+        )
+    else:
+        lease = branch_lease_sha
+        result = _merge_pr_path(
+            ctx,
+            worktree,
+            issue_repo=issue_repo,
+            issue_client=issue_client,
+            issue=issue,
+            cross=cross,
+            pr_repo=pr_repo,
+            branch=branch,
+            match_title=match_title,
+            use_lease=lease,
+        )
 
-        if result.status == "done":
-            return result
-        if step.conflict == "reject" and _is_redoable_conflict(result):
-            redo_lease: str | None = None
-            if not use_no_pr:
-                redo_lease = _remote_branch_sha(worktree, branch)
-                if redo_lease is None:
-                    return StepResult(
-                        status="andon",
-                        andon=Andon(
-                            kind="broken",
-                            rule_id="merge.redo_failed",
-                            summary=f"could not fetch origin/{branch} before redo",
-                        ),
-                    )
-            prep_err = _prepare_redo(worktree, base)
-            if prep_err:
-                return StepResult(
-                    status="andon",
-                    andon=Andon(
-                        kind="broken",
-                        rule_id="merge.redo_failed",
-                        summary=prep_err,
-                    ),
-                )
-            from issuesmith.engine import write_redo_section, write_reply_block
-
-            merge_step = env_vars.caller_step() or "merge"
-            write_redo_section(
-                sys.stdout,
-                {
-                    "step": merge_step,
-                    "violations": [],
-                    "no_progress": 0,
-                    "lease": redo_lease,
-                },
-            )
-            write_reply_block(outcome="rejected", reason="merge conflict")
-            return StepResult(status="done", markers=[])
-        if not step.redo_on_conflict or not _is_redoable_conflict(result):
-            return result
-        if redo_count >= _REDO_MAX:
-            return _append_redo_exhausted(result)
-
+    if result.status == "done":
+        return result
+    if step.conflict == "reject" and _is_redoable_conflict(result):
+        redo_lease: str | None = None
         if not use_no_pr:
-            branch_lease_sha = _remote_branch_sha(worktree, branch)
-            if branch_lease_sha is None:
+            redo_lease = _remote_branch_sha(worktree, branch)
+            if redo_lease is None:
                 return StepResult(
                     status="andon",
                     andon=Andon(
@@ -1325,7 +1197,6 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                         summary=f"could not fetch origin/{branch} before redo",
                     ),
                 )
-
         prep_err = _prepare_redo(worktree, base)
         if prep_err:
             return StepResult(
@@ -1336,7 +1207,18 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                     summary=prep_err,
                 ),
             )
-        redo_result = _invoke_redo_step(ctx, step)
-        if redo_result.status != "done":
-            return redo_result
-        redo_count += 1
+        from issuesmith.engine import write_redo_section, write_reply_block
+
+        merge_step = env_vars.caller_step() or "merge"
+        write_redo_section(
+            sys.stdout,
+            {
+                "step": merge_step,
+                "violations": [],
+                "no_progress": 0,
+                "lease": redo_lease,
+            },
+        )
+        write_reply_block(outcome="rejected", reason="merge conflict")
+        return StepResult(status="done", markers=[])
+    return result

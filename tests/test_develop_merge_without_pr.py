@@ -1,8 +1,7 @@
-"""Tests for the no-PR merge path of ``lines.develop.merge.run``: push races and redo.
+"""Tests for the no-PR merge path of ``lines.develop.merge.run``: push races and conflicts.
 
 Same real-git setup as ``test_develop_merge_checks_wait`` (bare origin, clone as
-worktree, plain directory as ``LocalForge`` root, redo steps written as real modules in
-``tmp_path``), plus ``target_remotes`` in the config so the merge goes without a PR. A
+worktree, plain directory as ``LocalForge`` root), plus ``target_remotes`` in the config so the merge goes without a PR. A
 ``pre-receive`` hook in the origin rejects pushes to ``main`` and counts them in a file
 under ``tmp_path``.
 
@@ -27,7 +26,6 @@ from test_develop_merge_checks_wait import (
     commit_file,
     edit_config,
     git,
-    ran,
 )
 from test_develop_merge_checks_wait import Setup as PrSetup
 
@@ -89,97 +87,6 @@ def test_push_rejected_on_every_attempt_stops_after_three_pushes(setup):
     assert setup.origin_ref("main") == before
 
 
-# -- redo on conflict (behavior 7) ------------------------------------------------------
-
-
-def test_redo_step_resolves_rebase_conflict(setup):
-    setup.move_base("feature.txt", "other\n")
-    count = setup.add_redo_step("redo_resolves", '    commit(ctx, "redo.txt", "redo\\n")')
-
-    result = setup.run(redo_on_conflict="fixup")
-
-    assert result.status == "done"
-    assert "MERGE_DONE" in result.markers
-    assert ran(count) == 1
-    assert git(setup.origin, "show", "main:redo.txt") == "redo"
-    assert git(setup.origin, "show", "main:feature.txt") == "other"
-
-
-def test_redo_attempts_used_up_say_so(setup):
-    setup.move_base("feature.txt", "other\n")
-    before = setup.origin_ref("main")
-    # every redo brings back the original commit, which conflicts with the moved base
-    count = setup.add_redo_step(
-        "redo_same_conflict",
-        f'    git(Path(ctx.worktree_path), "reset", "--hard", "{setup.feature_sha}")',
-    )
-
-    result = setup.run(redo_on_conflict="fixup")
-
-    assert result.status == "andon"
-    assert result.andon.rule_id == "merge.rebase_conflict"
-    assert "redo attempts=2" in result.andon.summary
-    assert ran(count) == 2
-    assert setup.origin_ref("main") == before
-
-
-def test_redo_module_without_run_fails(setup):
-    setup.move_base("feature.txt", "other\n")
-    count = setup.add_redo_step("redo_no_run", source="VALUE = 1\n")
-
-    result = setup.run(redo_on_conflict="fixup")
-
-    assert result.andon.rule_id == "merge.redo_failed"
-    assert "no run()" in result.andon.summary
-    assert ran(count) == 0
-
-
-def test_redo_step_that_raises_fails(setup):
-    setup.move_base("feature.txt", "other\n")
-    count = setup.add_redo_step("redo_raises", '    raise RuntimeError("redo boom")')
-
-    result = setup.run(redo_on_conflict="fixup")
-
-    assert result.andon.rule_id == "merge.redo_failed"
-    assert "redo boom" in result.andon.summary
-    assert ran(count) == 1
-
-
-def test_redo_step_andon_is_the_result(setup):
-    setup.move_base("feature.txt", "other\n")
-    body = (
-        '    return StepResult(status="andon", andon=Andon('
-        'kind="decision", rule_id="redo.custom", summary="needs a human"))'
-    )
-    count = setup.add_redo_step("redo_andon", body)
-
-    result = setup.run(redo_on_conflict="fixup")
-
-    assert result.andon.rule_id == "redo.custom"
-    assert result.andon.summary == "needs a human"
-    assert ran(count) == 1
-
-
-def test_redo_step_returning_something_else_fails(setup):
-    setup.move_base("feature.txt", "other\n")
-    count = setup.add_redo_step("redo_wrong_type", "    return 42")
-
-    result = setup.run(redo_on_conflict="fixup")
-
-    assert result.andon.rule_id == "merge.redo_failed"
-    assert "non-StepResult" in result.andon.summary
-    assert ran(count) == 1
-
-
-def test_redo_target_that_is_not_configured_fails(setup):
-    setup.move_base("feature.txt", "other\n")
-
-    result = setup.run(redo_on_conflict="ghost")
-
-    assert result.andon.rule_id == "merge.redo_failed"
-    assert "ghost" in result.andon.summary
-
-
 # -- failures around the merge ----------------------------------------------------------
 
 
@@ -193,8 +100,7 @@ def test_push_failure_other_than_a_lost_race_raises_andon(setup):
     git(setup.worktree, "config", "remote.origin.pushurl", str(setup.gone))
     before = setup.origin_ref("main")
 
-    # not a conflict, so a configured redo step is not used either
-    result = setup.run(redo_on_conflict="fixup")
+    result = setup.run()
 
     assert result.andon.rule_id == "merge.direct_merge_failed"
     assert setup.origin_ref("main") == before

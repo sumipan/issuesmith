@@ -20,7 +20,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -35,37 +34,6 @@ from issuesmith.verbs.finalize import read_result
 
 REPO = "example/reference-host"
 BRANCH = "feat/issue-1-abc"
-
-REDO_TEMPLATE = """\
-import subprocess
-from pathlib import Path
-
-from issuesmith.contract import Andon, StepResult
-
-COUNT = Path(@COUNT@)
-
-
-def git(cwd, *args):
-    subprocess.run(
-        ["git", "-c", "user.name=redo", "-c", "user.email=redo@example.invalid", *args],
-        cwd=cwd, check=True, capture_output=True,
-    )
-
-
-def commit(ctx, name, text):
-    wt = Path(ctx.worktree_path)
-    (wt / name).write_text(text)
-    git(wt, "add", name)
-    git(wt, "commit", "-m", "redo " + name)
-
-
-def run(ctx, step):
-    n = (len(COUNT.read_text()) if COUNT.exists() else 0) + 1
-    COUNT.write_text("x" * n)
-@BODY@
-    return StepResult(status="done", markers=[])
-"""
-
 
 def git(cwd: Path, *args: str) -> str:
     proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
@@ -165,21 +133,6 @@ class Setup:
         path.write_text(json.dumps(data))
         return number
 
-    def add_redo_step(self, name: str, body: str = "", source: str | None = None) -> Path:
-        """Configure step ``fixup`` as a module ``name`` in tmp_path; return its count file."""
-        count = self.tmp_path / f"{name}.count"
-        mods = self.tmp_path / "mods"
-        mods.mkdir(exist_ok=True)
-        if source is None:
-            source = REDO_TEMPLATE.replace("@COUNT@", repr(str(count))).replace("@BODY@", body)
-        (mods / f"{name}.py").write_text(source)
-        self.monkeypatch.syspath_prepend(str(mods))
-        self.monkeypatch.delitem(sys.modules, name, raising=False)
-        steps = yaml.safe_load(self.tmp_config.read_text())["steps"]
-        steps["fixup"] = {"module": name}
-        edit_config(self.tmp_config, steps=steps)
-        return count
-
     def pr_state(self) -> dict:
         number = self.forge.pr_list(state="all", repo=REPO)[0]["number"]
         return self.forge.pr_get(number, repo=REPO)
@@ -188,10 +141,6 @@ class Setup:
 @pytest.fixture
 def setup(tmp_path, monkeypatch, tmp_config, use_local_forge):
     return Setup(tmp_path, monkeypatch, tmp_config, use_local_forge)
-
-
-def ran(count: Path) -> int:
-    return len(count.read_text()) if count.exists() else 0
 
 
 # -- unknown merge state (behavior 6) ---------------------------------------------------
@@ -298,53 +247,7 @@ done
     assert setup.forge.pr_list(state="all", repo=REPO) == []
 
 
-# -- redo on the PR path (behavior 7) ---------------------------------------------------
-
-
-def test_pr_path_redo_reads_lease_from_origin_branch_and_calls_step(setup):
-    setup.create_pr(mergeable=False)
-    leased = setup.origin_ref(BRANCH)
-    count = setup.add_redo_step(
-        "redo_pr_lease",
-        '    commit(ctx, "redo-%d.txt" % len(COUNT.read_text()), "r\\n")',
-    )
-
-    result = setup.run(redo_on_conflict="fixup")
-
-    # the stored state never changes, so the attempts run out
-    assert result.status == "andon"
-    assert result.andon.rule_id == "merge.not_mergeable"
-    assert "redo attempts=2" in result.andon.summary
-    assert ran(count) == 2
-    # each redo was pushed with the lease taken from origin/<branch>
-    assert setup.origin_ref(BRANCH) != leased
-    assert git(setup.origin, "show", f"{BRANCH}:redo-2.txt") == "r"
-    assert git(setup.origin, "merge-base", "main", BRANCH) == setup.origin_ref("main")
-
-
-def test_pr_path_redo_push_is_leased_to_origin_branch_read_before_the_redo(setup):
-    setup.create_pr(mergeable=False)
-    moved = setup.tmp_path / "mover"
-    body = (
-        "    if n == 1:\n"
-        f"        git(COUNT.parent, 'clone', {str(setup.origin)!r}, {str(moved)!r})\n"
-        f"        git({str(moved)!r}, 'checkout', {BRANCH!r})\n"
-        f"        commit_in = Path({str(moved)!r})\n"
-        "        (commit_in / 'moved.txt').write_text('m\\n')\n"
-        f"        git({str(moved)!r}, 'add', 'moved.txt')\n"
-        f"        git({str(moved)!r}, 'commit', '-m', 'moved')\n"
-        f"        git({str(moved)!r}, 'push', 'origin', {BRANCH!r})\n"
-        '    commit(ctx, "redo-%d.txt" % n, "r\\n")'
-    )
-    count = setup.add_redo_step("redo_pr_lease_moved", body)
-
-    result = setup.run(redo_on_conflict="fixup")
-
-    # origin/<branch> moved after the lease was read, so the leased push is refused
-    assert result.status == "andon"
-    assert result.andon.rule_id == "merge.redo_lease_failed"
-    assert ran(count) == 1
-    assert git(setup.origin, "show", f"{BRANCH}:moved.txt") == "m"
+# -- conflict: reject on the PR path -----------------------------------------------------
 
 
 def test_pr_path_conflict_reject_prints_lease_from_origin_branch(setup, capsys):
