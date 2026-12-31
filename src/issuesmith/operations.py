@@ -150,11 +150,6 @@ OPERATIONS: tuple[Operation, ...] = (
         reason="called by the line inside a step",
     ),
     Operation(
-        name="engine_run_guarded",
-        command=("engine", "run-guarded"),
-        reason="called by the line inside a step",
-    ),
-    Operation(
         name="engine_run_verified",
         command=("engine", "run-verified"),
         reason="called by the line inside a step",
@@ -302,11 +297,6 @@ OPERATIONS: tuple[Operation, ...] = (
         mcp_required_args=("issue", "phase", "source", "priority", "requested_by"),
         mcp_handler="issuesmith.mcp:queue_enqueue_tool",
         mcp_changes_state=True,
-    ),
-    Operation(
-        name="queue_migrate",
-        command=("queue", "migrate"),
-        reason="one-off, or cannot be undone",
     ),
     Operation(
         name="queue_release",

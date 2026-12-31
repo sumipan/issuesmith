@@ -1,6 +1,6 @@
 """Remaining turns of the requires loop in ``issuesmith.ops.dispatch``.
 
-Covered here: the auto-fix round limit that ends in a decision andon; violations that cannot be repaired (environment failure, ``andon_when``,
+Covered here: the auto-fix round limit that ends in a decision andon; violations that cannot be repaired (environment failure,
 base catch-up conflict) against the repairable side; the re-evaluation with the
 ``recheck`` gates when HEAD moved; the grouping note for test failures with one
 exception type (known bug, xfail); step results through ``main`` (two-argument
@@ -23,6 +23,7 @@ modules are written under ``tmp_path``.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 import sys
@@ -33,6 +34,7 @@ import pytest
 import yaml
 from ghdag.forge import get_forge
 
+from issuesmith import config as config_mod
 from issuesmith.andon import from_comment
 from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.config import get_config, reset_config_cache
@@ -161,30 +163,23 @@ def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     data["steps"] = {
         "lint_step": {"module": "x.y", "requires": ["lint"]},
         "tests_step": {"module": "x.y", "requires": ["tests"]},
-        "andon_step": {
-            "module": "x.y",
-            "requires": ["lint"],
-            "andon_when": ["lint.command_failure"],
-        },
         "base_step": {"module": "x.y", "requires": ["base_freshness"]},
         "recheck_step": {"module": "x.y", "requires": ["lint"], "recheck": ["tests"]},
         "two_arg_step": {"module": "loop_probe_mods.two_arg", "requires": []},
         "requires_step": {
             "module": done,
             "requires": ["lint"],
-            "andon_when": ["lint.command_failure"],
         },
         "import_step": {"module": "loop_probe_mods.missing_module", "requires": []},
         "no_run_step": {"module": "loop_probe_mods.no_run", "requires": []},
         "bad_gate_step": {"module": "x.y", "requires": ["lint"]},
         "raising_gate_step": {"module": "x.y", "requires": ["loop_probe_mods.raising_gate:ENTRY"]},
         "lint_check": {"check_of": "lint_step", "requires": ["lint"]},
-        "no_module_step": {"requires": []},
         "repair": {"module": "loop_probe_mods.repair_step"},
     }
     for _phase in data.get("phases", []):
         for _name in _phase.get("steps", []):
-            data["steps"].setdefault(_name, {})
+            data["steps"].setdefault(_name, {"module": "x.y"})
     for name, step in data["steps"].items():
         if step.get("requires"):
             step["input_kind"] = "worktree"
@@ -276,19 +271,7 @@ def test_interrupted_tests_raise_blocked_andon_without_repair(env):
     assert _repairs(env) == []
 
 
-def test_rule_in_andon_when_raises_decision_andon_without_repair(env):
-    _, issue, ctx = _setup(env, {"lint": {"command": [_PY, "-c", "import sys; sys.exit(1)"]}})
-
-    rc = _run("andon_step", ctx)
-
-    assert rc == 1
-    (andon,) = _andons(issue)
-    assert andon.kind == "decision"
-    assert andon.facts["trigger"] == "non_repairable"
-    assert _repairs(env) == []
-
-
-def test_repairable_violation_without_andon_when_raises_decision_andon_and_no_repair(env):
+def test_repairable_violation_raises_decision_andon_and_no_repair(env):
     _, issue, ctx = _setup(env, {"lint": {"command": [_PY, "-c", "import sys; sys.exit(1)"]}})
 
     rc = _run("lint_step", ctx)
@@ -450,7 +433,6 @@ def test_check_step_without_a_module_is_evaluated_by_main_and_passes(env):
     [
         ("import_step", "step.module_import_failed"),
         ("no_run_step", "step.module_no_run"),
-        ("no_module_step", "step.no_module"),
     ],
 )
 def test_broken_step_module_returns_one_with_a_broken_andon(env, step, rule_id):
@@ -462,6 +444,22 @@ def test_broken_step_module_returns_one_with_a_broken_andon(env, step, rule_id):
     (andon,) = _andons(issue)
     assert andon.kind == "broken"
     assert andon.rule_id == rule_id
+
+
+def test_step_without_a_module_returns_one_with_a_no_module_andon(env, monkeypatch):
+    cfg = get_config()
+    broken = dataclasses.replace(cfg.steps["import_step"], module="")
+    patched = dataclasses.replace(cfg, steps={**cfg.steps, "no_module_step": broken})
+    monkeypatch.setattr(config_mod, "_cached", patched)
+    issue = get_forge().issue_create("t", "body")
+
+    rc = dispatch.main(["no_module_step", f"issue_number={issue}"])
+
+    assert rc == 1
+    (andon,) = _andons(issue)
+    assert andon.kind == "broken"
+    assert andon.rule_id == "step.no_module"
+    assert "set steps.no_module_step.module" in andon.summary
 
 
 def test_requires_gate_that_cannot_be_built_raises_broken_andon(env):

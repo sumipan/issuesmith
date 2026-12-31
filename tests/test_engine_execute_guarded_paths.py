@@ -2,13 +2,9 @@
 
 Covered: role/tier resolution and the ``engine=`` override, setup failure
 (``require_setup`` on and off), the two-block reply contract, guarded transient
-retries, the emit run, ``run_verified`` round limit, skip and recovery failure,
+retries, the verified emit run, ``run_verified`` round limit, skip and recovery failure,
 WIP-commit negative cases and the ``run`` / ``exec`` / ``switch`` / ``show``
 actions of ``main``.
-
-Not covered: ``main(["run-guarded", ...])`` ending in a retry signal. The signal
-goes to ``handle_retry_signal``, which writes queue and forge state outside the
-isolated test directory, so that case is left out.
 
 Only process boundaries are faked: the forge is the local one under ``tmp_path``,
 replies come from ``scripted_replies`` and the engine CLIs are ``sh`` stubs on
@@ -291,12 +287,17 @@ def test_reply_with_malformed_second_block_violates_status_contract(env, capsys)
     assert engine.extract_status_values(err)[-1] == _FAILED
 
 
+def _guarded(*args, **kwargs) -> int:
+    rc, _stdout = engine.run_guarded_output(*args, **kwargs)
+    return rc
+
+
 # --- 4. guarded transient ------------------------------------------------
 
 
 def _run_empty(env: Path, tpl: Path, role: str = "review") -> int:
     with engine.scripted_replies({f"{role}:{tpl.name}": ""}):
-        return engine.run_guarded(
+        return _guarded(
             role, str(tpl), ["issue_number=1"], [_OK], _FAILED
         )
 
@@ -329,7 +330,7 @@ def test_empty_reply_with_task_uuid_raises_transient_retry_then_fails(
         break
 
     assert rc == 1
-    assert engine.extract_status_values(capsys.readouterr().out)[-1] == _FAILED
+    assert engine.extract_status_values(capsys.readouterr().err)[-1] == _FAILED
     assert json.loads(_retries_file(env).read_text()) == {}
 
 
@@ -338,7 +339,7 @@ def test_empty_reply_without_task_uuid_fails_without_retry(env, capsys):
 
     assert _run_empty(env, tpl) == 1
 
-    assert engine.extract_status_values(capsys.readouterr().out) == [_FAILED]
+    assert engine.extract_status_values(capsys.readouterr().err) == [_FAILED]
     assert not _retries_file(env).exists()
 
 
@@ -417,35 +418,6 @@ def test_recovery_process_failure_reports_exit_code(env, monkeypatch, capsys):
 # --- 6. emit run ---------------------------------------------------------
 
 
-def test_emit_run_with_plain_reply_emits_one_ok_block(env, capsys):
-    tpl = _template(env)
-
-    with engine.scripted_replies({f"review:{tpl.name}": "all done, no block\n"}):
-        rc = engine.run_guarded(
-            "review", str(tpl), ["issue_number=1"], [_OK], _FAILED,
-            emit_status=_EMIT,
-        )
-
-    out = capsys.readouterr().out
-    assert rc == 0
-    assert engine.extract_status_values(out) == [_EMIT]
-
-
-def test_emit_run_with_reply_block_is_failure(env, capsys):
-    tpl = _template(env)
-
-    with engine.scripted_replies({f"review:{tpl.name}": _block(_OK)}):
-        rc = engine.run_guarded(
-            "review", str(tpl), ["issue_number=1"], [_OK], _FAILED,
-            emit_status=_EMIT,
-        )
-
-    out = capsys.readouterr().out
-    assert rc == 1
-    assert engine.extract_status_values(out) == [_FAILED]
-    assert "treated as failure" in out
-
-
 def test_verified_emit_run_emits_status_after_verify_pass(env, capsys):
     setup = _Verified(env)
 
@@ -473,7 +445,7 @@ def _in_worktree_config(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _implementation_fails(env: Path, work: Path) -> int:
     tpl = _template(env)
-    return engine.run_guarded(
+    return _guarded(
         "implementation", str(tpl), ["issue_number=1"], [_OK], _FAILED,
         cwd=str(work),
     )
@@ -519,7 +491,7 @@ def test_wip_commit_not_made_for_review_role(env, monkeypatch):
     head = _git(work, "rev-parse", "HEAD")
     tpl = _template(env)
 
-    rc = engine.run_guarded(
+    rc = _guarded(
         "review", str(tpl), ["issue_number=1"], [_OK], _FAILED, cwd=str(work)
     )
 
@@ -595,7 +567,7 @@ def test_reply_without_block_from_engine_is_retried_once(env, monkeypatch, capsy
     log = _stub_engines(env, monkeypatch, bodies)
     tpl = _template(env)
 
-    rc = engine.run_guarded(
+    rc = _guarded(
         "review", str(tpl), ["issue_number=1"], [_OK], _FAILED
     )
 

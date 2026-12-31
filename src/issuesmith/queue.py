@@ -23,7 +23,7 @@ from ghdag.io import read_jsonl
 from ghdag.quota import QuotaGate, QuotaSnapshot
 
 from issuesmith.cli_errors import ContractParser, fail
-from issuesmith.config import ConfigError, IssuesmithConfig, get_config
+from issuesmith.config import IssuesmithConfig, get_config
 from issuesmith.contract import parse_frontmatter_fields
 from issuesmith.engine_route import build_route
 from issuesmith.errors import IssuesmithError
@@ -35,7 +35,7 @@ from issuesmith.gate_rules.scope_coupling import (
 from issuesmith.gates.dep import dependents_of, on_dep_merge_done
 from issuesmith.ghdag_trigger import ghdag_trigger_command
 from issuesmith.issue_outcome import issue_outcome
-from issuesmith.milestone import advance_milestone_chains, list_scope_milestone_parents
+from issuesmith.milestone import advance_milestone_chains
 from issuesmith.projection import issue_progress
 from issuesmith.queue_decision import (
     apply_deterministic_order_constraints,
@@ -49,7 +49,6 @@ from issuesmith.queue_decision import (
     seed_window,
 )
 from issuesmith.queue_store import (
-    LEGACY_HALT_KEYS,
     PRIORITY_RANK,
     EnqueueResult,
     QueueBlock,
@@ -1356,42 +1355,6 @@ def _release_finished_in_flight(
         if _in_flight_should_release(client, entry, snap, issue=issue):
             store.remove_in_flight(issue_num)
             _recheck_dependents_after_merge(client, issue_num, open_issues)
-
-
-def waiting_split_issues(
-    client: ForgePort | None,
-    snap: QueueSnapshot,
-    cfg: IssuesmithConfig,
-) -> list[int]:
-    if client is None or not cfg.milestone_label or cfg.milestone_chain.mode != "manual":
-        return []
-    try:
-        split = cfg.split_phase()
-    except ConfigError:
-        return []
-    required = cfg.required_labels(split.name)
-    phase_lbls = set(cfg.phase_labels(split.name))
-    waiting: list[int] = []
-    for item in list_scope_milestone_parents(client):
-        number = item.get("number")
-        if not isinstance(number, int):
-            continue
-        lbls = set(label_names(item))
-        if not required.issubset(lbls):
-            continue
-        if lbls.intersection(phase_lbls):
-            continue
-        if any(req.issue == number for req in snap.active_requests):
-            continue
-        if any(
-            isinstance(entry, dict) and entry.get("issue") == number
-            for entry in snap.in_flight
-        ):
-            continue
-        if str(number) in snap.milestone_chains:
-            continue
-        waiting.append(number)
-    return sorted(waiting)
 
 
 def halted_chain_parents(snap: QueueSnapshot) -> list[dict[str, Any]]:
@@ -2874,7 +2837,6 @@ def status_payload(
     else:
         queue_plan = plan(store, status_client, now=now)
     waiting = sorted(snap.waiting_deps, key=lambda e: (e.parked_at, e.request_id))
-    cfg = get_config()
     _start, _end, idle_minutes = seed_window(None)
     latest_done = _issuesmith_latest_done_mtime()
     wait_reasons: list[dict[str, Any]] = []
@@ -2899,7 +2861,6 @@ def status_payload(
         "stopped": stopped_issues,
         "plan": [_plan_entry_to_dict(e) for e in queue_plan.entries],
         "waiting_deps": [entry.to_dict() for entry in waiting],
-        "waiting_split": waiting_split_issues(status_client, snap, cfg),
         "halted_chains": halted_chain_parents(snap),
         "wait_reasons": wait_reasons,
         "observe_andons": [
@@ -2943,11 +2904,6 @@ def _cmd_status(args: argparse.Namespace, *, now: datetime | None = None) -> int
         ordered = sorted(snap.waiting_deps, key=lambda e: (e.parked_at, e.request_id))
         nums = ", ".join(f"#{entry.issue}" for entry in ordered)
         print(f"  waiting_deps: {len(ordered)} ({nums})")
-    cfg = get_config()
-    waiting_split = waiting_split_issues(status_client, snap, cfg)
-    if waiting_split:
-        nums = ", ".join(f"#{n}" for n in waiting_split)
-        print(f"  waiting_split: {len(waiting_split)} ({nums})")
     halted = halted_chain_parents(snap)
     if halted:
         print(f"  halted_chains: {len(halted)}")
@@ -3096,7 +3052,6 @@ def _queue_doctor_collect(
             "orphan_active_order_ids": orphan_ids,
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
-            "waiting_split_issues": [],
             "halted_chain_parents": [],
         }
         return 1, payload, True
@@ -3116,7 +3071,6 @@ def _queue_doctor_collect(
             "orphan_active_order_ids": [],
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
-            "waiting_split_issues": [],
             "halted_chain_parents": [],
         }, False
     try:
@@ -3133,7 +3087,6 @@ def _queue_doctor_collect(
             "orphan_active_order_ids": [],
             "untracked_running_issues": [],
             "stale_in_flight_issues": [],
-            "waiting_split_issues": [],
             "halted_chain_parents": [],
         }, False
 
@@ -3156,13 +3109,11 @@ def _queue_doctor_collect(
 
     halted = halted_chain_parents(snap)
     ok = not untracked and not stale and not halted
-    cfg = get_config()
     payload = {
         "ok": ok,
         "orphan_active_order_ids": [],
         "untracked_running_issues": sorted(untracked),
         "stale_in_flight_issues": sorted(stale),
-        "waiting_split_issues": waiting_split_issues(client, snap, cfg),
         "halted_chain_parents": halted,
     }
     return (0 if ok else 1), payload, True
@@ -3197,10 +3148,6 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(f"stale in_flight issues: {nums}")
         for n in stale:
             print(f"  run: issuesmith queue release --issue {n}")
-    waiting_split = list(payload.get("waiting_split_issues") or [])
-    if waiting_split:
-        nums = ", ".join(f"#{n}" for n in waiting_split)
-        print(f"waiting for split: {nums} (manual mode; enqueue the split step)")
     halted = list(payload.get("halted_chain_parents") or [])
     for item in halted:
         print(f"halted milestone chain: #{item['parent']} ({item['reason']})")
@@ -3222,31 +3169,6 @@ def _cmd_unblock(args: argparse.Namespace) -> int:
         kind=getattr(args, "kind", None), scope=getattr(args, "scope", None)
     )
     print(f"issuesmith-queue unblock: removed {payload['removed']} block(s)")
-    return 0
-
-
-def _cmd_migrate(args: argparse.Namespace) -> int:
-    store = QueueStore()
-    dry_run = bool(getattr(args, "dry_run", False))
-    found: list[str] = []
-    try:
-        raw = json.loads(store.state_path.read_text(encoding="utf-8"))
-        if isinstance(raw, dict):
-            found = [k for k in LEGACY_HALT_KEYS if k in raw]
-    except (OSError, json.JSONDecodeError):
-        pass
-    changed, block = store.migrate_legacy_halt(dry_run=dry_run)
-    if not changed:
-        print(f"issuesmith-queue migrate: nothing to migrate ({store.state_path})")
-        return 0
-    if dry_run:
-        removed_verb, added_verb = "would remove", "would add block: "
-    else:
-        removed_verb, added_verb = "removed", "added block: "
-    print(f"issuesmith-queue migrate: {removed_verb} legacy keys: {', '.join(found)}")
-    if block is not None:
-        dumped = json.dumps(block, ensure_ascii=False, sort_keys=True)
-        print(f"issuesmith-queue migrate: {added_verb}{dumped}")
     return 0
 
 
@@ -3460,12 +3382,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_unblock.add_argument("--kind")
     p_unblock.add_argument("--scope")
     p_unblock.set_defaults(func=_cmd_unblock)
-    p_migrate = sub.add_parser(
-        "migrate", help="Convert legacy halt keys in the queue state file to blocks"
-    )
-    p_migrate.add_argument("--dry-run", action="store_true")
-    p_migrate.set_defaults(func=_cmd_migrate)
-
     p_deq = sub.add_parser("dequeue")
     p_deq.add_argument("--request-id", required=True)
     p_deq.add_argument("--reason", default="")

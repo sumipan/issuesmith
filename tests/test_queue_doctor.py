@@ -19,7 +19,6 @@ KEYS = {
     "orphan_active_order_ids",
     "untracked_running_issues",
     "stale_in_flight_issues",
-    "waiting_split_issues",
     "halted_chain_parents",
 }
 

@@ -149,7 +149,7 @@ def _no_commit_widen_andon(ctx: StepContext, stdout: str, candidates: list[str])
 
 
 def run(ctx: StepContext, step: StepConfig) -> StepResult:
-    """Invoke the implementation engine with the same guards as run-guarded --requires-step."""
+    """Invoke the implementation engine with the engine guards."""
     context = _context_from_step(ctx)
     violations = pre_llm_violations(step, context)
     if violations:

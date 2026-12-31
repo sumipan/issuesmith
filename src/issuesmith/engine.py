@@ -43,7 +43,6 @@ from ghdag.dag import (
     pipeline_status_from_reply_block,
     split_reply_block,
 )
-from ghdag.forge import get_forge
 from ghdag.io import atomic_write_text, file_lock
 from ghdag.llm import (
     DANGEROUS_FULL_ACCESS,
@@ -57,8 +56,6 @@ from ghdag.quota import QuotaGate, task_quota
 from ruamel.yaml import YAML
 
 from issuesmith import env as env_vars
-from issuesmith.andon import AndonRecord, redesign_options
-from issuesmith.andon import raise_step_andon as _raise_andon
 from issuesmith.config import REPAIR_STEP_ID, ConfigError, current_config_path, get_config
 from issuesmith.contract import RetryReason, RetrySignal
 from issuesmith.engine_route import build_route
@@ -125,7 +122,6 @@ _RUNTIME_STATE_PATH_KEYS = (
     "queue",
     "queue_state",
     "queue_lock",
-    "night_state",
     "exec_jsonl",
     "done_dir",
     "quota_state",
@@ -2120,7 +2116,7 @@ def run_guarded_output(
     extra_env: Mapping[str, str] | None = None,
     require_setup: bool = True,
 ) -> tuple[int, str]:
-    """Like run_guarded but writes LLM output and failure markers only to stderr."""
+    """Like _run_guarded_order but writes LLM output and failure markers only to stderr."""
     return _run_guarded_order(
         role,
         template_path,
@@ -2335,212 +2331,6 @@ def _build_pre_gates(
     return gates
 
 
-def _run_pre_gate_phase(
-    step_cfg: "Any",
-    step_id: str,
-    context: dict[str, str],
-    failure_status: str,
-) -> int | None:
-    """Evaluate pre_llm gates before LLM execution.
-
-    Returns None to proceed to LLM, or exit code to stop.
-    """
-    non_repairable = pre_llm_violations(step_cfg, context)
-    if not non_repairable:
-        return None
-
-    issue_num = int(context.get("issue_number") or "0")
-    workflow = context.get("workflow_name", "unknown")
-    summary = get_config().language.message(
-        "engine.pre_llm_gate_violation",
-        step=step_id,
-        messages="; ".join(v.message for v in non_repairable),
-    )
-    full_andon = AndonRecord(
-        id=f"{workflow}:{issue_num}:{step_id}:0",
-        kind="decision",
-        issue=issue_num,
-        step=step_id,
-        summary=summary,
-        options=[*redesign_options(step_id), "split", "reject"],
-    )
-    _raise_andon(get_forge(), full_andon)
-    print(summary)
-    emit_pipeline_reply(failure_status)
-    return 1
-
-
-def _declared_step_id(requires_step: str | None) -> str | None:
-    """Resolve which step's requires/accepts to evaluate for this run-guarded invocation."""
-    from issuesmith.config import get_config
-    from issuesmith.metrics_events import running_step
-    from issuesmith.ops.dispatch import step_body_active
-
-    if step_body_active():
-        return None
-
-    steps = get_config().steps
-    task_step = running_step()
-
-    if requires_step is not None:
-        if requires_step not in steps:
-            raise InvalidValueError(
-                f"--requires-step {requires_step!r} is not declared in issuesmith.yaml",
-                hint="use a step id listed under steps:",
-            )
-        if task_step and task_step in steps and requires_step != task_step:
-            raise InvalidValueError(
-                f"--requires-step {requires_step!r} does not match "
-                f"the running task step {task_step!r}",
-                hint="omit --requires-step or pass the task's step id",
-            )
-
-    if task_step and task_step in steps:
-        cfg = steps[task_step]
-        if not cfg.requires and not cfg.accepts:
-            return None
-        return task_step
-
-    if requires_step is not None:
-        cfg = steps[requires_step]
-        if not cfg.requires and not cfg.accepts:
-            return None
-        return requires_step
-
-    return None
-
-
-def run_guarded(
-    role: str,
-    template_path: str,
-    variables: list[str],
-    success_statuses: list[str],
-    failure_status: str,
-    cwd: str | None = None,
-    tier: str | None = None,
-    emit_status: str | None = None,
-    requires_step: str | None = None,
-) -> int:
-    for status in success_statuses:
-        if status.endswith("_SKIPPED"):
-            raise InvalidValueError(
-                f"success_statuses must not contain *_SKIPPED patterns: {status!r}; "
-                "a skipped step is not a success — handle it with skip_verify_statuses "
-                "in run_verified or a dedicated failure_status",
-                hint=(
-                    "remove *_SKIPPED from --success; handle skips with "
-                    "--skip-verify-on in run-verified"
-                ),
-            )
-
-    effective_step = _declared_step_id(requires_step)
-    if effective_step is not None:
-        return _run_guarded_with_requires(
-            role, template_path, variables, success_statuses, failure_status,
-            cwd=cwd, tier=tier, emit_status=emit_status, requires_step=effective_step,
-        )
-
-    if emit_status:
-        rc, _stdout = _run_emit_order(
-            role, template_path, variables, failure_status, cwd, tier
-        )
-        if rc == 0:
-            emit_pipeline_reply(emit_status, outcome="ok")
-        return rc
-    rc, _stdout = _run_guarded_order(
-        role, template_path, variables, success_statuses, failure_status, cwd, tier
-    )
-    return rc
-
-
-def _run_guarded_with_requires(
-    role: str,
-    template_path: str,
-    variables: list[str],
-    success_statuses: list[str],
-    failure_status: str,
-    *,
-    cwd: str | None,
-    tier: str | None,
-    emit_status: str | None,
-    requires_step: str,
-) -> int:
-    """run_guarded with requires loop pre and post LLM."""
-    from issuesmith.ops.dispatch import handle_retry_signal, resolve_step_config, run_requires_loop
-
-    step_cfg = resolve_step_config(requires_step)
-
-    # Build context from variables; override worktree_path with resolved --cwd
-    context = _parse_variables(variables)
-    if cwd is not None:
-        try:
-            cwd_path = _working_directory(cwd)
-            if cwd_path is not None:
-                context["worktree_path"] = str(cwd_path)
-        except ValueError:
-            pass
-
-    issue_number = _issue_number_from_variables(variables)
-
-    try:
-        pre_rc = _run_pre_gate_phase(step_cfg, requires_step, context, failure_status)
-        if pre_rc is not None:
-            return pre_rc
-
-        if emit_status:
-            rc, _stdout = _run_emit_order(
-                role, template_path, variables, failure_status, cwd, tier
-            )
-        else:
-            rc, _stdout = _run_guarded_order(
-                role, template_path, variables, success_statuses, failure_status, cwd, tier
-            )
-        if rc != 0:
-            reported = [s for s in extract_status_values(_stdout) if s not in success_statuses]
-            if reported:
-                print(
-                    f"[issuesmith-engine] order reported failure ({', '.join(reported)}); "
-                    "not overriding with HEAD-ahead",
-                    file=sys.stderr,
-                )
-                return rc
-            worktree_path = context.get("worktree_path") or context.get(
-                "target_worktree_path"
-            )
-            order_run = OrderRun(rc, _stdout, tuple(reported))
-            if worktree_path and order_run.exit_overridden(
-                Path(worktree_path), context.get("base_branch", "main")
-            ):
-                print(
-                    "[issuesmith-engine] HEAD advanced past base; "
-                    "proceeding to requires loop despite LLM exit code",
-                    file=sys.stderr,
-                )
-            else:
-                return rc
-
-        post_rc = run_requires_loop(step_cfg, requires_step, context)
-        accepts = getattr(step_cfg, "accepts", ())
-        if post_rc is None and isinstance(accepts, (list, tuple)) and accepts:
-            post_rc = run_requires_loop(
-                step_cfg, requires_step, context, origin="accepts"
-            )
-    except RetrySignal as sig:
-        handle_retry_signal(sig, requires_step, issue_number)
-        return 0
-
-    print()  # guarantee line boundary after LLM/repair stdout (#4159)
-    if post_rc is None:
-        from issuesmith.ops.dispatch import print_derived_allow_paths
-
-        print_derived_allow_paths(context)
-        if emit_status:
-            emit_pipeline_reply(emit_status, outcome="ok")
-        return 0
-    emit_pipeline_reply(failure_status)
-    return post_rc
-
-
 def _run_verify_command(verify_cmd: str) -> tuple[int, str]:
     proc = subprocess.run(
         verify_cmd, shell=True, capture_output=True, text=True, check=False
@@ -2566,7 +2356,7 @@ def run_verified(
 ) -> int:
     """Run an LLM step under the Verify -> Recover -> Re-verify contract (#2541).
 
-    1. Run the main order like run-guarded (marker required)
+    1. Run the main order like the guarded run (marker required)
     2. Run verify_cmd (deterministic). exit 0 = PASS
     3. Pass only the FAIL report to the recover order to fix, then verify again
     4. Stop with failure_status when max_loops recoveries do not fix it
@@ -2740,17 +2530,6 @@ def build_parser() -> argparse.ArgumentParser:
     exec_parser.add_argument("--tier", choices=tuple(sorted(TIERS)))
     exec_parser.add_argument("--engine")
 
-    guarded_parser = subparsers.add_parser("run-guarded", help=argparse.SUPPRESS)
-    guarded_parser.add_argument("role", choices=tuple(_setting("ROLE_ENGINES")))
-    guarded_parser.add_argument("template_path")
-    guarded_parser.add_argument("--cwd")
-    guarded_parser.add_argument("--tier", choices=tuple(sorted(TIERS)))
-    guarded_parser.add_argument("--success", action="append", default=[])
-    guarded_parser.add_argument("--failure-status", required=True)
-    guarded_parser.add_argument("--emit-status")
-    guarded_parser.add_argument("--requires-step")
-    guarded_parser.add_argument("variables", nargs="*")
-
     verified_parser = subparsers.add_parser("run-verified", help=argparse.SUPPRESS)
     verified_parser.add_argument("role", choices=tuple(_setting("ROLE_ENGINES")))
     verified_parser.add_argument("template_path")
@@ -2840,26 +2619,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.action == "exec":
             return exec_file(
                 args.role, args.input_path, args.cwd, args.tier, args.engine
-            )
-        if args.action == "run-guarded":
-            from issuesmith.metrics_events import record_step_started
-
-            _read_template(args.template_path)
-            record_step_started(
-                get_config().paths,
-                step=getattr(args, "requires_step", None),
-                issue=_issue_number_from_variables(args.variables),
-            )
-            return run_guarded(
-                args.role,
-                args.template_path,
-                args.variables,
-                args.success,
-                args.failure_status,
-                args.cwd,
-                args.tier,
-                emit_status=args.emit_status,
-                requires_step=getattr(args, "requires_step", None),
             )
         if args.action == "run-verified":
             from issuesmith.metrics_events import record_step_started

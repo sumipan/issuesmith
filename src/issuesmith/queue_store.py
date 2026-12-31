@@ -298,38 +298,6 @@ def _ensure_blocks_in_state(state: dict[str, Any]) -> list[dict[str, Any]]:
     return []
 
 
-def migrate_legacy_halt_state(
-    state_path: Path,
-) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Return ``(new_state, created_block)`` for a legacy-shaped state file.
-
-    Returns ``(None, None)`` when there is nothing to migrate. Does not lock or write.
-    """
-    try:
-        payload = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None, None
-    if not isinstance(payload, dict):
-        return None, None
-    if not any(k in payload for k in LEGACY_HALT_KEYS):
-        return None, None
-    new_state = dict(payload)
-    for key in LEGACY_HALT_KEYS:
-        new_state.pop(key, None)
-    created: dict[str, Any] | None = None
-    existing = payload.get("blocks")
-    if payload.get("halt") and (existing is None or existing == []):
-        created = {
-            "scope": str(payload.get("halt_scope") or "all"),
-            "kind": str(payload.get("halt_event") or "legacy"),
-            "reason": str(payload.get("halt_reason") or ""),
-            "until": None,
-            "set_by": "migrate",
-        }
-        new_state["blocks"] = [created]
-    return new_state, created
-
-
 @dataclass(frozen=True)
 class QueueRequest:
     request_id: str
@@ -771,7 +739,12 @@ class QueueStore:
             raise QueueStateLegacyError(
                 f"queue state file {self.state_path} has legacy keys: "
                 f"{', '.join(found)} (no longer read)",
-                hint="issuesmith queue migrate",
+                hint=(
+                    f"remove the keys halt, halt_reason, halt_scope and halt_event from "
+                    f"{self.state_path}; to keep the queue stopped, add an entry to "
+                    '"blocks" (for example {"scope": "all", "kind": "manual", '
+                    '"reason": "...", "until": null, "set_by": "<you>"})'
+                ),
             )
         state.update(payload)
         state.setdefault("schema_version", SCHEMA_VERSION)
@@ -798,15 +771,6 @@ class QueueStore:
         to_save["blocks"] = _ensure_blocks_in_state(state)
         payload = json.dumps(to_save, ensure_ascii=False, indent=2) + "\n"
         atomic_write_text(self.state_path, payload)
-
-    def migrate_legacy_halt(self, *, dry_run: bool) -> tuple[bool, dict[str, Any] | None]:
-        with self.lock():
-            new_state, created = migrate_legacy_halt_state(self.state_path)
-            if new_state is None:
-                return False, None
-            if not dry_run:
-                self._save_state_unlocked(new_state)
-            return True, created
 
     def _append_request_unlocked(self, request: QueueRequest) -> None:
         self.queue_path.parent.mkdir(parents=True, exist_ok=True)

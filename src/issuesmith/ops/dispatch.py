@@ -24,7 +24,6 @@ Exit code: the exit code of the rendered dispatch body (bash -o pipefail) as is;
 
 from __future__ import annotations
 
-import contextvars
 import hashlib
 import importlib
 import inspect
@@ -54,15 +53,6 @@ from issuesmith.engine import RetrySignal, emit_pipeline_reply, write_reply_bloc
 from issuesmith.forge_guard import guard_step_forge
 from issuesmith.gate_registry import Violation
 from issuesmith.scope_gate import parse_allow_paths_from_ctx
-
-_step_body_active: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "_step_body_active", default=False
-)
-
-
-def step_body_active() -> bool:
-    """True while dispatch is executing a step module body (not bash-only steps)."""
-    return _step_body_active.get()
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +301,6 @@ def _try_python_step(step_id: str, context: dict[str, str]) -> int | None:
         f"[issuesmith-dispatch] python-step step={step_id} module={step.module}",
         file=sys.stderr,
     )
-    token = _step_body_active.set(True)
     try:
         # Only the step body runs guarded: the runner's own label projection, andon and
         # comments below happen outside (#4807).
@@ -322,8 +311,6 @@ def _try_python_step(step_id: str, context: dict[str, str]) -> int | None:
             status="andon",
             andon=Andon(kind="broken", rule_id="step.label_write_forbidden", summary=str(exc)),
         )
-    finally:
-        _step_body_active.reset(token)
     return map_step_result(result, step_id=step_id, context=context)
 
 
@@ -1078,7 +1065,7 @@ def _is_violation_repairable(
     gate_id: str | None = None,
 ) -> bool:
     """Return True if the gate that produced this violation allows LLM repair."""
-    from issuesmith.config import ConfigError, get_config
+    from issuesmith.config import ConfigError
     from issuesmith.gates import is_non_repairable_rule_id, resolve_gate
 
     if is_non_repairable_rule_id(rule_id):
@@ -1087,10 +1074,6 @@ def _is_violation_repairable(
         if step_id and _deps_gated_by_admission(step_id):
             return _deps_entry_phase(step_id) is None
         return False
-    if step_id:
-        step_cfg = get_config().steps.get(step_id)
-        if step_cfg and rule_id in step_cfg.andon_when:
-            return False
     resolved_gate_id = gate_id if gate_id is not None else _violation_gate_id(rule_id, gates)
     if resolved_gate_id is None:
         return True
@@ -1416,7 +1399,7 @@ def run_requires_loop(
     result = evaluate_requires(
         gates, body, labels, preexisting_rule_ids=preexisting_ids
     )
-    # Shared with recursive calls and engine._run_guarded_with_requires (#3756).
+    # Shared with recursive calls.
     flaky_cases = _collect_flaky_test_cases(gates)
     if flaky_cases:
         _record_flaky_from_gates(flaky_cases, eval_context, step_id)
@@ -1907,11 +1890,10 @@ def main(argv: list[str]) -> int:
     if maker_rc is not None:
         return maker_rc
 
-    # Module-less step (LLM-only step) guard: must be run via engine run-guarded --requires-step.
+    # Module-less step (LLM-only step) guard: a step without a module cannot run.
     if step_id in steps and not steps[step_id].module:
         summary = (
-            f"step {step_id} has no module; run it via engine run-guarded "
-            f"--requires-step {step_id}"
+            f"step {step_id} has no module; set steps.{step_id}.module"
         )
         broken = StepResult(status="andon", andon=Andon(kind="broken", rule_id="step.no_module", summary=summary))
         return map_step_result(broken, step_id=step_id, context=context)

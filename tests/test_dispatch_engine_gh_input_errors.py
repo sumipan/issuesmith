@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from issuesmith import engine, github_api
+from issuesmith import github_api
 from issuesmith.cli import main as _main
 from issuesmith.ops import dispatch
 
@@ -74,26 +74,6 @@ def test_dispatch_issue_number_from_context_file_passes(
     assert rc == 0
     assert seen["issue_number"] == "7"
     assert "issue_number" not in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("extra", [[], ["--requires-step", "design"]])
-def test_run_guarded_missing_template(local_forge, monkeypatch, capsys, extra):
-    def boom(*_a, **_k):
-        raise AssertionError("must not run")
-
-    monkeypatch.setattr(engine, "run_guarded", boom)
-    monkeypatch.setattr(engine, "_evaluate_requires", boom, raising=False)
-
-    rc = main(
-        ["engine", "run-guarded", "design", "/nope.md", "--failure-status", "X", *extra]
-    )
-
-    err = capsys.readouterr().err
-    assert rc == 1
-    assert "error[NOT_FOUND]:" in err
-    assert "/nope.md" in err
-    assert "hint:" in err
-    assert "REJECTED" not in err
 
 
 def test_gh_not_found_adds_hint(local_forge, monkeypatch, capsys):

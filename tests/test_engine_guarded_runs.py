@@ -1,8 +1,6 @@
-"""``run_guarded`` and ``main(["run-guarded", ...])`` in ``issuesmith.engine``.
+"""``run_guarded_output`` in ``issuesmith.engine``.
 
-Covered: reply checking, the pre-LLM gate and its andon, the gates that run after
-a success reply, the commits-past-base override, and the WIP commit that keeps
-interrupted work.
+Covered: reply checking and the WIP commit that keeps interrupted work.
 
 Not covered: failures of the target setup step (``ensure_setup``) and telling
 transient engine errors apart (rate limits, quota, ``ENGINE_ERROR`` retries).
@@ -24,12 +22,10 @@ from pathlib import Path
 
 import pytest
 import yaml
-from ghdag.forge import get_forge
 from ghdag.llm import ENGINE_SPECS
 
 from issuesmith import engine
 from issuesmith import env as env_mod
-from issuesmith.andon import from_comment
 from issuesmith.config import reset_config_cache
 
 _PY = sys.executable
@@ -108,13 +104,13 @@ def _write_config(path: Path, base: dict, root: Path) -> None:
     }
     data["scope_gate"] = {"max_files": 1, "max_lines": 1000}
     data["steps"] = {
-        "lint_step": {"module": "x.y", "requires": ["lint"]},
-        "scope_step": {"module": "x.y", "requires": ["scope_breadth"]},
         "repair": {"module": "guarded_probe_mods.repair_step"},
     }
     for _phase in data.get("phases", []):
         for _name in _phase.get("steps", []):
-            data["steps"].setdefault(_name, {})
+            data["steps"].setdefault(
+                _name, {"module": "issuesmith.lines.develop.implement"}
+            )
     path.write_text(yaml.safe_dump(data))
 
 
@@ -159,26 +155,30 @@ def _vars(work: Path, issue: int) -> list[str]:
 
 
 def _run(env: Path, reply: str, *, work: Path | None = None, issue: int = 1,
-         requires_step: str | None = None, role: str = "review") -> int:
+         role: str = "review") -> int:
     tpl = _template(env)
     with engine.scripted_replies({f"{role}:{tpl.name}": reply}):
-        return engine.run_guarded(
+        rc, _stdout = engine.run_guarded_output(
             role,
             str(tpl),
             _vars(work, issue) if work else [f"issue_number={issue}"],
             [_OK],
             _FAILED,
             cwd=str(work) if work else None,
-            requires_step=requires_step,
+        )
+    return rc
+
+
+def test_success_reply_returns_zero_with_one_block(env):
+    tpl = _template(env)
+    with engine.scripted_replies({f"review:{tpl.name}": _reply(_OK)}):
+        rc, stdout = engine.run_guarded_output(
+            "review", str(tpl), ["issue_number=1"], [_OK], _FAILED
         )
 
-
-def test_success_reply_returns_zero_with_one_block(env, capsys):
-    assert _run(env, _reply(_OK)) == 0
-
-    out = capsys.readouterr().out
-    assert engine.extract_status_values(out) == [_OK]
-    assert out.count("```") == 2
+    assert rc == 0
+    assert engine.extract_status_values(stdout) == [_OK]
+    assert stdout.count("```") == 2
 
 
 @pytest.mark.parametrize(
@@ -193,129 +193,9 @@ def test_success_reply_returns_zero_with_one_block(env, capsys):
 def test_rejected_reply_gives_failure_block_and_reason(env, capsys, reply):
     assert _run(env, reply) == 1
 
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert engine.extract_status_values(out) == [_FAILED]
     assert "REASON:" in out
-
-
-def test_main_run_guarded_rejects_reply_with_wrong_code(env, capsys):
-    tpl = _template(env)
-    with engine.scripted_replies({f"review:{tpl.name}": _reply("OTHER_DONE")}):
-        rc = engine.main(
-            ["run-guarded", "review", str(tpl), "--success", _OK,
-             "--failure-status", _FAILED, "issue_number=1"]
-        )
-
-    out = capsys.readouterr().out
-    assert rc == 1
-    assert engine.extract_status_values(out) == [_FAILED]
-    assert "REASON:" in out
-
-
-def test_main_run_guarded_accepts_success_reply(env, capsys):
-    tpl = _template(env)
-    with engine.scripted_replies({f"review:{tpl.name}": _reply(_OK)}):
-        rc = engine.main(
-            ["run-guarded", "review", str(tpl), "--success", _OK,
-             "--failure-status", _FAILED, "issue_number=1"]
-        )
-
-    assert rc == 0
-    assert engine.extract_status_values(capsys.readouterr().out) == [_OK]
-
-
-def test_pre_llm_gate_violation_stops_run_and_raises_andon(env, capsys):
-    root = env
-    _git(root, "init", "-q", "-b", "main")
-    (root / "big").mkdir()
-    for name in ("a.txt", "b.txt"):
-        (root / "big" / name).write_text("x\n")
-    _git(root, "add", "big")
-    _git(root, "-c", "user.email=t@example.invalid", "-c", "user.name=t",
-         "commit", "-q", "-m", "init")
-    work = _make_repo(root, {})
-    issue = get_forge().issue_create("t", _SCOPE_BODY)
-
-    # A success reply would make the run pass if the pre-LLM gate let it through.
-    rc = _run(env, _reply(_OK), work=work, issue=issue, requires_step="scope_step")
-
-    out = capsys.readouterr().out
-    assert rc == 1
-    assert engine.extract_status_values(out) == [_FAILED]
-    records = [
-        r
-        for r in (from_comment(c["body"]) for c in get_forge().get_issue_comments(issue))
-        if r is not None
-    ]
-    assert [r.kind for r in records] == ["decision"]
-    assert records[0].step == "scope_step"
-
-
-def test_gate_violation_fixed_after_run_returns_zero(env):
-    work = _make_repo(env, _lint_checks(fix=True))
-    issue = get_forge().issue_create("t", "body")
-
-    rc = _run(env, _reply(_OK), work=work, issue=issue, requires_step="lint_step")
-
-    assert rc == 0
-    assert (work / "lint_ok").read_text() == "ok"
-
-
-def test_gate_violation_nobody_can_fix_fails_the_run(env, capsys):
-    work = _make_repo(env, _lint_checks(fix=False))
-    issue = get_forge().issue_create("t", "body")
-
-    rc = _run(env, _reply(_OK), work=work, issue=issue, requires_step="lint_step")
-
-    assert rc != 0
-    assert _block(_FAILED).strip() in capsys.readouterr().out
-
-
-def test_unfixable_violation_raises_one_decision_andon_and_starts_no_repair(env, monkeypatch):
-    from issuesmith.andon import from_comment
-
-    work = _make_repo(env, _lint_checks(fix=False))
-    issue = get_forge().issue_create("t", "body")
-    probe = env / "repair_called"
-    monkeypatch.setenv("REPAIR_PROBE", str(probe))
-
-    rc = _run(env, _reply(_OK), work=work, issue=issue, requires_step="lint_step")
-
-    assert rc != 0
-    assert not probe.exists()
-    records = [
-        r
-        for r in (from_comment(c["body"]) for c in get_forge().get_issue_comments(issue))
-        if r is not None
-    ]
-    (andon,) = records
-    assert andon.kind == "decision"
-    assert andon.facts["trigger"] == "non_repairable"
-
-
-@pytest.mark.parametrize(
-    ("reply", "ahead", "gates_run", "rc"),
-    [
-        ("no block at all\n", True, True, 0),
-        ("no block at all\n", False, False, 1),
-        (_reply(_FAILED), True, False, 1),
-    ],
-    ids=["ahead-no-code", "not-ahead", "ahead-but-reported-failure"],
-)
-def test_commits_past_base_let_gates_decide_unless_reply_reports_failure(
-    env, reply, ahead, gates_run, rc
-):
-    work = _make_repo(env, _lint_checks(fix=True))
-    issue = get_forge().issue_create("t", "body")
-    if ahead:
-        (work / "change.txt").write_text("change\n")
-        _git(work, "add", "change.txt")
-        _git(work, "commit", "-q", "-m", "work")
-
-    result = _run(env, reply, work=work, issue=issue, requires_step="lint_step")
-
-    assert result == rc
-    assert (work / "lint_ok").exists() is gates_run
 
 
 def _stub_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, role: str) -> None:
@@ -346,8 +226,9 @@ def test_failed_implementation_run_commits_work_but_not_runtime_state(
     _stub_engine(tmp_path, monkeypatch, "implementation")
     tpl = _template(env)
 
-    rc = engine.run_guarded("implementation", str(tpl), ["issue_number=1"],
-                            [_OK], _FAILED, cwd=str(work))
+    rc, _stdout = engine.run_guarded_output(
+        "implementation", str(tpl), ["issue_number=1"], [_OK], _FAILED, cwd=str(work)
+    )
 
     assert rc == 1
 

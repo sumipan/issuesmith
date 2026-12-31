@@ -113,7 +113,7 @@ def test_status_payload_wait_reasons(cfg, store):
     payload = queue_mod.status_payload(**_paths(store), now=NOW)
     for key in (
         "revision", "active", "blocks", "in_flight",
-        "stopped", "plan", "waiting_deps", "waiting_split", "halted_chains",
+        "stopped", "plan", "waiting_deps", "halted_chains",
         "observe_andons",
     ):
         assert key in payload
