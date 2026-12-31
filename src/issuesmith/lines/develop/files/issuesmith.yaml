@@ -4,7 +4,6 @@ supported_repos:
 milestone_label: "scope:milestone"
 milestone_chain:
   enabled: true
-  # Manual starts: remove enabled: true and set mode: manual (queue status and queue doctor then list parents waiting for split).
 label_namespace: issuesmith
 # merge_method: merge   # merge | squash | rebase (how pull requests are merged)
 paths:
