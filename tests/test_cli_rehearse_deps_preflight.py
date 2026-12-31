@@ -262,6 +262,20 @@ def test_deps_check_rejects_non_numeric_issue(env, capsys):
     assert "error[" in err
 
 
+def test_deps_check_json_matches_text_output(env, capsys):
+    issue = get_forge().issue_create("main", "body")
+    code, out, _err = run(["deps", "check", str(issue)], capsys)
+    code_json, out_json, err_json = run(["deps", "check", str(issue), "--json"], capsys)
+    assert (code_json, json.loads(out_json), err_json) == (code, json.loads(out), "")
+
+
+def test_deps_check_json_reports_argument_error_as_json(env, capsys):
+    code, out, err = run(["deps", "check", "abc", "--json"], capsys)
+    assert code == ERROR_EXIT["INVALID_VALUE"]
+    assert err == ""
+    assert set(json.loads(out)["error"]) == {"code", "message", "hint"}
+
+
 # --- preexisting-failures list ---------------------------------------------
 
 

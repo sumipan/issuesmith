@@ -264,10 +264,10 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | Command | Description |
 |---|---|
 | `context <issue_number>` | ghdag context hook: Issue YAML metadata and step context (metadata schema: `config schema issue-metadata`) |
-| `gate-preflight (--gate G \| --step S) --body-file F [--labels-file F]` | Run a declared rule-class gate (`--gate`) or the Issue gates of `steps.<id>.requires` (`--step`) against an Issue body |
+| `gate-preflight (--gate G \| --step S) --body-file F [--labels-file F] [--json]` | Run a declared rule-class gate (`--gate`) or the Issue gates of `steps.<id>.requires` (`--step`) against an Issue body |
 | `verify <step_id> [<issue>] [--body-file F] [--labels-file F] [--prev-report F] [--json]` | Deterministic verify for a step with `steps.<id>.verify: design_doc` (`VERIFY_RECOVERY:` markers; `--prev-report` adds oscillation detection) |
 | `queue <subcommand>` | Request queue (see [queue](#queue-subcommands)) |
-| `deps check <issue>` | Extract and check Issue dependencies |
+| `deps check <issue> [--json]` | Extract and check Issue dependencies |
 | `tier <step_id> [--json]` | Pick light or heavy model tier when `steps.<id>.tier` is set (`design_doc` or `pr_diff`); `--json` prints `{"step_id", "tier"}` |
 | `comments` | Pipeline comment filter (reads a JSON object from stdin) |
 | `gh <gh-args...>` | Issue / PR helpers on the ghdag forge client, with label and target guards (does not shell out to the `gh` CLI) |
@@ -287,14 +287,14 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | `milestone status <parent> [--json]` | Show the milestone chain status |
 | `milestone resume <parent>` | Resume milestone chain progress |
 | `milestone consolidate <child> --into <sibling>` | Mark a child as consolidated into a sibling so the chain treats it as merged when the sibling merges |
-| `config show` / `config schema [<name>]` | Print the resolved configuration / a bundled schema (default `issuesmith-config`) (see [Configuration](#configuration)) |
+| `config show [--json]` / `config schema [<name>]` | Print the resolved configuration / a bundled schema (default `issuesmith-config`) (see [Configuration](#configuration)) |
 | `config extract-line <line_name> <dest_dir>` | Extract a bundled line configuration into a directory |
 | `observe [--apply] [--json]` | Collect observe events; `--apply` also runs the policy actions |
 | `lanes check [--apply] [--json] [--out PATH]` | Plan slots, candidates, enqueues and escalations per lane from the ledger at `paths.lanes` (an error when unset or invalid); `--apply` enqueues the plan (skipped while the GitHub API budget is low) |
 | `metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]` | Rework report from `paths.metrics` and an optional ghdag audit JSONL; `--since` uses `timezone` |
 | `metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]` | Lead-time and wait metrics from queue and execution logs for a period |
 | `preexisting-failures list [--json]` | Tests recorded as failing on the base branch (`issuesmith-preexisting-failures.jsonl` next to `paths.exec_jsonl`), newest first |
-| `main-health [--rerun]` | Run `observe.main_health.command` on the base branch; writes `issuesmith-main-health.json` and `issuesmith-main-health.log` next to queue state. `--rerun` runs the command even when the base commit equals the saved one |
+| `main-health [--rerun] [--json]` | Run `observe.main_health.command` on the base branch; writes `issuesmith-main-health.json` and `issuesmith-main-health.log` next to queue state. `--rerun` runs the command even when the base commit equals the saved one |
 | `tick --all` | One pass over the current line and every `line_configs` line: queue tick, observe --apply, andon auto-answer --apply, lanes check --apply (when `paths.lanes` is set) and main-health, each in a child process |
 | `rehearse check-steps [--config PATH] [--json]` | Rehearse the `check_of` step flows against a temporary forge and worktree with pass and fail scenarios; exits 1 when a scenario does not match |
 | `mcp` | Stdio MCP server with read-only and state-changing tools (see [MCP tools](#mcp-tools)) |
@@ -375,12 +375,12 @@ The seven modules below are the supported Python imports, and `issuesmith.__all_
 
 | Module | Symbols |
 |---|---|
-| `issuesmith.andon` | `AndonRecord`, `AndonSink`, `ResumeBlockedError`, `from_comment`, `raise_andon` |
+| `issuesmith.andon` | `AndonRecord`, `AndonSink`, `ResumeBlockedError`, `answer_from_comment`, `from_comment`, `raise_andon` |
 | `issuesmith.config` | `ConfigError`, `IssuesmithConfig`, `get_config`, `load_config` |
 | `issuesmith.contract` | `Andon`, `LabelWriteForbidden`, `MetadataViolation`, `RetryReason`, `RetrySignal`, `StepConfig`, `StepContext`, `StepResult`, `get_section`, `parse_allow_paths_from_ctx`, `parse_issue_metadata`, `validate_issue_metadata` |
 | `issuesmith.forge` | `ForgePort`, `GitHubClient`, `get_forge` |
 | `issuesmith.gates` | `GateBuildContext`, `GateBuildError`, `GateEntry`, `PreconditionContext`, `RequiresGate`, `Violation`, `external_target_state`, `normalize_allow_path` |
-| `issuesmith.queue` | `QueueBlock`, `QueueStore` |
+| `issuesmith.queue` | `QueueBlock`, `QueueStore`, `plan` |
 | `issuesmith.verbs` | `close_issue`, `map_step_result`, `resolve`, `run_guarded`, `run_verified` |
 
 ## Gates
@@ -476,7 +476,7 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 
 - A list: `andon list` (records), `doctor` (`{name, ok, detail}` checks), `observe` (events), `labels reconcile`, `preexisting-failures list` (`recorded_at`, `target_repo`, `base_branch`, `issue`, `step`, `test_id`, `file`, `base_commit`, `command`).
 - `queue status`: `revision`, `active`, `blocks`, `in_flight`, `stopped`, `plan`, `waiting_deps`, `waiting_split`, `halted_chains`, `wait_reasons`, `observe_andons` (`{id, kind, summary}`); `blocks` is the only stop signal (an empty list means not blocked). `queue doctor`: `ok`, `orphan_active_order_ids`, `untracked_running_issues`, `stale_in_flight_issues`, `waiting_split_issues`, `halted_chain_parents`. `queue audit`: `ok`, `purged`, `errors`.
-- `engine show`: `state_source`, `roles` (`role`, `engine`, `model`); `engine check`: `ok`, `errors`; `andon auto-answer`: `answers`, `escalations`; `andon diagnose`: `bundled`, `requested`, `failures`; `milestone status`: `parent`, `state`, `stage`, `children`, `next`, …; `config show` always prints JSON. `metrics rework`, `metrics leadtime` and `queue release` print one report object.
+- `engine show`: `state_source`, `roles` (`role`, `engine`, `model`); `engine check`: `ok`, `errors`; `andon auto-answer`: `answers`, `escalations`; `andon diagnose`: `bundled`, `requested`, `failures`; `milestone status`: `parent`, `state`, `stage`, `children`, `next`, …; `deps check`, `config show` and `gate-preflight` print the same JSON with and without `--json`; `--json` makes their errors (including argument errors) JSON. `main-health --json` prints one object: `status`, `sha`, `reason`, `failing`, `checked_at`, `output_tail`, `created_worktree` (`{"status": "disabled"}` when `observe.main_health` is unset). `metrics rework`, `metrics leadtime` and `queue release` print one report object.
 - `lanes check`: `slots`, `candidates` (`lane`, `issue`, `phase`, `depth`, `priority`), `enqueue` (`lane`, `issue`, `phase`, `engine`, `priority`), `escalations`, `waits`, `halt`, `lane_status`, `in_flight`, `held`, `queued`, `queued_reasons`, `api_remaining`, `api_low`, `has_work`, `generated_at`.
 
 #### `paths.metrics` rows

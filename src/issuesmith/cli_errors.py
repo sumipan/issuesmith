@@ -86,6 +86,11 @@ _RAISE_FAILURES: contextvars.ContextVar[bool] = contextvars.ContextVar(
 )
 
 
+_JSON_ARG_ERRORS: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "issuesmith_json_arg_errors", default=False
+)
+
+
 @contextlib.contextmanager
 def raise_failures() -> Iterator[None]:
     """Make :func:`fail` raise :class:`IssuesmithError` instead of printing."""
@@ -139,8 +144,11 @@ def _classify_error(message: str, subcommand_dests: frozenset[str]) -> str:
 
 
 class ContractParser(argparse.ArgumentParser):
-    def __init__(self, *args: Any, command: str = "", **kwargs: Any) -> None:
+    def __init__(
+        self, *args: Any, command: str = "", json_errors: bool = False, **kwargs: Any
+    ) -> None:
         self._subcommand_dests: set[str] = set()
+        self._json_errors = json_errors
         if "prog" not in kwargs and command:
             kwargs["prog"] = f"issuesmith {command}"
         super().__init__(*args, **kwargs)
@@ -153,6 +161,32 @@ class ContractParser(argparse.ArgumentParser):
         action = super().add_subparsers(*args, **kwargs)
         return action
 
+    @contextlib.contextmanager
+    def _json_arg_errors(self, args: Sequence[str]) -> Iterator[None]:
+        if not (self._json_errors and "--json" in args):
+            yield
+            return
+        token = _JSON_ARG_ERRORS.set(True)
+        try:
+            yield
+        finally:
+            _JSON_ARG_ERRORS.reset(token)
+
+    def parse_known_args(  # type: ignore[override]
+        self, args: Sequence[str] | None = None, namespace: Any = None
+    ) -> Any:
+        resolved = sys.argv[1:] if args is None else list(args)
+        with self._json_arg_errors(resolved):
+            return super().parse_known_args(resolved, namespace)
+
+    def parse_args(  # type: ignore[override]
+        self, args: Sequence[str] | None = None, namespace: Any = None
+    ) -> Any:
+        # "unrecognized arguments" is reported by parse_args after parse_known_args returns.
+        resolved = sys.argv[1:] if args is None else list(args)
+        with self._json_arg_errors(resolved):
+            return super().parse_args(resolved, namespace)
+
     def error(self, message: str) -> NoReturn:  # noqa: ARG002 — argparse API
         code = _classify_error(message, frozenset(self._subcommand_dests))
         hint: str | None = self.format_usage()
@@ -163,5 +197,5 @@ class ContractParser(argparse.ArgumentParser):
                 near = unknown_command_hint(self.prog or "issuesmith", word, choices)
                 if near is not None:
                     hint = near
-        rc = fail(code, message, hint)
+        rc = fail(code, message, hint, output_json=_JSON_ARG_ERRORS.get())
         raise SystemExit(rc)

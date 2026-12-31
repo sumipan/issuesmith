@@ -44,21 +44,22 @@ usage: issuesmith <command> ...
 
 commands:
   context
-  gate-preflight
+  gate-preflight (--gate G | --step S) --body-file F [--labels-file F] [--json]
   verify <step> <issue> | verify <step> [<issue>] --body-file <file> [--labels-file <file>] [--json]
-  queue  deps  tier  comments  gh
+  deps check <issue> [--json]
+  queue  tier  comments  gh
   engine  dispatch  publish  labels  doctor  version-bump
   resume --from <step> | --phase <phase> | --rebuild
   convert-to-milestone
   milestone  status / resume / consolidate <child> --into <sibling>
-  config show | schema [<name>]
+  config show [--json] | schema [<name>]
   observe [--apply] [--json]
   lanes check [--apply] [--json] [--out PATH]
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]
   preexisting-failures list [--json]
   tick --all  (one pass of the periodic commands over every line)
-  main-health [--rerun]  (run observe.main_health.command on the base branch, write state)
+  main-health [--rerun] [--json]  (run observe.main_health.command on the base branch, write state)
   mcp  (stdio MCP server)
   andon list | answer <id> <action> [--by human|agent] | auto-answer | diagnose
     (--by is required unless stdin is a terminal outside a DAG job)
@@ -172,10 +173,11 @@ def _run_gate_preflight(argv: list[str]) -> int:
     from issuesmith.config import get_config
     from issuesmith.gate_registry import GATE_REGISTRY
 
-    parser = ContractParser(command="gate-preflight")
+    parser = ContractParser(command="gate-preflight", json_errors=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--gate", help="Gate name (rule-class GATE_REGISTRY)")
     mode.add_argument("--step", help="Step id (runs steps.<id>.requires issue gates)")
+    parser.add_argument("--json", action="store_true", help="Print errors as JSON")
     parser.add_argument("--body-file", required=True, help="Path to issue body text file")
     parser.add_argument("--labels-file", default=None, help="Path to newline-separated labels file")
     parsed = _parse_args(parser, argv)
@@ -194,6 +196,7 @@ def _run_gate_preflight(argv: list[str]) -> int:
                 "INVALID_VALUE",
                 f"step {args.step!r} is not configured",
                 f"configured steps: {configured}",
+                output_json=args.json,
             )
         payload = _preflight_step(args.step, body, labels)
         print(json.dumps(payload))
@@ -205,6 +208,7 @@ def _run_gate_preflight(argv: list[str]) -> int:
             "INVALID_VALUE",
             f"gate {args.gate!r} is not registered",
             f"registered gates: {registered}",
+            output_json=args.json,
         )
 
     rule_cls = GATE_REGISTRY[args.gate]
@@ -240,10 +244,11 @@ def _cmd_queue(argv: list[str]) -> int:
 
 
 def _deps_parser() -> ContractParser:
-    parser = ContractParser(command="deps")
+    parser = ContractParser(command="deps", json_errors=True)
     sub = parser.add_subparsers(dest="cmd", required=True)
     check = sub.add_parser("check")
     check.add_argument("issue", type=int)
+    check.add_argument("--json", action="store_true")
     return parser
 
 
@@ -267,7 +272,9 @@ def _cmd_deps(argv: list[str]) -> int:
     if args.cmd == "check":
         print(json.dumps(deps_check_payload(args.issue)))
         return 0
-    return fail("UNKNOWN_COMMAND", f"unknown deps subcommand: {args.cmd}")
+    return fail("UNKNOWN_COMMAND", f"unknown deps subcommand: {args.cmd}",
+        output_json=getattr(args, "json", False),
+    )
 
 
 def _cmd_tier(argv: list[str]) -> int:
@@ -948,9 +955,10 @@ def _config_subcommand_hint() -> str:
 
 
 def _config_parser() -> ContractParser:
-    parser = ContractParser(command="config")
+    parser = ContractParser(command="config", json_errors=True)
     sub = parser.add_subparsers(dest="subcmd", required=True)
-    sub.add_parser("show")
+    show = sub.add_parser("show")
+    show.add_argument("--json", action="store_true")
     schema = sub.add_parser("schema")
     schema.add_argument("name", nargs="?", default=None)
     extract = sub.add_parser("extract-line")
@@ -1012,7 +1020,9 @@ def _cmd_config(argv: list[str]) -> int:
             print(path.relative_to(dest))
         return 0
     if args.subcmd != "show":
-        return fail("UNKNOWN_COMMAND", f"unknown config subcommand: {args.subcmd}")
+        return fail("UNKNOWN_COMMAND", f"unknown config subcommand: {args.subcmd}",
+            output_json=getattr(args, "json", False),
+        )
     print(json.dumps(config_show_payload(), indent=2))
     return 0
 
@@ -1102,8 +1112,9 @@ def _cmd_tick(argv: list[str]) -> int:
 
 
 def _cmd_main_health(argv: list[str]) -> int:
-    parser = ContractParser(command="main-health")
+    parser = ContractParser(command="main-health", json_errors=True)
     parser.add_argument("--rerun", action="store_true")
+    parser.add_argument("--json", action="store_true")
     args = _parse_args(parser, argv)
     if isinstance(args, int):
         return args
@@ -1117,13 +1128,35 @@ def _cmd_main_health(argv: list[str]) -> int:
     cfg = get_config()
     mh = cfg.observe.main_health
     if mh is None:
-        print("main_health: disabled")
+        if args.json:
+            print(json.dumps({"status": "disabled"}))
+        else:
+            print("main_health: disabled")
         return 0
     had_worktree = mh.worktree.is_dir()
     try:
         state = check(mh, state_path(cfg), repo_root=cfg.root, rerun=args.rerun)
     except MainHealthError as exc:
-        return fail("FAILED", str(exc))
+        return fail("FAILED", str(exc), output_json=args.json)
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "status": state.status,
+                    "sha": state.sha,
+                    "reason": state.reason,
+                    "failing": list(state.failing),
+                    "checked_at": state.checked_at,
+                    "output_tail": state.output_tail,
+                    "created_worktree": (
+                        str(mh.worktree)
+                        if not had_worktree and mh.worktree.is_dir()
+                        else None
+                    ),
+                }
+            )
+        )
+        return 0
     if not had_worktree and mh.worktree.is_dir():
         print(f"main_health: created worktree {mh.worktree}")
     print(f"main_health: {state.status} {state.sha[:12]}")
@@ -1555,10 +1588,11 @@ usage: issuesmith gh <gh-args...>
 Arguments are passed through to ghdag.github_cli.
 """,
     "main-health": """\
-usage: issuesmith main-health [--rerun]
+usage: issuesmith main-health [--rerun] [--json]
 
 Runs observe.main_health.command on the base branch and writes state.
 --rerun  run the command even when the base commit equals the saved state
+--json   print one JSON object (errors as JSON too)
 """,
     "mcp": """\
 usage: issuesmith mcp

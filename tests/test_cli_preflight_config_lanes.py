@@ -418,3 +418,88 @@ def test_lanes_check_payload_matches_the_json_output(env, tmp_path, capsys):
     assert code == 0
     assert payload["lane_status"] == shown["lane_status"]
     assert payload["queued"] == shown["queued"]
+
+
+# --- --json ---------------------------------------------------------------
+
+
+def _error(out):
+    return json.loads(out)["error"]
+
+
+def test_gate_preflight_json_matches_text_output(env, body_file, capsys):
+    argv = ["gate-preflight", "--step", "prepare", "--body-file", str(body_file)]
+    code, out, _err = run(argv, capsys)
+    code_json, out_json, err_json = run([*argv, "--json"], capsys)
+    assert (code_json, json.loads(out_json), err_json) == (code, json.loads(out), "")
+
+
+def test_gate_preflight_json_errors(env, body_file, tmp_path, capsys):
+    base = ["--body-file", str(body_file), "--json"]
+    for argv, expected in (
+        (["gate-preflight", "--step", "nope", *base], "INVALID_VALUE"),
+        (["gate-preflight", "--gate", "nope", *base], "INVALID_VALUE"),
+        (["gate-preflight", *base], "INVALID_VALUE"),
+        (
+            ["gate-preflight", "--step", "prepare", "--body-file", str(tmp_path / "absent"), "--json"],
+            "NOT_FOUND",
+        ),
+    ):
+        code, out, err = run(argv, capsys)
+        assert err == ""
+        assert _error(out)["code"] == expected
+        assert code == ERROR_EXIT[expected]
+
+
+def test_config_show_json_matches_text_output(env, capsys):
+    code, out, _err = run(["config", "show"], capsys)
+    code_json, out_json, err_json = run(["config", "show", "--json"], capsys)
+    assert (code_json, out_json, err_json) == (code, out, "")
+
+
+def test_config_schema_json_reports_unknown_argument_as_json(env, capsys):
+    code, out, err = run(["config", "schema", "--json"], capsys)
+    assert code == ERROR_EXIT["UNKNOWN_ARGUMENT"]
+    assert err == ""
+    assert _error(out)["code"] == "UNKNOWN_ARGUMENT"
+
+
+def test_main_health_json_red_and_green(env, main_health_repo, capsys):
+    configure(
+        env,
+        **{"observe.main_health": {"worktree": str(main_health_repo), "command": health_command(1, f"FAILED {FAILING_TEST_ID} - boom")}},
+    )
+    code, out, err = run(["main-health", "--json"], capsys)
+    state = json.loads(state_path(get_config()).read_text())
+    payload = json.loads(out)
+    assert (code, err) == (0, "")
+    assert payload["status"] == "red"
+    assert payload["sha"] == state["sha"] and len(payload["sha"]) > 12
+    assert payload["failing"] == [FAILING_TEST_ID]
+    assert set(payload) == {"status", "sha", "reason", "failing", "checked_at", "output_tail", "created_worktree"}
+    configure(
+        env,
+        **{"observe.main_health": {"worktree": str(main_health_repo), "command": health_command(0, "ok")}},
+    )
+    code, out, _err = run(["main-health", "--json", "--rerun"], capsys)
+    assert code == 0
+    assert json.loads(out)["status"] == "green"
+
+
+def test_main_health_json_disabled(env, capsys):
+    code, out, _err = run(["main-health", "--json"], capsys)
+    assert code == 0
+    assert json.loads(out) == {"status": "disabled"}
+
+
+def test_main_health_json_failure_and_bad_argument(env, tmp_path, capsys):
+    configure(
+        env,
+        **{"observe.main_health": {"worktree": str(tmp_path / "absent"), "command": health_command(0, "ok")}},
+    )
+    code, out, err = run(["main-health", "--json"], capsys)
+    assert (code, err) == (ERROR_EXIT["FAILED"], "")
+    assert _error(out)["code"] == "FAILED" and _error(out)["hint"] is None
+    code, out, err = run(["main-health", "--bogus", "--json"], capsys)
+    assert (code, err) == (ERROR_EXIT["UNKNOWN_ARGUMENT"], "")
+    assert set(_error(out)) == {"code", "message", "hint"}

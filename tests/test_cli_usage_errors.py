@@ -115,3 +115,23 @@ def test_tier_design_doc_json_and_bare_word(capsys, tmp_path):
     with pytest.raises(SystemExit):
         main(["tier", "design", "--body-file", str(body), "--json"])
     assert json.loads(capsys.readouterr().out) == {"step_id": "design", "tier": "light"}
+
+
+def test_json_argument_error_is_json_on_stdout(capsys):
+    assert pytest.raises(SystemExit, main, ["deps", "check", "abc", "--json"]).value.code == 2
+    captured = capsys.readouterr()
+    assert captured.err == ""
+    import json
+
+    assert set(json.loads(captured.out)["error"]) == {"code", "message", "hint"}
+
+
+def test_same_argument_error_without_json_stays_text(capsys):
+    run_error(capsys, ["deps", "check", "abc"], "INVALID_VALUE")
+
+
+def test_parser_without_json_errors_keeps_text(capsys):
+    assert pytest.raises(SystemExit, main, ["tick", "--all", "--json"]).value.code == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("error[UNKNOWN_ARGUMENT]")
