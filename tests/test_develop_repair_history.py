@@ -9,8 +9,7 @@ Covered: git facts after an unreadable reply (done, dirty worktree, HEAD not mov
 history rebuild (new tree and same tree), an engine failure reply and the missing
 violations and missing template andons.
 
-Left out: the repair push path (``repair.push``, partly covered by
-``test_repair_base_catch_up.py``) and git failures inside ``_restore_history`` and
+Left out: git failures inside ``_restore_history`` and
 ``_repair_facts``, because a stand-in engine cannot make ``git rev-parse`` or
 ``git commit-tree`` fail after the run.
 """

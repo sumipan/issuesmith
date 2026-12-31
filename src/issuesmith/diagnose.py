@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
-import importlib
 import json
 import re
 import subprocess
@@ -1005,22 +1004,12 @@ def proposal_to_dict(
     }
 
 
-def invoke_on_proposal_hook(spec: str, payload: Mapping[str, Any]) -> None:
-    module_name, func_name = spec.split(":", 1)
-    mod = importlib.import_module(module_name.strip())
-    func = getattr(mod, func_name.strip(), None)
-    if not callable(func):
-        raise TypeError(f"{spec} is not callable")
-    func(dict(payload))
-
-
 def persist_diagnosis_success(
     client: Any,
     proposal: Proposal,
     *,
     andon_record: Mapping[str, Any],
     ledger_path: Path,
-    on_proposal: str | None,
     state: dict[str, str] | None = None,
 ) -> None:
     andon_id = str(andon_record.get("id") or "")
@@ -1044,14 +1033,6 @@ def persist_diagnosis_success(
         diagnosed_at=now,
         state=state,
     )
-    if on_proposal:
-        try:
-            invoke_on_proposal_hook(
-                on_proposal,
-                proposal_to_dict(proposal, andon_id=andon_id, signature=signature, diagnosed_at=now),
-            )
-        except Exception as exc:
-            print(f"[diagnose] on_proposal hook failed: {exc}", file=sys.stderr)
 
 
 def _truncate_reason(text: str, limit: int = 1000) -> str:
@@ -1084,7 +1065,6 @@ __all__ = [
     "append_diagnosis_ledger",
     "apply_diagnose_plan",
     "diagnoses_ledger_path",
-    "invoke_on_proposal_hook",
     "issue_state",
     "parse_proposal",
     "persist_diagnosis_failure",

@@ -404,7 +404,6 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
             proposal,
             andon_record=record,
             ledger_path=diagnoses_ledger_path(cfg.root),
-            on_proposal=cfg.andon.diagnose.on_proposal,
             state=captured_state,
         )
     except Exception as exc:

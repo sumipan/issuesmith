@@ -459,7 +459,7 @@ def test_persist_success_posts_and_writes_ledger(forge, tmp_path, ledger):
     n, rec = _single(forge, tmp_path)
     state = {"step": "", "body": "h", "pr_head": "", "base_head": "b"}
     persist_diagnosis_success(
-        forge, _proposal(), andon_record=rec, ledger_path=ledger, on_proposal=None, state=state
+        forge, _proposal(), andon_record=rec, ledger_path=ledger, state=state
     )
     assert _records(forge)["a1"]["notes"]["diagnosis"] == "edit_issue"
     bodies = [c["body"] for c in forge.get_issue_comments(n)]
@@ -473,7 +473,7 @@ def test_second_plan_reads_persisted_row(forge, tmp_path, settings, ledger):
     n1, rec = _single(forge, tmp_path)
     client = _ApiForge(forge, {"commits/main": {"sha": "b1"}})
     persist_diagnosis_success(
-        client, _proposal(), andon_record=rec, ledger_path=ledger, on_proposal=None,
+        client, _proposal(), andon_record=rec, ledger_path=ledger,
         state=issue_state(client, rec),
     )
     # a fresh andon on the same issue, same state: reused from the persisted row

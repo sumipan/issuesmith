@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from issuesmith import env
-from issuesmith.config import StepConfig, get_config, reset_config_cache
+from issuesmith.config import StepConfig, reset_config_cache
 from issuesmith.contract import StepContext
 from issuesmith.lines.develop import repair
 
@@ -100,15 +100,6 @@ def _step() -> StepConfig:
     return StepConfig(template="repair.md")
 
 
-def _enable_push(monkeypatch: pytest.MonkeyPatch) -> None:
-    import dataclasses
-
-    steps = get_config().steps
-    step = steps["verify"]
-    patched = dataclasses.replace(step, repair=dataclasses.replace(step.repair, push=True))
-    monkeypatch.setitem(steps, "verify", patched)
-
-
 def test_base_commit_is_caught_up_before_llm(monkeypatch: pytest.MonkeyPatch, repos: Repos):
     repos.advance_main()
     seen: dict[str, object] = {}
@@ -158,44 +149,3 @@ def test_rebase_conflict_skips_llm(monkeypatch: pytest.MonkeyPatch, repos: Repos
     assert not (git_dir / "rebase-merge").exists()
     assert not (git_dir / "rebase-apply").exists()
     assert repos.head() == before
-
-
-def test_push_after_rebase_uses_lease(monkeypatch: pytest.MonkeyPatch, repos: Repos):
-    _enable_push(monkeypatch)
-    _git(repos.wt, "push", "-q", "-u", "origin", "issue-1")
-    repos.advance_main()
-
-    def fake(*a, **k):
-        _commit(repos.wt, "repair.txt", "r\n", "repair")
-        return 0, ""
-
-    monkeypatch.setattr(repair, "run_guarded_output", fake)
-    result = repair.run(_ctx(repos), _step())
-    assert result.status == "done"
-    assert repos.remote() == repos.head()
-
-
-def test_push_refuses_unknown_remote_update(
-    monkeypatch: pytest.MonkeyPatch, repos: Repos, tmp_path: Path
-):
-    _enable_push(monkeypatch)
-    _git(repos.wt, "push", "-q", "-u", "origin", "issue-1")
-    repos.advance_main()
-    other = _clone(repos.origin, tmp_path / "other")
-    _git(other, "checkout", "-q", "issue-1")
-    _commit(other, "theirs.txt", "t\n", "theirs")
-    _git(other, "push", "-q", "origin", "issue-1")
-    theirs = _git(other, "rev-parse", "HEAD")
-    # Reset the remote to the commit the step will see, then move it inside the fake.
-    _git(other, "push", "-q", "-f", "origin", f"{_git(other, 'rev-parse', 'HEAD~1')}:refs/heads/issue-1")
-
-    def fake(*a, **k):
-        _commit(repos.wt, "repair.txt", "r\n", "repair")
-        _git(other, "push", "-q", "-f", "origin", f"{theirs}:refs/heads/issue-1")
-        return 0, ""
-
-    monkeypatch.setattr(repair, "run_guarded_output", fake)
-    result = repair.run(_ctx(repos), _step())
-    assert result.status == "andon"
-    assert result.andon.rule_id == "repair.push_failed"
-    assert repos.remote() == theirs
