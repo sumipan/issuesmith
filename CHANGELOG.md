@@ -7,14 +7,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.248.2 - 2026-12-31
+
 ### Added
 
 - review dispatch: stop before the review engine with the andon `review.empty_diff` (blocked) when the branch has no diff against the base, and `review.diff_failed` (broken) when `git diff` fails; the empty-diff andon records the branch, HEAD and base commits. When the change is already on the base branch, close the Issue without merging with `python3 -m issuesmith resume <issue> --from merge --mark-done review`.
+- review: raise model_unavailable andon when the review engine refuses its model
+- review: stop before the review engine on an empty or failed diff
+- config: reject phases[].steps names not declared under steps
 
 ### Changed
 
 - config: `load_config` rejects a name in `phases[].steps` that is not declared under `steps`. Migration: a config that used to load can now fail with `ConfigError`; declare the step under `steps`, or fix the misspelled name.
 - target_checks: print the output tail of a failed setup run before retrying it
+- cleanup: remove nine uncalled functions and their dead-only tests
 
 ## 0.248.1 - 2026-12-30
 
