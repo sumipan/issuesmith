@@ -25,6 +25,7 @@ from issuesmith.flaky_tests import (
 )
 from issuesmith.gate_registry import Violation
 from issuesmith.gates.base import ContractInput
+from issuesmith.gitcmd import nul_fields
 
 logger = logging.getLogger(__name__)
 
@@ -750,6 +751,7 @@ class CommandTestsGate:
                 [
                     "git",
                     "ls-tree",
+                    "-z",
                     "--name-only",
                     f"origin/{self._base}",
                     "--",
@@ -763,9 +765,8 @@ class CommandTestsGate:
             if proc.returncode != 0:
                 continue
             plen = len(prefix)
-            for path in proc.stdout.splitlines():
-                path = path.strip()
-                if not path or not path.startswith(prefix):
+            for path in nul_fields(proc.stdout):
+                if not path.startswith(prefix):
                     continue
                 if "/" in path[plen:]:
                     continue

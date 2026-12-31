@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - api: unused public functions are removed. `issuesmith.scope_gate`: `format_comment`, `record_p0_trip_metric`. `issuesmith.gates.worktree`: `is_external_target`. `issuesmith.pr_scope`: `check_pr_scope_with_derived`. `issuesmith.verbs.children`: `widen_allow_paths`. `issuesmith.worktree`: `fetch_base_with_retry`, `github_client`. Migration: none; nothing in the package calls them.
 ### Fixed
 
+- scope_coupling, changed-files / pr_scope, publish commit selection, ac_contract and version_bump: git path output is read with `-z` through `issuesmith.gitcmd` parsers, so file names with non-ASCII characters are no longer seen in quoted octal form (a referrer in `allow_paths` was rejected by `scope_coupling.deletion_reference_uncovered`; such files were dropped from changed files and the publish commit)
 - publish: a `git rebase` that git refuses (for example a dirty tracked file outside `allow_paths`) is no longer reported as success; `ensure_rebased` returns `DIRTY_WORKTREE` or `REBASE_CONFLICT` and leaves uncommitted changes untouched
 - pr_scope, merge: the `Refs #N` marker in a pull request body no longer matches a longer issue number (`Refs #7` vs `Refs #70`); new public helper `pr_scope.body_refs_issue`
 - queue: `QueueStore.replace_order` rejects request ids that no request has

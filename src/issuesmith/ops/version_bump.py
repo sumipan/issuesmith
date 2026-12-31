@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from issuesmith.gitcmd import name_status_z_pairs, nul_fields
 from issuesmith.gitcmd import run_git as _run_git
 
 # type!: or type(scope)!: — Conventional Commits breaking subject line
@@ -182,6 +183,7 @@ def _changed_src_py_files(worktree: Path, base: str) -> list[str]:
         worktree,
         "diff",
         "--name-only",
+        "-z",
         "--no-renames",
         f"{base}..HEAD",
         "--",
@@ -190,7 +192,7 @@ def _changed_src_py_files(worktree: Path, base: str) -> list[str]:
         return []
     return [
         p
-        for p in proc.stdout.splitlines()
+        for p in nul_fields(proc.stdout)
         if p.startswith("src/") and p.endswith(".py")
     ]
 
@@ -201,6 +203,7 @@ def _all_lost(worktree: Path, base: str) -> set[str]:
         worktree,
         "diff",
         "--name-status",
+        "-z",
         "--no-renames",
         f"{base}..HEAD",
         "--",
@@ -209,13 +212,7 @@ def _all_lost(worktree: Path, base: str) -> set[str]:
     if proc.returncode != 0:
         return set()
     lost: set[str] = set()
-    for line in proc.stdout.splitlines():
-        if not line:
-            continue
-        parts = line.split("\t", 1)
-        if len(parts) != 2:
-            continue
-        status, path = parts[0], parts[1]
+    for status, path in name_status_z_pairs(proc.stdout):
         if not path.startswith("src/") or not path.endswith(".py"):
             continue
         before: set[str]
