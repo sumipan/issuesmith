@@ -10,7 +10,6 @@ from issuesmith.errors import IssuesmithError
 
 SCHEMA_NAMES: tuple[str, ...] = (
     "issuesmith-config",
-    "lanes-ledger",
     "target-checks",
     "language-pack",
     "issue-metadata",

@@ -198,13 +198,6 @@ OPERATIONS: tuple[Operation, ...] = (
         reason="one-off, or cannot be undone",
     ),
     Operation(
-        name="lanes_check",
-        command=("lanes", "check"),
-        mcp_tool="issuesmith_lanes_check",
-        mcp_description="Read-only: Lane check without --apply or --out (lanes check --json).",
-        mcp_handler="issuesmith.cli:lanes_check_payload",
-    ),
-    Operation(
         name="main_health",
         command=("main-health",),
         reason="called on a timer by the host",

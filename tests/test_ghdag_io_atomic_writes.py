@@ -2,7 +2,6 @@
 import json
 from dataclasses import asdict
 
-from issuesmith.lanes import save_report_state
 from issuesmith.lines.develop.diagnose import _write_input
 from issuesmith.observe.main_health import MainHealthState, _write_log, _write_state
 
@@ -11,14 +10,6 @@ def _state():
     return MainHealthState(
         sha="abc123", status="red", reason="\u30c6\u30b9\u30c8\u5931\u6557", failing=("t1", "t2"), checked_at="2026-01-01T00:00:00+00:00"
     )
-
-
-def test_save_report_state_bytes(tmp_path):
-    state = {"since": "2026-01-01", "\u540d\u524d": [1, 2]}
-    path = tmp_path / "sub" / "state.json"
-    save_report_state(path, state)
-    assert path.read_bytes() == (json.dumps(state, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    assert not list(path.parent.glob("*.tmp"))
 
 
 def test_write_input_bytes(tmp_path):

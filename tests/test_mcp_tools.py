@@ -86,7 +86,8 @@ def _list_tools():
 def test_tools_list_has_new_tools_and_none_for_rows_without_one():
     names = {t["name"] for t in _list_tools()}
     assert NEW_TOOLS <= names
-    assert len(names) == 27
+    assert len(names) == 26
+    assert "issuesmith_lanes_check" not in names
     without = [op for op in OPERATIONS if op.mcp_tool is None]
     assert without and not any(op.mcp_handler for op in without)
 
@@ -99,7 +100,7 @@ def test_read_only_hint_per_tool():
         expected = name not in state_changing
         assert tool["annotations"] == {"readOnlyHint": expected}, name
         assert tool["description"].startswith("Read-only: " if expected else "Changes state: ")
-    assert sum(t["annotations"]["readOnlyHint"] for t in tools.values()) == 17
+    assert sum(t["annotations"]["readOnlyHint"] for t in tools.values()) == 16
 
 
 def test_tools_call_missing_required_arg_returns_invalid_params():

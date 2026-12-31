@@ -241,7 +241,7 @@ def test_labels_reset_prints_removed_labels(env, capsys):
 
 @pytest.mark.parametrize(
     "argv",
-    [["andon", "answer", "x", "y"], ["labels", "reset", "1"], ["lanes", "check"]],
+    [["andon", "answer", "x", "y"], ["labels", "reset", "1"]],
 )
 def test_read_only_mode_refuses_writing_commands(env, monkeypatch, capsys, argv):
     monkeypatch.setenv("ISSUESMITH_READ_ONLY", "1")
@@ -305,7 +305,8 @@ def test_main_without_command_is_a_missing_argument(env, capsys):
 def test_main_help_lists_commands(env, capsys):
     code, out, _err = run(["--help"], capsys)
     assert code == 0
-    assert "andon" in out and "lanes" in out
+    assert "andon" in out and "queue" in out
+    assert "lanes" not in out
 
 
 def test_main_unknown_command_suggests_a_near_match(env, capsys):

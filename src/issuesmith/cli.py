@@ -36,7 +36,7 @@ _READ_ONLY_GH = frozenset(
     }
 )
 _READ_ONLY_HELP_COMMANDS = frozenset(
-    {"deps", "andon", "labels", "doctor", "milestone", "config", "lanes", "preexisting-failures"}
+    {"deps", "andon", "labels", "doctor", "milestone", "config", "preexisting-failures"}
 )
 
 _USAGE = """\
@@ -54,7 +54,6 @@ commands:
   milestone  status / resume / consolidate <child> --into <sibling>
   config show [--json] | schema [<name>]
   observe [--apply] [--json]
-  lanes check [--apply] [--json] [--out PATH]
   metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]
   metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]
   preexisting-failures list [--json]
@@ -1170,143 +1169,6 @@ def _cmd_main_health(argv: list[str]) -> int:
     return 0
 
 
-def _lanes_role_engine_map(cfg: Any) -> dict[str, str]:
-    from issuesmith.queue import resolve_engine
-
-    return {ph.role: resolve_engine(ph.name) for ph in cfg.phases}
-
-
-def _lanes_parser() -> ContractParser:
-    parser = ContractParser(command="lanes")
-    sub = parser.add_subparsers(dest="subcmd", required=True)
-    p_check = sub.add_parser("check")
-    p_check.add_argument("--apply", action="store_true")
-    p_check.add_argument("--json", action="store_true")
-    p_check.add_argument("--out", metavar="PATH")
-    return parser
-
-
-def _run_lanes_check() -> tuple[Any, bool]:
-    from datetime import datetime
-
-    from ghdag.forge import get_forge
-
-    from issuesmith.config import ConfigError, get_config
-    from issuesmith.lanes import (
-        check,
-        fetch_issue_views,
-        load_ledger,
-        select_workflow,
-    )
-    from issuesmith.queue import plan as queue_plan_fn
-    from issuesmith.queue_store import QueueStore
-    from issuesmith.quota_gate import is_github_api_low, read_github_api_state
-
-    cfg = get_config()
-    if cfg.paths.lanes is None:
-        raise IssuesmithError(
-            "lanes: paths.lanes is not configured",
-            code="CONFIG_ERROR",
-            hint="set paths.lanes in issuesmith.yaml",
-        )
-
-    ledger_path = cfg.paths.lanes
-    try:
-        ledger = load_ledger(ledger_path, default_api_min=cfg.api_brake.min_remaining)
-    except ConfigError as exc:
-        raise IssuesmithError(str(exc), code=exc.code, hint=exc.hint) from exc
-
-    ledger = select_workflow(ledger, cfg.label_namespace)
-
-    now = datetime.now().astimezone()
-    client = get_forge()
-    snapshot = QueueStore().snapshot()
-    audit_path = cfg.paths.exec_jsonl.parent / "audit.jsonl"
-    api_state = read_github_api_state(audit_path)
-    api_low = is_github_api_low(api_state, ledger.api_min_remaining, now)
-
-    issue_numbers: set[int] = set(ledger.hold) | set(ledger.backlog)
-    for nums in ledger.lanes.values():
-        issue_numbers.update(nums)
-
-    issues = fetch_issue_views(client, issue_numbers)
-
-    queue_plan = None
-    if not api_low:
-        queue_plan = queue_plan_fn(QueueStore(), client, now=now)
-
-    api_remaining = api_state.remaining if api_state is not None else None
-    role_engine_map = _lanes_role_engine_map(cfg)
-    lane_check = check(
-        ledger,
-        snapshot,
-        issues,
-        cfg,
-        now,
-        client=client,
-        role_engine_map=role_engine_map,
-        queue_plan=queue_plan,
-        api_remaining=api_remaining,
-        api_low=api_low,
-    )
-    return lane_check, api_low
-
-
-def lanes_check_payload() -> dict[str, Any]:
-    from issuesmith.lanes import check_to_dict
-
-    lane_check, _api_low = _run_lanes_check()
-    return check_to_dict(lane_check)
-
-
-def _cmd_lanes(argv: list[str]) -> int:
-    from issuesmith.lanes import apply, save_report_state
-    from issuesmith.queue_store import QueueStore
-
-    if not argv:
-        return fail(
-            "MISSING_ARGUMENT",
-            "subcommand required",
-            "subcommands: check",
-        )
-    parser = _lanes_parser()
-    if argv[0] in {"-h", "--help"}:
-        parser.print_help()
-        return 0
-    parsed = _parse_args(parser, argv)
-    if isinstance(parsed, int):
-        return parsed
-    args = parsed
-
-    if args.subcmd != "check":
-        return fail("UNKNOWN_COMMAND", f"unknown lanes subcommand: {args.subcmd}")
-
-    try:
-        lane_check, api_low = _run_lanes_check()
-    except IssuesmithError as exc:
-        return fail(exc.code, exc.message, exc.hint, output_json=args.json)
-
-    from issuesmith.lanes import check_to_dict
-
-    lane_plan = lane_check.plan
-    apply_enqueue = getattr(args, "apply", False)
-    as_json = args.json
-    check_payload = check_to_dict(lane_check)
-    out_path = getattr(args, "out", None)
-    if out_path:
-        save_report_state(Path(str(out_path)), check_payload)
-    if apply_enqueue and not api_low and not lane_plan.halt:
-        apply(lane_plan, QueueStore())
-    if as_json:
-        print(json.dumps(check_payload, ensure_ascii=False))
-        return 0
-    for entry in lane_plan.enqueue:
-        print(f"enqueue #{entry['issue']} phase={entry['phase']} lane={entry.get('lane')}")
-    for entry in lane_plan.escalations:
-        print(f"escalation {entry['kind']}")
-    return 0
-
-
 def _preexisting_failures_parser() -> ContractParser:
     parser = ContractParser(command="preexisting-failures")
     sub = parser.add_subparsers(dest="subcmd", required=True)
@@ -1506,7 +1368,6 @@ def leaf_commands() -> set[tuple[str, ...]]:
         "labels": _labels_parser,
         "milestone": _milestone_parser,
         "config": _config_parser,
-        "lanes": _lanes_parser,
         "preexisting-failures": _preexisting_failures_parser,
         "rehearse": _rehearse_parser,
     }
@@ -1563,7 +1424,6 @@ _HANDLERS = {
     "metrics": _cmd_metrics,
     "main-health": _cmd_main_health,
     "tick": _cmd_tick,
-    "lanes": _cmd_lanes,
     "preexisting-failures": _cmd_preexisting_failures,
     "rehearse": _cmd_rehearse,
     "mcp": _cmd_mcp,

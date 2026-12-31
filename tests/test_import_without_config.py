@@ -8,7 +8,7 @@ import pytest
 from issuesmith.config import ConfigError, load_config, reset_config_cache
 
 MODULES = (
-    "issuesmith.queue_store, issuesmith.lanes, issuesmith.queue, "
+    "issuesmith.queue_store, issuesmith.queue, "
     "issuesmith.engine, issuesmith.ops.dispatch, issuesmith.context_hook, "
     "issuesmith.ops.labels, issuesmith.verbs.children, issuesmith.lines.develop.split"
 )

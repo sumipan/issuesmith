@@ -17,7 +17,6 @@ from issuesmith.ops.tick import STEPS, collect_lines, run_pass
 def lines(tmp_config, tmp_path, monkeypatch, local_forge_root):
     monkeypatch.delenv("ISSUESMITH_READ_ONLY", raising=False)
     base = yaml.safe_load(tmp_config.read_text())
-    base.get("paths", {}).pop("lanes", None)
     second = tmp_path / "second.yaml"
     second.write_text(yaml.safe_dump(base))
     base["line_configs"] = {"second": str(second)}
@@ -39,8 +38,13 @@ class Recorder:
         return 0
 
 
-def _steps(lanes):
-    return [s for s in STEPS if lanes or s != ("lanes", "check", "--apply")]
+def test_steps_are_the_four_periodic_commands():
+    assert STEPS == (
+        ("queue", "tick"),
+        ("observe", "--apply"),
+        ("andon", "auto-answer", "--apply"),
+        ("main-health",),
+    )
 
 
 def test_all_success_runs_steps_in_order(lines):
@@ -49,7 +53,7 @@ def test_all_success_runs_steps_in_order(lines):
     assert run_pass(rec) == 0
     paths = [p for p, _ in rec.calls]
     assert set(paths) == {cur.resolve(), second.resolve()}
-    expected = _steps(False)
+    expected = list(STEPS)
     assert rec.calls == [(cur.resolve(), s) for s in expected] + [
         (second.resolve(), s) for s in expected
     ]
@@ -76,15 +80,6 @@ def test_invalid_yaml_line_is_failed(lines, capsys):
     assert "tick: second: config failed:" in capsys.readouterr().err
 
 
-def test_no_lanes_skips_lanes_check(lines):
-    _cur, second = lines
-    rec = Recorder()
-    assert run_pass(rec) == 0
-    got = [a for p, a in rec.calls if p == second.resolve()]
-    assert ("lanes", "check", "--apply") not in got
-    assert len(got) == len(STEPS) - 1
-
-
 def test_duplicates_collapsed(lines):
     cur, second = lines
     data = yaml.safe_load(cur.read_text())
@@ -94,7 +89,7 @@ def test_duplicates_collapsed(lines):
     assert [ln.config_path for ln in collect_lines()] == [cur.resolve(), second.resolve()]
     rec = Recorder()
     assert run_pass(rec) == 0
-    expected = _steps(False)
+    expected = list(STEPS)
     assert rec.calls == [(cur.resolve(), s) for s in expected] + [
         (second.resolve(), s) for s in expected
     ]

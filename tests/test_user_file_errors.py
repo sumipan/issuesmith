@@ -49,36 +49,19 @@ def assert_clean_error(err, path):
 def test_non_utf8_config(env, capsys, monkeypatch):
     env.write_bytes(BAD)
     reset_config_cache()
-    code, _o, err = run(["lanes", "check"], capsys)
+    code, _o, err = run(["config", "show"], capsys)
     assert code != 0
     assert_clean_error(err, env)
 
 
-@pytest.mark.parametrize("key", ["language_pack", "concurrency", "lanes"])
+@pytest.mark.parametrize("key", ["language_pack", "concurrency"])
 def test_non_utf8_file_named_by_config(env, tmp_path, capsys, key):
     bad = tmp_path / f"{key}.yaml"
     bad.write_bytes(BAD)
     configure(env, **{key: str(bad)})
-    code, _o, err = run(["lanes", "check"], capsys)
+    code, _o, err = run(["config", "show"], capsys)
     assert code != 0
     assert_clean_error(err, bad)
-
-
-def test_missing_ledger(env, tmp_path, capsys):
-    missing = tmp_path / "nope.yaml"
-    configure(env, lanes=str(missing))
-    code, _o, err = run(["lanes", "check"], capsys)
-    assert code == 1
-    assert "error[NOT_FOUND]:" in err
-    assert_clean_error(err, missing)
-
-
-def test_missing_ledger_json(env, tmp_path, capsys):
-    configure(env, lanes=str(tmp_path / "nope.yaml"))
-    code, out, _e = run(["lanes", "check", "--json"], capsys)
-    assert code == 1
-    err = json.loads(out)["error"]
-    assert err["code"] == "NOT_FOUND" and err["hint"]
 
 
 def test_verify_non_utf8_body_json(env, tmp_path, capsys):

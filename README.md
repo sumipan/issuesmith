@@ -2,7 +2,7 @@
 
 issuesmith implements an **agent-first software factory**: a production line that moves a GitHub Issue from design through implementation, inspection, and merge. Deterministic Python gates judge what an LLM changed; **andons** pause the line with typed questions when progress cannot continue; after an answer, runs resume toward merge.
 
-The package bundles gates, a request queue with triage, lane planning, LLM role switching, label projection, andons, and the single CLI workflow templates call. [ghdag](https://github.com/sumipan/ghdag) runs DAGs, polls labels, and advances phases. issuesmith is not a scheduler and does not call an LLM API: LLM steps run through engine CLIs (`claude`, `codex`, `cursor`) that ghdag dispatches. The wheel ships a reference develop line (`issuesmith.lines.develop`) that `config extract-line` writes to disk.
+The package bundles gates, a request queue with triage, LLM role switching, label projection, andons, and the single CLI workflow templates call. [ghdag](https://github.com/sumipan/ghdag) runs DAGs, polls labels, and advances phases. issuesmith is not a scheduler and does not call an LLM API: LLM steps run through engine CLIs (`claude`, `codex`, `cursor`) that ghdag dispatches. The wheel ships a reference develop line (`issuesmith.lines.develop`) that `config extract-line` writes to disk.
 
 ## Status
 
@@ -79,7 +79,6 @@ Custom steps are described in [Protocols and extension points](#protocols-and-ex
 | gate | A check registered in `GATE_REGISTRY` that a step must pass before the Issue moves on. |
 | andon | A stop raised when the line cannot continue; answer it with `python3 -m issuesmith andon answer <id> <action>`. |
 | queue | The list of Issues waiting to be dispatched, managed with `queue` subcommands. |
-| lane | A named slot that limits how many Issues run at once, inspected with `lanes check`. |
 
 - design: the Issue body holds the design and Acceptance Criteria; `scope:milestone` Issues stop at `prepare`.
 - `prepare`: creates the worktree and branch, then runs the `prepare` gates; a stop raises an andon (see [Troubleshooting](#troubleshooting)).
@@ -146,13 +145,13 @@ A milestone parent itself is never implemented: `prepare` stops with the rule id
 
 ### Periodic pass
 
-Run `python3 -m issuesmith tick --all` at a regular interval. For the current line, and then for each line in `line_configs`, it runs `queue tick`, `observe --apply`, `andon auto-answer --apply`, `lanes check --apply` (only when `paths.lanes` is set) and `main-health`. A failed command does not stop the next ones; the exit code is 1 when any of them failed.
+Run `python3 -m issuesmith tick --all` at a regular interval. For the current line, and then for each line in `line_configs`, it runs `queue tick`, `observe --apply`, `andon auto-answer --apply` and `main-health`. A failed command does not stop the next ones; the exit code is 1 when any of them failed.
 
 `observe` raises an andon when a workflow run has stopped, a dispatched task never started, a task runs longer than `observe.task_timeout_minutes`, a milestone chain has halted, the same step keeps failing across Issues, the base branch is red, or the GitHub API budget is low. Stalled Issues, orphaned processes, label drift and "all engines paused" are only reported.
 
 ## Configuration
 ### Config file resolution
-`get_config()` loads the configuration once per process (to read the file again, call `load_config(path)`, which reads it on every call). `load_config(path)` looks for the file in this order: the `path` argument, `ISSUESMITH_CONFIG`, `issuesmith.yaml` in the current directory or a parent, then `issuesmith.yaml` at the root of the issuesmith source checkout. A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`); `config schema <name>` prints another bundled schema (`issuesmith-config`, `lanes-ledger`, `target-checks`, `language-pack`, `issue-metadata`); the bundled file is `src/issuesmith/schemas/issuesmith-config.schema.json`. Target repositories may supply `.issuesmith/checks.yaml` (keys `setup`, `lint`, `test`, `version`; schema: `config schema target-checks`); the `lint` and `tests` worktree gates run them when it exists and are skipped otherwise.
+`get_config()` loads the configuration once per process (to read the file again, call `load_config(path)`, which reads it on every call). `load_config(path)` looks for the file in this order: the `path` argument, `ISSUESMITH_CONFIG`, `issuesmith.yaml` in the current directory or a parent, then `issuesmith.yaml` at the root of the issuesmith source checkout. A named file that does not exist, or no file found at all, raises `ConfigError` with code `NOT_FOUND`. Relative paths in the file resolve against the directory that holds it. `python3 -m issuesmith config schema` prints the JSON Schema for the resolved shape (`issuesmith-config`); `config schema <name>` prints another bundled schema (`issuesmith-config`, `target-checks`, `language-pack`, `issue-metadata`); the bundled file is `src/issuesmith/schemas/issuesmith-config.schema.json`. Target repositories may supply `.issuesmith/checks.yaml` (keys `setup`, `lint`, `test`, `version`; schema: `config schema target-checks`); the `lint` and `tests` worktree gates run them when it exists and are skipped otherwise.
 ### Environment variables
 | Name | Default | Description |
 |---|---|---|
@@ -175,7 +174,7 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `phases` | (required) | Phase list (see `phases[]` fields); there are no built-in phases |
 | `label_namespace`, `timezone` | `issuesmith`, `UTC` | Managed label prefix; IANA timezone for reports and `--since` |
 | `supported_repos`, `host_is_repo_checkout` | `[]`, `true` | Repositories allowed as cross-repo targets; whether the config directory is a checkout of the issue repository. When false, issues targeting that repository (or with no target_repo) use the clone under `paths.external_dir`, and the repository must be listed in `supported_repos` |
-| `paths` | see `paths` keys | Queue, state, metrics, worktree, template and ledger paths |
+| `paths` | see `paths` keys | Queue, state, metrics, worktree, template paths |
 | `engines.<role>` | see `engines.<role>` fields | Per role: `heavy`, optional `light`, `timeout_sec` (finite number >= 0; `0` means no timeout from config) |
 | `concurrency`, `line_configs` | `default: 1`; `{}` | `concurrency` keys: `default`, `per_engine` (`{}`), `max_dispatch_per_tick` (`1`: requests started per queue tick; each engine still stops at its `per_engine` limit). `line_configs` maps a workflow name to the path of that line's config file; each file must exist |
 | `milestone_label`, `milestone_chain` | (unset); `enabled: false`, `mode: auto` | `milestone_label` marks split-parent Issues; set it together with a split phase and either `milestone_chain.enabled: true` or `mode: manual`. `milestone_chain` keys: `enabled`, `mode` (`auto` or `manual`), `child_priority` (`normal`; `high`, `low`), `auto_develop` (`true`) |
@@ -244,7 +243,6 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `template_dir` | `workflows/issuesmith` | Step template directory |
 | `engine_state` | `.pipeline-state/issuesmith-engine.yml` | Engine selection state |
 | `agent_skills` | `~/.agents/skills` | Skills directory that `doctor` checks; `~` expands to the home directory |
-| `lanes` | (unset) | Ledger read by the `lanes` command |
 | `concurrency` | (unset) | File whose `default` / `per_engine` / `max_dispatch_per_tick` override the `concurrency` section, per engine for `per_engine`; a missing file is ignored |
 
 The environment variables `ISSUESMITH_QUEUE_DIR`, `METRICS_JSONL_PATH` and `AGENT_SKILLS_DIR` are rejected; set the matching `paths` keys instead. A `.issuesmith-engine` file is not read; the engine choice lives in `paths.engine_state`.
@@ -290,19 +288,17 @@ Run a command as `python3 -m issuesmith <command>` or through the `issuesmith` c
 | `config show [--json]` / `config schema [<name>]` | Print the resolved configuration / a bundled schema (default `issuesmith-config`) (see [Configuration](#configuration)) |
 | `config extract-line <line_name> <dest_dir>` | Extract a bundled line configuration into a directory |
 | `observe [--apply] [--json]` | Collect observe events; `--apply` also runs the policy actions |
-| `lanes check [--apply] [--json] [--out PATH]` | Plan slots, candidates, enqueues and escalations per lane from the ledger at `paths.lanes` (an error when unset or invalid); `--apply` enqueues the plan (skipped while the GitHub API budget is low) |
 | `metrics rework [--since YYYY-MM-DD] [--issue N] [--audit PATH] [--json]` | Rework report from `paths.metrics` and an optional ghdag audit JSONL; `--since` uses `timezone` |
 | `metrics leadtime [--since YYYY-MM-DD] [--issue N] [--json]` | Lead-time and wait metrics from queue and execution logs for a period |
 | `preexisting-failures list [--json]` | Tests recorded as failing on the base branch (`issuesmith-preexisting-failures.jsonl` next to `paths.exec_jsonl`), newest first |
 | `main-health [--rerun] [--json]` | Run `observe.main_health.command` on the base branch; writes `issuesmith-main-health.json` and `issuesmith-main-health.log` next to queue state. `--rerun` runs the command even when the base commit equals the saved one |
-| `tick --all` | One pass over the current line and every `line_configs` line: queue tick, observe --apply, andon auto-answer --apply, lanes check --apply (when `paths.lanes` is set) and main-health, each in a child process |
+| `tick --all` | One pass over the current line and every `line_configs` line: queue tick, observe --apply, andon auto-answer --apply and main-health, each in a child process |
 | `rehearse check-steps [--config PATH] [--json]` | Rehearse the `check_of` step flows against a temporary forge and worktree with pass and fail scenarios; exits 1 when a scenario does not match |
 | `mcp` | Stdio MCP server with read-only and state-changing tools (see [MCP tools](#mcp-tools)) |
 
 `version-bump` prints `VERSION_BUMP_TYPE` and `VERSION_BUMP_REASON`, then commits `chore: bump version to <new>`. It bumps Y (minor) only for a breaking commit marker (`type!:`, `BREAKING CHANGE:`), a name removed from a literal `__all__`, an incompatible parameter change of a public name, or an entry-point / `[project.scripts]` key that was removed or whose value changed; adding names or keys, and every other change, bumps Z (patch); never X. A `--worktree` that does not exist or has no `pyproject.toml` fails with `error[NOT_FOUND]` (exit 1) and prints nothing on stdout.
 A non-empty `## Unreleased` section in `CHANGELOG.md` becomes the release notes of the bumped version.
 
-Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `high_labels`, `queued_stale_minutes` (`30`), `api_min_remaining` (`api_brake.min_remaining`), `report_since`, `workflows`, `default_workflow` (`issuesmith`). Any other key, a non-integer list item, a non-list `hold` / `backlog` / `high` / `high_labels` / lane value, a non-mapping `workflows`, a non-list `workflows.<name>` value, a non-integer item in a `workflows.<name>` list or broken YAML makes `load_ledger` raise `ConfigError` naming the key path. The schema is `config schema lanes-ledger`.
 
 ### MCP tools
 
@@ -321,7 +317,6 @@ Ledger keys: `lanes` (lane name to Issue numbers), `hold`, `backlog`, `high`, `h
 | `issuesmith_engine_check` | no | `engine check --json` |
 | `issuesmith_engine_show` | no | `engine show --json` |
 | `issuesmith_labels_reconcile` | yes | `labels reconcile [--fix] --json` |
-| `issuesmith_lanes_check` | no | `lanes check --json` (no `--apply` / `--out`) |
 | `issuesmith_metrics_leadtime` | no | `metrics leadtime --since … --json` |
 | `issuesmith_metrics_rework` | no | `metrics rework --since … --json` |
 | `issuesmith_milestone_resume` | yes | `milestone resume N` |
@@ -367,7 +362,7 @@ The queue files are located by `paths.queue`, `paths.queue_state` and `paths.que
 | `queue migrate [--dry-run]` | Convert the legacy `halt*` keys of the queue state file into one `blocks[]` entry; `--dry-run` writes nothing |
 | `queue release --issue N [--json]` | Remove an in-flight entry of any role when its DAG is not running (recovery only); the next tick will not re-register the issue until its DAG is running again |
 
-`queue tick` respects `concurrency`, lane `in_flight` caps and `pipeline_not_idle`. Automation requests whose `source` is `night-queue`, `night-queue-seed` or listed in the seed file's `window.extra_sources` (`paths.seed`, default `configs/night-queue.yaml`) dispatch only inside `window.start` / `window.end`; other automation sources are not window-gated.
+`queue tick` respects `concurrency` and `pipeline_not_idle`. Automation requests whose `source` is `night-queue`, `night-queue-seed` or listed in the seed file's `window.extra_sources` (`paths.seed`, default `configs/night-queue.yaml`) dispatch only inside `window.start` / `window.end`; other automation sources are not window-gated.
 
 ## Public API
 
@@ -433,7 +428,7 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 | `UNKNOWN_ARGUMENT` | 2 | Undeclared option or extra positional argument |
 | `MISSING_ARGUMENT` | 2 | Required argument missing (including omitted command or subcommand) |
 | `INVALID_VALUE` | 2 | Value shape is wrong (for example a non-integer Issue number) |
-| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, config file, lanes ledger, template, queue entry, …) |
+| `NOT_FOUND` | 1 | Named object does not exist (andon, body file, config file, template, queue entry, …) |
 | `CONFIG_ERROR` | 1 | Resolved configuration fails validation |
 | `CONFIG_UNKNOWN_GATE` | 1 | Configuration names a gate that is not registered |
 | `CONFIG_UNKNOWN_KEY` | 1 | Unknown key in a strict config section |
@@ -477,7 +472,6 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 - A list: `andon list` (records), `doctor` (`{name, ok, detail}` checks), `observe` (events), `labels reconcile`, `preexisting-failures list` (`recorded_at`, `target_repo`, `base_branch`, `issue`, `step`, `test_id`, `file`, `base_commit`, `command`).
 - `queue status`: `revision`, `active`, `blocks`, `in_flight`, `stopped`, `plan`, `waiting_deps`, `waiting_split`, `halted_chains`, `wait_reasons`, `observe_andons` (`{id, kind, summary}`); `blocks` is the only stop signal (an empty list means not blocked). `queue doctor`: `ok`, `orphan_active_order_ids`, `untracked_running_issues`, `stale_in_flight_issues`, `waiting_split_issues`, `halted_chain_parents`. `queue audit`: `ok`, `purged`, `errors`.
 - `engine show`: `state_source`, `roles` (`role`, `engine`, `model`); `engine check`: `ok`, `errors`; `andon auto-answer`: `answers`, `escalations`; `andon diagnose`: `bundled`, `requested`, `failures`; `milestone status`: `parent`, `state`, `stage`, `children`, `next`, …; `deps check`, `config show` and `gate-preflight` print the same JSON with and without `--json`; `--json` makes their errors (including argument errors) JSON. `main-health --json` prints one object: `status`, `sha`, `reason`, `failing`, `checked_at`, `output_tail`, `created_worktree` (`{"status": "disabled"}` when `observe.main_health` is unset). `metrics rework`, `metrics leadtime` and `queue release` print one report object.
-- `lanes check`: `slots`, `candidates` (`lane`, `issue`, `phase`, `depth`, `priority`), `enqueue` (`lane`, `issue`, `phase`, `engine`, `priority`), `escalations`, `waits`, `halt`, `lane_status`, `in_flight`, `held`, `queued`, `queued_reasons`, `api_remaining`, `api_low`, `has_work`, `generated_at`.
 
 #### `paths.metrics` rows
 
@@ -656,7 +650,6 @@ With `wait_quota` or `wait_slot` the task exits 0 and ghdag keeps it pending. No
 | `issuesmith.gitcmd` | Run git in a worktree and return the completed process without raising. |
 | `issuesmith.github_api` | `gh`-style wrapper that blocks direct ready-label additions and Issue creation outside the configured repository, then calls `ghdag.github_cli`. |
 | `issuesmith.issue_outcome` | Single definition of whether an Issue has finished (close reason only). |
-| `issuesmith.lanes` | Lane ledger planning: capacity, candidates, enqueue and patrol report. |
 | `issuesmith.language` | Language packs: host-facing vocabulary and GitHub-posted text. |
 | `issuesmith.lines` | Bundled reference production lines and file extract helpers. |
 | `issuesmith.lines.develop` | Reference develop-line step modules shipped with the issuesmith package. |

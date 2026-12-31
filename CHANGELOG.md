@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Breaking
 
 - dispatch: a step without `check_of` no longer runs the `repair` step inside the task. A blocking violation left after the automatic fixes raises a `decision` andon. `steps.<id>.repair` on a step without `check_of` fails with `ConfigError`. Migration: move the gates to a step with `check_of: <maker>` and add a `redo:` entry to the workflow; remove `repair` from steps without `check_of`.
+- Removed the lane ledger: the `lanes check` command, the `issuesmith.lanes` module, the MCP tool `issuesmith_lanes_check`, the `paths.lanes` config key, the `lanes-ledger` schema (`config schema lanes-ledger`) and the `lanes check --apply` step of `tick --all`. A config that sets `paths.lanes` now fails with `CONFIG_UNKNOWN_KEY`. Migration: remove `paths.lanes` from the config, delete the ledger file, and add Issues with `queue enqueue`.
 - `andon answer` refuses an action that is not offered, not a documented form and not the action of a matching `andon.auto_answer` rule (`INVALID_VALUE`; nothing is posted). `phases` with a duplicate `name` and a negative `observe.main_health.timeout_seconds` now fail with `ConfigError`. `allow_paths` entries that are absolute or contain a `..` segment are refused. Migration: fix the action, rename the phase or the timeout, and use repository-relative paths.
 ### Fixed
 

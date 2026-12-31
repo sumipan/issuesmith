@@ -651,7 +651,6 @@ _STRING_CASES = [
     ("supported", "supported_repos[1]", {"supported_repos": ["o/a", {"a": 1}]}, "owner/name"),
     ("paths-map", "paths.metrics", {"paths": {"metrics": {"a": 1}}}, "a path"),
     ("paths-num", "paths.metrics", {"paths": {"metrics": 3}}, "a path"),
-    ("paths-lanes", "paths.lanes", {"paths": {"lanes": 3}}, "a path"),
     ("paths-conc", "paths.concurrency", {"paths": {"concurrency": [1]}}, "a path"),
     ("engine", "engines.design.heavy[0][0]", {"engines": {"design": {"heavy": [[{"a": 1}, "m"]]}}}, "engine name"),
     ("model", "engines.design.light[0][1]", {"engines": {"design": {"heavy": [["c", "m"]], "light": [["c", 3]]}}}, "model name"),
@@ -708,14 +707,13 @@ def test_null_and_missing_string_keys_keep_old_result(tmp_path: Path) -> None:
     cfg = _load(
         tmp_path,
         label_namespace=None,
-        paths={"metrics": None, "lanes": None},
+        paths={"metrics": None},
         terminal_labels=None,
         metrics={"done_step": None},
         steps={"implement": {"module": None, "template": None}},
         phases=[_phase(repos=[None, ""], steps=[None, "implement", ""])],
     )
     assert cfg.label_namespace == "issuesmith"
-    assert cfg.paths.lanes is None
     assert cfg.terminal_labels == ()
     assert cfg.metrics.done_step is None
     assert cfg.steps["implement"].module == ""
@@ -809,3 +807,10 @@ def test_phase_step_with_no_declared_steps_hint_says_so(tmp_path: Path) -> None:
         _load(tmp_path, phases=[_phase(steps=["implement"])])
     assert "phases[0].steps[0]" in str(exc.value)
     assert "no steps are declared" in (exc.value.hint or "")
+
+
+def test_paths_lanes_is_an_unknown_key(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as err:
+        _load(tmp_path, paths={"lanes": "x.yaml"})
+    assert err.value.code == "CONFIG_UNKNOWN_KEY"
+    assert "paths.lanes" in err.value.message

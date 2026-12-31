@@ -361,9 +361,6 @@
         "external_dir": {
           "type": "string"
         },
-        "lanes": {
-          "type": "string"
-        },
         "metrics": {
           "type": "string"
         },

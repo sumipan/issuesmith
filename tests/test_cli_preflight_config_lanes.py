@@ -1,4 +1,4 @@
-"""CLI: gate-preflight, config, main-health and lanes check."""
+"""CLI: gate-preflight, config and main-health."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from dataclasses import asdict
 
 import pytest
 import yaml
-from ghdag.forge import get_forge
 
 from issuesmith.cli import main
 from issuesmith.cli_errors import ERROR_EXIT
@@ -165,7 +164,13 @@ def test_config_schema_unknown_name_is_not_found(env, capsys):
     code, _out, err = run(["config", "schema", "no-such-schema"], capsys)
     assert code == ERROR_EXIT["NOT_FOUND"]
     assert_coded_error(err, "NOT_FOUND")
-    assert "lanes-ledger" in err
+    assert "target-checks" in err
+
+
+def test_config_schema_lanes_ledger_is_not_found(env, capsys):
+    code, _out, err = run(["config", "schema", "lanes-ledger"], capsys)
+    assert code == ERROR_EXIT["NOT_FOUND"]
+    assert_coded_error(err, "NOT_FOUND")
 
 
 def test_config_without_subcommand_is_a_missing_argument(env, capsys):
@@ -315,55 +320,6 @@ def test_main_health_is_disabled_without_configuration(env, capsys):
     assert out.strip() == "main_health: disabled"
 
 
-# --- lanes check ----------------------------------------------------------
-
-
-def write_ledger(tmp_path, env_config, text):
-    ledger = tmp_path / "lanes.yaml"
-    ledger.write_text(text, encoding="utf-8")
-    configure(env_config, **{"paths.lanes": str(ledger)})
-    return ledger
-
-
-def test_lanes_check_prints_the_plan(env, tmp_path, capsys):
-    number = get_forge().issue_create("lane work", "body", labels=[f"{NAMESPACE}:ready"])
-    write_ledger(tmp_path, env, f"lanes:\n  main: [{number}]\n")
-    code, out, _err = run(["lanes", "check"], capsys)
-    assert code == 0
-    assert f"enqueue #{number} phase=" in out
-    assert "lane=main" in out
-
-
-def test_lanes_check_json_matches_the_report_file(env, tmp_path, capsys):
-    number = get_forge().issue_create("lane work", "body")
-    write_ledger(tmp_path, env, f"lanes:\n  main: [{number}]\nhold: []\n")
-    report = tmp_path / "report.json"
-    code, out, _err = run(["lanes", "check", "--json", "--out", str(report)], capsys)
-    assert code == 0
-    payload = json.loads(out)
-    assert {"lane_status", "in_flight", "queued", "api_low", "generated_at"} <= set(payload)
-    assert "main" in payload["lane_status"]
-    assert json.loads(report.read_text()) == payload
-
-
-def test_lanes_check_without_configured_ledger_is_a_config_error(env, capsys):
-    code, _out, err = run(["lanes", "check"], capsys)
-    assert code == ERROR_EXIT["CONFIG_ERROR"]
-    assert_coded_error(err, "CONFIG_ERROR")
-    assert "paths.lanes" in err
-
-
-def test_lanes_check_json_config_error_is_json_on_stdout(env, capsys):
-    code, out, err = run(["lanes", "check", "--json"], capsys)
-    assert code == ERROR_EXIT["CONFIG_ERROR"]
-    payload = json.loads(out)
-    assert list(payload) == ["error"]
-    assert payload["error"]["code"] == "CONFIG_ERROR"
-    assert "paths.lanes" in payload["error"]["message"]
-    assert "hint" in payload["error"]
-    assert err == ""
-
-
 # --- more paths ------------------------------------------------------------
 
 
@@ -388,36 +344,6 @@ def test_gate_preflight_step_accepts_metadata_with_allow_paths(env, tmp_path, ca
     code, out, _err = run(["gate-preflight", "--step", "prepare", "--body-file", str(body)], capsys)
     assert code in (0, 1)
     assert json.loads(out)["step"] == "prepare"
-
-
-def test_lanes_without_subcommand_is_a_missing_argument(env, capsys):
-    code, _out, err = run(["lanes"], capsys)
-    assert code == ERROR_EXIT["MISSING_ARGUMENT"]
-    assert_coded_error(err, "MISSING_ARGUMENT")
-
-
-def test_lanes_check_apply_enqueues_planned_issues(env, tmp_path, capsys):
-    from issuesmith.queue_store import QueueStore
-
-    number = get_forge().issue_create("lane work", "body", labels=[f"{NAMESPACE}:ready"])
-    write_ledger(tmp_path, env, f"lanes:\n  main: [{number}]\n")
-    code, out, _err = run(["lanes", "check", "--apply"], capsys)
-    assert code == 0
-    assert f"enqueue #{number}" in out
-    assert [r.issue for r in QueueStore().snapshot().active_requests] == [number]
-
-
-def test_lanes_check_payload_matches_the_json_output(env, tmp_path, capsys):
-    from issuesmith.cli import lanes_check_payload
-
-    number = get_forge().issue_create("lane work", "body")
-    write_ledger(tmp_path, env, f"lanes:\n  main: [{number}]\n")
-    code, out, _err = run(["lanes", "check", "--json"], capsys)
-    payload = lanes_check_payload()
-    shown = json.loads(out)
-    assert code == 0
-    assert payload["lane_status"] == shown["lane_status"]
-    assert payload["queued"] == shown["queued"]
 
 
 # --- --json ---------------------------------------------------------------

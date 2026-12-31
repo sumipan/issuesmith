@@ -14,11 +14,11 @@ from typing import Any
 import pytest
 import yaml
 
-from issuesmith import context_hook, lanes, language, target_checks
+from issuesmith import context_hook, language, target_checks
 from issuesmith.config import get_config
 from issuesmith.schemas import SCHEMA_NAMES, load_schema
 
-_NEW_SCHEMAS = ("lanes-ledger", "target-checks", "language-pack", "issue-metadata")
+_NEW_SCHEMAS = ("target-checks", "language-pack", "issue-metadata")
 
 _ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "examples", "default"})
 _VALIDATED = frozenset(
@@ -127,7 +127,6 @@ _SCOPE_GATE_KEYS = frozenset({"enabled", "max_files", "max_lines", "hard_max_fil
 _TARGET_ENTRY_KEYS = frozenset({"repo", "primary", "base", "allow_paths"})
 
 _LEVELS: dict[str, dict[str, frozenset[str]]] = {
-    "lanes-ledger": {"": lanes.LEDGER_KEYS},
     "target-checks": {
         "": target_checks._TOP_KEYS,
         "lint": target_checks._LINT_KEYS,
@@ -218,15 +217,6 @@ def _examples(schema_name: str):
 
 
 @pytest.mark.parametrize("index", range(2))
-def test_ledger_examples(index, tmp_path):
-    example = _examples("lanes-ledger")[index]
-    assert validate(example, load_schema("lanes-ledger")) == []
-    path = tmp_path / "ledger.yaml"
-    path.write_text(yaml.safe_dump(example))
-    lanes.load_ledger(path)
-
-
-@pytest.mark.parametrize("index", range(2))
 def test_checks_examples(index):
     example = _examples("target-checks")[index]
     assert validate(example, load_schema("target-checks")) == []
@@ -271,15 +261,6 @@ def test_english_pack_file_passes_schema():
     assert validate({**data, "messages": owned}, load_schema("language-pack")) == []
 
 
-def test_ledger_forms_accepted_by_schema_and_loader(tmp_path):
-    schema = load_schema("lanes-ledger")
-    for doc in ({"lanes": {"a": [1, "2"], "b": None}}, {"hold": ["3"]}, {}):
-        assert validate(doc, schema) == []
-        path = tmp_path / "l.yaml"
-        path.write_text(yaml.safe_dump(doc))
-        lanes.load_ledger(path)
-
-
 def test_checks_junit_report_accepted():
     doc = {"test": {"command": ["t"], "report": "junit", "report_path": "r.xml"}}
     assert validate(doc, load_schema("target-checks")) == []
@@ -310,13 +291,10 @@ def test_issue_metadata_unknown_key_accepted(supported):
 
 
 def test_validator_rejects_unknown_key_at_closed_level():
-    assert validate({"nope": 1}, load_schema("lanes-ledger"))
     assert validate({"test": {"nope": 1}}, load_schema("target-checks"))
 
 
 def test_validator_rejects_wrong_type():
-    assert validate({"hold": "x"}, load_schema("lanes-ledger"))
-    assert validate({"lanes": {"a": ["x"]}}, load_schema("lanes-ledger"))
     assert validate({"allow_paths": 3}, load_schema("issue-metadata"))
     assert validate({"sub_plan_columns": ["a"]}, load_schema("language-pack"))
 

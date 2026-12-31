@@ -20,11 +20,8 @@ STEPS: tuple[tuple[str, ...], ...] = (
     ("queue", "tick"),
     ("observe", "--apply"),
     ("andon", "auto-answer", "--apply"),
-    ("lanes", "check", "--apply"),
     ("main-health",),
 )
-
-_LANES_STEP = ("lanes", "check", "--apply")
 
 
 @dataclass(frozen=True)
@@ -59,18 +56,14 @@ def run_pass(runner: Callable[[Path, Sequence[str]], int] | None = None) -> int:
     run = runner or run_child
     failed = False
     for index, line in enumerate(collect_lines()):
-        if index == 0:
-            lanes = get_config().paths.lanes
-        else:
+        if index > 0:
             try:
-                lanes = load_config(line.config_path).paths.lanes
+                load_config(line.config_path)
             except ConfigError as exc:
                 print(f"tick: {line.name}: config failed: {exc.message}", file=sys.stderr)
                 failed = True
                 continue
         for step in STEPS:
-            if step == _LANES_STEP and lanes is None:
-                continue
             code = run(line.config_path, step)
             if code != 0:
                 print(

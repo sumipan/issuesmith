@@ -6,7 +6,6 @@ import pytest
 
 _SCAN = (
     "src/issuesmith/andon.py",
-    "src/issuesmith/lanes.py",
     "src/issuesmith/milestone.py",
     "src/issuesmith/observe/__init__.py",
     "src/issuesmith/ops/dispatch.py",
@@ -98,7 +97,6 @@ def test_widen_handlers_log_warning(monkeypatch, caplog):
 
 
 @pytest.mark.parametrize("logger,run,milestone", [
-    ("issuesmith.lanes", lambda: (__import__("issuesmith.lanes", fromlist=["fetch_issue_views"]).fetch_issue_views, (NS(issue_get=_raise), [9]), {}), False),
     ("issuesmith.observe", lambda: (__import__("issuesmith.observe", fromlist=["ObserveSnapshot"]).ObserveSnapshot(max_api_calls=5).get_issue, (NS(issue_get=_raise), 9), None), False),
     ("issuesmith.milestone", lambda: (__import__("issuesmith.milestone", fromlist=["advance_milestone_chains"]).advance_milestone_chains, (NS(prune_milestone_chains=lambda: [], snapshot=lambda: None, get_milestone_chain=lambda n: {}), NS(issue_get=_raise), NS(milestone_chain=NS(enabled=True))), None), True),
     ("issuesmith.preconditions", lambda: (getattr(__import__("issuesmith.preconditions", fromlist=["x"]), "find_open_prs_closing_issue"), (NS(pr_list=lambda **k: [{"number": 5}], pr_get=_raise), 9), []), False),

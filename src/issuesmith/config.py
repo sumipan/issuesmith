@@ -329,7 +329,6 @@ def _reject_removed_env() -> None:
 
 _PATHS_CONFIG_KEYS = frozenset(_DEFAULT_REL_PATHS) | frozenset({
     "concurrency",
-    "lanes",
 })
 
 _DEFAULT_ENGINES: dict[str, dict[str, Any]] = {
@@ -362,7 +361,6 @@ class PathsConfig:
     template_dir: Path
     engine_state: Path
     agent_skills: Path
-    lanes: Path | None = None
     concurrency: Path | None = None
 
 
@@ -906,13 +904,10 @@ def _build_paths(raw: Mapping[str, Any] | None, root: Path) -> PathsConfig:
             if key in raw and raw[key] is not None:
                 src[key] = _as_str(raw[key], f"paths.{key}", expected="a path")
     resolved = {k: _abs(root, v) for k, v in src.items()}
-    lanes: Path | None = None
-    if raw and raw.get("lanes") is not None:
-        lanes = _abs(root, _as_str(raw["lanes"], "paths.lanes", expected="a path"))
     concurrency: Path | None = None
     if raw and raw.get("concurrency") is not None:
         concurrency = _abs(root, _as_str(raw["concurrency"], "paths.concurrency", expected="a path"))
-    return PathsConfig(**resolved, lanes=lanes, concurrency=concurrency)
+    return PathsConfig(**resolved, concurrency=concurrency)
 
 
 _CONCURRENCY_OVERLAY_KEYS = frozenset({
