@@ -685,11 +685,6 @@ def test_hooks_do_not_raise_on_config_or_forge_failures(
     assert logged in caplog.text or logged in capsys.readouterr().err
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="on_task_rejected reads the runner config outside any try block, so a broken "
-    "config raises out of the hook",
-)
 def test_rejected_hook_does_not_raise_when_runner_config_is_broken(env):
     issue = env.issue()
     result = _redo_result(env, {"step": "b1", "violations": []})
@@ -697,3 +692,15 @@ def test_rejected_hook_does_not_raise_when_runner_config_is_broken(env):
     _break_runner_config(env)
 
     _run_hook(env, "rejected", task)
+
+
+def test_rejected_hook_warns_when_runner_config_is_broken(env, caplog):
+    issue = env.issue()
+    result = _redo_result(env, {"step": "b1", "violations": []})
+    task = env.task(issue, "b1", handler="beta", result=result)
+    _break_runner_config(env)
+
+    with caplog.at_level(logging.WARNING):
+        _run_hook(env, "rejected", task)
+
+    assert "[develop_hooks] config load failed" in caplog.text

@@ -271,11 +271,6 @@ def test_empty_string_under_key_path_is_not_a_reference(tmp_path):
     assert run_checks(ref("items.*"), repo) == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="_looks_like_file_path treats any value containing '/' as a path, "
-    "so URLs under a key_path are checked as references",
-)
 def test_url_under_key_path_is_not_a_reference(tmp_path):
     repo = refs_repo(tmp_path, "items:\n  one: https://example.com/a\n")
     assert run_checks(ref("items.*"), repo) == []

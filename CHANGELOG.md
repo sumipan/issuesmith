@@ -7,6 +7,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- publish: a `git rebase` that git refuses (for example a dirty tracked file outside `allow_paths`) is no longer reported as success; `ensure_rebased` returns `DIRTY_WORKTREE` or `REBASE_CONFLICT` and leaves uncommitted changes untouched
+- pr_scope, merge: the `Refs #N` marker in a pull request body no longer matches a longer issue number (`Refs #7` vs `Refs #70`); new public helper `pr_scope.body_refs_issue`
+- queue: `QueueStore.replace_order` rejects request ids that no request has
+- develop hooks: `on_task_rejected` logs `[develop_hooks] config load failed` and returns when the runner config cannot be loaded, instead of raising
+- ac_contract: a URL under a contract `key_path` is no longer checked as a file reference
+
 ## 0.248.2 - 2026-12-31
 
 ### Added

@@ -177,14 +177,31 @@ def test_replace_order_validates_revision_and_ids(store: QueueStore) -> None:
     assert store.snapshot().active_order == [b, a]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="replace_order only rejects missing ids and accepts unknown extra ids",
-)
 def test_replace_order_rejects_unknown_request_id(store: QueueStore) -> None:
     a = _enqueue(store, 1).request_id
     rev = store.snapshot().revision
     assert store.replace_order(rev, [a, "unknown-request-id"]) is False
+
+
+def test_replace_order_accepts_queued_id_missing_from_stored_order(store: QueueStore) -> None:
+    a = _enqueue(store, 1).request_id
+    b = _enqueue(store, 2).request_id
+    with store.lock():
+        state = store._load_state_unlocked()
+        state["active_order"] = [a]
+        store._save_state_unlocked(state)
+    rev = store.snapshot().revision
+    assert store.replace_order(rev, [b, a]) is True
+    assert store.snapshot().active_order == [b, a]
+
+
+def test_rejected_order_leaves_state_unchanged(store: QueueStore) -> None:
+    a = _enqueue(store, 1).request_id
+    before = store.snapshot()
+    assert store.replace_order(before.revision, [a, "unknown-request-id"]) is False
+    after = store.snapshot()
+    assert after.active_order == before.active_order
+    assert after.revision == before.revision
 
 
 def test_remove_blocks_by_kind(store: QueueStore) -> None:

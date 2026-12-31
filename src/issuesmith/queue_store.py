@@ -1232,6 +1232,9 @@ class QueueStore:
                 missing = current - set(active)
                 if missing:
                     return False
+            known = current | set(self._read_requests_unlocked(completed))
+            if set(active) - known:
+                return False
             state["active_order"] = active
             state["revision"] = expected_revision + 1
             # Triage produced this new revision; do not re-triage until another mutation.

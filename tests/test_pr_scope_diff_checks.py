@@ -350,7 +350,29 @@ def test_pr_diff_lines_fallback_when_counts_unknown(forge, tmp_path):
     assert pr_diff_lines(client, REPO, BRANCH) == DIFF_LINES_FALLBACK
 
 
-@pytest.mark.xfail(strict=True, reason="Refs #7 marker matches inside Refs #70 (substring match)")
 def test_refs_marker_does_not_match_longer_issue_number(forge):
     client = _ApiForge(forge, {HEAD_PATH: [], LIST_PATH: [{"number": 998, "body": "Refs #70"}]})
     assert find_pr_for_branch(client, REPO, BRANCH, issue_number=7)[0] is None
+
+
+ALL_PATH = f"repos/{REPO}/pulls?state=all&per_page=100"
+
+
+def test_find_pr_body_refs_uses_digit_boundary(forge):
+    from issuesmith.merge import find_pr
+
+    other = _ApiForge(forge, {LIST_PATH: [{"number": 998, "body": "Refs #70"}], ALL_PATH: []})
+    assert find_pr(other, REPO, "", 7).number is None
+
+    hit = _ApiForge(forge, {
+        LIST_PATH: [{"number": 998, "body": "Refs #70"}, {"number": 12, "body": "x\n\nRefs #7"}],
+        ALL_PATH: [],
+    })
+    got = find_pr(hit, REPO, "", 7)
+    assert got.number == 12 and got.stage == "body_refs"
+
+    closed = _ApiForge(forge, {
+        LIST_PATH: [],
+        ALL_PATH: [{"number": 998, "state": "closed", "body": "Refs #70"}],
+    })
+    assert find_pr(closed, REPO, "", 7).number is None

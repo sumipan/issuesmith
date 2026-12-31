@@ -497,9 +497,14 @@ class DevelopLineHooks(AuditHooks):
         result_path = getattr(task, "result_path", None)
         if not result_path:
             return
+        try:
+            runner = self._runner_config()
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors
+            logger.warning("%s", f"[develop_hooks] config load failed: {exc}")
+            return
         path = Path(str(result_path))
         if not path.is_absolute():
-            path = self._runner_config().root / path
+            path = runner.root / path
         from issuesmith.andon import AndonRecord, redesign_options
         from issuesmith.andon import raise_step_andon as raise_andon
         from issuesmith.forge import get_forge
@@ -535,7 +540,7 @@ class DevelopLineHooks(AuditHooks):
         ]
         context = {
             "issue_number": str(issue_num),
-            "workflow_name": self._runner_config().workflow_name(),
+            "workflow_name": runner.workflow_name(),
         }
         workflow = workflow_name(context)
         options = (

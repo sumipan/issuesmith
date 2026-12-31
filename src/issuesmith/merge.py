@@ -17,6 +17,7 @@ from typing import Any
 from ghdag.forge import ForgePort
 
 from issuesmith.forge_api import api_request
+from issuesmith.pr_scope import body_refs_issue
 
 _GQL_MERGE_STATE_QUERY = """
 query($owner:String!,$name:String!,$number:Int!) {
@@ -103,7 +104,6 @@ def find_pr(
 ) -> PrSearchResult:
     """Progressive PR search: branch -> title -> body Refs #N -> closed."""
     branch = branch.strip()
-    refs_marker = f"Refs #{issue_number}"
     title_markers = (f"#{issue_number}", f"Issue #{issue_number}")
 
     if branch:
@@ -130,7 +130,7 @@ def find_pr(
         if not isinstance(p, dict) or not isinstance(p.get("number"), int):
             continue
         body = p.get("body") or ""
-        if refs_marker in body:
+        if body_refs_issue(body, issue_number):
             return PrSearchResult(p["number"], str(p.get("state") or ""), "body_refs")
 
     all_pulls = list_pulls(client, repo, state="all")
@@ -145,7 +145,7 @@ def find_pr(
             continue
         title = p.get("title") or ""
         body = p.get("body") or ""
-        if any(m in title for m in title_markers) or refs_marker in body:
+        if any(m in title for m in title_markers) or body_refs_issue(body, issue_number):
             return PrSearchResult(p["number"], str(p.get("state") or ""), "closed")
 
     return PrSearchResult(None, "", "")
