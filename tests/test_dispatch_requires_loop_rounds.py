@@ -18,15 +18,12 @@ and ``test_unfixable_issue_input_violation_raises_decision_andon``
 
 Only process boundaries are faked: the forge is the local one under
 ``tmp_path``, the target is a real git repository with a bare ``origin``, step
-modules are written under ``tmp_path`` and the review engine CLI is an ``sh``
-stand-in first on ``PATH``.
+modules are written under ``tmp_path``.
 """
 
 from __future__ import annotations
 
-import io
 import json
-import os
 import subprocess
 import sys
 import textwrap
@@ -35,31 +32,21 @@ from pathlib import Path
 import pytest
 import yaml
 from ghdag.forge import get_forge
-from ghdag.llm import ENGINE_SPECS
 
-from issuesmith import engine
 from issuesmith.andon import from_comment
 from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.ops import dispatch
 
 _PY = sys.executable
-_REVIEW_CFG = {
-    "role": "review",
-    "template": "review.md",
-    "success_status": "REVIEW_PASS",
-    "failure_status": "REVIEW_FAILED",
-}
 
 _REPAIR_MOD = textwrap.dedent(
     """\
     import json, os, pathlib
-    from issuesmith.contract import Andon, StepResult
+    from issuesmith.contract import StepResult
 
     def run(ctx):
         probe = pathlib.Path(os.environ["PROBE_DIR"])
-        if os.environ.get("REPAIR_RAISES_ANDON"):
-            return StepResult(status="andon", andon=Andon(kind="broken", summary="repair gave up"))
         n = len(list(probe.glob("repair_*.json")))
         (probe / f"repair_{n}.json").write_text(json.dumps(ctx.repair_violations))
         return StepResult.done()
@@ -158,8 +145,6 @@ def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     probe = tmp_path / "probe"
     probe.mkdir()
     monkeypatch.setenv("PROBE_DIR", str(probe))
-    (tmp_path / "tpl").mkdir()
-    (tmp_path / "tpl" / "review.md").write_text("review the change\n")
 
     data = yaml.safe_load(tmp_config.read_text())
     data["paths"] = {
@@ -171,7 +156,6 @@ def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
         "quota_state": str(tmp_path / "queue" / "quota.json"),
         "engine_state": str(tmp_path / "queue" / "engine.yaml"),
         "worktrees_dir": str(tmp_path / "worktrees"),
-        "template_dir": str(tmp_path / "tpl"),
     }
     done = "loop_probe_mods.done"
     data["steps"] = {
@@ -184,7 +168,6 @@ def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
         },
         "base_step": {"module": "x.y", "requires": ["base_freshness"]},
         "recheck_step": {"module": "x.y", "requires": ["lint"], "recheck": ["tests"]},
-        "review": {"module": "x.y", "requires": ["review"], "review": _REVIEW_CFG},
         "two_arg_step": {"module": "loop_probe_mods.two_arg", "requires": []},
         "requires_step": {
             "module": done,
@@ -490,39 +473,6 @@ def test_requires_gate_that_cannot_be_built_raises_broken_andon(env):
     (andon,) = _andons(issue)
     assert andon.kind == "broken"
     assert andon.facts["trigger"] == "gate_error"
-
-
-# 6: merged review findings
-
-
-def _failed_block(*problems: str) -> str:
-    items = "".join(f"  - '{p}'\n" for p in problems)
-    return f"```ghdag\nstatus: failed\ncode: REVIEW\nproblems:\n{items}```\n"
-
-
-def _pass_block() -> str:
-    sink = io.StringIO()
-    engine.emit_pipeline_reply("REVIEW_PASS", sink=sink)
-    return sink.getvalue()
-
-
-def _stub_review_engine(env: Path, monkeypatch, *replies: str) -> None:
-    """``sh`` stand-in for the review engine CLI; reply *n* is printed on call *n*."""
-    cli = ENGINE_SPECS[engine.resolve("review").engine].cli
-    bindir = env / "bin"
-    bindir.mkdir()
-    for n, reply in enumerate(replies, start=1):
-        (env / f"reply{n}.json").write_text(
-            json.dumps({"type": "result", "result": reply}) + "\n"
-        )
-    stub = bindir / cli
-    stub.write_text(
-        "#!/bin/sh\n"
-        f"n=$(cat '{env}/calls' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '{env}/calls'\n"
-        f"cat '{env}/reply'$n'.json'\n"
-    )
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
 
 
 # 7: malformed input to main

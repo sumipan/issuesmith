@@ -44,6 +44,13 @@ _FIX_SCRIPT = (
 _LINT_SCRIPT = (
     "import pathlib, sys; sys.exit(0 if pathlib.Path('lint_ok').exists() else 1)"
 )
+_REPAIR_STEP = (
+    "import os, pathlib\n"
+    "from issuesmith.contract import StepResult\n"
+    "def run(ctx):\n"
+    "    pathlib.Path(os.environ['REPAIR_PROBE']).write_text('called')\n"
+    "    return StepResult.done()\n"
+)
 _SCOPE_BODY = "```yaml\nallow_paths:\n  - big/*.txt\n```\n"
 
 
@@ -103,6 +110,7 @@ def _write_config(path: Path, base: dict, root: Path) -> None:
     data["steps"] = {
         "lint_step": {"module": "x.y", "requires": ["lint"]},
         "scope_step": {"module": "x.y", "requires": ["scope_breadth"]},
+        "repair": {"module": "guarded_probe_mods.repair_step"},
     }
     for _phase in data.get("phases", []):
         for _name in _phase.get("steps", []):
@@ -112,6 +120,11 @@ def _write_config(path: Path, base: dict, root: Path) -> None:
 
 @pytest.fixture
 def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
+    mods = tmp_path / "mods" / "guarded_probe_mods"
+    mods.mkdir(parents=True)
+    (mods / "__init__.py").write_text("")
+    (mods / "repair_step.py").write_text(_REPAIR_STEP)
+    monkeypatch.syspath_prepend(str(tmp_path / "mods"))
     _write_config(tmp_config, yaml.safe_load(tmp_config.read_text()), tmp_path)
     for name in (
         "GHDAG_TASK_UUID",
@@ -258,15 +271,18 @@ def test_gate_violation_nobody_can_fix_fails_the_run(env, capsys):
     assert _block(_FAILED).strip() in capsys.readouterr().out
 
 
-def test_unfixable_violation_raises_one_decision_andon_and_starts_no_repair(env):
+def test_unfixable_violation_raises_one_decision_andon_and_starts_no_repair(env, monkeypatch):
     from issuesmith.andon import from_comment
 
     work = _make_repo(env, _lint_checks(fix=False))
     issue = get_forge().issue_create("t", "body")
+    probe = env / "repair_called"
+    monkeypatch.setenv("REPAIR_PROBE", str(probe))
 
     rc = _run(env, _reply(_OK), work=work, issue=issue, requires_step="lint_step")
 
     assert rc != 0
+    assert not probe.exists()
     records = [
         r
         for r in (from_comment(c["body"]) for c in get_forge().get_issue_comments(issue))
