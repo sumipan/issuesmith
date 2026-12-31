@@ -422,6 +422,7 @@ def run(ctx: StepContext, step: StepConfig | None = None) -> StepResult:
 
     template = str(get_config().paths.template_dir / step.template)
     worktree_path = ctx.worktree_path or ctx.target_worktree_path or ""
+
     if worktree_path:
         catch_up = ensure_base_included(
             Path(worktree_path),
