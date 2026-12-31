@@ -13,7 +13,6 @@ from issuesmith.gates.worktree import (
     ExternalLeakGate,
     changed_files,
     external_target_state,
-    is_external_target,
 )
 from issuesmith.repair import AutoFixIncomplete
 
@@ -212,6 +211,3 @@ def test_external_target_state() -> None:
     assert external_target_state("") == "unknown"
     assert external_target_state("   \n") == "unknown"
     assert external_target_state("```yaml\nfoo: bar\n```\n") == "unknown"
-    assert is_external_target(body("other/repo")) is True
-    assert is_external_target(body("example/reference-host")) is False
-    assert is_external_target("") is False

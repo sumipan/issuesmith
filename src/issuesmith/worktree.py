@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ghdag.forge import ForgePort, get_forge
+from ghdag.forge import ForgePort
 
 from issuesmith import env as env_vars
 from issuesmith.cli_errors import fail
@@ -237,16 +237,6 @@ def fetch_base_gate_result(
     return success, transient_exhausted
 
 
-def fetch_base_with_retry(repo_dir: Path, base: str, *, max_attempts: int = 3) -> bool:
-    """Fetch origin base with mkdir lock + transient ref-lock retries.
-
-    Returns ``True`` on success. On exhaustion returns ``False``; callers that
-    need a raised error should use :func:`fetch_base_or_raise`.
-    """
-    success, _ = fetch_base_gate_result(repo_dir, base, max_attempts=max_attempts)
-    return success
-
-
 def fetch_base_or_raise(repo_dir: Path, base: str, *, remote: str = "origin") -> None:
     """Fetch *base* from *remote*, raising :class:`WorktreeError` after retry exhaustion."""
     success, _transient, reason = _fetch_base(repo_dir, base, max_attempts=3)
@@ -386,11 +376,6 @@ def clone_if_missing(clone_path: Path, target_repo: str, base_branch: str) -> No
         if clone.stderr:
             print(clone.stderr, file=sys.stderr, end="")
         raise WorktreeError(f"failed to clone {target_repo}")
-
-
-def github_client() -> ForgePort:
-    """Return the configured forge client for GitHub API calls."""
-    return get_forge()
 
 
 def branch_on_remote(worktree_dir: Path, branch: str) -> bool | None:
@@ -661,8 +646,6 @@ __all__ = [
     "ensure_base_included",
     "fetch_base_gate_result",
     "fetch_base_or_raise",
-    "fetch_base_with_retry",
-    "github_client",
     "prepare_worktree",
     "resolve_base_ref",
     "validate_branch",

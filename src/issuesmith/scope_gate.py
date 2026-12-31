@@ -17,8 +17,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from issuesmith.config import IssuesmithConfig, ScopeGateConfig, get_config
-from issuesmith.metrics_events import append_event
+from issuesmith.config import IssuesmithConfig, ScopeGateConfig
 
 logger = logging.getLogger(__name__)
 
@@ -26,11 +25,9 @@ __all__ = [
     "ScopeMeasure",
     "ScopeVerdict",
     "evaluate",
-    "format_comment",
     "measure_scope",
     "override_from_metadata",
     "parse_allow_paths_from_ctx",
-    "record_p0_trip_metric",
     "resolve_scope_root",
 ]
 
@@ -156,23 +153,6 @@ def _freshen_clone_inner(root: Path, base: str) -> str | None:
     return f"HEAD differs from origin/{base}{fetch_err}"
 
 
-def record_p0_trip_metric(cfg: IssuesmithConfig, issue_number: int) -> None:
-    """Best-effort JSONL append: P0 stopped on a scope this CP1 should have caught."""
-    record = {
-        "event": "scope_gate.p0_trip",
-        "issue_number": issue_number,
-        "timestamp": time.time(),
-    }
-    try:
-        append_event(cfg.paths.metrics, record)
-    except Exception as exc:  # noqa: BLE001 — metrics are best-effort, never fail the step
-        logger.debug(
-            "issue %s: recording scope_gate.p0_trip metric failed: %s",
-            issue_number,
-            exc,
-        )
-
-
 def _top_dir(path: str) -> str:
     parts = Path(path).parts
     if len(parts) <= 1:
@@ -281,30 +261,6 @@ def evaluate(
     if reasons:
         return ScopeVerdict(exceeded=True, reason="; ".join(reasons), measure=measure)
     return ScopeVerdict(exceeded=False, reason="", measure=measure)
-
-
-def format_comment(verdict: ScopeVerdict, *, preflight_contradiction: bool = False) -> str:
-    """Markdown Issue comment for SCOPE_TOO_LARGE (text from the language pack)."""
-    lang = get_config().language
-    m = verdict.measure
-    rows = "\n".join(f"| `{d}` | {n} |" for d, n in m.by_dir.items()) or lang.message(
-        "scope_gate.no_rows"
-    )
-    contradiction_note = (
-        lang.message("scope_gate.preflight_contradiction") if preflight_contradiction else ""
-    )
-    body = lang.message(
-        "scope_gate.too_large",
-        contradiction_note=contradiction_note,
-        reason=verdict.reason,
-        files=m.files,
-        lines=m.lines,
-        skipped_binary=m.skipped_binary,
-        skipped_jsonl=m.skipped_jsonl,
-        rows=rows,
-    )
-    # Machine marker stays outside the pack so hosts cannot break parsers by translating it.
-    return f"{body}\nPIPELINE_STATUS: SCOPE_TOO_LARGE\n"
 
 
 # context_hook writes this placeholder when the Issue has no allow_paths. Older

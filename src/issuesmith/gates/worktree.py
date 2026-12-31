@@ -627,11 +627,6 @@ def external_target_state(body: str) -> Literal["external", "host", "unknown"]:
     return "external"
 
 
-def is_external_target(body: str) -> bool:
-    """True when the Issue's ``target_repo`` names a repository other than the host."""
-    return external_target_state(body) == "external"
-
-
 class ExternalLeakGate:
     """Check changed files for accidental secret patterns (e.g. GitHub tokens)."""
 
@@ -1062,7 +1057,6 @@ __all__ = [
     "check_derived_test_guard",
     "ExternalLeakGate",
     "external_target_state",
-    "is_external_target",
     "BaseFreshnessGate",
     "PublishDiffGate",
     "WORKTREE_GATES",

@@ -225,10 +225,6 @@
           "type": "string",
           "minLength": 1
         },
-        "dispatch.step_no_module": {
-          "type": "string",
-          "minLength": 1
-        },
         "dispatch.repair_reentered": {
           "type": "string",
           "minLength": 1
@@ -434,18 +430,6 @@
           "minLength": 1
         },
         "review.passed_rereview": {
-          "type": "string",
-          "minLength": 1
-        },
-        "scope_gate.preflight_contradiction": {
-          "type": "string",
-          "minLength": 1
-        },
-        "scope_gate.too_large": {
-          "type": "string",
-          "minLength": 1
-        },
-        "scope_gate.no_rows": {
           "type": "string",
           "minLength": 1
         },

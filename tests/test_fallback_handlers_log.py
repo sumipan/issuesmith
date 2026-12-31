@@ -62,18 +62,3 @@ def test_apply_auto_fixes_logs(caplog):
     w = [r for r in caplog.records if r.name == "issuesmith.repair" and r.levelno == logging.WARNING]
     assert out.blocking == [v] and not out.auto_fixed and len(w) == 1 and "mygate" in w[0].getMessage()
 
-def test_record_p0_trip_metric_logs(monkeypatch, pytestconfig, caplog):
-    from issuesmith.config import get_config, reset_config_cache
-    from issuesmith.scope_gate import record_p0_trip_metric
-
-    y = str(pytestconfig.rootpath / "src/issuesmith/lines/develop/files/issuesmith.yaml")
-    monkeypatch.setenv("ISSUESMITH_CONFIG", y)
-    reset_config_cache()
-    monkeypatch.setattr(
-        "issuesmith.scope_gate.append_event",
-        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError()),
-    )
-    with caplog.at_level(logging.DEBUG):
-        record_p0_trip_metric(get_config(), 7)
-    d = [r for r in caplog.records if r.name == "issuesmith.scope_gate" and r.levelno == logging.DEBUG]
-    assert len(d) == 1 and "scope_gate.p0_trip" in d[0].getMessage()

@@ -173,9 +173,6 @@ _EN_MESSAGES: dict[str, str] = {
         "Runnable task has no start markers for {minutes} minutes "
         "(workflow={workflow}, step={step}, uuid={uuid}, key={key})."
     ),
-    "dispatch.step_no_module": (
-        "step {step} has no module; run it via engine run-guarded --requires-step {step}"
-    ),
     "dispatch.repair_reentered": "repair step re-entered itself (ISSUESMITH_REPAIR_ACTIVE is set)",
     # lines/develop/prepare
     "prepare.milestone_parent": (
@@ -294,27 +291,6 @@ _EN_MESSAGES: dict[str, str] = {
         "Step {step} passed re-review. Previous findings:\n{findings}"
     ),
     # scope_gate
-    "scope_gate.preflight_contradiction": (
-        "\n**Exceeded after passing the pre-gate = gate contradiction**: this Issue passed"
-        " CP1 (`scope_breadth`) and reached P0. P0 is a safety net and should not fire"
-        " here. The CP1 auto-narrowing logic may have a workflow defect.\n"
-    ),
-    "scope_gate.too_large": (
-        "## P0 stopped: allow_paths scope is too large\n{contradiction_note}\n"
-        "**Reason**: `{reason}`\n\n"
-        "| Metric | Value |\n|---|---|\n"
-        "| Files | {files} |\n"
-        "| Lines (text) | {lines} |\n"
-        "| Binary (excluded from lines) | {skipped_binary} |\n"
-        "| `*.jsonl` (excluded from lines) | {skipped_jsonl} |\n\n"
-        "### Files per directory (top 5)\n\n"
-        "| Directory | Files |\n|---|---|\n{rows}\n\n"
-        "### Split hint\n\n"
-        "Split the Issue by directory (top entries above) or by feature, narrow each"
-        " child Issue's `allow_paths`, then remove the scope-too-large label and add"
-        " the implementation-phase ready label.\n"
-    ),
-    "scope_gate.no_rows": "| (none) | 0 |",
     # ops/publish (PR title / body; callers append the ``Refs`` line)
     "publish.pr_title_cross_repo": "Implement {issue_repo}#{issue}",
     "publish.pr_title": "Implement Issue #{issue}",

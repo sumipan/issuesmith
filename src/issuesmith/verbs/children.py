@@ -14,7 +14,6 @@ from issuesmith.body_editor import (
     get_section,
     get_section_by_keyword,
     get_subsections,
-    replace_allow_paths,
     split_h2_sections,
 )
 from issuesmith.config import get_config
@@ -44,7 +43,6 @@ from issuesmith.milestone import (
     validate_children as _validate_children,
 )
 from issuesmith.ops.labels import project_issue
-from issuesmith.pr_scope import normalize_allow_path
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
 
@@ -57,7 +55,6 @@ __all__ = [
     "create_child",
     "plan_children",
     "validate_children",
-    "widen_allow_paths",
     "run_order",
 ]
 
@@ -590,47 +587,3 @@ def validate_children(
         for failure in item.failures:
             violations.append(f"#{item.issue}: {failure}")
     return tuple(violations)
-
-
-def widen_allow_paths(
-    client: ForgePort,
-    issue_number: int,
-    files: Sequence[str],
-) -> bool:
-    """Append normalized *files* to the leading YAML ``allow_paths`` (idempotent)."""
-    issue = client.issue_get(issue_number, fields=["body"])
-    body = str(issue.get("body") or "")
-    if not body.strip():
-        return False
-
-    merged_new: list[str] = []
-    seen: set[str] = set()
-    for raw in files:
-        try:
-            path = normalize_allow_path(str(raw))
-        except ValueError:
-            continue
-        if path not in seen:
-            seen.add(path)
-            merged_new.append(path)
-
-    meta = sub1_safe_metadata(body)
-    existing_raw = meta.get("allow_paths") or []
-    existing = [str(p) for p in existing_raw if isinstance(p, str)]
-    merged = list(existing)
-    for path in merged_new:
-        if path not in merged:
-            merged.append(path)
-
-    if not merged_new:
-        return False
-
-    if merged == existing:
-        return True
-
-    new_body = replace_allow_paths(body, merged)
-    if new_body is None:
-        return False
-
-    client.issue_update(issue_number, body=new_body)
-    return True

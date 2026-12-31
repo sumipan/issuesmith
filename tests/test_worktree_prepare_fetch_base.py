@@ -25,7 +25,6 @@ from issuesmith.worktree import (
     clone_if_missing,
     ensure_base_included,
     fetch_base_or_raise,
-    fetch_base_with_retry,
     prepare_worktree,
     resolve_base_ref,
     validate_branch,
@@ -99,50 +98,6 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     recorded: list[float] = []
     monkeypatch.setattr(worktree, "_sleep", recorded.append)
     return recorded
-
-
-def test_fetch_retries_after_transient_ref_lock_and_succeeds(
-    repos: Repos, monkeypatch: pytest.MonkeyPatch
-):
-    new_sha = repos.advance_origin()
-    lock = repos.lock_file()
-    delays: list[float] = []
-
-    def release_lock(seconds: float) -> None:
-        delays.append(seconds)
-        lock.unlink(missing_ok=True)
-
-    monkeypatch.setattr(worktree, "_sleep", release_lock)
-
-    assert fetch_base_with_retry(repos.work, "main") is True
-    assert len(delays) >= 1
-    assert git(repos.work, "rev-parse", "origin/main") == new_sha
-
-
-def test_fetch_gives_up_when_ref_lock_persists(repos: Repos, sleeps: list[float]):
-    repos.advance_origin()
-    repos.lock_file()
-
-    assert fetch_base_with_retry(repos.work, "main") is False
-    assert sleeps
-    with pytest.raises(WorktreeError):
-        fetch_base_or_raise(repos.work, "main")
-
-
-def test_fetch_waits_for_a_held_fetch_lock_then_proceeds(repos: Repos, sleeps: list[float]):
-    new_sha = repos.advance_origin()
-    (repos.work / ".git" / "issuesmith-fetch.lock").mkdir()
-
-    assert fetch_base_with_retry(repos.work, "main") is True
-    assert sleeps
-    assert git(repos.work, "rev-parse", "origin/main") == new_sha
-
-
-def test_fetch_fails_without_a_usable_git_directory(tmp_path: Path, sleeps: list[float]):
-    broken = tmp_path / "broken"
-    (broken / ".git").mkdir(parents=True)
-
-    assert fetch_base_with_retry(broken, "main") is False
 
 
 def test_fetch_or_raise_reports_a_reason_for_a_non_transient_failure(

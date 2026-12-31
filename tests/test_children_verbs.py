@@ -15,7 +15,6 @@ from issuesmith.verbs.children import (
     ChildPlanError,
     create_child,
     plan_children,
-    widen_allow_paths,
 )
 
 
@@ -200,37 +199,6 @@ def test_create_child_restores_yaml_and_dependencies_from_draft(
     assert get_section(created, dep_heading) == get_section(entry.draft_body, dep_heading)
     assert "edited dependencies" not in created
     assert "polished prose" in created
-
-
-def test_widen_allow_paths_is_idempotent(forge: LocalForge) -> None:
-    parent = _make_parent(forge)
-    number = create_child(forge, parent, _entry(forge, parent, 1))
-    extra = "docs/extra.md"
-    updates: list[int] = []
-    original = forge.issue_update
-
-    def counting_update(num: int, *args: Any, **kwargs: Any) -> Any:
-        updates.append(num)
-        return original(num, *args, **kwargs)
-
-    forge.issue_update = counting_update  # type: ignore[method-assign]
-
-    assert widen_allow_paths(forge, number, [extra]) is True
-    body = str(forge.issue_get(number)["body"])
-    paths = parse_frontmatter_fields(body)["allow_paths"]
-    assert paths == [_row_file(1), extra]
-
-    updates.clear()
-    assert widen_allow_paths(forge, number, [extra]) is True
-    assert str(forge.issue_get(number)["body"]) == body
-    assert updates == []
-
-
-def test_widen_allow_paths_rejects_empty_input(forge: LocalForge) -> None:
-    parent = _make_parent(forge)
-    assert widen_allow_paths(forge, parent, []) is False
-    blank = int(forge.issue_create("Blank", ""))
-    assert widen_allow_paths(forge, blank, ["a.py"]) is False
 
 
 def test_existing_child_found_through_sub_issue_link(forge: LocalForge) -> None:
