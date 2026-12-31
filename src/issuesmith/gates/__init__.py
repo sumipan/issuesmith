@@ -162,7 +162,6 @@ def _build_registry() -> dict[str, GateEntry]:
     from issuesmith.gates.ac_contract import AcContractGate
     from issuesmith.gates.dep import DepsGate
     from issuesmith.gates.pr_scope import PrScopeGate
-    from issuesmith.gates.scope import ScopeGate
     from issuesmith.gates.worktree import WORKTREE_GATES
 
     registry: dict[str, GateEntry] = {}
@@ -178,7 +177,7 @@ def _build_registry() -> dict[str, GateEntry]:
     )
 
     # Worktree gates defined in gates/worktree.py.
-    # pre_llm=True: evaluated before LLM in run_guarded --requires-step
+    # pre_llm=True: evaluated before the implementation engine
     # repairable=False: violation triggers andon(decision) instead of repair loop
     _PRE_LLM_GATES = frozenset({"base_freshness"})
 
@@ -194,11 +193,7 @@ def _build_registry() -> dict[str, GateEntry]:
             pre_llm=gate_id in _PRE_LLM_GATES,
         )
 
-    # scope and pr_scope: issue-authored adapters that wrap worktree operations.
-    def _build_scope(ctx: GateBuildContext) -> RequiresGate:
-        p = _require_worktree("scope", ctx)
-        return ScopeGate(p, ctx.allow_paths)
-
+    # pr_scope: issue-authored adapter that wraps worktree operations.
     def _build_pr_scope(ctx: GateBuildContext) -> RequiresGate:
         p = _require_worktree("pr_scope", ctx)
         return PrScopeGate(
@@ -206,7 +201,6 @@ def _build_registry() -> dict[str, GateEntry]:
             derived_allow_paths=list(ctx.derived_allow_paths),
         )
 
-    registry["scope"] = GateEntry(input_kind="worktree", build=_build_scope)
     registry["pr_scope"] = GateEntry(input_kind="worktree", build=_build_pr_scope)
 
     def _build_ac_contract(ctx: GateBuildContext) -> RequiresGate:

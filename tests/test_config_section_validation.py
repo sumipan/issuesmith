@@ -210,10 +210,19 @@ def test_step_with_empty_module_and_no_check_of_is_rejected(tmp_path: Path) -> N
 def test_step_with_check_of_and_no_module_loads(tmp_path: Path) -> None:
     cfg = _load(
         tmp_path,
-        steps={"s": {"check_of": "t", "requires": ["scope"]}, "t": {"module": "m"}},
+        steps={"s": {"check_of": "t", "requires": ["scope_breadth"]}, "t": {"module": "m"}},
     )
     assert cfg.steps["s"].module == ""
     assert cfg.steps["s"].check_of == "t"
+
+
+def test_step_requiring_removed_scope_gate_is_rejected(tmp_path: Path) -> None:
+    _rejects(
+        tmp_path,
+        "unknown gate id 'scope'",
+        code="CONFIG_UNKNOWN_GATE",
+        steps={"s": {"check_of": "t", "requires": ["scope"]}, "t": {"module": "m"}},
+    )
 
 
 # 3. observe.workflows ------------------------------------------------------

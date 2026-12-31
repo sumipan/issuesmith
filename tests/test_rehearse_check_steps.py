@@ -119,7 +119,7 @@ def test_each_check_of_step_is_rehearsed(write_config):
     path = write_config(
         {
             "a_chk": {"module": "x.y", "check_of": "work", "requires": ["pr_scope"]},
-            "b_chk": {"module": "x.y", "check_of": "work", "requires": ["scope"]},
+            "b_chk": {"module": "x.y", "check_of": "work", "requires": ["scope_breadth"]},
         }
     )
     results = rehearse_check_steps(path)
@@ -130,7 +130,7 @@ def test_each_check_of_step_is_rehearsed(write_config):
         ("b_chk", "fail"),
     ]
     assert all(r.matched for r in results)
-    assert results[2].skipped_gates == ("scope",)
+    assert results[2].skipped_gates == ("scope_breadth",)
 
 
 def test_review_without_ac_complete_is_rehearsed_and_matches(write_config):

@@ -60,7 +60,6 @@ _BUILTIN_GATE_IDS: tuple[str, ...] = (
     "pr_scope",
     "publish_diff",
     "review",
-    "scope",
     "scope_breadth",
     "scope_coupling",
     "scope_size",

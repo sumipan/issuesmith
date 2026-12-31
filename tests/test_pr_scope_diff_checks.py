@@ -10,7 +10,6 @@ from issuesmith.pr_scope import (
     DIFF_LINES_FALLBACK,
     DerivedAllowPathsError,
     check_pr_diff_scope,
-    check_pr_scope_with_derived,
     derived_allow_paths_from_result,
     find_pr_for_branch,
     pr_diff_lines,
@@ -159,48 +158,6 @@ def test_derived_paths_reject_absolute_and_parent(tmp_path, entry):
 def test_derived_paths_reject_non_path_argument():
     with pytest.raises(TypeError):
         derived_allow_paths_from_result(123)  # type: ignore[arg-type]
-
-
-# --- behaviour 5: check_pr_scope_with_derived ---
-
-
-def _detail(*names):
-    return {"files": [{"filename": n} for n in names]}
-
-
-def test_derived_list_unions_with_allow_paths(tmp_config):
-    got = check_pr_scope_with_derived(
-        _detail("src/a.py", "tests/t.py", "docs/d.md"),
-        ["src/**"],
-        derived_allow_paths=["tests/t.py"],
-        forbidden_patterns=FORBIDDEN,
-    )
-    assert _rules(got) == [("pr_diff_scope.out_of_scope", "docs/d.md")]
-
-
-def test_derived_paths_read_from_result_path(tmp_path, tmp_config):
-    p = _result(tmp_path, "derived_allow_paths:\n  - tests/t.py\n")
-    got = check_pr_scope_with_derived(
-        _detail("src/a.py", "tests/t.py", "tests/u.py"),
-        ["src/**"],
-        result_path=p,
-        forbidden_patterns=FORBIDDEN,
-    )
-    assert _rules(got) == [("pr_diff_scope.out_of_scope", "tests/u.py")]
-
-
-def test_derived_still_reports_forbidden(tmp_config):
-    got = check_pr_scope_with_derived(
-        _detail("run.pid"), ["src/**"], derived_allow_paths=["run.pid"],
-        forbidden_patterns=FORBIDDEN,
-    )
-    assert _rules(got) == [("pr_diff_scope.forbidden_path", "run.pid")]
-
-
-def test_no_detail_or_no_files_is_clean(tmp_config):
-    assert check_pr_scope_with_derived(None, ["src/**"]) == []
-    assert check_pr_scope_with_derived({}, ["src/**"]) == []
-    assert check_pr_scope_with_derived({"files": [{"x": 1}, "s"]}, ["src/**"]) == []
 
 
 # --- behaviour 6: find_pr_for_branch / pr_diff_lines ---

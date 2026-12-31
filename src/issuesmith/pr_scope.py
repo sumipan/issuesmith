@@ -426,49 +426,12 @@ def allow_paths_from_issue_body(body: str) -> list[str]:
     ]
 
 
-def check_pr_scope_with_derived(
-    pr_detail: dict | None,
-    allow_paths: list[str],
-    *,
-    derived_allow_paths: list[str] | None = None,
-    result_path: Path | str | None = None,
-    forbidden_patterns: list[str] | None = None,
-) -> list[Violation]:
-    """Check PR file list against ``allow_paths`` union ``derived_allow_paths``.
-
-    When ``result_path`` is set, derived paths are read from that result file.
-    Returns concrete out-of-scope / forbidden violations (empty when clean).
-    """
-    if pr_detail is None:
-        return []
-    file_entries = pr_detail.get("files")
-    filenames = filenames_from_pr_files(file_entries)
-    if not filenames:
-        return []
-    merged = list(allow_paths)
-    derived = list(derived_allow_paths or [])
-    if result_path is not None:
-        for path in derived_allow_paths_from_result(result_path):
-            if path not in derived:
-                derived.append(path)
-    for path in derived:
-        if path not in merged:
-            merged.append(path)
-    return check_pr_diff_scope(
-        filenames,
-        merged,
-        forbidden_patterns=forbidden_patterns,
-        file_entries=file_entries,
-    )
-
-
 __all__ = [
     "DIFF_LINES_FALLBACK",
     "DerivedAllowPathsError",
     "allow_paths_from_issue_body",
     "body_refs_issue",
     "check_pr_diff_scope",
-    "check_pr_scope_with_derived",
     "derived_allow_paths_from_result",
     "filenames_from_pr_files",
     "find_pr_for_branch",
