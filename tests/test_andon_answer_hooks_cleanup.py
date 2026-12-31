@@ -357,10 +357,10 @@ def test_answer_records_the_job_that_answered(forge, env, ghdag):
     issue = _issue(forge)
     andon_id = _raise(forge, env, issue, 1)
 
-    answer(forge, andon_id, "ack", metrics_path=env / "metrics.jsonl", via="cli", via_job="job-1")
+    answer(forge, andon_id, "reject", metrics_path=env / "metrics.jsonl", via="cli", via_job="job-1")
 
     (row,) = [r for r in _metrics(env) if r["event"] == "andon_answered"]
-    assert row["via_job"] == "job-1" and row["via"] == "cli" and row["action"] == "ack"
+    assert row["via_job"] == "job-1" and row["via"] == "cli" and row["action"] == "reject"
     assert row["incident"]
 
 

@@ -298,11 +298,6 @@ def test_main_health_rejects_malformed_values(
     _rejects(tmp_path, needle, observe={"main_health": section})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="gap: _as_int accepts negative values and nothing checks the sign of "
-    "observe.main_health.timeout_seconds",
-)
 def test_main_health_rejects_negative_timeout(tmp_path: Path) -> None:
     _rejects(
         tmp_path,
@@ -384,11 +379,6 @@ def test_phases_step_claimed_by_two_phases_is_rejected(tmp_path: Path) -> None:
     _phases_error(tmp_path, phases, "'shared'")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="gap: _build_phases only checks step ownership, so two phases with the "
-    "same name and different steps are accepted",
-)
 def test_phases_duplicate_name_is_rejected(tmp_path: Path) -> None:
     phases = [
         _phase(name="a", entry_step="s1"),

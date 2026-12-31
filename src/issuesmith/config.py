@@ -1282,6 +1282,11 @@ def _build_phases(
             "phases must not be empty",
             hint="declare at least one phase",
         )
+    seen_names: set[str] = set()
+    for phase in phases:
+        if phase.name in seen_names:
+            raise ConfigError(f"phases: duplicate name {phase.name!r}")
+        seen_names.add(phase.name)
     owner: dict[str, str] = {}
     for phase in phases:
         for step in phase.steps or (phase.entry_step,):
@@ -2012,14 +2017,20 @@ def _build_main_health(raw: Any, root: Path) -> MainHealthConfig | None:
     worktree = Path(worktree_raw).expanduser()
     if not worktree.is_absolute():
         worktree = root / worktree
+    timeout_seconds = _as_int(
+        raw.get("timeout_seconds", 1800),
+        "observe.main_health.timeout_seconds",
+    )
+    if timeout_seconds < 0:
+        raise ConfigError(
+            "observe.main_health.timeout_seconds must be >= 0",
+            hint=f"got {timeout_seconds}",
+        )
     return MainHealthConfig(
         worktree=worktree,
         command=command,
         base_branch=str(raw.get("base_branch") or "main"),
-        timeout_seconds=_as_int(
-            raw.get("timeout_seconds", 1800),
-            "observe.main_health.timeout_seconds",
-        ),
+        timeout_seconds=timeout_seconds,
         halt_on_red=halt_on_red,
     )
 

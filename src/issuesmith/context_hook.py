@@ -220,6 +220,24 @@ def _validate_allow_path_element(index: int, path: object) -> MetadataViolation 
                 " (install directories are not allowed)"
             ),
         )
+    if text.startswith("/"):
+        return MetadataViolation(
+            field=f"allow_paths[{index}]",
+            code="invalid_path_format",
+            message=(
+                f"allow_paths[{index}] is an absolute path: {text!r}"
+                " (use a path relative to the repository root)"
+            ),
+        )
+    if ".." in text.split("/"):
+        return MetadataViolation(
+            field=f"allow_paths[{index}]",
+            code="invalid_path_format",
+            message=(
+                f"allow_paths[{index}] has a '..' segment: {text!r}"
+                " (use a path inside the repository)"
+            ),
+        )
     normalized = unicodedata.normalize("NFC", text)
     if any(unicodedata.category(ch).startswith("C") for ch in text):
         return _invalid_allow_path_violation(index, text)

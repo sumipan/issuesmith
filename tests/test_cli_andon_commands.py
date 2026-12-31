@@ -8,7 +8,7 @@ import pytest
 import yaml
 from ghdag.forge import get_forge
 
-from issuesmith.andon import AndonRecord, raise_andon
+from issuesmith.andon import AndonRecord, list_open, raise_andon
 from issuesmith.cli import main
 from issuesmith.cli_errors import ERROR_EXIT
 from issuesmith.config import reset_config_cache
@@ -158,15 +158,50 @@ def test_andon_answer_unknown_id_reports_not_found(env, capsys):
     assert_coded_error(err, "NOT_FOUND")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="andon.answer does not reject actions outside the offered choices",
-)
 def test_andon_answer_rejects_action_outside_offered_choices(env, capsys):
-    _client, andon = raise_decision()
+    client, andon = raise_decision()
+    before = len(list(client.get_issue_comments(andon.issue)))
     code, _out, err = run(["andon", "answer", andon.id, "not-an-option", "--by", "human"], capsys)
     assert code == ERROR_EXIT["INVALID_VALUE"]
     assert_coded_error(err, "INVALID_VALUE")
+    assert len(list(client.get_issue_comments(andon.issue))) == before
+    assert [a.id for a in list_open(client)] == [andon.id]
+
+
+@pytest.mark.parametrize("action", ["widen:a.py", "reject", "resume_from_review"])
+def test_andon_answer_accepts_documented_forms(env, capsys, monkeypatch, action):
+    import issuesmith.andon as andon_mod
+
+    _client, andon = raise_decision(options=("approve",))
+    monkeypatch.setattr(andon_mod, "resume_blockers", lambda *a, **k: [])
+    monkeypatch.setattr(andon_mod, "_call_resume_hook", lambda *a, **k: None)
+    code, out, err = run(["andon", "answer", andon.id, action, "--by", "human"], capsys)
+    assert code == 0, err
+    assert f"answered {andon.id} with: {action}" in out
+
+
+def test_auto_answer_apply_accepts_rule_action_not_offered(env, tmp_config, capsys, monkeypatch):
+    data = yaml.safe_load(tmp_config.read_text())
+    data["andon"] = {
+        "auto_answer": [{"name": "acker", "match": {"rule_id": "x.rule"}, "action": "ack"}]
+    }
+    tmp_config.write_text(yaml.safe_dump(data))
+    reset_config_cache()
+    client = get_forge()
+    number = client.issue_create(ISSUE_TITLE, "body")
+    andon = AndonRecord(
+        id=f"issuesmith:{number}:review:0",
+        kind="decision",
+        issue=number,
+        step="review",
+        summary="needs a call",
+        options=["approve"],
+        rule_id="x.rule",
+    )
+    raise_andon(client, andon)
+    code, _out, err = run(["andon", "auto-answer", "--apply"], capsys)
+    assert code == 0, err
+    assert list_open(client) == []
 
 
 def test_andon_without_subcommand_is_a_missing_argument(env, capsys):

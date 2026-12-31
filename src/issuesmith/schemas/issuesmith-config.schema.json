@@ -292,6 +292,7 @@
             },
             "timeout_seconds": {
               "type": "integer",
+              "minimum": 0,
               "default": 1800
             },
             "halt_on_red": {

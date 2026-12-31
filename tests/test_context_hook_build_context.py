@@ -3,9 +3,9 @@
 Only process boundaries are faked: the forge is the ghdag local forge under
 ``tmp_path`` and the configuration file lives in ``tmp_path``.
 
-Known source gaps are marked ``xfail(strict=True)`` so the suite reports when
-they get fixed: absolute ``allow_paths``, ``..`` in ``allow_paths`` and a body
-without a YAML block are all accepted today.
+Absolute ``allow_paths`` entries and entries with a ``..`` segment are refused.
+A body without a YAML block is accepted on purpose: the design handler
+dispatches Issues before their YAML block exists.
 """
 
 from __future__ import annotations
@@ -151,19 +151,8 @@ def _run_main_expecting_andon(n: int, monkeypatch) -> None:
     [
         "src/a b.py",
         "src/x;rm",
-        pytest.param(
-            "/etc/passwd",
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="absolute allow_paths are accepted by _ALLOW_PATH_ELEMENT_RE",
-            ),
-        ),
-        pytest.param(
-            "../outside.py",
-            marks=pytest.mark.xfail(
-                strict=True, reason="`..` in allow_paths is accepted"
-            ),
-        ),
+        "/etc/passwd",
+        "../outside.py",
     ],
 )
 def test_invalid_allow_path_raises_andon_through_main(env, monkeypatch, bad_path):
@@ -171,13 +160,27 @@ def test_invalid_allow_path_raises_andon_through_main(env, monkeypatch, bad_path
     _run_main_expecting_andon(n, monkeypatch)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="`build_context` only logs a warning when the YAML block is missing",
-)
-def test_missing_yaml_block_raises_andon_through_main(env, monkeypatch):
+def test_missing_yaml_block_is_accepted_for_the_design_handler(env, monkeypatch, capsys):
+    """The design handler dispatches Issues before their yaml block exists.
+
+    The design step writes the block, and ``design_lint`` on ``prepare`` rejects
+    a body without metadata, so raising an andon here would stop every new Issue.
+    """
+    from issuesmith.ops import publish as _publish
+
     n = _create("plain text, no yaml block at all\n")
-    _run_main_expecting_andon(n, monkeypatch)
+    monkeypatch.setattr(sys, "argv", ["context_hook", str(n)])
+
+    main()
+
+    ctx = json.loads(capsys.readouterr().out)
+    assert ctx["allow_paths"] == _publish._UNRESTRICTED_ALLOW_PATHS
+    assert not [a for a in list_open(get_forge()) if a.issue == n and a.step == "context_hook"]
+
+
+def test_dotted_file_names_are_not_dotdot_segments(env):
+    meta = {"target_repo": TARGET, "allow_paths": ["src/a..b.py", "..hidden/x"]}
+    assert validate_issue_metadata(meta) == []
 
 
 def test_explicit_body_is_not_reread_from_forge(env):

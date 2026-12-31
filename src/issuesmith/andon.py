@@ -20,7 +20,7 @@ import yaml
 from issuesmith import env
 from issuesmith.config import ConfigError
 from issuesmith.contract import ANDON_KINDS, check_andon_kind
-from issuesmith.errors import IssuesmithError
+from issuesmith.errors import InvalidValueError, IssuesmithError
 from issuesmith.metrics_events import parent_uuid, utc_ts
 from issuesmith.projection import IssueState
 from issuesmith.queue_store import QueueStore
@@ -343,6 +343,49 @@ def redesign_options(step_id: str) -> list[str]:
     if names.index(phase) > names.index(design.name):
         return ["redesign"]
     return []
+
+
+_DOCUMENTED_ACTIONS = (
+    "resume",
+    "reject",
+    "redesign",
+    "split",
+    "design_changed",
+    "premise_confirmed",
+)
+
+
+def _is_documented_action(action: str) -> bool:
+    if action in _DOCUMENTED_ACTIONS:
+        return True
+    if action.startswith("resume_from_"):
+        return bool(action[len("resume_from_") :])
+    if action.startswith("widen:"):
+        return any(p.strip() for p in action[len("widen:") :].split(","))
+    return False
+
+
+def _check_answer_action(target: AndonRecord, action: str) -> None:
+    """Refuse an action that is neither offered, documented, nor an auto-answer rule's."""
+    if action in target.options or _is_documented_action(action):
+        return
+    from issuesmith.config import get_config
+
+    for rule in get_config().andon.auto_answer:
+        if rule.action == action and _andon_matches_rule(target, rule):
+            return
+    offered = answer_actions(target)
+    if any(entry.get("action") == action for entry in offered):
+        return
+    raise InvalidValueError(
+        f"action {action!r} is not offered for andon {target.id}",
+        hint=(
+            "offered actions: "
+            + ", ".join(str(e.get("action")) for e in offered)
+            + "; documented forms: resume, resume_from_<step>, widen:<files>, reject,"
+            " redesign, split, design_changed, premise_confirmed"
+        ),
+    )
 
 
 def _parse_action_string(action: str, andon: AndonRecord) -> dict[str, Any]:
@@ -1852,6 +1895,8 @@ def answer(
         if answered_action is not None:
             raise AndonNotFoundError(andon_id, answered_action=answered_action)
         raise AndonNotFoundError(andon_id)
+
+    _check_answer_action(target, action)
 
     widen_plan: tuple[str, bool] | None = None
     resume_target = _resume_target(andon_id, action, target)
