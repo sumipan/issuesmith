@@ -18,7 +18,6 @@ from issuesmith.body_editor import (
 )
 from issuesmith.config import get_config
 from issuesmith.contract import plan_dep_refs, sub_block
-from issuesmith.convert_to_milestone import ensure_milestone
 from issuesmith.dep_extractor import extract_dependencies
 from issuesmith.engine import run_order
 from issuesmith.errors import IssuesmithError
@@ -29,6 +28,7 @@ from issuesmith.milestone import (
     Sub1State,
     allow_paths_for_row,
     build_child_body,
+    ensure_milestone,
     ensure_sub1_binding,
     link_sub_issue,
     list_chain_children,

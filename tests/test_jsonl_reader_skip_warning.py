@@ -14,11 +14,10 @@ _ROWS = {
     "preexisting_records": [{"test_id": "t", "file": "f"}],
     "find_exec": [{"uuid": UUID}],
     "load_jsonl": [{"status": "failed"}],
-    "uuid_map": [{"uuid": UUID, "issue": ISSUE}],
     "latest_gen": [{"idempotency_key": _KEY}],
     "stderr_audit": [{"uuid": UUID, "stderr_path": "task.stderr"}],
 }
-_CONFIG_READERS = frozenset({"dispatch_records", "exec_step_handlers", "handler_records", "uuid_map", "iter_exec"})
+_CONFIG_READERS = frozenset({"dispatch_records", "exec_step_handlers", "handler_records", "iter_exec"})
 
 
 def _bind_exec(monkeypatch, pytestconfig, path):
@@ -72,10 +71,6 @@ def _call(reader, path, tmp_path, monkeypatch, pytestconfig):
         from issuesmith.metrics_rework import load_jsonl
 
         return load_jsonl(path)
-    if reader == "uuid_map":
-        from issuesmith.convert_to_milestone import _uuid_issue_map
-
-        return _uuid_issue_map()
     if reader == "latest_gen":
         from issuesmith.lines.develop.diagnose import _latest_generation_rows
 

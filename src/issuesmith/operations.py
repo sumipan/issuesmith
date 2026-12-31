@@ -94,11 +94,6 @@ OPERATIONS: tuple[Operation, ...] = (
         reason="engine hook, not a user operation",
     ),
     Operation(
-        name="convert_to_milestone",
-        command=("convert-to-milestone",),
-        reason="one-off, or cannot be undone",
-    ),
-    Operation(
         name="deps_check",
         command=("deps", "check"),
         mcp_tool="issuesmith_deps_check",

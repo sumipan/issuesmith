@@ -42,10 +42,10 @@ def _sub_plan_in_section(section: str | None) -> bool:
 def fix_label_missing(client: ForgePort, issue: int, *, dry_run: bool = False) -> str:
     """Auto-fix for ``label_missing``: add the milestone label and ensure milestone object.
 
-    Shares ``convert_to_milestone.ensure_milestone`` so title format stays
+    Shares ``issuesmith.milestone.ensure_milestone`` so title format stays
     ``<issue>-<YYYYMMDD>`` (#3130 AC-6).
     """
-    from issuesmith.convert_to_milestone import ensure_milestone
+    from issuesmith.milestone import ensure_milestone
 
     milestone = get_config().milestone_label
     if not milestone:

@@ -147,7 +147,7 @@ def test_preflight_missing_files_hint(env, tmp_path, capsys):
     assert "hint:" in err
 
 
-@pytest.mark.parametrize("argv", [["deps", "check", "999"], ["convert-to-milestone", "999"]])
+@pytest.mark.parametrize("argv", [["deps", "check", "999"]])
 def test_not_found_issue_hint(env, capsys, argv):
     _c, _o, err = run(argv, capsys)
     assert "error[GITHUB_API_ERROR]:" in err
@@ -155,13 +155,10 @@ def test_not_found_issue_hint(env, capsys, argv):
 
 
 def test_non_utf8_workflow_file(env, tmp_path, capsys):
-    from ghdag.forge import get_forge
-
     bad = tmp_path / "workflow.yaml"
     bad.write_bytes(BAD)
     configure(env, workflow=str(bad))
-    issue = get_forge().issue_create("t", "body")
-    code, _o, err = run(["convert-to-milestone", str(issue)], capsys)
+    code, _o, err = run(["tick", "--all"], capsys)
     assert code == 1
     assert "error[CONFIG_ERROR]:" in err
     assert_clean_error(err, bad)

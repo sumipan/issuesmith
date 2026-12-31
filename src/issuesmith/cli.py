@@ -50,7 +50,6 @@ commands:
   queue  tier  comments  gh
   engine  dispatch  publish  labels  doctor  version-bump
   resume --from <step> | --phase <phase> | --rebuild
-  convert-to-milestone
   milestone  status / resume / consolidate <child> --into <sibling>
   config show [--json] | schema [<name>]
   observe [--apply] [--json]
@@ -874,12 +873,6 @@ def _cmd_resume(argv: list[str]) -> int:
     return int(payload["rc"])
 
 
-def _cmd_convert_to_milestone(argv: list[str]) -> int:
-    from issuesmith.convert_to_milestone import main as convert_main
-
-    return int(convert_main(argv))
-
-
 def _milestone_parser() -> ContractParser:
     parser = ContractParser(command="milestone")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1416,7 +1409,6 @@ _HANDLERS = {
     "doctor": _cmd_doctor,
     "version-bump": _cmd_version_bump,
     "resume": _cmd_resume,
-    "convert-to-milestone": _cmd_convert_to_milestone,
     "andon": _cmd_andon,
     "milestone": _cmd_milestone,
     "config": _cmd_config,

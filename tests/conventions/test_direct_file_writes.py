@@ -12,7 +12,6 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "issuesmith"
 ALLOWED: dict[tuple[str, str], str] = {
     ("target_checks.py", "write_text"): "setup-command cache marker; not yet migrated to ghdag.io",
     ("engine.py", "write_text"): "fills a private mkstemp file for the LLM prompt",
-    ("convert_to_milestone.py", "write_text"): "creates an empty cancel marker file",
     ("ops/rehearse.py", "write_text"): "seeds files in a throwaway rehearsal repository",
     ("ops/version_bump.py", "write_text"): "rewrites pyproject.toml and CHANGELOG.md inside a git worktree",
     ("ops/publish.py", "write_text"): "resolves CHANGELOG conflict markers inside a git worktree",

@@ -15,7 +15,7 @@ Before changing anything, read the queue status (`issuesmith queue status --json
 
 ## What has no MCP tool
 
-Operations that are one-off or cannot be undone have no MCP tool; a person runs them with the CLI. Examples: `labels reset`, `milestone consolidate`, `convert-to-milestone`, `engine switch`, `engine clear`. The `reason` column of `OPERATIONS` in `src/issuesmith/operations.py` gives the reason for each; do not copy the list here. If one of them is needed, report it and stop.
+Operations that are one-off or cannot be undone have no MCP tool; a person runs them with the CLI. Examples: `labels reset`, `milestone consolidate`, `engine switch`, `engine clear`. The `reason` column of `OPERATIONS` in `src/issuesmith/operations.py` gives the reason for each; do not copy the list here. If one of them is needed, report it and stop.
 
 ## Read state
 
@@ -117,7 +117,6 @@ Read `queue status` reasons before any of these. When a queue command fails with
 
 ## Other commands
 
-- `issuesmith convert-to-milestone N [--dry-run]` — turn a single Issue into a milestone parent
 - `issuesmith doctor --json` (MCP: `issuesmith_doctor`) — environment and config checks
 
 ## Enqueue (when labels allow)

@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from ghdag.forge import ForgePort, get_forge
 
@@ -53,6 +54,7 @@ __all__ = [
     "advance_milestone_chains",
     "allow_paths_for_row",
     "build_child_body",
+    "ensure_milestone",
     "ensure_sub1_binding",
     "link_sub_issue",
     "list_chain_children",
@@ -74,6 +76,39 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+
+def _today_yyyymmdd() -> str:
+    return datetime.now(ZoneInfo(get_config().timezone)).strftime("%Y%m%d")
+
+
+def ensure_milestone(client: ForgePort, issue: int, *, dry_run: bool) -> str:
+    title = f"{issue}-{_today_yyyymmdd()}"
+    data = client.issue_get(issue, fields=["milestone"])
+    existing = data.get("milestone")
+    if isinstance(existing, dict) and existing.get("number") is not None:
+        if dry_run:
+            print(f"[dry-run] milestone already attached: {existing.get('title') or existing.get('number')}")
+        return title
+
+    milestones = client.milestone_list()
+    number: int | None = None
+    for item in milestones:
+        if isinstance(item, dict) and item.get("title") == title:
+            number = int(item["number"])
+            break
+
+    if number is None:
+        if dry_run:
+            print(f"[dry-run] create milestone {title}")
+            return title
+        number = client.milestone_create(title)
+    elif dry_run:
+        print(f"[dry-run] attach existing milestone {title} (#{number})")
+        return title
+
+    client.issue_update(issue, milestone=number)
+    return title
 
 
 def _split_phase_name() -> str | None:
