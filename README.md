@@ -341,7 +341,7 @@ A non-empty `## Unreleased` section in `CHANGELOG.md` becomes the release notes 
 | `engine switch <role> <engine> [--model M] [--light-model M]` | Switch one role (`design`, `implementation` or `review`) |
 | `engine run-verified <role> <template> --failure-status S --verify V --recover R [--max-loops N] [--recover-tier T] [--skip-verify-on S] [--cwd D] [--tier T] [--success S] [--emit-status S] [vars...]` | Run with a verify / recover loop (`--max-loops` default 2, `--recover-tier` default `light`) |
 
-`engine run`, `engine exec` and `engine resolve` are internal dispatch helpers. `--tier` takes `light` or `heavy`. Its stdout status uses ghdag reply blocks (see [Pipeline status](#pipeline-status-ghdag-reply-blocks)). The `implementation` role does not pass `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_REPOSITORIES` or `GITHUB_REPOSITORY` into the LLM child process. Order templates may read the issue design from `${issue_body_file}` when the engine supplies it.
+`engine run`, `engine exec` and `engine resolve` are internal dispatch helpers. `--tier` takes `light` or `heavy`. `engine run-verified` and LLM steps finish stdout with ghdag reply blocks (see [Pipeline status](#pipeline-status-ghdag-reply-blocks)). The `implementation` role does not pass `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_REPOSITORIES` or `GITHUB_REPOSITORY` into the LLM child process. Order templates may read the issue design from `${issue_body_file}` when the engine supplies it.
 
 ### `queue` subcommands
 
