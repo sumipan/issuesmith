@@ -216,12 +216,12 @@ The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sy
 | `module` | `""` | Python module implementing the step; empty means an LLM step run through `engine run-guarded` |
 | `template` | (unset) | Template path for LLM steps |
 | `requires` | `[]` | Gate ids (or `module.path:attr`) evaluated after the step |
-| `recheck` | `[]` | Gate ids to re-run after a repair inside the step (a step without `check_of`) before accepting the step result; a `check_of` step does not read it |
+| `recheck` | `[]` | Gate ids to re-run when HEAD moved during the evaluation of a step without `check_of`; a `check_of` step does not read it |
 | `input_kind`, `accepts` | `issue`, `[]` | `issue`, `worktree` or `artifact`; `accepts` lists gate ids evaluated after the gates in `requires` (validated like `requires`; skipped on the repair step) |
 | `andon_when` | `[]` | Violation ids that raise an andon instead of a repair |
-| `check_of` | (unset) | Id of the step this step checks; the step is evaluated once and either rejects for a ghdag redo (a `redo:` entry in the workflow) or raises an andon. It records the same metrics and side effects as the in-step repair loop and applies its oscillation and safety limits. The bundled `verify` and `review` use it with `check_of: implement` |
+| `check_of` | (unset) | Id of the step this step checks; the step is evaluated once and either rejects for a ghdag redo (a `redo:` entry in the workflow) or raises an andon. It is the only step kind that starts an LLM repair. The bundled `verify` and `review` use it with `check_of: implement` |
 | `conflict`, `redo_on_conflict` | (unset) | `conflict: reject` makes the merge step reject the result on a redoable conflict so ghdag redoes it; `redo_on_conflict` is the step id the merge step redoes instead; the two cannot be combined |
-| `repair.max`, `repair.push` | `3`, `false` | Repair attempts for blocking violations (`0` disables repair); push the branch after a repair. On a `check_of` step it is the no-progress limit and the base of the safety limit `repair.max` + initial blocking violations; the number of redos is also capped by `redo.max` in the workflow |
+| `repair.max`, `repair.push` | `3`, `false` | Only on a step with `check_of`; loading `repair` on another step fails with `ConfigError`. Repair attempts for blocking violations (`0` disables repair); push the branch after a repair. On a `check_of` step it is the no-progress limit and the base of the safety limit `repair.max` + initial blocking violations; the number of redos is also capped by `redo.max` in the workflow |
 | `tier` | (unset) | Tier selection for `issuesmith tier <id>`: `kind: design_doc` (issue body) or `pr_diff` (`light_max_diff_lines`, default `200`). For the `review` gate, `pr_diff` selects the engine tier from PR diff lines and unchecked AC count; otherwise the gate uses the step’s default engine tier |
 | `verify`, `recover_template` | (unset) | `verify: design_doc` makes `issuesmith verify <id>` run the design-doc gate bundle (`VERIFY_RECOVERY:` markers); `recover_template` is the template under `paths.template_dir` that the design step runs to recover after a failed verify (up to 2 loops) |
 | `review` | (unset) | Required when `requires` or `accepts` lists `review`: `role`, `template`, `success_status`, `failure_status` (required), `optional_variables` (template variables that may be omitted) |
@@ -519,7 +519,7 @@ Logs, exception messages, CLI help and violation text stay English and are not p
 
 ## Architecture
 
-ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, and idempotent phase transitions. issuesmith supplies gates, step helpers, and CLIs that shell templates invoke. A phase advances when its `preconditions` labels are present, `excludes` labels are absent, and every `advance_when` predicate passes. After a step completes, `requires` gates run; auto-fixable violations are repaired in place, while others trigger `steps.*.repair` or an andon (`steps.*.andon_when`). Step label writes go through `forge_guard`; `projection` derives managed labels written only by `ops/labels.project_issue`.
+ghdag's `WorkflowDispatcher` drives workflow timing: label polling, DAG edges, and idempotent phase transitions. issuesmith supplies gates, step helpers, and CLIs that shell templates invoke. A phase advances when its `preconditions` labels are present, `excludes` labels are absent, and every `advance_when` predicate passes. After a step completes, `requires` gates run; auto-fixable violations are repaired in place, while others reject a `check_of` step for a redo or raise an andon (`steps.*.andon_when`). Step label writes go through `forge_guard`; `projection` derives managed labels written only by `ops/labels.project_issue`.
 
 ### Step results
 
@@ -540,17 +540,16 @@ After a step finishes, its blocking violations are handled in this order:
 1. Violations marked `auto_fixable` are fixed by Python, in at most 2 rounds. After the second round, `base_freshness.behind_base` is waived and the other ones go on to repair.
 2. If the test environment failed (`tests.environment`, `tests.timeout`, `tests.interrupted`), a `blocked` andon is raised. No repair is started.
 3. If catching up with the base branch failed, a `decision` andon is raised.
-4. If an earlier set of violations comes back, the loop stops (`repair.oscillation`, see below).
-5. If a violation cannot be repaired by editing the branch, a `decision` andon is raised.
-6. The rest goes to an LLM repair. A step with `check_of` rejects its result, and ghdag runs the workflow again from the step named in `redo`. A step without `check_of` runs the repair inside the same task and evaluates its gates again.
+4. If a violation cannot be repaired by editing the branch, a `decision` andon is raised.
+5. A step without `check_of` raises a `decision` andon for any violation left after items 1 to 4; it never starts an LLM repair.
+6. A step with `check_of` sends the rest to an LLM repair: it rejects its result, and ghdag runs the workflow again from the step named in `redo`.
 
-The loop stops with a `decision` andon when:
+The redo path stops with a `decision` andon when:
 
 - every violation of an earlier attempt is still there (`repair.oscillation`)
-- a repair undoes the diff of an earlier repair (`repair.oscillation`)
 - the number of attempts in a row where the set of violations did not get smaller reaches `repair.max`
 - the number of repairs reaches `repair.max` plus the number of violations found at first
-- `redo.max` in the workflow is used up (only for a step with `check_of`)
+- `redo.max` in the workflow is used up
 
 See [`issuesmith.yaml` keys](#issuesmithyaml-keys) for `repair.max` and [Troubleshooting](#troubleshooting) for andon answers.
 

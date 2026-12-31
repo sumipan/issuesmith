@@ -1748,6 +1748,16 @@ def _build_steps(raw: Mapping[str, Any] | None) -> dict[str, StepConfig]:
                 )
             check_of = check_stripped
 
+        if "repair" in conf and check_of is None:
+            raise ConfigError(
+                f"steps.{step_id}.repair needs steps.{step_id}.check_of",
+                hint=(
+                    "repair is used only by a step with check_of (the redo path). "
+                    f"Remove steps.{step_id}.repair, or move the gates to a step with "
+                    "check_of and add a redo: entry to the workflow."
+                ),
+            )
+
         conflict: Literal["reject"] | None = None
         if "conflict" in conf:
             conflict_raw = conf["conflict"]

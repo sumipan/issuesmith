@@ -176,6 +176,24 @@ def test_steps_valid_cross_references_load(tmp_path: Path) -> None:
     assert cfg.steps["a"].check_of == "b"
 
 
+def test_repair_without_check_of_is_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as exc:
+        _load(tmp_path, steps={"a": {"module": "m", "repair": {"max": 2}}})
+    assert "steps.a.repair" in str(exc.value)
+    assert "check_of" in str(exc.value)
+
+
+def test_repair_with_check_of_loads(tmp_path: Path) -> None:
+    cfg = _load(
+        tmp_path,
+        steps={
+            "a": {"module": "m", "check_of": "b", "repair": {"max": 4}},
+            "b": {"module": "m2"},
+        },
+    )
+    assert cfg.steps["a"].repair.max == 4
+
+
 @pytest.mark.parametrize(
     "step",
     [

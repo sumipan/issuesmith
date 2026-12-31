@@ -482,7 +482,7 @@ def test_record_findings_false_writes_nothing(make_env, worktree, capsys):
     assert not _findings_dir().exists()
 
 
-# 9. bookkeeping shared with the in-step loop ---------------------------------
+# 9. bookkeeping of the redo path ---------------------------------
 
 
 def _metrics_events(tmp_path: Path) -> list[str]:
@@ -542,7 +542,7 @@ def test_second_rejection_extends_payload(make_env, worktree, capsys, tmp_path, 
     assert payload["previous_findings"] == "- earlier"
 
 
-def test_no_progress_limit_matches_in_step_loop(make_env, worktree, capsys, tmp_path, monkeypatch):
+def test_no_progress_limit_is_counted_over_repair_rounds(make_env, worktree, capsys, tmp_path, monkeypatch):
     issue = make_env(["pr_scope"], repair_max=2)
     _stray_branch(worktree)
     _previous_payload(

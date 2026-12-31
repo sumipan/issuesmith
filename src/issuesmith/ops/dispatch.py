@@ -36,7 +36,6 @@ import subprocess
 import sys
 import tempfile
 import traceback
-from collections import Counter
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -444,7 +443,6 @@ def map_step_result(
     context: dict[str, str],
     verdicts: list[StepVerdict] | None = None,
     step_cfg: StepConfig | None = None,
-    _repair_count: int = 0,
 ) -> int:
     """Map a StepResult to an exit code, printing PIPELINE_STATUS markers as side effects.
 
@@ -457,7 +455,6 @@ def map_step_result(
     result is overridden to andon(broken) regardless of the original status.
 
     step_cfg: if None, resolved lazily from step_id (for testing, pass explicitly).
-    _repair_count: initial repair count (used in tests to simulate max_repairs state).
     """
     if not isinstance(result, StepResult):
         raise TypeError(
@@ -514,9 +511,7 @@ def map_step_result(
         return run_check(step_id, cfg, context)
 
     if cfg.requires and step_id != REPAIR_STEP_ID:
-        rc = run_requires_loop(
-            cfg, step_id, context, repair_count=_repair_count
-        )
+        rc = run_requires_loop(cfg, step_id, context)
         if rc is not None:
             return rc
 
@@ -1184,51 +1179,6 @@ def _violation_fingerprint(v) -> tuple[str, str, str]:
 _WORKTREE_HEAD_UNREADABLE = "\x00"
 
 
-_REPAIR_HISTORY_DIFF_MAX_LINES = 200
-
-
-def _repair_history_entry(round_no: int, violations: list[Violation], diff: str) -> str:
-    lines = [f"### Repair {round_no}"]
-    for v in violations:
-        if v.location:
-            lines.append(f"- {v.rule_id} ({v.location}): {v.message}")
-        else:
-            lines.append(f"- {v.rule_id}: {v.message}")
-    if not diff:
-        lines.append("Diff: (none)")
-    else:
-        diff_lines = diff.splitlines()
-        lines.append("Diff:")
-        lines.append("```diff")
-        if len(diff_lines) > _REPAIR_HISTORY_DIFF_MAX_LINES:
-            lines.extend(diff_lines[:_REPAIR_HISTORY_DIFF_MAX_LINES])
-            lines.append("```")
-            remaining = len(diff_lines) - _REPAIR_HISTORY_DIFF_MAX_LINES
-            lines.append(f"... ({remaining} more lines)")
-        else:
-            lines.extend(diff_lines)
-            lines.append("```")
-    return "\n".join(lines)
-
-
-def _repair_diff(worktree_path: str, pre_head: str) -> str:
-    """Return ``git diff <pre_head> HEAD`` for the worktree, or empty on failure."""
-    if not worktree_path or pre_head == _WORKTREE_HEAD_UNREADABLE:
-        return ""
-    try:
-        proc = subprocess.run(
-            ["git", "-C", worktree_path, "diff", pre_head, "HEAD"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except OSError:
-        return ""
-    if proc.returncode != 0:
-        return ""
-    return proc.stdout
-
-
 def _merge_findings(earlier: str, current: str) -> str:
     """Merge prior and current review finding lines, preserving first-seen order."""
     seen: set[str] = set()
@@ -1243,74 +1193,6 @@ def _merge_findings(earlier: str, current: str) -> str:
     return "\n".join(out)
 
 
-def _diff_line_changes(
-    diff: str,
-) -> tuple[Counter[tuple[str, str]], Counter[tuple[str, str]]]:
-    """Parse a unified diff into added and removed line multisets keyed by (path, content)."""
-    added: Counter[tuple[str, str]] = Counter()
-    removed: Counter[tuple[str, str]] = Counter()
-    if not diff:
-        return added, removed
-
-    current_path = ""
-    last_a_path = ""
-    in_hunk = False
-
-    for raw in diff.splitlines():
-        if raw.startswith("diff --git "):
-            in_hunk = False
-            continue
-        if raw.startswith("@@"):
-            in_hunk = True
-            continue
-        if not in_hunk:
-            if raw.startswith("--- "):
-                path = raw[4:].strip()
-                if path.startswith("a/"):
-                    last_a_path = path[2:]
-                elif path == "/dev/null":
-                    last_a_path = ""
-                else:
-                    last_a_path = path.removeprefix("a/")
-                continue
-            if raw.startswith("+++ "):
-                path = raw[4:].strip()
-                if path == "/dev/null":
-                    current_path = last_a_path
-                elif path.startswith("b/"):
-                    current_path = path[2:]
-                else:
-                    current_path = path.removeprefix("b/")
-                continue
-            continue
-        if not current_path:
-            continue
-        if raw.startswith("+"):
-            added[(current_path, raw[1:])] += 1
-        elif raw.startswith("-"):
-            removed[(current_path, raw[1:])] += 1
-
-    return added, removed
-
-
-def _reverted_repair_round(
-    diff: str,
-    earlier_diffs: tuple[str, ...],
-) -> int | None:
-    """Return 1-based index of an earlier repair fully undone by diff, or None."""
-    add_c, rem_c = _diff_line_changes(diff)
-    for idx, earlier in enumerate(earlier_diffs, start=1):
-        add_k, rem_k = _diff_line_changes(earlier)
-        if not add_k and not rem_k:
-            continue
-        if add_k and not all(rem_c[k] >= v for k, v in add_k.items()):
-            continue
-        if rem_k and not all(add_c[k] >= v for k, v in rem_k.items()):
-            continue
-        return idx
-    return None
-
-
 def _fingerprints_oscillate(
     current: frozenset[tuple[str, str, str]],
     *,
@@ -1323,40 +1205,6 @@ def _fingerprints_oscillate(
     if prev is not None:
         history = (*earlier, prev)
     return any(s and s.issubset(current) for s in history)
-
-
-def _raise_oscillation_andon(
-    *,
-    workflow: str,
-    issue_num: int,
-    step_id: str,
-    eval_context: dict[str, str],
-    blocking: list,
-    summary: str,
-    repairs: int,
-    no_progress: int,
-) -> None:
-    options = _build_andon_options(
-        blocking, step_id, worktree_path=_andon_worktree(eval_context)
-    )
-    current_rule_ids = frozenset(v.rule_id for v in blocking)
-    full_andon = AndonRecord(
-        id=f"{workflow}:{issue_num}:{step_id}:0",
-        kind="decision",
-        issue=issue_num,
-        step=step_id,
-        summary=summary,
-        options=options,
-        rule_id="repair.oscillation",
-        facts=_make_andon_facts(
-            step_id=step_id,
-            context=eval_context,
-            trigger="repair_oscillation",
-            rule_ids=current_rule_ids,
-            extra={"repairs": repairs, "no_progress": no_progress},
-        ),
-    )
-    _raise_andon(get_forge(), full_andon)
 
 
 def _worktree_head(worktree_path: str) -> str:
@@ -1466,10 +1314,7 @@ def _maybe_rerun_after_head_move(
     origin: Literal["requires", "accepts"],
     initial_head: str | None,
     included_recheck: bool,
-    repair_count: int,
     auto_fix_round: int,
-    _total_repair_count: int | None,
-    _initial_blocking_count: int | None,
     _passed_gate_ids: frozenset[str],
 ) -> int | bool | None:
     """Re-run requires with recheck when HEAD moved mid-pass without recheck in the set."""
@@ -1484,29 +1329,11 @@ def _maybe_rerun_after_head_move(
         step_cfg,
         step_id,
         context,
-        repair_count=repair_count,
         auto_fix_round=auto_fix_round,
-        _total_repair_count=_total_repair_count,
-        _initial_blocking_count=_initial_blocking_count,
         _initial_head=initial_head,
         _passed_gate_ids=_passed_gate_ids,
         origin=origin,
     )
-
-
-def _repair_limit_summary(
-    step_id: str,
-    *,
-    repairs: int,
-    no_progress: int,
-    blocking_messages: list[str],
-) -> str:
-    base = (
-        f"requires evaluation failed after {no_progress} repair(s)"
-        f" in step {step_id}: "
-        + "; ".join(blocking_messages)
-    )
-    return f"{base} repairs={repairs} no_progress={no_progress}"
 
 
 def run_requires_loop(
@@ -1514,30 +1341,19 @@ def run_requires_loop(
     step_id: str,
     context: dict[str, str],
     *,
-    repair_count: int = 0,
     auto_fix_round: int = 0,
-    _prev_blocking_fingerprints: frozenset[tuple[str, str, str]] | None = None,
-    _earlier_blocking_fingerprints: tuple[
-        frozenset[tuple[str, str, str]], ...
-    ] = (),
-    _earlier_repair_diffs: tuple[str, ...] = (),
-    _total_repair_count: int | None = None,
-    _initial_blocking_count: int | None = None,
     _initial_head: str | None = None,
     _passed_gate_ids: frozenset[str] = frozenset(),
     origin: Literal["requires", "accepts"] = "requires",
 ) -> int | None:
-    """Evaluate requires gates; auto-fix, repair, or raise andon as needed.
+    """Evaluate requires gates; auto-fix, or raise an andon for what is left.
 
     Returns None when all gates pass, or an exit code to stop.
     Rebuilds gates and fetches fresh issue body on each evaluation.
-    May raise RetrySignal — callers must propagate it (not counted as repair).
+    May raise RetrySignal — callers must propagate it.
     """
     from issuesmith.gates.base import ContractInput
     from issuesmith.repair import apply_auto_fixes, evaluate_requires
-
-    if _total_repair_count is None:
-        _total_repair_count = repair_count
 
     gate_ids, _initial_head, _included_recheck = _resolve_requires_gate_ids(
         step_cfg,
@@ -1660,10 +1476,7 @@ def run_requires_loop(
             origin=origin,
             initial_head=_initial_head,
             included_recheck=_included_recheck,
-            repair_count=repair_count,
             auto_fix_round=auto_fix_round,
-            _total_repair_count=_total_repair_count,
-            _initial_blocking_count=_initial_blocking_count,
             _passed_gate_ids=_passed_gate_ids,
         )
         if rerun is not False:
@@ -1708,10 +1521,7 @@ def run_requires_loop(
         if not result.blocking or caught_up:
             return run_requires_loop(
                 step_cfg, step_id, context,
-                repair_count=repair_count,
                 auto_fix_round=auto_fix_round + 1,
-                _total_repair_count=_total_repair_count,
-                _initial_blocking_count=_initial_blocking_count,
                 _initial_head=_initial_head,
                 _passed_gate_ids=_passed_gate_ids,
                 origin=origin,
@@ -1730,10 +1540,7 @@ def run_requires_loop(
             origin=origin,
             initial_head=_initial_head,
             included_recheck=_included_recheck,
-            repair_count=repair_count,
             auto_fix_round=auto_fix_round,
-            _total_repair_count=_total_repair_count,
-            _initial_blocking_count=_initial_blocking_count,
             _passed_gate_ids=_passed_gate_ids,
         )
         if rerun is not False:
@@ -1776,10 +1583,7 @@ def run_requires_loop(
                 origin=origin,
                 initial_head=_initial_head,
                 included_recheck=_included_recheck,
-                repair_count=repair_count,
                 auto_fix_round=auto_fix_round,
-                _total_repair_count=_total_repair_count,
-                _initial_blocking_count=_initial_blocking_count,
                 _passed_gate_ids=_passed_gate_ids,
             )
             if rerun is not False:
@@ -1845,44 +1649,8 @@ def run_requires_loop(
         _raise_andon(get_forge(), full_andon)
         return 1
 
-    current_fingerprints = frozenset(_violation_fingerprint(v) for v in result.blocking)
-    current_rule_ids = frozenset(v.rule_id for v in result.blocking)
-    if _initial_blocking_count is None:
-        _initial_blocking_count = len(current_fingerprints)
-
-    from issuesmith.ops.redo_check import judge_progress
-
-    progress = judge_progress(
-        _prev_blocking_fingerprints,
-        current_fingerprints,
-        repair_count,
-        step_cfg.repair.max,
-    )
-    no_progress_count = progress.no_progress
-
-    if _fingerprints_oscillate(
-        current_fingerprints,
-        earlier=_earlier_blocking_fingerprints,
-        prev=_prev_blocking_fingerprints,
-    ):
-        summary = (
-            f"repair oscillation detected in step {step_id} "
-            f"after {_total_repair_count} repair(s): "
-            + "; ".join(sorted(current_rule_ids))
-        )
-        _raise_oscillation_andon(
-            workflow=workflow,
-            issue_num=issue_num,
-            step_id=step_id,
-            eval_context=eval_context,
-            blocking=result.blocking,
-            summary=summary,
-            repairs=_total_repair_count,
-            no_progress=no_progress_count,
-        )
-        return 1
-
-    # Non-repairable violations → andon(decision) without repair
+    # Any blocking violation left: one decision andon. LLM repair runs only for
+    # a step with check_of (the redo path), never inside this task.
     non_repairable = [
         v for v in result.blocking
         if not _is_violation_repairable(
@@ -1892,198 +1660,64 @@ def run_requires_loop(
             gate_id=_violation_source_gate(v, result, gates),
         )
     ]
-    if non_repairable:
-        resume_step: str | None = None
-        issue_gate_rule_ids: set[str] = set()
-        for v in non_repairable:
-            src = _violation_source_gate(v, result, gates)
-            if src is None:
-                continue
-            try:
-                from issuesmith.gates import resolve_gate
+    resume_step: str | None = None
+    issue_gate_rule_ids: set[str] = set()
+    for v in non_repairable:
+        src = _violation_source_gate(v, result, gates)
+        if src is None:
+            continue
+        try:
+            from issuesmith.gates import resolve_gate
 
-                if resolve_gate(src).input_kind == "issue":
-                    issue_gate_rule_ids.add(v.rule_id)
-                    if resume_step is None:
-                        resume_step = _design_step_id()
-            except Exception as exc:
-                logger.warning(
-                    "requires step=%s: resolve_gate(%s) failed, violation %s not classified: %s",
-                    step_id,
-                    src,
-                    v.rule_id,
-                    exc,
-                )
-                continue
-        options = _build_andon_options(
-            result.blocking,
-            step_id,
-            resume_step=resume_step,
-            worktree_path=_andon_worktree(eval_context),
-        )
+            if resolve_gate(src).input_kind == "issue":
+                issue_gate_rule_ids.add(v.rule_id)
+                if resume_step is None:
+                    resume_step = _design_step_id()
+        except Exception as exc:
+            logger.warning(
+                "requires step=%s: resolve_gate(%s) failed, violation %s not classified: %s",
+                step_id,
+                src,
+                v.rule_id,
+                exc,
+            )
+            continue
+    options = _build_andon_options(
+        result.blocking,
+        step_id,
+        resume_step=resume_step,
+        worktree_path=_andon_worktree(eval_context),
+    )
+    if non_repairable:
         summary = (
             f"non-repairable gate violation in step {step_id}: "
             + "; ".join(v.message for v in non_repairable)
         )
-        blocking_ids = [v.rule_id for v in result.blocking]
-        full_andon = AndonRecord(
-            id=f"{workflow}:{issue_num}:{step_id}:0",
-            kind="decision",
-            issue=issue_num,
-            step=step_id,
-            summary=summary,
-            options=options,
-            facts=_make_andon_facts(
-                step_id=step_id,
-                context=eval_context,
-                trigger="non_repairable",
-                rule_ids=blocking_ids,
-                extra={
-                    "issue_gate_rule_ids": _rule_ids_sorted(issue_gate_rule_ids) or None,
-                },
-            ),
-        )
-        _raise_andon(get_forge(), full_andon)
-        return 1
-
-    blocking_messages = [v.message for v in result.blocking]
-
-    if progress.outcome == "limit":
-        options = _build_andon_options(
-            result.blocking, step_id, worktree_path=_andon_worktree(eval_context)
-        )
-        summary = _repair_limit_summary(
-            step_id,
-            repairs=_total_repair_count,
-            no_progress=no_progress_count,
-            blocking_messages=blocking_messages,
-        )
-        full_andon = AndonRecord(
-            id=f"{workflow}:{issue_num}:{step_id}:0",
-            kind="decision",
-            issue=issue_num,
-            step=step_id,
-            summary=summary,
-            options=options,
-            facts=_make_andon_facts(
-                step_id=step_id,
-                context=eval_context,
-                trigger="repair_limit",
-                rule_ids=current_rule_ids,
-                extra={"repairs": _total_repair_count, "no_progress": no_progress_count},
-            ),
-        )
-        _raise_andon(get_forge(), full_andon)
-        return 1
-
-    safety_limit = step_cfg.repair.max + _initial_blocking_count
-    if _total_repair_count >= safety_limit:
-        options = _build_andon_options(
-            result.blocking, step_id, worktree_path=_andon_worktree(eval_context)
-        )
-        summary = _repair_limit_summary(
-            step_id,
-            repairs=_total_repair_count,
-            no_progress=no_progress_count,
-            blocking_messages=blocking_messages,
-        )
-        full_andon = AndonRecord(
-            id=f"{workflow}:{issue_num}:{step_id}:0",
-            kind="decision",
-            issue=issue_num,
-            step=step_id,
-            summary=summary,
-            options=options,
-            facts=_make_andon_facts(
-                step_id=step_id,
-                context=eval_context,
-                trigger="repair_limit",
-                rule_ids=current_rule_ids,
-                extra={"repairs": _total_repair_count, "no_progress": no_progress_count},
-            ),
-        )
-        _raise_andon(get_forge(), full_andon)
-        return 1
-
-    blocking_rule_ids = list(dict.fromkeys(v.rule_id for v in result.blocking))
-    _safe_record_metrics(
-        "requires_repair",
-        step_id,
-        issue_num,
-        rule_ids=blocking_rule_ids,
-        origin=origin,
-        violations=result.blocking,
-    )
-
-    # Launch repair step — may raise RetrySignal (not counted as repair).
-    worktree_path = (eval_context.get("worktree_path") or "").strip()
-    pre_repair_head = _worktree_head(worktree_path) if worktree_path else ""
-    repair_context = dict(context)
-    if fresh_allow_paths is not None:
-        repair_context["allow_paths"] = fresh_allow_paths
-    rc = _run_repair_step(result.blocking, step_id, repair_context)
-    if rc is not None:
-        return rc  # repair step failed
-
-    from issuesmith.gates.review import previous_findings
-
-    next_context = {
-        **context,
-        "previous_findings": _merge_findings(
-            context.get("previous_findings", ""),
-            previous_findings(result.blocking, step_id),
-        ),
-    }
-    diff = _repair_diff(worktree_path, pre_repair_head) if worktree_path else ""
-    if worktree_path:
-        next_context["repair_diff"] = diff
-    prior_history = context.get("repair_history", "")
-    entry = _repair_history_entry(_total_repair_count + 1, result.blocking, diff)
-    if prior_history:
-        next_context["repair_history"] = f"{prior_history}\n\n{entry}"
     else:
-        next_context["repair_history"] = entry
-
-    reverted_k = _reverted_repair_round(diff, _earlier_repair_diffs)
-    if reverted_k is not None:
         summary = (
-            f"repair {_total_repair_count + 1} reverted repair {reverted_k} "
-            f"in step {step_id}: "
-            + "; ".join(sorted(current_rule_ids))
+            f"gate violation in step {step_id} is left after the automatic fixes; "
+            "LLM repair runs only for a step with check_of: "
+            + "; ".join(v.message for v in result.blocking)
         )
-        _raise_oscillation_andon(
-            workflow=workflow,
-            issue_num=issue_num,
+    full_andon = AndonRecord(
+        id=f"{workflow}:{issue_num}:{step_id}:0",
+        kind="decision",
+        issue=issue_num,
+        step=step_id,
+        summary=summary,
+        options=options,
+        facts=_make_andon_facts(
             step_id=step_id,
-            eval_context=eval_context,
-            blocking=result.blocking,
-            summary=summary,
-            repairs=_total_repair_count + 1,
-            no_progress=no_progress_count,
-        )
-        return 1
-
-    new_earlier_fps: tuple[frozenset[tuple[str, str, str]], ...] = (
-        _earlier_blocking_fingerprints
+            context=eval_context,
+            trigger="non_repairable",
+            rule_ids=[v.rule_id for v in result.blocking],
+            extra={
+                "issue_gate_rule_ids": _rule_ids_sorted(issue_gate_rule_ids) or None,
+            },
+        ),
     )
-    if _prev_blocking_fingerprints is not None:
-        new_earlier_fps = (
-            *_earlier_blocking_fingerprints,
-            _prev_blocking_fingerprints,
-        )
-
-    return run_requires_loop(
-        step_cfg, step_id, next_context,
-        repair_count=no_progress_count,
-        _prev_blocking_fingerprints=current_fingerprints,
-        _earlier_blocking_fingerprints=new_earlier_fps,
-        _earlier_repair_diffs=(*_earlier_repair_diffs, diff),
-        _total_repair_count=_total_repair_count + 1,
-        _initial_blocking_count=_initial_blocking_count,
-        _initial_head=_initial_head,
-        _passed_gate_ids=_passed_gate_ids,
-        origin=origin,
-    )
+    _raise_andon(get_forge(), full_andon)
+    return 1
 
 
 def _record_preexisting_violations(

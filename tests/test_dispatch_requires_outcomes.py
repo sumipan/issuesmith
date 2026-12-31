@@ -4,10 +4,8 @@ Covered: every gate passes, a violation is fixed by the declared ``fix_command``
 a violation nobody can fix becomes a ``decision`` andon, and failures already
 present on the base branch are printed as a machine-readable block.
 
-Not covered: counting added and removed diff lines per path and content. That
-code (``_diff_line_changes``) is only reachable from the LLM repair step of
-``run_requires_loop``, which needs an engine call. These tests use only gates
-that need no repair.
+A step without ``check_of`` never starts an LLM repair: a violation left after
+the automatic fixes raises a ``decision`` andon.
 
 Only process boundaries are faked: the forge is the local one under ``tmp_path``
 and the target repository is a real git repository with a bare ``origin``.

@@ -1,17 +1,16 @@
 """Remaining turns of the requires loop in ``issuesmith.ops.dispatch``.
 
-Covered here: the auto-fix round limit that hands a violation to the repair
-step; violations that cannot be repaired (environment failure, ``andon_when``,
+Covered here: the auto-fix round limit that ends in a decision andon; violations that cannot be repaired (environment failure, ``andon_when``,
 base catch-up conflict) against the repairable side; the re-evaluation with the
 ``recheck`` gates when HEAD moved; the grouping note for test failures with one
 exception type (known bug, xfail); step results through ``main`` (two-argument
-``run``, failed requires, broken modules); merged review findings; malformed
+``run``, failed requires, broken modules); malformed
 ``main`` input.
 
 Already protected elsewhere: ``test_auto_fixable_violation_is_fixed_then_passes``
 and ``test_unfixable_issue_input_violation_raises_decision_andon``
 (``tests/test_dispatch_requires_outcomes.py``),
-``test_repair_that_fixes_the_violation_leads_to_a_passing_reevaluation``
+``test_repairable_violation_without_check_of_raises_one_decision_andon_and_no_repair``
 (``tests/test_dispatch_repair_rounds.py``),
 ``test_step_with_a_module_runs_in_python_and_passes_on_its_exit_code``
 (``tests/test_dispatch_step_runners.py``) and the ``dispatch`` case of
@@ -176,7 +175,7 @@ def env(tmp_path, tmp_config, monkeypatch, local_forge_root):
     }
     done = "loop_probe_mods.done"
     data["steps"] = {
-        "lint_step": {"module": "x.y", "requires": ["lint"], "repair": {"max": 3}},
+        "lint_step": {"module": "x.y", "requires": ["lint"]},
         "tests_step": {"module": "x.y", "requires": ["tests"]},
         "andon_step": {
             "module": "x.y",
@@ -245,7 +244,7 @@ def _andons(issue: int):
 # 1: auto-fix round limit
 
 
-def test_auto_fix_that_never_settles_goes_to_repair_after_the_round_limit(env):
+def test_auto_fix_that_never_settles_raises_an_andon_after_the_round_limit(env):
     # lint fails on its odd runs: the evaluation fails, the re-check inside the fix passes.
     lint = (
         f"{_bump(env, 'lint')};"
@@ -258,24 +257,12 @@ def test_auto_fix_that_never_settles_goes_to_repair_after_the_round_limit(env):
 
     rc = _run("lint_step", ctx)
 
-    assert rc is None
-    assert _count(env, "fix") == dispatch.MAX_AUTO_FIX_ROUNDS
-    (violations,) = _repairs(env)
-    assert "lint." in violations
-    assert _andons(issue) == []
-
-
-def test_repair_step_that_raises_an_andon_stops_the_loop_with_its_exit_code(
-    env, monkeypatch
-):
-    monkeypatch.setenv("REPAIR_RAISES_ANDON", "1")
-    _, issue, ctx = _setup(env, {"lint": {"command": [_PY, "-c", "import sys; sys.exit(1)"]}})
-
-    rc = _run("lint_step", ctx)
-
     assert rc == 1
+    assert _count(env, "fix") == dispatch.MAX_AUTO_FIX_ROUNDS
     assert _repairs(env) == []
-    assert [a.kind for a in _andons(issue)] == ["broken"]
+    (andon,) = _andons(issue)
+    assert andon.kind == "decision"
+    assert andon.facts["trigger"] == "non_repairable"
 
 
 def test_gate_that_raises_stops_the_loop_with_a_broken_andon_and_no_repair(env):
@@ -318,15 +305,16 @@ def test_rule_in_andon_when_raises_decision_andon_without_repair(env):
     assert _repairs(env) == []
 
 
-def test_same_violation_without_andon_when_goes_to_repair(env):
+def test_repairable_violation_without_andon_when_raises_decision_andon_and_no_repair(env):
     _, issue, ctx = _setup(env, {"lint": {"command": [_PY, "-c", "import sys; sys.exit(1)"]}})
 
     rc = _run("lint_step", ctx)
 
     assert rc == 1
-    assert len(_repairs(env)) == 1
+    assert _repairs(env) == []
     (andon,) = _andons(issue)
-    assert andon.facts["trigger"] == "repair_oscillation"
+    assert andon.kind == "decision"
+    assert andon.facts["trigger"] == "non_repairable"
 
 
 def test_base_rebase_conflict_raises_decision_andon_with_resume_option(env):
@@ -535,22 +523,6 @@ def _stub_review_engine(env: Path, monkeypatch, *replies: str) -> None:
     )
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
-
-
-def test_earlier_and_current_review_findings_are_merged_in_first_seen_order(
-    env, monkeypatch
-):
-    _stub_review_engine(env, monkeypatch, _failed_block("B", "C"), _pass_block())
-    _, issue, ctx = _setup(env, {}, previous_findings="- A\n- B")
-
-    rc = _run("review", ctx)
-
-    assert rc is None
-    assert len(_repairs(env)) == 1
-    expected = get_config().language.message(
-        "review.passed_rereview", step="review", findings="- A\n- B\n- C"
-    )
-    assert [c["body"] for c in get_forge().get_issue_comments(issue)] == [expected]
 
 
 # 7: malformed input to main

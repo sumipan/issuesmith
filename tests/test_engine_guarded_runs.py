@@ -258,6 +258,25 @@ def test_gate_violation_nobody_can_fix_fails_the_run(env, capsys):
     assert _block(_FAILED).strip() in capsys.readouterr().out
 
 
+def test_unfixable_violation_raises_one_decision_andon_and_starts_no_repair(env):
+    from issuesmith.andon import from_comment
+
+    work = _make_repo(env, _lint_checks(fix=False))
+    issue = get_forge().issue_create("t", "body")
+
+    rc = _run(env, _reply(_OK), work=work, issue=issue, requires_step="lint_step")
+
+    assert rc != 0
+    records = [
+        r
+        for r in (from_comment(c["body"]) for c in get_forge().get_issue_comments(issue))
+        if r is not None
+    ]
+    (andon,) = records
+    assert andon.kind == "decision"
+    assert andon.facts["trigger"] == "non_repairable"
+
+
 @pytest.mark.parametrize(
     ("reply", "ahead", "gates_run", "rc"),
     [
