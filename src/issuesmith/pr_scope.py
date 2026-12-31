@@ -262,17 +262,21 @@ def _open_pr_number_by_branch(
     return first["number"]
 
 
+def body_refs_issue(body: str, issue_number: int) -> bool:
+    """True when ``body`` contains ``Refs #<issue_number>`` not followed by a digit."""
+    return re.search(rf"Refs #{issue_number}(?!\d)", body) is not None
+
+
 def _open_pr_number_by_body_refs(
     client: ForgePort, repo: str, issue_number: int
 ) -> int | None:
     """Fallback: open PR whose body contains ``Refs #N``."""
-    refs_marker = f"Refs #{issue_number}"
     for pr in _list_open_pulls(client, repo):
         number = pr.get("number")
         if not isinstance(number, int):
             continue
         body = pr.get("body") or ""
-        if refs_marker in body:
+        if body_refs_issue(body, issue_number):
             return number
     return None
 
@@ -462,6 +466,7 @@ __all__ = [
     "DIFF_LINES_FALLBACK",
     "DerivedAllowPathsError",
     "allow_paths_from_issue_body",
+    "body_refs_issue",
     "check_pr_diff_scope",
     "check_pr_scope_with_derived",
     "derived_allow_paths_from_result",

@@ -345,7 +345,8 @@ def _ensure_rebased(
 ) -> PublishResult | None:
     """fetch + rebase onto origin/<base> when HEAD is behind (#3221 / #3227).
 
-    Returns None on success, PublishResult on failure (``FETCH_FAILED``,
+    Returns None when ``origin/<base>`` is an ancestor of ``HEAD`` (already or after
+    the rebase), PublishResult on failure (``FETCH_FAILED``,
     ``DIRTY_WORKTREE`` or ``REBASE_CONFLICT``). Before rebasing, discards RUNTIME_DIR_EXCLUDES dirt
     that is outside allow_paths so host worktrees can rebase past jobs/chat
     noise.
@@ -378,7 +379,29 @@ def _ensure_rebased(
     rebase = _run_git(worktree, "rebase", f"origin/{base_branch}", check=False)
     conflict_files = continue_rebase_past_changelog(worktree, rebase)
     if not conflict_files:
-        return None
+        done = _run_git(
+            worktree,
+            "merge-base",
+            "--is-ancestor",
+            f"origin/{base_branch}",
+            "HEAD",
+            check=False,
+        )
+        if done.returncode == 0:
+            return None
+        _run_git(worktree, "rebase", "--abort", check=False)
+        rebase_err = (rebase.stderr or rebase.stdout or "").strip() or (
+            f"git rebase origin/{base_branch} did not complete"
+        )
+        status = _run_git(worktree, "status", "--porcelain", "--untracked-files=no", check=False)
+        dirty = [ln for ln in (status.stdout or "").splitlines() if ln.strip()]
+        if dirty:
+            return PublishResult(
+                status="DIRTY_WORKTREE",
+                stderr=f"{rebase_err}\n\n" + "\n".join(dirty),
+                exit_code=1,
+            )
+        return PublishResult(status="REBASE_CONFLICT", stderr=rebase_err, exit_code=1)
 
     _run_git(worktree, "rebase", "--abort", check=False)
     conflict_msg = "\n".join(conflict_files) if conflict_files else (rebase.stderr or "").strip()

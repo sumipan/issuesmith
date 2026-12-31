@@ -324,14 +324,24 @@ def test_parse_allow_paths_handles_list_and_placeholder():
     assert pub.parse_publish_allow_paths("") is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ensure_rebased returns None when git refuses to rebase over a dirty tracked "
-    "file outside allow_paths, although origin/<base> is not an ancestor of HEAD",
-)
 def test_ensure_rebased_never_succeeds_without_base_ancestor(world):
     _commit(world.wt, "feature.txt", "new\n", "branch")
     base_sha = move_base(world)
     (world.wt / "other.txt").write_text("dirty\n")
     result = pub.ensure_rebased(world.wt, BASE, ["feature.txt"])
     assert result is not None or is_ancestor(world.wt, base_sha, "HEAD")
+
+
+def test_dirty_file_outside_allow_paths_blocks_rebase(world):
+    _commit(world.wt, "feature.txt", "new\n", "branch")
+    _commit(world.wt, "other.txt", "tracked\n", "other")
+    move_base(world)
+    (world.wt / "other.txt").write_text("dirty\n")
+    result = pub.ensure_rebased(world.wt, BASE, ["feature.txt"])
+    assert result is not None
+    assert result.status == "DIRTY_WORKTREE"
+    assert "other.txt" in result.stderr
+    assert (world.wt / "other.txt").read_text() == "dirty\n"
+    git_dir = world.wt / git(world.wt, "rev-parse", "--git-dir")
+    assert not (git_dir / "rebase-merge").exists()
+    assert not (git_dir / "rebase-apply").exists()

@@ -147,7 +147,12 @@ def _not_a_path(value: str) -> bool:
     return False
 
 
+_URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
 def _looks_like_file_path(value: str) -> bool:
+    if _URL_SCHEME_RE.match(value):
+        return False
     if "/" in value or value.startswith("."):
         return True
     return value.endswith(_PATH_SUFFIXES)
