@@ -45,3 +45,21 @@ def test_every_workflow_declares_read_only_top_level_permissions(pytestconfig):
             assert value != "write-all", (
                 f"{path.name}: permissions must not use write-all"
             )
+
+def _triggers(data, name):
+    triggers = data.get(True, data.get("on"))
+    assert triggers is not None, f"{name}: no 'on' trigger mapping found"
+    return triggers
+
+
+def test_ci_triggers_cover_release_branches_and_release_stays_on_main(pytestconfig):
+    workflows_dir = pytestconfig.rootpath / ".github" / "workflows"
+    ci = yaml.safe_load((workflows_dir / "ci.yml").read_text(encoding="utf-8"))
+    release = yaml.safe_load((workflows_dir / "release.yml").read_text(encoding="utf-8"))
+    ci_on = _triggers(ci, "ci.yml")
+    for event in ("push", "pull_request"):
+        branches = ci_on[event]["branches"]
+        for expected in ("main", "release/**"):
+            assert expected in branches, f"ci.yml {event}.branches missing {expected}"
+    release_on = _triggers(release, "release.yml")
+    assert release_on["workflow_run"]["branches"] == ["main"]
