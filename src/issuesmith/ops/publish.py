@@ -152,8 +152,8 @@ def _commit_if_needed(
         if not any(not _is_runtime_log(p) for p in dirty):
             return
         _run_git(worktree, "add", "-A")
-        staged = _run_git(worktree, "diff", "--cached", "--name-only", "-z").stdout
-        staged = nul_fields(staged)
+        staged_out = _run_git(worktree, "diff", "--cached", "--name-only", "-z").stdout
+        staged = nul_fields(staged_out)
         exclude_staged = [path for path in staged if _is_runtime_log(path)]
         if exclude_staged:
             _report_excluded(exclude_staged)
