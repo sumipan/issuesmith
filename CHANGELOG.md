@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- validation: `Violation`, `GateEntry` and `QueueBlock` now reject invalid values when constructed. `Violation.severity` must be `fail` or `warn`, `GateEntry.input_kind` must be `issue`, `worktree` or `artifact`, and `QueueBlock.scope` / `until` must use the block forms (`all`, `phase:<name>`, `repo:owner/name`; `until` null or an ISO 8601 time with a timezone). `resolve_gate` turns a bad host `GateEntry` into `ConfigError`. Migration: values that could be constructed before (another severity, an unknown input kind, a malformed scope or `until`) now raise `InvalidValueError` / `QueueValidationError`; use `fail`/`warn`, one of the three input kinds, and the block forms.
+
 ## 0.248.2 - 2026-12-31
 
 ### Added

@@ -58,7 +58,7 @@ def test_not_a_git_repo_returns_empty(tmp_path):
 
 def _v(loc):
     return Violation(rule_id="pr_scope.out_of_allow", message="m", location=loc,
-                     severity="blocking", auto_fixable=False, fix_hint="")
+                     severity="fail", auto_fixable=False, fix_hint="")
 
 
 def test_andon_options_filter_untracked(tmp_path):

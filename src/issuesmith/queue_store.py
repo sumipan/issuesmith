@@ -166,6 +166,8 @@ class QueueStateBrokenError(ConfigError):
 
 
 _REPO_BLOCK_SCOPE_RE = re.compile(r"^repo:[^/]+/[^/]+$")
+_BLOCK_SCOPE_HINT = "use all, phase:<name>, or repo:owner/name"
+_BLOCK_UNTIL_HINT = "use null or an ISO 8601 time with a timezone, e.g. 2030-01-01T00:00:00+00:00"
 
 
 @dataclass(frozen=True)
@@ -175,6 +177,10 @@ class QueueBlock:
     reason: str
     until: str | None
     set_by: str
+
+    def __post_init__(self) -> None:
+        _check_block_scope_form(self.scope)
+        _parse_block_until(self.until)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -186,6 +192,21 @@ class QueueBlock:
         }
 
 
+def _check_block_scope_form(scope: str) -> None:
+    """Check the shape of a block scope without reading the config."""
+    if isinstance(scope, str):
+        if scope == "all":
+            return
+        if scope.startswith("phase:") and scope[len("phase:") :]:
+            return
+        if _REPO_BLOCK_SCOPE_RE.match(scope):
+            return
+    raise QueueValidationError(
+        f"invalid block scope: {scope!r}; expected all, phase:<name>, or repo:owner/name",
+        hint=_BLOCK_SCOPE_HINT,
+    )
+
+
 def _validate_block_scope(scope: str) -> None:
     if scope == "all":
         return
@@ -195,18 +216,18 @@ def _validate_block_scope(scope: str) -> None:
             return
         raise QueueValidationError(
             f"invalid block scope: {scope!r}",
-            hint="use all, phase:<name>, or repo:owner/name",
+            hint=_BLOCK_SCOPE_HINT,
         )
     if scope.startswith("repo:"):
         if _REPO_BLOCK_SCOPE_RE.match(scope):
             return
         raise QueueValidationError(
             f"invalid block scope: {scope!r}",
-            hint="use all, phase:<name>, or repo:owner/name",
+            hint=_BLOCK_SCOPE_HINT,
         )
     raise QueueValidationError(
         f"invalid block scope: {scope!r}",
-        hint="use all, phase:<name>, or repo:owner/name",
+        hint=_BLOCK_SCOPE_HINT,
     )
 
 
@@ -214,13 +235,22 @@ def _parse_block_until(value: str | None) -> datetime | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise QueueValidationError("block until must be a string or null")
+        raise QueueValidationError(
+            f"invalid block until: {value!r}; expected null or an ISO 8601 time with a timezone",
+            hint=_BLOCK_UNTIL_HINT,
+        )
     try:
         dt = datetime.fromisoformat(value)
     except ValueError as exc:
-        raise QueueValidationError(f"invalid block until: {value!r}") from exc
+        raise QueueValidationError(
+            f"invalid block until: {value!r}; expected null or an ISO 8601 time with a timezone",
+            hint=_BLOCK_UNTIL_HINT,
+        ) from exc
     if dt.tzinfo is None:
-        raise QueueValidationError("block until must include timezone")
+        raise QueueValidationError(
+            f"invalid block until: {value!r}; expected null or an ISO 8601 time with a timezone",
+            hint=_BLOCK_UNTIL_HINT,
+        )
     return dt
 
 

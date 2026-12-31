@@ -56,7 +56,7 @@ def test_apply_auto_fixes_logs(caplog):
     class G:
         fix = staticmethod(lambda _i: (_ for _ in ()).throw(RuntimeError()))
 
-    v = Violation("mygate.rule", "error", "m", None, True, None)
+    v = Violation("mygate.rule", "fail", "m", None, True, None)
     with caplog.at_level(logging.WARNING):
         out, _ = apply_auto_fixes(RequiresResult(blocking=[v]), {"mygate": G()}, None)
     w = [r for r in caplog.records if r.name == "issuesmith.repair" and r.levelno == logging.WARNING]

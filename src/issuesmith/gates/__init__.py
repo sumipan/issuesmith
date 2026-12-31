@@ -5,9 +5,9 @@ from __future__ import annotations
 import importlib
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Literal, Mapping, Protocol
+from typing import Any, Callable, Literal, Mapping, Protocol, get_args
 
-from issuesmith.errors import IssuesmithError
+from issuesmith.errors import InvalidValueError, IssuesmithError
 
 BASE_CATCH_UP_RULE_IDS: frozenset[str] = frozenset({
     "base_freshness.merge_commit",
@@ -125,6 +125,15 @@ class GateEntry:
     build: Callable[[GateBuildContext], RequiresGate]
     pre_llm: bool = False
     repairable: bool = True
+
+    def __post_init__(self) -> None:
+        kinds = get_args(InputKind)
+        if self.input_kind not in kinds:
+            joined = ", ".join(kinds)
+            raise InvalidValueError(
+                f"invalid gate input_kind {self.input_kind!r}; expected one of: {joined}",
+                hint=f"set input_kind to one of: {joined}",
+            )
 
 
 def _issue_number(ctx: GateBuildContext) -> int | None:
@@ -286,6 +295,10 @@ def resolve_gate(gate_id: str) -> GateEntry:
     module_path, attr = gate_id.split(":", 1)
     try:
         mod = importlib.import_module(module_path)
+    except InvalidValueError as exc:
+        raise ConfigError(
+            f"cannot resolve gate {gate_id!r}: {exc}", code="CONFIG_ERROR", hint=exc.hint
+        ) from exc
     except ImportError as exc:
         mod_name = getattr(exc, "name", module_path)
         raise ConfigError(
@@ -296,6 +309,10 @@ def resolve_gate(gate_id: str) -> GateEntry:
 
     try:
         obj = getattr(mod, attr)
+    except InvalidValueError as exc:
+        raise ConfigError(
+            f"cannot resolve gate {gate_id!r}: {exc}", code="CONFIG_ERROR", hint=exc.hint
+        ) from exc
     except AttributeError:
         raise ConfigError(
             f"cannot resolve gate {gate_id!r}: attribute {attr!r} not found",

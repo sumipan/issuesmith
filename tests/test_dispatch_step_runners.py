@@ -266,6 +266,6 @@ def test_repair_base_failures_reach_the_repair_step_context(env, monkeypatch):
 def test_repair_base_failures_empty_without_junit_violations(env):
     from issuesmith.gate_registry import Violation
 
-    v = Violation(rule_id="tests.command_failure", message="m", location="t::a", severity="error", auto_fixable=False, fix_hint="")
+    v = Violation(rule_id="tests.command_failure", message="m", location="t::a", severity="fail", auto_fixable=False, fix_hint="")
     assert dispatch._repair_base_failures([v], {"worktree_path": "/nonexistent"}) == ""
     assert dispatch._repair_base_failures([], {}) == ""

@@ -21,7 +21,7 @@ class GateRule(Protocol):
 @dataclass
 class Violation:
     rule_id: str
-    severity: str
+    severity: str  # "fail" or "warn"
     message: str
     location: str | None
     auto_fixable: bool
@@ -31,7 +31,7 @@ class Violation:
 | Field | Type | Description |
 |------------|----|------|
 | `rule_id` | `str` | Rule identifier (e.g. `design_lint.forbidden_word.todo`) |
-| `severity` | `str` | Severity. `"fail"` is a blocking violation, `"warn"` is a warning |
+| `severity` | `str` | Severity. Only `"fail"` (blocking) and `"warn"` (warning) are accepted; any other value raises `InvalidValueError` on construction |
 | `message` | `str` | Human-readable error message |
 | `location` | `str \| None` | Text of the violating location (optional) |
 | `auto_fixable` | `bool` | Whether the B1 phase can fix it automatically |

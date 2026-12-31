@@ -488,7 +488,7 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 
 ### Protocols and extension points
 
-- `module.path:attr` names an object in an importable module. `steps.*.requires` accepts it for a host gate (`attr` is a public `issuesmith.gates.GateEntry`; `GateEntry.build(GateBuildContext)` returns a `RequiresGate` whose `check(body: str, labels: list[str]) -> list` reports violations). `phases[].advance_when` accepts it for a predicate. Built-in predicates are `closing_pr_exists` and `deps_terminal`.
+- `module.path:attr` names an object in an importable module. `steps.*.requires` accepts it for a host gate (`attr` is a public `issuesmith.gates.GateEntry`; `GateEntry.build(GateBuildContext)` returns a `RequiresGate` whose `check(body: str, labels: list[str]) -> list` reports violations). `GateEntry.input_kind` must be `issue`, `worktree` or `artifact`, and `Violation.severity` must be `fail` or `warn`; a host module whose `GateEntry` has another kind makes `resolve_gate` raise `ConfigError`. `phases[].advance_when` accepts it for a predicate. Built-in predicates are `closing_pr_exists` and `deps_terminal`.
 - `steps.<id>.module` names a host-side Python module that implements `run(ctx: StepContext, step: StepConfig) -> StepResult` (types in `issuesmith.contract`). When `module` is omitted, the step is an LLM step executed via `engine run-guarded`.
 
 ### Language packs

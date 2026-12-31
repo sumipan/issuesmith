@@ -1,4 +1,7 @@
-"""Rule-class gate registry types (stdlib-only; no ghdag dependency)."""
+"""Rule-class gate registry types (stdlib-only; no ghdag dependency).
+
+The error class is imported lazily, only when a value is rejected.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +9,9 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
+
+
+_SEVERITIES: tuple[str, ...] = ("fail", "warn")
 
 
 @dataclass
@@ -16,6 +22,16 @@ class Violation:
     location: str | None
     auto_fixable: bool
     fix_hint: str | None
+
+    def __post_init__(self) -> None:
+        if self.severity not in _SEVERITIES:
+            from issuesmith.errors import InvalidValueError  # noqa: PLC0415
+
+            raise InvalidValueError(
+                f"invalid violation severity {self.severity!r} (rule_id {self.rule_id!r}); "
+                "expected one of: fail, warn",
+                hint='use severity="fail" for a blocking violation or severity="warn" for a warning',
+            )
 
 
 class GateRule(Protocol):
