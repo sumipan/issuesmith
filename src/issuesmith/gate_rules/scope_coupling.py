@@ -384,7 +384,7 @@ def _deletion_search_key_kinds(
 
 def _git_grep_lines(root: Path, pattern: str, pathspec: str) -> list[tuple[str, str]]:
     """Return ``(relative_path, line_body)`` from ``git grep -n --fixed-strings``."""
-    cmd = ["git", "-C", str(root), "grep", "-n", "-z", "--fixed-strings", "--", pattern]
+    cmd = ["git", "-C", str(root), "grep", "-n", "-z", "-I", "--fixed-strings", "--", pattern]
     if pathspec:
         cmd.append(pathspec)
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)

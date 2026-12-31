@@ -60,6 +60,11 @@ def grep_z_lines(stdout: str) -> list[tuple[str, str]]:
             pos += 1
             continue
         a = stdout.find("\0", pos)
+        nl = stdout.find("\n", pos)
+        if nl >= 0 and (a < 0 or nl < a):
+            logger.warning("skipping malformed git grep record: %r", stdout[pos:nl])
+            pos = nl + 1
+            continue
         b = stdout.find("\0", a + 1) if a >= 0 else -1
         if a < 0 or b < 0:
             logger.warning("skipping malformed git grep record: %r", stdout[pos:])

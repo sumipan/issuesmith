@@ -89,3 +89,9 @@ def test_parsers_warn_on_malformed_input(caplog):
         assert name_status_z_pairs("M\0") == []
     assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 3
     assert nul_fields("a\0\0b\0") == ["a", "b"]
+
+
+def test_grep_z_lines_skips_binary_match_line_and_keeps_next_record():
+    out = "a.txt\0 1\0see foo\nBinary file b.bin matches\nc.txt\0 1\0see foo\n"
+    assert grep_z_lines(out) == [("a.txt", "see foo"), ("c.txt", "see foo")]
+    assert grep_z_lines("Binary file b.bin matches\n") == []
