@@ -20,6 +20,7 @@ from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import change_paths_for_repo, extract_change_table_rows
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.gate_rules.common import parse_allow_paths
+from issuesmith.gitcmd import grep_z_lines, nul_fields
 from issuesmith.scope_gate import resolve_scope_root
 
 logger = logging.getLogger(__name__)
@@ -307,12 +308,12 @@ def _deletion_search_pathspecs(
 def _tracked_files(repo_path: Path) -> list[str]:
     try:
         proc = subprocess.run(
-            ["git", "-C", str(repo_path), "ls-files"],
+            ["git", "-C", str(repo_path), "ls-files", "-z"],
             capture_output=True, text=True, check=False,
         )
         if proc.returncode != 0:
             return []
-        return [line for line in proc.stdout.splitlines() if line.strip()]
+        return nul_fields(proc.stdout)
     except Exception:
         return []
 
@@ -337,13 +338,7 @@ def _dirname_is_unique_in_repo(name: str, repo_path: Path) -> bool:
 def _filename_is_unique_in_repo(name: str, repo_path: Path) -> bool:
     """Return True if exactly one tracked file in repo_path has this basename."""
     try:
-        proc = subprocess.run(
-            ["git", "-C", str(repo_path), "ls-files"],
-            capture_output=True, text=True, check=False,
-        )
-        if proc.returncode != 0:
-            return False
-        return sum(1 for f in proc.stdout.splitlines() if Path(f).name == name) == 1
+        return sum(1 for f in _tracked_files(repo_path) if Path(f).name == name) == 1
     except Exception:
         return False
 
@@ -389,22 +384,13 @@ def _deletion_search_key_kinds(
 
 def _git_grep_lines(root: Path, pattern: str, pathspec: str) -> list[tuple[str, str]]:
     """Return ``(relative_path, line_body)`` from ``git grep -n --fixed-strings``."""
-    cmd = ["git", "-C", str(root), "grep", "-n", "--fixed-strings", "--", pattern]
+    cmd = ["git", "-C", str(root), "grep", "-n", "-z", "--fixed-strings", "--", pattern]
     if pathspec:
         cmd.append(pathspec)
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode not in (0, 1):
         return []
-    rows: list[tuple[str, str]] = []
-    for raw in proc.stdout.splitlines():
-        if not raw.strip():
-            continue
-        rel, _, line_body = raw.partition(":")
-        if not rel or not line_body:
-            continue
-        _, _, content = line_body.partition(":")
-        rows.append((rel.strip(), content if content else line_body))
-    return rows
+    return grep_z_lines(proc.stdout)
 
 
 def _deleted_parent_module(deleted_path: str) -> str:

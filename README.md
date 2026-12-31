@@ -654,7 +654,7 @@ With `wait_quota` or `wait_slot` the task exits 0 and ghdag keeps it pending. No
 | `issuesmith.gates.scope` | Scope gate: wraps issuesmith.scope_gate to return unified Verdict. |
 | `issuesmith.gates.worktree` | Worktree gates: `external_leak`, `base_freshness` and `publish_diff`. |
 | `issuesmith.ghdag_trigger` | Build the `ghdag trigger` argv and cwd from config. |
-| `issuesmith.gitcmd` | Run git in a worktree and return the completed process without raising. |
+| `issuesmith.gitcmd` | Run git in a worktree and return the completed process without raising; parse NUL-separated (`-z`) git output into literal paths. |
 | `issuesmith.github_api` | `gh`-style wrapper that blocks direct ready-label additions and Issue creation outside the configured repository, then calls `ghdag.github_cli`. |
 | `issuesmith.issue_outcome` | Single definition of whether an Issue has finished (close reason only). |
 | `issuesmith.lanes` | Lane ledger planning: capacity, candidates, enqueue and patrol report. |

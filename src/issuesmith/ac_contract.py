@@ -19,6 +19,7 @@ import yaml
 
 from issuesmith.config import get_config
 from issuesmith.errors import IssuesmithError
+from issuesmith.gitcmd import nul_fields
 
 _AC_CONTRACT_HINT = (
     "rewrite the first yaml block in the acceptance criteria section as a mapping"
@@ -224,6 +225,7 @@ def grep_matches(repo_root: Path, entry: dict, *, ref: str | None = None) -> lis
             "grep",
             "--untracked",
             "-l",
+            "-z",
             "-E",
             "-e",
             pattern,
@@ -231,7 +233,7 @@ def grep_matches(repo_root: Path, entry: dict, *, ref: str | None = None) -> lis
             *pathspecs,
         ]
     else:
-        cmd = ["git", "grep", "-l", "-E", "-e", pattern, ref, "--", *pathspecs]
+        cmd = ["git", "grep", "-l", "-z", "-E", "-e", pattern, ref, "--", *pathspecs]
     result = subprocess.run(
         cmd, cwd=repo_root, capture_output=True, text=True, check=False
     )
@@ -243,7 +245,7 @@ def grep_matches(repo_root: Path, entry: dict, *, ref: str | None = None) -> lis
             detail or f"git grep failed (exit {result.returncode})",
             hint="run the git grep command in the repo root and fix ref or pathspecs",
         )
-    lines = [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+    lines = nul_fields(result.stdout or "")
     if ref:
         prefix = f"{ref}:"
         lines = [
@@ -572,13 +574,13 @@ def run_checks(contract: dict, repo_root: Path, *, base_ref: str = "HEAD") -> li
 
     for tree in contract.get("removed_trees", []):
         result = subprocess.run(
-            ["git", "ls-tree", "-r", "--name-only", base_ref, tree],
+            ["git", "ls-tree", "-r", "-z", "--name-only", base_ref, tree],
             cwd=repo_root,
             capture_output=True,
             text=True,
             check=False,
         )
-        tracked = [line for line in (result.stdout or "").strip().splitlines() if line]
+        tracked = nul_fields(result.stdout or "")
         records.append(
             {
                 "check": "removed_trees",

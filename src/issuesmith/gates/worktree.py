@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Iterable, Literal, Sequence
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
 from issuesmith.gates.base import ContractInput
+from issuesmith.gitcmd import nul_fields, status_z_entries
 from issuesmith.worktree import fetch_base_gate_result
 
 logger = logging.getLogger(__name__)
@@ -38,32 +39,21 @@ def changed_files(worktree_path: Path, base_branch: str) -> list[str]:
     """
     committed: set[str] = set()
     proc = subprocess.run(
-        ["git", "diff", "--name-only", f"origin/{base_branch}...HEAD"],
+        ["git", "diff", "--name-only", "-z", f"origin/{base_branch}...HEAD"],
         capture_output=True, text=True, check=False,
         cwd=str(worktree_path),
     )
     if proc.returncode == 0:
-        for f in proc.stdout.splitlines():
-            f = f.strip()
-            if f:
-                committed.add(f)
+        committed.update(nul_fields(proc.stdout))
 
     status_files: set[str] = set()
     proc2 = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=all"],
+        ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
         capture_output=True, text=True, check=False,
         cwd=str(worktree_path),
     )
     if proc2.returncode == 0:
-        for line in proc2.stdout.splitlines():
-            if len(line) < 4:
-                continue
-            fname = line[3:].strip()
-            if not fname:
-                continue
-            if " -> " in fname:
-                fname = fname.split(" -> ", 1)[1].strip()
-            status_files.add(fname)
+        status_files.update(path for _xy, path in status_z_entries(proc2.stdout))
 
     all_files = committed | status_files
     return sorted(
@@ -88,14 +78,7 @@ def untracked_files(worktree_path: Path) -> set[str]:
     )
     if proc.returncode != 0:
         return set()
-    found: set[str] = set()
-    for entry in proc.stdout.split("\0"):
-        if len(entry) < 4 or not entry.startswith("??"):
-            continue
-        fname = entry[3:].strip()
-        if fname:
-            found.add(fname)
-    return found
+    return {path for xy, path in status_z_entries(proc.stdout) if xy == "??"}
 def untracked_or_ignored(worktree_path: Path, paths: Iterable[str]) -> set[str]:
     """Return the subset of ``paths`` that is untracked or ignored by git.
 
@@ -378,17 +361,14 @@ def _direct_src_importers(
     mod = re.escape(module)
     pattern = rf"^[[:space:]]*(from {mod} import|import {mod}([[:space:]]|$|\.|,))"
     proc = subprocess.run(
-        ["git", "grep", "-l", "-E", pattern, f"origin/{base_branch}", "--", "src/**/*.py"],
+        ["git", "grep", "-l", "-z", "-E", pattern, f"origin/{base_branch}", "--", "src/**/*.py"],
         capture_output=True, text=True, check=False, cwd=str(root),
     )
     if proc.returncode != 0:
         return set()
     rev_prefix = f"origin/{base_branch}:"
     paths: set[str] = set()
-    for line in proc.stdout.splitlines():
-        p = line.strip()
-        if not p:
-            continue
+    for p in nul_fields(proc.stdout):
         if p.startswith(rev_prefix):
             p = p[len(rev_prefix):]
         paths.add(p)
@@ -900,17 +880,14 @@ def _branch_diff_for_publish_checks(worktree_path: Path, base_branch: str) -> st
     )
     diff = proc.stdout or ""
     proc_ut = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard"],
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
         capture_output=True,
         text=True,
         check=False,
         cwd=str(worktree_path),
     )
     if proc_ut.returncode == 0:
-        for rel in proc_ut.stdout.splitlines():
-            rel = rel.strip()
-            if not rel:
-                continue
+        for rel in nul_fields(proc_ut.stdout):
             full = worktree_path / rel
             if not full.is_file():
                 continue

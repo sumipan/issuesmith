@@ -18,6 +18,7 @@ from ghdag.forge import get_forge
 from issuesmith import scope_gate as _scope_gate
 from issuesmith.config import get_config
 from issuesmith.gate_rules.design_lint_rules import check_version_line_in_diff
+from issuesmith.gitcmd import nul_fields, status_z_entries
 from issuesmith.scope_gate import parse_allow_paths_from_ctx
 
 logger = logging.getLogger(__name__)
@@ -55,13 +56,6 @@ def _run_git(worktree: Path, *args: str, check: bool = True) -> subprocess.Compl
         capture_output=True,
         text=True,
     )
-
-
-def _parse_porcelain_path(line: str) -> str:
-    path = line[3:].strip()
-    if " -> " in path:
-        path = path.split(" -> ", 1)[1]
-    return path.strip('"')
 
 
 def _parse_allow_paths(raw: str | None) -> list[str] | None:
@@ -106,9 +100,8 @@ def _matches_allow_paths(path: str, allow_paths: list[str]) -> bool:
 
 
 def _dirty_entries(worktree: Path) -> list[tuple[str, str]]:
-    """Return (xy, path) for each `git status --porcelain` line (blank lines skipped)."""
-    out = _run_git(worktree, "status", "--porcelain").stdout
-    return [(line[:2], _parse_porcelain_path(line)) for line in out.splitlines() if line.strip()]
+    """Return (xy, path) for each `git status --porcelain -z` entry (literal paths)."""
+    return status_z_entries(_run_git(worktree, "status", "--porcelain", "-z").stdout)
 
 
 def _dirty_paths(worktree: Path) -> list[str]:
@@ -159,7 +152,8 @@ def _commit_if_needed(
         if not any(not _is_runtime_log(p) for p in dirty):
             return
         _run_git(worktree, "add", "-A")
-        staged = _run_git(worktree, "diff", "--cached", "--name-only").stdout.splitlines()
+        staged = _run_git(worktree, "diff", "--cached", "--name-only", "-z").stdout
+        staged = nul_fields(staged)
         exclude_staged = [path for path in staged if _is_runtime_log(path)]
         if exclude_staged:
             _report_excluded(exclude_staged)
@@ -234,14 +228,10 @@ def _discard_runtime_dir_dirt(worktree: Path, allow_paths: list[str]) -> None:
     unintended paths. Untracked (``??``) → ``git clean -f``; tracked →
     ``git restore``. ``--autostash`` is intentionally not used.
     """
-    status_out = _run_git(worktree, "status", "--porcelain").stdout
-    for line in status_out.splitlines():
-        if not line.strip():
-            continue
-        path = _parse_porcelain_path(line)
+    for xy, path in _dirty_entries(worktree):
         if not _is_runtime_dir_excluded(path, allow_paths):
             continue
-        if line.startswith("??"):
+        if xy == "??":
             _run_git(worktree, "clean", "-f", "--", path)
         else:
             _run_git(worktree, "restore", "--", path)
@@ -262,9 +252,9 @@ def continue_rebase_past_changelog(
     """
     while rebase.returncode != 0:
         unmerged = _run_git(
-            worktree, "diff", "--name-only", "--diff-filter=U", check=False
+            worktree, "diff", "--name-only", "-z", "--diff-filter=U", check=False
         ).stdout
-        conflict_files = [p for p in unmerged.splitlines() if p.strip()]
+        conflict_files = nul_fields(unmerged)
         if conflict_files != [_CHANGELOG] or not _resolve_changelog_conflicts(
             worktree / _CHANGELOG
         ):
