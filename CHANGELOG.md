@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+## 0.248.3 - 2027-01-01
+
 ### Fixed
 
 - scope_coupling, changed-files / pr_scope, publish commit selection, ac_contract and version_bump: git path output is read with `-z` through `issuesmith.gitcmd` parsers, so file names with non-ASCII characters are no longer seen in quoted octal form (a referrer in `allow_paths` was rejected by `scope_coupling.deletion_reference_uncovered`; such files were dropped from changed files and the publish commit)
@@ -15,6 +17,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - queue: `QueueStore.replace_order` rejects request ids that no request has
 - develop hooks: `on_task_rejected` logs `[develop_hooks] config load failed` and returns when the runner config cannot be loaded, instead of raising
 - ac_contract: a URL under a contract `key_path` is no longer checked as a file reference
+- core: stop reporting refused rebases as success and tighten four lookups
+- gitcmd: read git path output with -z so non-ASCII names stay literal
+- publish: use a separate name for split staged paths so the type checks
+- gitcmd: skip binary-match lines in grep -z parsing without merging records
 
 ## 0.248.2 - 2026-12-31
 
