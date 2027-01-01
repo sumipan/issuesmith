@@ -329,6 +329,6 @@ def test_readme_command_parser_detects_missing_row():
             "### Other\n\n| Command | Purpose |\n|---|---|\n| `z y` | x |\n"
         )
 
-    rows = "| `a b` / `a c` | x |\n| `d (--x \\| --y)` | y |\n"
-    assert readme_command_rows(sample(rows)) == {("a", "b"), ("a", "c"), ("d",)}
+    rows = "| `a b` / `a c` | x |\n| `d (--x \\| --y)` / `f g` | y |\n"
+    assert readme_command_rows(sample(rows)) == {("a", "b"), ("a", "c"), ("d",), ("f", "g")}
     assert readme_command_rows(sample("| `a b` / `a c` | x |\n")) == {("a", "b"), ("a", "c")}
