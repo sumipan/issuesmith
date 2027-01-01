@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -119,3 +120,28 @@ def test_constants_agree():
     assert env.REDO_ATTEMPT == dag.ENV_ATTEMPT
     assert env.REDO_REASON_PATH == dag.ENV_REASON_PATH
     assert env.REDO_PREVIOUS_RESULT == dag.ENV_PREVIOUS_RESULT
+
+
+_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$")
+
+
+def env_name_constants(namespace: Mapping[str, object]) -> set[str]:
+    """Values of upper-case entries that look like environment variable names."""
+    return {
+        v
+        for k, v in namespace.items()
+        if k.isupper() and isinstance(v, str) and _ENV_NAME.match(v)
+    }
+
+
+def test_env_name_constants_are_listed():
+    unlisted = env_name_constants(vars(env)) - {v.name for v in env.ENV_VARS}
+    assert unlisted == set(), f"name constants in env.py without an ENV_VARS entry: {sorted(unlisted)}"
+
+
+def test_env_constant_check_reports_unlisted_name():
+    listed = {v.name for v in env.ENV_VARS}
+    found = env_name_constants({**vars(env), "NEW_ONE": "ISSUESMITH_NEW_ONE"})
+    assert "ISSUESMITH_NEW_ONE" in found - listed
+    ignored = env_name_constants({**vars(env), "lower": "ISSUESMITH_LOWER", "PLAIN": "x"})
+    assert ignored - listed == set()
