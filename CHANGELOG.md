@@ -27,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - gates: the `scope` gate (`issuesmith.gates.scope`) is removed. Migration: use `pr_scope` and `scope_breadth`.
 - api: unused public functions are removed. `issuesmith.scope_gate`: `format_comment`, `record_p0_trip_metric`. `issuesmith.gates.worktree`: `is_external_target`. `issuesmith.pr_scope`: `check_pr_scope_with_derived`. `issuesmith.verbs.children`: `widen_allow_paths`. `issuesmith.worktree`: `fetch_base_with_retry`, `github_client`. Migration: none; nothing in the package calls them.
 - cli: the `convert-to-milestone` command and the module `issuesmith.convert_to_milestone` are removed. `ensure_milestone` is now in `issuesmith.milestone`. Migration: to move an Issue back to the milestone path, add the configured `milestone_label` to it and requeue the design phase with `issuesmith queue enqueue --issue N --phase <design phase>` or `issuesmith resume N --phase <design phase>`.
+## 0.248.3 - 2027-01-01
+
 ### Fixed
 
 - scope_coupling, changed-files / pr_scope, publish commit selection, ac_contract and version_bump: git path output is read with `-z` through `issuesmith.gitcmd` parsers, so file names with non-ASCII characters are no longer seen in quoted octal form (a referrer in `allow_paths` was rejected by `scope_coupling.deletion_reference_uncovered`; such files were dropped from changed files and the publish commit)
@@ -35,6 +37,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - queue: `QueueStore.replace_order` rejects request ids that no request has
 - develop hooks: `on_task_rejected` logs `[develop_hooks] config load failed` and returns when the runner config cannot be loaded, instead of raising
 - ac_contract: a URL under a contract `key_path` is no longer checked as a file reference
+- core: stop reporting refused rebases as success and tighten four lookups
+- gitcmd: read git path output with -z so non-ASCII names stay literal
+- publish: use a separate name for split staged paths so the type checks
+- gitcmd: skip binary-match lines in grep -z parsing without merging records
 
 ## 0.248.2 - 2026-12-31
 
