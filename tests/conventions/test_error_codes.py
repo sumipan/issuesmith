@@ -5,9 +5,12 @@ from __future__ import annotations
 import ast
 import importlib
 import pkgutil
+import re
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 import issuesmith
 from issuesmith.cli_errors import ERROR_EXIT
@@ -85,3 +88,45 @@ def test_exit_statuses_unchanged():
         "CONFLICT": 1,
         "READ_ONLY": 1,
     }
+
+
+def readme_error_codes(text: str) -> dict[str, int]:
+    """Map code -> exit status from the README ``### CLI error codes`` table."""
+    lines = text.splitlines()
+    start = lines.index("### CLI error codes")
+    codes: dict[str, int] = {}
+    seen_table = False
+    for line in lines[start + 1 :]:
+        if line.startswith("|"):
+            seen_table = True
+            m = re.match(r"\|\s*`([^`]+)`\s*\|\s*(\d+)\s*\|", line)
+            if m:
+                codes[m.group(1)] = int(m.group(2))
+        elif seen_table and not line.strip():
+            break
+    return codes
+
+
+def test_readme_error_codes_match_error_exit(pytestconfig: pytest.Config):
+    text = (pytestconfig.rootpath / "README.md").read_text(encoding="utf-8")
+    documented = readme_error_codes(text)
+    missing = sorted(set(ERROR_EXIT) - set(documented))
+    extra = sorted(set(documented) - set(ERROR_EXIT))
+    differing = sorted(c for c in set(documented) & set(ERROR_EXIT) if documented[c] != ERROR_EXIT[c])
+    assert documented == ERROR_EXIT, (
+        f"missing from README: {missing}; not in ERROR_EXIT: {extra}; different exit status: {differing}"
+    )
+
+
+def _error_table(codes: dict[str, int]) -> str:
+    rows = "\n".join(f"| `{c}` | {n} | x |" for c, n in codes.items())
+    return f"### CLI error codes\n\ntext\n\n| Code | Exit | When |\n|---|---|---|\n{rows}\n\nafter\n"
+
+
+def test_readme_error_code_parser_detects_differences():
+    assert readme_error_codes(_error_table(ERROR_EXIT)) == ERROR_EXIT
+    first = next(iter(ERROR_EXIT))
+    removed = {c: n for c, n in ERROR_EXIT.items() if c != first}
+    assert readme_error_codes(_error_table(removed)) != ERROR_EXIT
+    changed = {**ERROR_EXIT, first: ERROR_EXIT[first] + 1}
+    assert readme_error_codes(_error_table(changed)) != ERROR_EXIT

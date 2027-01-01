@@ -17,7 +17,7 @@ import issuesmith.github_api  # noqa: F401
 import issuesmith.observe.main_health  # noqa: F401
 import issuesmith.ops.dispatch  # noqa: F401
 
-from issuesmith.cli import _HANDLERS, main
+from issuesmith.cli import _HANDLERS, leaf_commands, main
 from issuesmith.config import reset_config_cache
 from issuesmith.operations import OPERATIONS
 
@@ -270,3 +270,65 @@ def test_no_command_in_placeholders():
     text = 'issuesmith <command>\nissuesmith --help\npip install "issuesmith[ghdag]"\n'
     assert collect_markdown("```\n" + text + "```\n", "S.md") == []
     assert collect_markdown("`issuesmith <command>` `issuesmith --help`", "S.md") == []
+
+
+README_COMMAND_TABLES = ("## CLI Reference", "### `engine` subcommands", "### `queue` subcommands")
+
+_INTERNAL = "internal dispatch helper, described in prose under `engine` subcommands"
+UNDOCUMENTED_COMMANDS: dict[tuple[str, ...], str] = {
+    ("engine", "run"): _INTERNAL,
+    ("engine", "exec"): _INTERNAL,
+    ("engine", "resolve"): _INTERNAL,
+}
+
+
+def readme_command_rows(text: str) -> set[tuple[str, ...]]:
+    """Commands named in the first cell of the README command tables."""
+    lines = text.splitlines()
+    found: set[tuple[str, ...]] = set()
+    for heading in README_COMMAND_TABLES:
+        if heading not in lines:
+            continue
+        seen_table = False
+        for line in lines[lines.index(heading) + 1 :]:
+            if line.startswith("|"):
+                seen_table = True
+                cells = re.split(r"(?<!\\)\|", line)
+                if len(cells) < 2:
+                    continue
+                for span in cells[1].split("`")[1::2]:
+                    words: list[str] = []
+                    for word in span.split():
+                        if not _WORD.match(word):
+                            break
+                        words.append(word)
+                    if words:
+                        found.add(tuple(words))
+            elif seen_table and not line.strip():
+                break
+    return found
+
+
+def test_every_leaf_command_has_a_readme_row(pytestconfig: pytest.Config):
+    text = (pytestconfig.rootpath / "README.md").read_text(encoding="utf-8")
+    missing = leaf_commands() - readme_command_rows(text) - UNDOCUMENTED_COMMANDS.keys()
+    assert not missing, f"commands without a README row: {sorted(' '.join(c) for c in missing)}"
+
+
+def test_undocumented_commands_exist():
+    stale = sorted(" ".join(c) for c in UNDOCUMENTED_COMMANDS if c not in leaf_commands())
+    assert not stale, f"UNDOCUMENTED_COMMANDS entries that are not commands: {stale}"
+    assert all(UNDOCUMENTED_COMMANDS.values())
+
+
+def test_readme_command_parser_detects_missing_row():
+    def sample(rows: str) -> str:
+        return (
+            "## CLI Reference\n\n| Command | Purpose |\n|---|---|\n"
+            f"{rows}\nprose `issuesmith e`\n\n"
+            "### Other\n\n| Command | Purpose |\n|---|---|\n| `z y` | x |\n"
+        )
+
+    rows = "| `a b` / `a c` | x |\n| `d (--x \\| --y)` / `f g` | y |\n"
+    assert readme_command_rows(sample(rows)) == {("a", "b"), ("a", "c"), ("d",), ("f", "g")}
+    assert readme_command_rows(sample("| `a b` / `a c` | x |\n")) == {("a", "b"), ("a", "c")}
