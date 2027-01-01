@@ -1705,6 +1705,122 @@ def emit_pipeline_reply(
         )
 
 
+@dataclass(frozen=True)
+class _LiteralReply:
+    """Reply text with plain one-line ``problems`` items quoted, plus a reason when unreadable."""
+
+    text: str
+    unreadable: str | None
+
+
+_PROBLEMS_ITEM_RE = re.compile(r"^(\s*)-(?: (.*))?$")
+
+
+def _indent_of(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _is_skippable(line: str) -> bool:
+    stripped = line.strip()
+    return not stripped or stripped.startswith("#")
+
+
+def _quote_problems_in_fence(
+    lines: list[str], report_unreadable: bool
+) -> tuple[list[str], str | None]:
+    """Quote plain one-line problems items in one fence body (no fence lines)."""
+    out = list(lines)
+    unreadable: str | None = None
+    start = None
+    for idx, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        if body.startswith("problems:") and not body[len("problems:"):].strip(" "):
+            start = idx + 1
+            break
+    if start is None:
+        return out, None
+    i = start
+    while i < len(lines):
+        body = lines[i].rstrip("\r\n")
+        if not body.strip() or body.lstrip().startswith("#") and _indent_of(body) > 0:
+            i += 1
+            continue
+        if body.strip() and _indent_of(body) == 0 and not body.startswith("-"):
+            break
+        m = _PROBLEMS_ITEM_RE.match(body)
+        if m is None:
+            i += 1
+            continue
+        dash = len(m.group(1))
+        value = (m.group(2) or "").strip()
+        j = i + 1
+        # Look ahead for the next content line (ignoring blanks and comments).
+        k = j
+        while k < len(lines) and _is_skippable(lines[k]):
+            k += 1
+        continued = k < len(lines) and _indent_of(lines[k]) > dash
+        if not value or value[0] in "'\"|>":
+            while j < len(lines) and (
+                not lines[j].strip() or _indent_of(lines[j]) > dash
+            ):
+                j += 1
+            i = j
+            continue
+        if continued:
+            if report_unreadable and unreadable is None:
+                unreadable = (
+                    f"problems item on line {i + 1} of the reply block continues "
+                    "on the next line; write it in single quotes or as a - | block"
+                )
+            while j < len(lines) and (
+                not lines[j].strip() or _indent_of(lines[j]) > dash
+            ):
+                j += 1
+            i = j
+            continue
+        raw = m.group(2) or ""
+        quoted = raw.rstrip().replace("'", "''")
+        eol = lines[i][len(body):]
+        out[i] = f"{m.group(1)}- '{quoted}'{eol}"
+        i += 1
+    return out, unreadable
+
+
+def _literal_reply_problems(stdout: str) -> _LiteralReply:
+    """Quote plain one-line ``problems`` items so ` #` and ``: `` are kept literally.
+
+    Text outside ghdag reply fences is never changed. A plain item continued on
+    the next line cannot be read without guessing and is reported as unreadable
+    when it sits in the last closed fence.
+    """
+    lines = stdout.splitlines(keepends=True)
+    fence_re = re.compile(rf"^```{re.escape(REPLY_BLOCK_INFO)}\s*$")
+    spans: list[tuple[int, int]] = []
+    i = 0
+    while i < len(lines):
+        if fence_re.match(lines[i].rstrip("\r\n")):
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith("```"):
+                j += 1
+            if j < len(lines):
+                spans.append((i + 1, j))
+                i = j + 1
+                continue
+            break
+        i += 1
+    out = list(lines)
+    unreadable: str | None = None
+    for n, (a, b) in enumerate(spans):
+        new_body, why = _quote_problems_in_fence(
+            lines[a:b], report_unreadable=(n == len(spans) - 1)
+        )
+        out[a:b] = new_body
+        if why is not None:
+            unreadable = why
+    text = "".join(out)
+    return _LiteralReply(text if text != stdout else stdout, unreadable)
+
+
 def extract_status_values(stdout: str) -> list[str]:
     """Return pipeline status values from the top-level ghdag reply block, if any."""
     try:
@@ -1832,6 +1948,12 @@ def _reply_block_error_detail(stdout: str) -> str | None:
     return None
 
 
+def _reply_statuses(reply: _LiteralReply) -> list[str]:
+    if reply.unreadable:
+        return [PIPELINE_REPLY_BLOCK_FAILED]
+    return extract_status_values(reply.text)
+
+
 def _reply_contract_violation(statuses: list[str]) -> str | None:
     """Return a one-line violation summary when reply shape is malformed, else None."""
     if len(statuses) == 1 and statuses[0] != PIPELINE_REPLY_BLOCK_FAILED:
@@ -1869,11 +1991,11 @@ def _render_reply_retry_order(
         f"(from {failure_status})\n"
         "- Keep the same status, code and every problems item; "
         "change only the YAML formatting\n"
-        '- Quote any value that contains ": " with double quotes, '
+        '- Quote any value that contains ": " or " #" with double quotes, '
         "or write it as a block scalar (|)\n"
         "- Each problems entry must be one string: wrap it in single quotes "
         "(double any single quotes inside) or use a block scalar with - |\n"
-        "- Quoted or block form lets colons, leading - or *, etc. appear "
+        "- Quoted or block form lets colons, \" #\", leading - or *, etc. appear "
         "literally inside an entry\n"
         "Example problems list:\n"
         f"{_REPLY_PROBLEMS_EXAMPLE}"
@@ -1984,7 +2106,8 @@ def _run_guarded_order_run(
             path = Path(issue_body_path)
             if path.is_file():
                 path.unlink()
-    statuses = extract_status_values(proc.stdout)
+    reply = _literal_reply_problems(proc.stdout)
+    statuses = _reply_statuses(reply)
     violation: str | None = None
     if proc.returncode == 0 and (proc.stdout or "").strip():
         violation = _reply_contract_violation(statuses)
@@ -1992,7 +2115,9 @@ def _run_guarded_order_run(
             violation == "reply block could not be parsed"
             and statuses == [PIPELINE_REPLY_BLOCK_FAILED]
         ):
-            if detail := _reply_block_error_detail(proc.stdout):
+            if reply.unreadable:
+                violation = f"{violation}: {reply.unreadable}"
+            elif detail := _reply_block_error_detail(reply.text):
                 violation = f"{violation}: {detail}"
     if violation is not None and _scripted_reply_for(role, template_path) is None:
         print(
@@ -2016,9 +2141,8 @@ def _run_guarded_order_run(
         _maybe_raise_guarded_transient(
             proc, role=role, tier=tier, template_path=template_path
         )
-        retry_violation = _reply_contract_violation(
-            extract_status_values(proc.stdout)
-        )
+        reply = _literal_reply_problems(proc.stdout)
+        retry_violation = _reply_contract_violation(_reply_statuses(reply))
         if retry_violation is None:
             print(
                 "[issuesmith-engine] reply contract retry result: parsed",
@@ -2032,7 +2156,8 @@ def _run_guarded_order_run(
             )
     _write_llm_output(proc.stdout)
     sys.stderr.write(proc.stderr)
-    statuses = extract_status_values(proc.stdout)
+    reply = _literal_reply_problems(proc.stdout)
+    statuses = _reply_statuses(reply)
     if (
         proc.returncode == 0
         and len(statuses) == 1
@@ -2041,7 +2166,7 @@ def _run_guarded_order_run(
         emit_pipeline_reply(statuses[0], sink=sink)
         return GuardedRun(
             0,
-            proc.stdout,
+            reply.text,
             _guarded_failure_class(proc),
             getattr(proc, "engine_used", None),
             getattr(proc, "model_used", None),
@@ -2060,7 +2185,7 @@ def _run_guarded_order_run(
             f"REASON: status '{statuses[0]}' is not an allowed marker ({expected})",
             file=sink,
         )
-    out_stdout = proc.stdout
+    out_stdout = reply.text
     if proc.returncode != 0:
         evidence_lines: list[str] = []
         stderr_tail = _truncate_failure_stderr(proc.stderr or "")

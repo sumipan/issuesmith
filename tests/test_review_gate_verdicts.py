@@ -522,3 +522,73 @@ def test_previous_findings_keeps_only_exact_step_rule():
 
     assert previous_findings(violations, "review") == "- first\n- second"
     assert previous_findings([], "review") == ""
+
+
+# 8: problems items are read literally
+
+
+def _raw_failed(*item_lines: str) -> str:
+    body = "".join(f"{line}\n" for line in item_lines)
+    return f"```ghdag\nstatus: failed\ncode: REVIEW\nproblems:\n{body}```\n"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "step 7, the grep for Issue #123 criterion 3 is wrong",
+        "a.py: missing: add it",
+        "it's broken in a.py",
+        'the "x" value is wrong',
+    ],
+)
+def test_unquoted_one_line_item_keeps_whole_text(env, work, text):
+    violations = _check(
+        _gate("review", work, issue_number="1"), _raw_failed(f"  - {text}")
+    )
+
+    assert [(v.rule_id, v.message) for v in violations] == [("review.review", text)]
+
+
+@pytest.mark.parametrize(
+    ("item", "value"),
+    [
+        ("  - 'a #b: c'", "a #b: c"),
+        ("  - 'it''s #1: x'", "it's #1: x"),
+        ('  - "a #b: c"', "a #b: c"),
+        ("  - |\n    a #b: c", "a #b: c\n"),
+    ],
+)
+def test_quoted_and_block_items_match_yaml_safe_load(env, work, item, value):
+    assert yaml.safe_load(f"problems:\n{item}\n")["problems"] == [value]
+
+    violations = _check(_gate("review", work, issue_number="1"), _raw_failed(item))
+
+    assert [v.message for v in violations] == [value.strip()]
+
+
+def test_item_continued_on_next_line_is_an_engine_error(env, work):
+    reply = _raw_failed("  - first part", "    second part")
+
+    violations = _check(_gate("review", work, issue_number="1"), reply)
+
+    assert [v.rule_id for v in violations] == ["review.review.engine_error"]
+    assert "continues on the next line" in violations[0].message
+
+
+def test_bundled_review_prompt_quotes_problems_items():
+    path = (
+        Path(__file__).resolve().parent.parent
+        / "src/issuesmith/lines/develop/files/workflows/develop/prompts/review.md"
+    )
+    text = path.read_text(encoding="utf-8")
+    failed = text.split("On fail", 1)[1]
+    block = failed.split("```ghdag\n", 1)[1].split("```", 1)[0]
+    items = [
+        ln.strip()[2:]
+        for ln in block.splitlines()
+        if ln.startswith("  - ")
+    ]
+
+    assert items
+    assert all(i[0] in "'\"|" for i in items)
+    assert "single quotes" in text

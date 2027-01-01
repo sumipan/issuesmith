@@ -655,3 +655,56 @@ def test_main_run_verified_passes_with_scripted_reply(env, capsys):
 
     assert rc == 0
     assert "VERIFY: PASS" in capsys.readouterr().out
+
+
+# --- literal reading of problems items -----------------------------------
+
+_FENCE = "```ghdag\nstatus: failed\ncode: REVIEW\nproblems:\n{}```\n"
+
+
+def test_literal_reply_problems_is_idempotent_and_leaves_outside_text():
+    raw = "intro - a #b\n" + _FENCE.format("  - x #y: it's\n") + "tail - z #w\n"
+
+    first = engine._literal_reply_problems(raw)
+    second = engine._literal_reply_problems(first.text)
+
+    assert first.text != raw
+    assert "  - 'x #y: it''s'\n" in first.text
+    assert first.text.startswith("intro - a #b\n")
+    assert first.text.endswith("tail - z #w\n")
+    assert second.text == first.text
+    assert first.unreadable is None
+
+
+def test_literal_reply_problems_returns_input_without_fence():
+    raw = "- plain #text\nno block\n"
+
+    assert engine._literal_reply_problems(raw).text == raw
+
+
+def test_literal_reply_problems_flags_continued_item():
+    reply = engine._literal_reply_problems(_FENCE.format("  - a\n    b\n"))
+
+    assert reply.unreadable is not None
+    assert "continues on the next line" in reply.unreadable
+
+
+def test_continued_item_triggers_reply_contract_retry(env, monkeypatch, capsys):
+    block = _FENCE.format("  - first\n    second\n")
+    reply = json.dumps({"type": "result", "result": block})
+    bodies = {engine.resolve("review").engine: f"printf '%s\\n' '{reply}'"}
+    log = _stub_engines(env, monkeypatch, bodies)
+    tpl = _template(env)
+
+    rc = engine.run_guarded("review", str(tpl), ["issue_number=1"], [_OK], _FAILED)
+
+    assert rc == 1
+    assert "reply contract retry" in capsys.readouterr().err
+    assert len(_calls(log)) > 1
+
+
+def test_retry_order_names_hash_and_colon():
+    text = engine._render_reply_retry_order("x", "v", [_OK], _FAILED)
+
+    assert '": "' in text
+    assert '" #"' in text

@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- review: findings written as unquoted YAML `problems` items are read up to the end of the line, so text after ` #` is no longer dropped; an item continued on the next line gets the reply-retry instead
+
 ## 0.248.3 - 2027-01-01
 
 ### Fixed

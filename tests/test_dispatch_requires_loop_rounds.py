@@ -575,3 +575,15 @@ def test_repair_step_started_while_repair_is_active_is_a_broken_andon(env, monke
     (andon,) = _andons(issue)
     assert andon.rule_id == "step.repair_reentered"
     assert _repairs(env) == []
+
+
+def test_unquoted_finding_with_hash_reaches_repair_whole(env, monkeypatch):
+    item = "a.py: step 7, the grep for Issue #123 criterion 3 is wrong"
+    reply = f"```ghdag\nstatus: failed\ncode: REVIEW\nproblems:\n  - {item}\n```\n"
+    _stub_review_engine(env, monkeypatch, reply, _pass_block())
+    _, _issue, ctx = _setup(env, {})
+
+    _run("review", ctx)
+
+    (repair,) = _repairs(env)
+    assert item in json.dumps(repair)

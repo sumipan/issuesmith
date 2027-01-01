@@ -471,14 +471,37 @@ def _worktree_diff_lines(
     return total, None
 
 
+class _UnreadableReply(Exception):
+    """A problems item that cannot be read literally."""
+
+
+def _engine_error_block_violation(step_id: str, detail: str) -> Violation:
+    return Violation(
+        rule_id=f"review.{step_id}.engine_error",
+        severity="fail",
+        message=detail,
+        location=None,
+        auto_fixable=False,
+        fix_hint=detail,
+    )
+
+
 def _violations_from_reply_block(
     stdout: str, step_id: str
 ) -> list[Violation] | None:
     """Map a failed reply block's problems to violations; None when no failed reply block."""
     from ghdag.dag import ReplyBlockError, split_reply_block
 
+    from issuesmith import engine as engine_module
+
+    reply = engine_module._literal_reply_problems(stdout)
     try:
-        _, block = split_reply_block(stdout)
+        if reply.unreadable:
+            raise _UnreadableReply(reply.unreadable)
+        _, block = split_reply_block(reply.text)
+    except _UnreadableReply as exc:
+        detail = f"review reply block invalid: {exc}"
+        return [_engine_error_block_violation(step_id, detail)]
     except ReplyBlockError as exc:
         detail = f"review reply block invalid ({exc.code}): {exc.message}"
         if exc.hint:
