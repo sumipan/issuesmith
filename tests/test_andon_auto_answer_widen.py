@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 import yaml
@@ -364,3 +365,54 @@ def test_design_refused_auto_answer_escalates_and_is_dropped(load, monkeypatch):
     result = apply_auto_answers(client, plan)
     assert result.answers == []
     assert [e["kind"] for e in result.escalations] == ["resume_blocked"]
+
+
+def test_failed_resume_is_escalated_logged_and_commented(load, monkeypatch, caplog):
+    cfg = load()
+    client = _Client(_andon(["tests/test_a.py"]))
+    plan = plan_auto_answers(client, _rule(cfg))
+    monkeypatch.setattr(andon_mod, "answer", lambda *a, **k: "resume of step implement failed")
+    with caplog.at_level("ERROR"):
+        result = apply_auto_answers(client, plan)
+    assert result.answers == []
+    assert result.escalations == [
+        {
+            "kind": "resume_failed",
+            "issue": ISSUE,
+            "andon_id": ANDON_ID,
+            "rule": result.escalations[0]["rule"],
+            "summary": "resume of step implement failed",
+        }
+    ]
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+    assert any("resume of step implement failed" in body for _n, body in client.posted)
+
+
+def test_failed_resume_comment_error_does_not_stop_next_entry(load, monkeypatch):
+    cfg = load()
+    client = _Client(_andon(["tests/test_a.py"]))
+    plan = plan_auto_answers(client, _rule(cfg))
+    plan.answers.append(dict(plan.answers[0], andon_id="issuesmith:7:repair:1"))
+    results = iter(["boom", None])
+    monkeypatch.setattr(andon_mod, "answer", lambda *a, **k: next(results))
+    orig = client.issue_comment
+
+    def _comment(number, body):
+        if "resume failed" in body:
+            raise RuntimeError("no network")
+        orig(number, body)
+
+    client.issue_comment = _comment
+    result = apply_auto_answers(client, plan)
+    assert [e["andon_id"] for e in result.answers] == ["issuesmith:7:repair:1"]
+    assert [e["kind"] for e in result.escalations] == ["resume_failed"]
+
+
+def test_successful_resume_stays_in_answers(load, monkeypatch):
+    cfg = load()
+    client = _Client(_andon(["tests/test_a.py"]))
+    plan = plan_auto_answers(client, _rule(cfg))
+    monkeypatch.setattr(andon_mod, "answer", lambda *a, **k: None)
+    result = apply_auto_answers(client, plan)
+    assert len(result.answers) == 1
+    assert result.escalations == []

@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - redo check (`run_check`): the gates are evaluated again after an auto-fix changes the worktree (for example a rebase onto the base branch), including the `requires` gates when the change happened in the `accepts` phase, so a pass or a rejection always describes the final tree; auto-fix rounds stay capped by `MAX_AUTO_FIX_ROUNDS` across restarts
+- andon answer: answering one andon keeps the andon label while other andons of the Issue are still open (same kind, other kinds, and external namespaces)
+- labels reconcile: Issues whose comments cannot be read, or whose andon label listing failed, are left unchanged (with a warning) instead of losing their andon label under `--fix`
+- andon auto-answer: a failed resume after an automatic answer is recorded as a `resume_failed` escalation, logged as an error and commented on the Issue; the text output shows the reason
 - develop merge: the step only merges the pull request opened from the issue's own branch; pull requests from other branches are no longer taken by title or body mentions, and `find_pr` matches issue numbers in titles on a digit boundary
 - design fingerprint and design lint: `*` checkboxes are treated like `-`
 

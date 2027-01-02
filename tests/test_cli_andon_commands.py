@@ -430,3 +430,24 @@ def test_answer_refused_for_changed_design_prints_hint(env, capsys, monkeypatch)
     assert [a.id for a in __import__("issuesmith.andon", fromlist=["list_open"]).list_open(client)] == [
         andon.id
     ]
+
+
+def test_auto_answer_apply_text_shows_resume_failed_summary(env, capsys, monkeypatch):
+    import issuesmith.andon as andon_mod
+
+    def _apply(client, plan):
+        plan.escalations.append(
+            {
+                "kind": "resume_failed",
+                "issue": 5,
+                "andon_id": "a",
+                "rule": "r",
+                "summary": "resume of step implement failed",
+            }
+        )
+        return plan
+
+    monkeypatch.setattr(andon_mod, "apply_auto_answers", _apply)
+    code, out, _err = run(["andon", "auto-answer", "--apply"], capsys)
+    assert code == 0
+    assert "escalation resume_failed issue #5: resume of step implement failed" in out
