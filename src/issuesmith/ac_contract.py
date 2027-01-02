@@ -2,8 +2,8 @@
 
 Interprets the ```yaml block in the Issue body's acceptance criteria section
 (heading from the language pack) as a contract and checks paths_must_exist /
-paths_must_not_exist / references_must_resolve / greps_must_be_empty against
-the repository.
+paths_must_not_exist / references_must_resolve / removed_trees /
+greps_must_be_empty against the repository.
 
 Callers:
 - scripts/milestone-postcheck.py (CLI, with schema validation)
@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from issuesmith.config import get_config
+from issuesmith.contract import acceptance_criteria_section
 from issuesmith.errors import IssuesmithError
 from issuesmith.gitcmd import nul_fields
 
@@ -332,15 +332,9 @@ def extract_contract_from_body(body: str) -> dict | None:
     :class:`AcContractError` when the fence is present but the content is not a
     parseable mapping.
     """
-    heading = get_config().sections["acceptance_criteria"]
-    match = re.search(
-        rf"^##[^#\n]*{re.escape(heading)}[^\n]*\n(.*?)(?=^##[^#]|\Z)",
-        body,
-        re.MULTILINE | re.DOTALL,
-    )
-    if not match:
+    section = acceptance_criteria_section(body)
+    if section is None:
         return None
-    section = match.group(1)
     yaml_match = re.search(r"^```yaml\n(.*?)\n```", section, re.DOTALL | re.MULTILINE)
     if not yaml_match:
         return None
@@ -543,7 +537,19 @@ def run_checks(contract: dict, repo_root: Path, *, base_ref: str = "HEAD") -> li
             )
             continue
 
-        data = yaml.safe_load(source_path.read_text(encoding="utf-8"))
+        try:
+            data = yaml.safe_load(source_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            records.append(
+                {
+                    "check": "references_must_resolve",
+                    "path": source,
+                    "result": "FAIL",
+                    "detail": f"cannot read {source} as YAML: {exc}",
+                    "git_log": "",
+                }
+            )
+            continue
         values = extract_key_path_values(data, key_path)
         path_values = [v for v in values if isinstance(v, str) and _looks_like_file_path(v)]
 
@@ -580,6 +586,18 @@ def run_checks(contract: dict, repo_root: Path, *, base_ref: str = "HEAD") -> li
             text=True,
             check=False,
         )
+        if result.returncode != 0:
+            stderr = (result.stderr or "").strip()
+            records.append(
+                {
+                    "check": "removed_trees",
+                    "path": tree,
+                    "result": "FAIL",
+                    "detail": f"git ls-tree failed for {base_ref}: {stderr}",
+                    "git_log": "",
+                }
+            )
+            continue
         tracked = nul_fields(result.stdout or "")
         records.append(
             {

@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - develop merge: the step only merges the pull request opened from the issue's own branch; pull requests from other branches are no longer taken by title or body mentions, and `find_pr` matches issue numbers in titles on a digit boundary
+### Changed
+
+- ac_contract gate: now runs `removed_trees` (against the worktree `HEAD`) and `references_must_resolve`; malformed values and unreadable YAML sources are violations; `run_checks` fails `removed_trees` when `git ls-tree` fails (for example a missing `base_ref`). Issues that passed before can now fail
+- ac_complete, review ticking, ac_format and dependency references: counting, ticking and reading now cover items below `###` subheadings and `*` bullets. Issues that passed before can now fail
+
+### Fixed
+
+- design fingerprint and design lint: `*` checkboxes are treated like `-`
 
 ## 0.248.4 - 2027-01-02
 

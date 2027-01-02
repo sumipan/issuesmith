@@ -26,6 +26,7 @@ from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import (
     change_paths_for_repo,
     extract_change_table_rows,
+    first_section,
     parse_frontmatter_fields,
     parse_table_rows,
     replace_plan_dep_refs,
@@ -511,14 +512,9 @@ def check_v3_cjk_placeholders(
 
 def _dependency_refs_unresolved(body: str) -> list[str]:
     deps_heading = get_config().sections["dependencies"]
-    section_match = re.search(
-        rf"^##\s+{re.escape(deps_heading)}\s*\n(.*?)(?=^##|\Z)",
-        body,
-        re.MULTILINE | re.DOTALL,
-    )
-    if not section_match:
+    section = first_section(body, deps_heading)
+    if section is None:
         return []
-    section = section_match.group(1)
     failures: list[str] = []
     for line in section.splitlines():
         if not _TABLE_ROW_RE.match(line.strip()):

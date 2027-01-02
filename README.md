@@ -390,7 +390,7 @@ Gate ids in `GATE_REGISTRY` are usable in `steps.*.requires`. `input_kind` is th
 | id | input_kind | pre_llm | repairable | Responsibility |
 |---|---|---|---|---|
 | `ac_complete` | issue | no | yes | Acceptance criteria are all checked before merge |
-| `ac_contract` | worktree | no | yes | Enforce acceptance-contract `paths_must_exist` / `paths_must_not_exist` / `greps_must_be_empty` on the worktree |
+| `ac_contract` | worktree | no | yes | Enforce acceptance-contract `paths_must_exist` / `paths_must_not_exist` / `greps_must_be_empty` / `removed_trees` / `references_must_resolve` on the worktree |
 | `ac_format` | issue | no | yes | Acceptance-criteria YAML format in the Issue body |
 | `allow_paths_forbidden` | issue | yes | no | allow_paths / host_allow_paths overlap with `forbidden_pr_paths` (no repair loop) |
 | `base_freshness` | worktree | yes | yes | Worktree includes the configured base branch; auto-fix rebases onto it (merge commits dropped, uncommitted changes kept); conflicts and rebase failures raise an andon |
@@ -645,7 +645,7 @@ With `wait_quota` or `wait_slot` the task exits 0 and ghdag keeps it pending. No
 | `issuesmith.gate_rules.scope_coupling` | Scope coupling gate: callers, tests and deletion references. |
 | `issuesmith.gate_rules.scope_size` | Issue size gate. |
 | `issuesmith.gates` | Unified gate public API with the `Verdict` return type. |
-| `issuesmith.gates.ac_contract` | Acceptance contract gate: paths and greps_must_be_empty on a worktree. |
+| `issuesmith.gates.ac_contract` | Acceptance contract gate: paths, greps_must_be_empty, removed_trees and references_must_resolve on a worktree. |
 | `issuesmith.gates.base` | Gate protocol and `ContractInput` for `requires` evaluation. |
 | `issuesmith.gates.command` | Configurable lint and tests gates driven by commands in the target repo declaration. |
 | `issuesmith.gates.dep` | Dependency gate: wraps dep_extractor.check_dependencies to return unified Verdict. |

@@ -1,31 +1,25 @@
 from __future__ import annotations
 
-import re
-
 from issuesmith.config import get_config
+from issuesmith.contract import (
+    AC_CHECKBOX_RE,
+    acceptance_criteria_section,
+    acceptance_criteria_span,
+)
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 
 
 def has_acceptance_criteria_section(body: str) -> bool:
     """Return whether the acceptance criteria section exists."""
-    heading = get_config().sections["acceptance_criteria"]
-    return bool(
-        re.search(rf"^##\s+{re.escape(heading)}", body, re.MULTILINE)
-    )
+    return acceptance_criteria_span(body) is not None
 
 
 def get_unchecked_count(body: str) -> int:
     """Return the number of unchecked checkboxes in the acceptance criteria section."""
-    heading = get_config().sections["acceptance_criteria"]
-    match = re.search(
-        rf"^##\s+{re.escape(heading)}\s*\n(.*?)(?=^##|\Z)",
-        body,
-        re.MULTILINE | re.DOTALL,
-    )
-    if not match:
+    section = acceptance_criteria_section(body)
+    if section is None:
         return 0
-    section = match.group(1)
-    return len(re.findall(r"^\s*-\s+\[ \]", section, re.MULTILINE))
+    return sum(1 for m in AC_CHECKBOX_RE.finditer(section) if m.group(2) == " ")
 
 
 class AcCompleteRules:

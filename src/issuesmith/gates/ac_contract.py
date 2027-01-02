@@ -1,4 +1,5 @@
-"""Acceptance contract gate — paths and greps_must_be_empty on a worktree."""
+"""Acceptance contract gate — paths_must_exist, paths_must_not_exist,
+removed_trees, references_must_resolve and greps_must_be_empty on a worktree."""
 
 from __future__ import annotations
 
@@ -20,6 +21,21 @@ _FIX_HINT = (
     "(restore paths listed in paths_must_exist; remove paths listed in "
     "paths_must_not_exist)."
 )
+
+_REMOVED_TREES_FIX_HINT = (
+    "Delete the files still tracked under the tree, or remove the tree from "
+    "removed_trees in the Issue body if it must stay"
+)
+
+_REFERENCES_FIX_HINT = (
+    "Create the referenced file or correct the reference; the source file must "
+    "exist and be valid YAML"
+)
+
+_HINTS = {
+    "removed_trees": _REMOVED_TREES_FIX_HINT,
+    "references_must_resolve": _REFERENCES_FIX_HINT,
+}
 
 _GREP_FIX_HINT = (
     "Remove grep matches in the worktree. If a match cannot be removed, add the "
@@ -63,10 +79,21 @@ def _violations_from_records(records: list[dict]) -> list[Violation]:
                 message=_record_message(record),
                 location=record["path"],
                 auto_fixable=False,
-                fix_hint=_FIX_HINT,
+                fix_hint=_HINTS.get(check, _FIX_HINT),
             )
         )
     return violations
+
+
+def _bad_entry(key: str, location: str, reason: str, hint: str) -> Violation:
+    return Violation(
+        rule_id=f"ac_contract.{key}",
+        severity="fail",
+        message=f"Acceptance contract {location}: {reason}",
+        location=location,
+        auto_fixable=False,
+        fix_hint=hint,
+    )
 
 
 class AcContractGate:
@@ -92,7 +119,8 @@ class AcContractGate:
         if contract is None:
             return []
 
-        sub_contract = {
+        violations: list[Violation] = []
+        sub_contract: dict = {
             "paths_must_exist": _coerce_filtered_paths(
                 contract.get("paths_must_exist")
             ),
@@ -100,8 +128,30 @@ class AcContractGate:
                 contract.get("paths_must_not_exist")
             ),
         }
-        records = run_checks(sub_contract, self._worktree_path)
-        violations = _violations_from_records(records)
+        for key in ("removed_trees", "references_must_resolve"):
+            value = contract.get(key)
+            if value is None:
+                continue
+            hint = _HINTS[key]
+            if not isinstance(value, list):
+                violations.append(_bad_entry(key, key, "must be a list", hint))
+                continue
+            if key == "references_must_resolve":
+                sub_contract[key] = list(value)
+                continue
+            valid: list[str] = []
+            for i, item in enumerate(value):
+                if isinstance(item, str) and item.strip():
+                    valid.append(item)
+                else:
+                    violations.append(
+                        _bad_entry(
+                            key, f"{key}[{i}]", "must be a non-empty string", hint
+                        )
+                    )
+            sub_contract[key] = valid
+        records = run_checks(sub_contract, self._worktree_path, base_ref="HEAD")
+        violations.extend(_violations_from_records(records))
 
         grep_entries = contract.get("greps_must_be_empty")
         if not isinstance(grep_entries, list):

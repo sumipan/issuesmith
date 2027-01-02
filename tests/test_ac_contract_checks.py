@@ -322,3 +322,36 @@ def test_removed_trees_follow_base_ref(tmp_path):
         ("gone", "PASS"),
     ]
     assert "old/a.py" in records[0]["detail"]
+
+
+def _repo(tmp_path: Path) -> Path:
+    root = tmp_path / "r"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    (root / "keep.txt").write_text("x")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "c")
+    return root
+
+
+def test_removed_trees_missing_base_ref_fails_with_git_error(tmp_path):
+    root = _repo(tmp_path)
+    (rec,) = run_checks({"removed_trees": ["old"]}, root, base_ref="no-such-ref")
+    assert rec["result"] == "FAIL"
+    assert "git ls-tree failed for no-such-ref" in rec["detail"]
+
+
+def test_removed_trees_absent_tree_on_existing_ref_passes(tmp_path):
+    root = _repo(tmp_path)
+    (rec,) = run_checks({"removed_trees": ["old"]}, root, base_ref="HEAD")
+    assert rec["result"] == "PASS"
+
+
+def test_invalid_yaml_reference_source_is_fail_record(tmp_path):
+    root = _repo(tmp_path)
+    (root / "bad.yaml").write_text("a: [unclosed\n")
+    (rec,) = run_checks(
+        {"references_must_resolve": [{"file": "bad.yaml", "key_path": "a"}]}, root
+    )
+    assert rec["result"] == "FAIL"
+    assert rec["detail"].startswith("cannot read bad.yaml as YAML")

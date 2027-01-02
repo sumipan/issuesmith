@@ -14,6 +14,7 @@ from issuesmith.ac_contract import (
     normalize_reference_entry,
 )
 from issuesmith.config import get_config
+from issuesmith.contract import acceptance_criteria_section
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.scope_gate import resolve_scope_root
@@ -84,13 +85,7 @@ def check_greps_against_base(
 
 
 def get_ac_section(body: str) -> str | None:
-    heading = get_config().sections["acceptance_criteria"]
-    match = re.search(
-        rf"^##\s+{re.escape(heading)}\s*\n(.*?)(?=^##|\Z)",
-        body,
-        re.MULTILINE | re.DOTALL,
-    )
-    return match.group(1) if match else None
+    return acceptance_criteria_section(body)
 
 
 def extract_yaml_block(section: str) -> str | None:

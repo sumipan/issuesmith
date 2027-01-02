@@ -7,6 +7,9 @@ import yaml
 
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.contract import (
+    AC_CHECKBOX_RE,
+    acceptance_criteria_section,
+    acceptance_criteria_span,
     extract_change_table_rows,
     parse_frontmatter_fields,
     validate_frontmatter,
@@ -78,3 +81,32 @@ def test_design_lint_hint_for_dashes_body() -> None:
 
 def test_language_pack_has_fence_hint() -> None:
     assert "```yaml" in get_config().language.message("queue_decision.missing_yaml_fence")
+
+
+def _ac_body(heading_line: str | None = None) -> str:
+    h = heading_line or f"## {get_config().sections['acceptance_criteria']}"
+    return f"## A\n\nx\n\n{h}\n\n- [ ] one\n\n### sub\n\n* [ ] two\n\n## Next\n\n- [ ] other\n"
+
+
+def test_ac_section_includes_h3_and_stops_at_next_h2() -> None:
+    section = acceptance_criteria_section(_ac_body())
+    assert section is not None
+    assert "two" in section and "other" not in section
+    start, end = acceptance_criteria_span(_ac_body())
+    assert _ac_body()[start:end] == section
+
+
+def test_ac_section_decorated_heading() -> None:
+    h = f"## 7. {get_config().sections['acceptance_criteria']} (AC)"
+    section = acceptance_criteria_section(_ac_body(h))
+    assert section is not None and "one" in section
+
+
+def test_ac_section_missing_is_none() -> None:
+    assert acceptance_criteria_section("## A\n\nx\n") is None
+    assert acceptance_criteria_span("## A\n\nx\n") is None
+
+
+def test_ac_checkbox_re_groups() -> None:
+    m = AC_CHECKBOX_RE.search("  * [x] done")
+    assert m is not None and m.group(1) == "  * " and m.group(2) == "x"

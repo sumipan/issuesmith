@@ -26,6 +26,7 @@ from ghdag.llm import ENGINE_SPECS
 from issuesmith import engine
 from issuesmith.config import get_config, reset_config_cache
 from issuesmith.gate_registry import Violation
+from issuesmith.gate_rules.ac_complete_rules import get_unchecked_count
 from issuesmith.gates import GateBuildContext, GateBuildError
 from issuesmith.gates.review import (
     ReviewGate,
@@ -210,6 +211,25 @@ def test_only_acceptance_criteria_boxes_are_ticked(env, work):
         f"## {heading}\n- [x] first\n  - [x] nested\n- [x] done\n\n"
         "## Notes\n- [ ] also not an AC\n"
     )
+
+
+def test_star_and_h3_boxes_are_ticked(env, work):
+    heading = get_config().sections["acceptance_criteria"]
+    body = (
+        "## Background\n- [ ] not an AC\n\n"
+        f"## {heading}\n* [ ] star\n\n### sub\n\n- [ ] below\n- [x] kept\n\n"
+        "## Notes\n* [ ] also not an AC\n"
+    )
+    issue = get_forge().issue_create("t", body)
+
+    _check(_gate("review", work, issue_number=str(issue)), _block(_PASS))
+
+    assert _issue_body(issue) == (
+        "## Background\n- [ ] not an AC\n\n"
+        f"## {heading}\n* [x] star\n\n### sub\n\n- [x] below\n- [x] kept\n\n"
+        "## Notes\n* [ ] also not an AC\n"
+    )
+    assert get_unchecked_count(_issue_body(issue)) == 0
 
 
 def test_pass_without_open_acceptance_boxes_leaves_body_alone(env, work):

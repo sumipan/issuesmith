@@ -110,7 +110,63 @@ def test_non_list_greps_value_is_ignored(tmp_path):
     assert check(root, "greps_must_be_empty: bad") == []
 
 
-def test_other_contract_keys_are_not_run_by_the_gate(tmp_path):
-    root = make_worktree(tmp_path, {"a.txt": "x"})
-    text = "references_must_resolve: [nope.yaml]\nremoved_trees: [a.txt]\n"
-    assert check(root, text) == []
+def commit_all(root: Path) -> None:
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+         "commit", "-q", "-m", "c"],
+        cwd=root, check=True,
+    )
+
+
+def test_removed_tree_still_tracked_is_a_violation(tmp_path):
+    root = make_worktree(tmp_path, {"old/a.txt": "x"})
+    commit_all(root)
+    violations = check(root, "removed_trees: [old]")
+    assert [v.rule_id for v in violations] == ["ac_contract.removed_trees"]
+    assert violations[0].location == "old"
+    assert "removed_trees" in violations[0].fix_hint
+
+
+def test_removed_tree_gone_has_no_violation(tmp_path):
+    root = make_worktree(tmp_path, {"keep.txt": "x"})
+    commit_all(root)
+    assert check(root, "removed_trees: [old]") == []
+
+
+def test_missing_reference_file_is_a_violation(tmp_path):
+    root = make_worktree(tmp_path, {})
+    violations = check(root, "references_must_resolve: [nope.yaml]")
+    assert [v.rule_id for v in violations] == ["ac_contract.references_must_resolve"]
+    assert "referenced file" in violations[0].fix_hint
+
+
+def test_reference_key_path_target_missing_and_present(tmp_path):
+    root = make_worktree(tmp_path, {"c.yaml": "items:\n  - gone.py\n  - here.py\n", "here.py": ""})
+    violations = check(
+        root, "references_must_resolve:\n  - {file: c.yaml, key_path: items}"
+    )
+    assert [v.location for v in violations] == ["c.yaml#items=gone.py"]
+    (root / "gone.py").write_text("")
+    assert check(root, "references_must_resolve:\n  - {file: c.yaml, key_path: items}") == []
+
+
+def test_malformed_values_fail_closed(tmp_path):
+    root = make_worktree(tmp_path, {})
+    v = check(root, "removed_trees: bad\nreferences_must_resolve: bad")
+    assert sorted(x.rule_id for x in v) == [
+        "ac_contract.references_must_resolve",
+        "ac_contract.removed_trees",
+    ]
+    v = check(root, "removed_trees: [1, '']")
+    assert [x.location for x in v if x.location.startswith("removed_trees[")] == [
+        "removed_trees[0]",
+        "removed_trees[1]",
+    ]
+
+
+def test_invalid_yaml_reference_source_is_a_violation(tmp_path):
+    root = make_worktree(tmp_path, {"bad.yaml": "a: [unclosed\n"})
+    v = check(root, "references_must_resolve:\n  - {file: bad.yaml, key_path: a}")
+    assert [x.rule_id for x in v] == ["ac_contract.references_must_resolve"]
+    assert "cannot read" in v[0].message

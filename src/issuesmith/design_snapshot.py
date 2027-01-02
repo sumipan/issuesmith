@@ -12,6 +12,7 @@ from ghdag.io import atomic_write_text
 
 from issuesmith.body_editor import get_section
 from issuesmith.config import get_config
+from issuesmith.contract import AC_CHECKBOX_RE
 
 __all__ = [
     "compare_snapshot",
@@ -22,7 +23,6 @@ __all__ = [
 
 _SNAPSHOT_NAME = "issuesmith-design.json"
 _VERSION = 1
-_CHECKBOX_RE = re.compile(r"^- \[[ xX]\] ")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 
 SnapshotState = Literal["missing", "match", "mismatch", "invalid"]
@@ -34,7 +34,10 @@ def _normalize(text: str) -> str:
         line = raw.strip()
         if not line:
             continue
-        lines.append(_CHECKBOX_RE.sub("- ", line, count=1))
+        m = AC_CHECKBOX_RE.match(line)
+        if m and line[m.end() :][:1] == " ":
+            line = m.group(1) + line[m.end() :].lstrip(" ")
+        lines.append(line)
     return "\n".join(lines)
 
 

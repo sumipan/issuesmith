@@ -198,3 +198,9 @@ _PYPROJECT = (
 def test_version_line_change_in_pyproject_diff_is_rejected(diff, flagged):
     result = check_version_line_in_diff(diff)
     assert [v.rule_id for v in result] == ([PREFIX + "version_line_in_diff"] if flagged else [])
+
+
+def test_star_checkbox_items_are_extracted():
+    from issuesmith.gate_rules.design_lint_rules import _extract_ac_checkbox_items
+
+    assert _extract_ac_checkbox_items("- [ ] a\n* [x] b\n  * [ ] c\n") == ["a", "b", "c"]
