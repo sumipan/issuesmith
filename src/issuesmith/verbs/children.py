@@ -32,11 +32,11 @@ from issuesmith.milestone import (
     build_child_body,
     ensure_sub1_binding,
     link_sub_issue,
-    list_chain_children,
     milestone_number,
     parent_section_violations,
     parse_split_plan,
     prevalidate_child_body,
+    read_chain_children,
     resolve_dependencies,
     sub1_safe_metadata,
 )
@@ -384,7 +384,16 @@ def plan_children(client: ForgePort, parent_number: int, *, repo: str) -> ChildP
     supported = get_config().supported_repos
     labels = _label_names(parent)
     existing_by_title: dict[str, int] = {}
-    for item in list_chain_children(client, parent_number, parent):
+    chain = read_chain_children(client, parent_number, parent)
+    if chain.unreadable_reason is not None:
+        raise ChildPlanError(
+            (
+                f"cannot read the child list of parent {parent_number}: "
+                f"{chain.unreadable_reason}",
+            ),
+            hint="retry when the forge listing API answers; no child Issue was created",
+        )
+    for item in chain.children:
         title = str(item.get("title") or "")
         number = item.get("number")
         if title and isinstance(number, int):
