@@ -56,6 +56,7 @@ def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
             "exec_jsonl": str(jobs / "exec.jsonl"),
             "done_dir": str(jobs / "done"),
             "metrics": str(tmp_path / "metrics.jsonl"),
+            "quota_state": str(jobs / "quota-gate.json"),
         }
     )
     tmp_config.write_text(yaml.safe_dump(data))
@@ -78,6 +79,7 @@ def env(tmp_config, tmp_path, monkeypatch, local_forge_root):
         done=jobs / "done",
         running=jobs / "running",
         exec_path=jobs / "exec.jsonl",
+        quota_state=jobs / "quota-gate.json",
         monkeypatch=monkeypatch,
     )
     config_mod.reset_config_cache()
@@ -87,13 +89,28 @@ def _key(env, handler: str = "develop") -> str:
     return f"{env.config.label_namespace}:{handler}:{env.issue}"
 
 
-def _add_row(env, uuid: str, *, step: str = "implement", depends=(), key=None) -> None:
+def _add_row(
+    env,
+    uuid: str,
+    *,
+    step: str = "implement",
+    depends=(),
+    key=None,
+    engine: str | None = None,
+    route: list[str] | None = None,
+) -> None:
     row = {
         "idempotency_key": key or _key(env),
         "uuid": uuid,
         "depends": list(depends),
         "annotations": {"step_name": step},
     }
+    if engine is not None:
+        row["engine"] = engine
+    if route is not None:
+        row["annotations"]["route"] = [
+            {"engine": e, "command": "true"} for e in route
+        ]
     with env.exec_path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row) + "\n")
 
@@ -478,6 +495,90 @@ def test_task_with_unfinished_dependency_is_not_unstarted(env):
         ),
     )
     assert [e for e in _of(second, UnstartedTaskEvent) if e.uuid == TASK_UUID] == []
+
+
+def _pause(env, engine: str, *, resume_at: datetime | None = None) -> None:
+    from ghdag.quota import QuotaGate
+
+    QuotaGate(state_path=env.quota_state).report(
+        engine=engine,
+        status="paused",
+        observed_at=_minutes_ago(5),
+        resume_at=resume_at or NOW + timedelta(hours=1),
+    )
+
+
+def _run_timed_out(env):
+    timeout = env.config.observe.task_timeout_minutes
+    return _run(
+        env,
+        _snapshot(
+            watch_since=_watching(env),
+            unstarted_first_seen=[(TASK_UUID, _minutes_ago(timeout).isoformat())],
+        ),
+    )
+
+
+def _unstarted_for_task(events) -> list:
+    return [e for e in _of(events, UnstartedTaskEvent) if e.uuid == TASK_UUID]
+
+
+def test_task_on_paused_engine_is_not_unstarted_and_leaves_ledger(env):
+    _add_row(env, TASK_UUID, engine="claude")
+    _pause(env, "claude")
+    events = _run_timed_out(env)
+    assert _unstarted_for_task(events) == []
+    removed = {
+        u for e in _of(events, ObserveLedgerPatchEvent) for u in e.unstarted_remove
+    }
+    assert TASK_UUID in removed
+
+
+def test_task_on_paused_engine_is_not_added_to_ledger(env):
+    _add_row(env, TASK_UUID, engine="claude")
+    _pause(env, "claude")
+    events = _run(env, _snapshot(watch_since=_watching(env)))
+    assert TASK_UUID not in _ledger_sets(events)
+
+
+def test_task_without_pause_is_reported(env):
+    _add_row(env, TASK_UUID, engine="claude")
+    assert len(_unstarted_for_task(_run_timed_out(env))) == 1
+
+
+def test_pause_on_other_engine_does_not_suppress(env):
+    _add_row(env, TASK_UUID, engine="claude")
+    _pause(env, "codex")
+    assert len(_unstarted_for_task(_run_timed_out(env))) == 1
+
+
+def test_route_with_one_free_engine_is_reported(env):
+    _add_row(env, TASK_UUID, route=["claude", "codex"])
+    _pause(env, "claude")
+    assert len(_unstarted_for_task(_run_timed_out(env))) == 1
+
+
+def test_route_with_all_engines_paused_is_not_reported(env):
+    _add_row(env, TASK_UUID, route=["claude", "codex"])
+    _pause(env, "claude")
+    _pause(env, "codex")
+    assert _unstarted_for_task(_run_timed_out(env)) == []
+
+
+def test_expired_pause_does_not_suppress(env):
+    _add_row(env, TASK_UUID, engine="claude")
+    _pause(env, "claude", resume_at=NOW - timedelta(minutes=1))
+    assert len(_unstarted_for_task(_run_timed_out(env))) == 1
+
+
+def test_corrupt_quota_state_does_not_suppress_and_warns(env, caplog):
+    _add_row(env, TASK_UUID, engine="claude")
+    env.quota_state.write_text("{not json", encoding="utf-8")
+    with caplog.at_level("WARNING", logger="issuesmith.observe"):
+        events = _run_timed_out(env)
+    assert len(_unstarted_for_task(events)) == 1
+    warnings = [r for r in caplog.records if str(env.quota_state) in r.getMessage()]
+    assert len(warnings) == 1
 
 
 # 5. Stall -----------------------------------------------------------------
