@@ -11,6 +11,7 @@ from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.gate_rules.common import parse_allow_paths
 from issuesmith.scope_gate import (
     ScopeMeasure,
+    ScopeMeasureError,
     evaluate,
     measure_scope,
     override_from_metadata,
@@ -58,6 +59,17 @@ def _format_autofix_note(
         new=", ".join(f"`{p}`" for p in new) or none,
         after_files=after.files,
         after_lines=after.lines,
+    )
+
+
+def _measure_failed(exc: ScopeMeasureError) -> Violation:
+    return Violation(
+        rule_id="scope_breadth.measure_failed",
+        severity="warn",
+        message=f"allow_paths scope was not measured: {exc.message}",
+        location=None,
+        auto_fixable=False,
+        fix_hint="make sure the target clone is a readable git repository and re-run the gate",
     )
 
 
@@ -113,7 +125,10 @@ class ScopeBreadthRules:
                 )
             ]
 
-        measure = measure_scope(root, allow_paths)
+        try:
+            measure = measure_scope(root, allow_paths)
+        except ScopeMeasureError as exc:
+            return [_measure_failed(exc)]
         verdict = evaluate(measure, cfg, override)
 
         if not verdict.exceeded:
@@ -122,7 +137,13 @@ class ScopeBreadthRules:
         target_repo = (metadata.get("target_repo") or "").strip()
         candidate = _autofix_candidate(body, target_repo)
         if candidate:
-            candidate_measure = measure_scope(root, candidate)
+            try:
+                candidate_measure = measure_scope(root, candidate)
+            except ScopeMeasureError as exc:
+                return [
+                    _measure_failed(exc),
+                    self._too_large(measure, verdict, effective, candidate, True),
+                ]
             candidate_verdict = evaluate(candidate_measure, cfg, override)
             if not candidate_verdict.exceeded:
                 self.autofix_note = _format_autofix_note(
@@ -131,6 +152,10 @@ class ScopeBreadthRules:
                 self.autofix_new_allow_paths = candidate
                 return []
 
+        return [self._too_large(measure, verdict, effective, candidate, False)]
+
+    @staticmethod
+    def _too_large(measure, verdict, effective, candidate, narrowing_failed) -> Violation:
         top5 = ", ".join(f"{d}:{n}" for d, n in measure.by_dir.items()) or "(none)"
         message = (
             f"allow_paths scope too large ({verdict.reason}). "
@@ -138,7 +163,7 @@ class ScopeBreadthRules:
             f"lines={measure.lines}/{effective.max_lines}. "
             f"top dirs: {top5}"
         )
-        if candidate:
+        if candidate and not narrowing_failed:
             candidate_text = ", ".join(f"`{p}`" for p in candidate)
             fix_hint = (
                 "narrowing allow_paths to the following fits within the threshold "
@@ -149,16 +174,14 @@ class ScopeBreadthRules:
                 "Split allow_paths by directory (see top dirs above) "
                 "so each sub-issue stays within the scope threshold."
             )
-        return [
-            Violation(
-                rule_id="scope_breadth.too_large",
-                severity="fail",
-                message=message,
-                location=None,
-                auto_fixable=bool(candidate),
-                fix_hint=fix_hint,
-            )
-        ]
+        return Violation(
+            rule_id="scope_breadth.too_large",
+            severity="fail",
+            message=message,
+            location=None,
+            auto_fixable=bool(candidate) and not narrowing_failed,
+            fix_hint=fix_hint,
+        )
 
 
 GATE_REGISTRY["scope_breadth"] = ScopeBreadthRules

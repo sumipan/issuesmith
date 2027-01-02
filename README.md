@@ -456,6 +456,8 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 | `GateBuildError` | `issuesmith.gates` | `IssuesmithError, ValueError` | `CONFIG_ERROR` | A gate cannot be built from its `GateBuildContext` |
 | `GateMaterializationError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | The temporary `origin/<base>` worktree for gate checks could not be created |
 | `GrepError` | `issuesmith.ac_contract` | `IssuesmithError, RuntimeError` | `FAILED` | `git grep` for `greps_must_be_empty` failed with a non-zero exit other than 1 (no matches) |
+| `ScopeCheckUnavailable` | `issuesmith.gate_rules.scope_coupling` | `IssuesmithError, RuntimeError` | `FAILED` | A scope coupling or milestone deletion check had paths to verify but `git grep`, `git ls-files` or the base ref could not be read |
+| `ScopeMeasureError` | `issuesmith.scope_gate` | `IssuesmithError, RuntimeError` | `FAILED` | `measure_scope` could not list tracked files because `git ls-files` failed |
 | `InvalidValueError` | `issuesmith.errors` | `IssuesmithError, ValueError` | `INVALID_VALUE` | A user-facing input or CLI argument value is invalid; malformed metadata or `targets` in an Issue body; an invalid `StepResult` combination of `status`, `retry`, `andon` and `markers`; a missing or malformed leading yaml metadata block |
 | `IssuesmithError` | `issuesmith.errors` | `GhdagError` | `FAILED` | CLI or runtime failure with a structured `code`, `message` and optional `hint`; a `code=` argument overrides the default |
 | `LabelProjectionError` | `issuesmith.ops.labels` | `IssuesmithError, RuntimeError` | `FAILED` | Label projection failed after `project_issue(..., raise_on_error=True)` |

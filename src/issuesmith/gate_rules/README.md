@@ -125,6 +125,7 @@ Runs before LLM when the host registers this gate on P0. Compares Issue YAML
 | rule_id | Condition | severity |
 |---------|-----------|----------|
 | `allow_paths_forbidden.overlap` | A normalized allow path overlaps a forbidden pattern (`fnmatch` either way) | `fail` |
+| `allow_paths_forbidden.metadata_unreadable` | The leading yaml metadata block cannot be parsed, so nothing was checked | `warn` |
 
 ## gate-preflight CLI
 

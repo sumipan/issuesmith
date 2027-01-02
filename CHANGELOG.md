@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- scope gates: a check that had something to verify but could not read the clone or git now reports a `warn` violation instead of passing silently: `scope_coupling.root_unavailable`, `scope_coupling.git_unavailable`, `milestone_subdesign.deletion_check_unavailable`, `scope_breadth.measure_failed`, `scope.measure_failed`, `allow_paths_forbidden.metadata_unreadable`. `measure_scope` raises `ScopeMeasureError` when `git ls-files` fails, `check_scope` returns a failed verdict (`scope not measured`), and the git helpers of `scope_coupling` raise `ScopeCheckUnavailable`. `deletion_references_for_body` logs a warning and returns `{}` when the check cannot run (`deletion_references_checked` raises)
+- children: creating child Issues stops when the existing child list cannot be read, so no duplicate children are created
 - ac_contract gate: now runs `removed_trees` (against the worktree `HEAD`) and `references_must_resolve`; malformed values and unreadable YAML sources are violations; `run_checks` fails `removed_trees` when `git ls-tree` fails (for example a missing `base_ref`). Issues that passed before can now fail
 - ac_complete, review ticking, ac_format and dependency references: counting, ticking and reading now cover items below `###` subheadings and `*` bullets. Issues that passed before can now fail
 

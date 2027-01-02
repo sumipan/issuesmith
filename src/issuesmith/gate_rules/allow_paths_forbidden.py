@@ -37,8 +37,20 @@ class AllowPathsForbiddenRules:
     def check(self, body: str, labels: list[str]) -> list[Violation]:
         try:
             metadata = parse_issue_metadata(body)
-        except Exception:
-            return []
+        except Exception as exc:
+            return [
+                Violation(
+                    rule_id="allow_paths_forbidden.metadata_unreadable",
+                    severity="warn",
+                    message=(
+                        "allow_paths were not checked against forbidden_pr_paths: "
+                        f"the metadata block cannot be parsed ({exc})"
+                    ),
+                    location=None,
+                    auto_fixable=False,
+                    fix_hint="fix the leading yaml metadata block of the Issue",
+                )
+            ]
 
         if "scope_gate" in metadata:
             return []

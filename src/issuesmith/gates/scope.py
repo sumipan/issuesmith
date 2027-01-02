@@ -7,7 +7,7 @@ from pathlib import Path
 from issuesmith.config import ScopeGateConfig, get_config
 from issuesmith.gate_registry import Violation
 from issuesmith.gates import Verdict
-from issuesmith.scope_gate import evaluate, measure_scope
+from issuesmith.scope_gate import ScopeMeasureError, evaluate, measure_scope
 
 
 def check_scope(
@@ -17,7 +17,10 @@ def check_scope(
     override: ScopeGateConfig | None = None,
 ) -> Verdict:
     """Measure allow_paths scope and return Verdict."""
-    scope_measure = measure_scope(worktree_root, allow_paths)
+    try:
+        scope_measure = measure_scope(worktree_root, allow_paths)
+    except ScopeMeasureError as exc:
+        return Verdict(passed=False, reasons=[f"scope not measured: {exc.message}"])
     scope_verdict = evaluate(scope_measure, config, override=override)
     if scope_verdict.exceeded:
         return Verdict(passed=False, reasons=[scope_verdict.reason])
@@ -33,6 +36,17 @@ class ScopeGate:
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
         cfg = get_config().scope_gate
+        try:
+            measure_scope(self._worktree_path, self._allow_paths)
+        except ScopeMeasureError as exc:
+            return [Violation(
+                rule_id="scope.measure_failed",
+                severity="warn",
+                message=f"allow_paths scope was not measured: {exc.message}",
+                location=None,
+                auto_fixable=False,
+                fix_hint="make sure the worktree is a readable git repository",
+            )]
         verdict = check_scope(self._worktree_path, self._allow_paths, cfg)
         if verdict.passed:
             return []
