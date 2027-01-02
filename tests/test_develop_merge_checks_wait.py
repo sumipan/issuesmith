@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -404,14 +406,70 @@ def test_publish_failure_raises_andon(setup):
     assert result.andon.rule_id == "merge.publish_failed"
 
 
-def test_pr_for_the_issue_is_found_by_title_when_branch_differs(setup):
-    setup.forge.pr_create("main", "other-branch", f"work for #{setup.issue}", "b", repo=REPO)
+def _rest_forge(setup) -> LocalForge:
+    pulls_dir = setup.forge_root / ".forge" / "pulls"
+
+    class Rest(LocalForge):
+        def pr_merge(self, pr, **kwargs):
+            # the forge root is not a git repository: land the head on origin main ourselves
+            head = json.loads((pulls_dir / f"{pr}.json").read_text())["head"]
+            git(setup.worktree, "push", "origin", f"{head}:main")
+            return super().pr_merge(pr, **kwargs)
+
+        def api_request(self, path, **kwargs):
+            state = re.search(r"state=(\w+)", path)
+            wanted = state.group(1) if state else "open"
+            head = re.search(r"head=([^&]+)", path)
+            head_ref = urllib.parse.unquote(head.group(1)).split(":")[-1] if head else None
+            out = []
+            for file in sorted(pulls_dir.glob("*.json"), key=lambda f: int(f.stem)):
+                raw = json.loads(file.read_text())
+                merged = bool(raw.get("mergedAt") or raw.get("merged"))
+                pr_state = "closed" if merged or str(raw.get("state", "")).lower() in ("closed", "merged") else "open"
+                if wanted != "all" and pr_state != wanted:
+                    continue
+                ref = raw.get("head") if isinstance(raw.get("head"), str) else (raw.get("head") or {}).get("ref")
+                if head_ref is not None and ref != head_ref:
+                    continue
+                out.append({
+                    "number": int(file.stem), "title": raw.get("title", ""), "body": raw.get("body", ""),
+                    "state": pr_state, "head": {"ref": ref},
+                })
+            return out
+
+    return Rest(setup.forge_root)
+
+
+def _other_pr_is_not_taken(setup, monkeypatch, title: str, body: str) -> None:
+    monkeypatch.setattr(merge, "get_forge", lambda *a, **k: _rest_forge(setup))
+    git(setup.worktree, "push", "origin", f"{BRANCH}:other-branch")
+    other = setup.forge.pr_create("main", "other-branch", title, body, repo=REPO)
+    other_number = int(re.search(r"(\d+)\s*$", str(other)).group(1))
 
     result = setup.run()
 
     assert result.status == "done"
-    assert len(setup.forge.pr_list(state="all", repo=REPO)) == 1
-    assert setup.pr_state()["mergedAt"]
+    pulls = {p["number"]: p for p in setup.forge.pr_list(state="all", repo=REPO)}
+    assert len(pulls) == 2
+    assert not setup.forge.pr_get(other_number, repo=REPO)["mergedAt"]
+    assert str(pulls[other_number]["state"]).lower() == "open"
+    (mine,) = [p for n, p in pulls.items() if n != other_number]
+    assert mine["headRefName"] == BRANCH
+    assert setup.forge.pr_get(mine["number"], repo=REPO)["mergedAt"]
+    git(setup.origin, "merge-base", "--is-ancestor", setup.feature_sha, "main")
+    assert str(setup.forge.issue_get(setup.issue)["state"]).lower() == "closed"
+
+
+def test_pr_with_longer_number_in_title_is_not_taken(setup, monkeypatch):
+    _other_pr_is_not_taken(setup, monkeypatch, f"work for #{setup.issue}2", "b")
+
+
+def test_pr_from_other_branch_with_exact_number_in_title_is_not_taken(setup, monkeypatch):
+    _other_pr_is_not_taken(setup, monkeypatch, f"work for #{setup.issue}", "b")
+
+
+def test_pr_from_other_branch_with_refs_in_body_is_not_taken(setup, monkeypatch):
+    _other_pr_is_not_taken(setup, monkeypatch, "neutral", f"Refs #{setup.issue}")
 
 
 def test_catch_up_blocked_by_untracked_file_raises_andon(setup):

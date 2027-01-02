@@ -24,7 +24,7 @@ from issuesmith.verbs.finalize import (
     read_result,
     write_result,
 )
-from issuesmith.verbs.merge import find_pr, merge_pr, merge_state
+from issuesmith.verbs.merge import merge_pr, merge_state
 from issuesmith.verbs.publish import pr_title_and_body, publish_branch
 
 
@@ -221,31 +221,15 @@ def _pr_number_from_url(url: str) -> int | None:
     return int(match.group(1))
 
 
-def _locate_pr(
-    client,
-    repo: str,
-    branch: str,
-    issue: int,
-    *,
-    create_url: str = "",
-    match_issue_in_title: bool = True,
-) -> int | None:
-    if match_issue_in_title:
-        pr = find_pr(client, repo, branch, issue)
-        if pr is not None:
-            return pr
+def _locate_pr(client, repo: str, branch: str, *, create_url: str = "") -> int | None:
     parsed = _pr_number_from_url(create_url)
     if parsed is not None:
         return parsed
     for pull in client.pr_list(state="open", repo=repo):
-        head = str(pull.get("headRefName") or "")
-        title = str(pull.get("title") or "")
         number = pull.get("number")
         if not isinstance(number, int):
             continue
-        if head == branch:
-            return number
-        if match_issue_in_title and re.search(rf"(?<!\d)#{issue}(?!\d)", title):
+        if str(pull.get("headRefName") or "") == branch:
             return number
     return None
 
@@ -991,7 +975,6 @@ def _merge_pr_path(
     cross: bool,
     pr_repo: str,
     branch: str,
-    match_title: bool,
     use_lease: str | None,
 ) -> StepResult:
     pr_client = get_forge(repo=pr_repo)
@@ -1049,7 +1032,7 @@ def _merge_pr_path(
             )
 
     create_url = ""
-    pr = _locate_pr(pr_client, pr_repo, branch, issue, match_issue_in_title=match_title)
+    pr = _locate_pr(pr_client, pr_repo, branch)
     if pr is None:
         title, body = pr_title_and_body(issue, pr_repo, issue_repo)
         try:
@@ -1071,9 +1054,7 @@ def _merge_pr_path(
             pr_client,
             pr_repo,
             branch,
-            issue,
             create_url=create_url,
-            match_issue_in_title=match_title,
         )
         if pr is None:
             return StepResult(
@@ -1200,8 +1181,6 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
     target_repo = ctx.target_repo.strip()
     use_no_pr = get_config().merges_without_pr(target_repo)
     branch = ctx.branch.strip()
-    repos_differ = pr_repo != issue_repo
-    match_title = not repos_differ
     base = ctx.base_branch.strip() or "main"
 
     redo_count = 0
@@ -1266,7 +1245,6 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
                 cross=cross,
                 pr_repo=pr_repo,
                 branch=branch,
-                match_title=match_title,
                 use_lease=lease,
             )
 

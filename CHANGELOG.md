@@ -7,6 +7,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- develop merge: the step only merges the pull request opened from the issue's own branch; pull requests from other branches are no longer taken by title or body mentions, and `find_pr` matches issue numbers in titles on a digit boundary
+
 ## 0.248.4 - 2027-01-02
 
 ### Fixed

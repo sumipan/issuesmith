@@ -376,3 +376,29 @@ def test_find_pr_body_refs_uses_digit_boundary(forge):
         ALL_PATH: [{"number": 998, "state": "closed", "body": "Refs #70"}],
     })
     assert find_pr(closed, REPO, "", 7).number is None
+
+
+def test_find_pr_title_uses_digit_boundary(forge):
+    from issuesmith.merge import find_pr
+
+    other = _ApiForge(forge, {LIST_PATH: [{"number": 998, "title": "work for #70"}], ALL_PATH: []})
+    assert find_pr(other, REPO, "", 7).number is None
+
+    hit = _ApiForge(forge, {
+        LIST_PATH: [{"number": 998, "title": "work for #70"}, {"number": 12, "title": "work for #7"}],
+        ALL_PATH: [],
+    })
+    got = find_pr(hit, REPO, "", 7)
+    assert got.number == 12 and got.stage == "title"
+
+    closed = _ApiForge(forge, {
+        LIST_PATH: [],
+        ALL_PATH: [{"number": 998, "state": "closed", "title": "work for #70"}],
+    })
+    assert find_pr(closed, REPO, "", 7).number is None
+
+    closed_hit = _ApiForge(forge, {
+        LIST_PATH: [],
+        ALL_PATH: [{"number": 5, "state": "closed", "title": "work for #7"}],
+    })
+    assert find_pr(closed_hit, REPO, "", 7).stage == "closed"
