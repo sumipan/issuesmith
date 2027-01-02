@@ -974,6 +974,25 @@ def _row_step(row: dict) -> str:
     return str(row.get("uuid", ""))
 
 
+def _row_engines(row: dict) -> tuple[str, ...]:
+    """Engines a task may launch on: route candidates, else the row's own engine."""
+    ann = row.get("annotations")
+    route = ann.get("route") if isinstance(ann, dict) else None
+    if isinstance(route, list) and route:
+        engines: list[str] = []
+        for entry in route:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("engine")
+            if isinstance(name, str) and name and name not in engines:
+                engines.append(name)
+        return tuple(engines)
+    engine = row.get("engine")
+    if isinstance(engine, str) and engine:
+        return (engine,)
+    return ()
+
+
 def _detect_unstarted_tasks(
     snapshot: "QueueSnapshot",
     client: "ForgePort",
@@ -1016,6 +1035,8 @@ def _detect_unstarted_tasks(
     ledger_remove: list[str] = []
     events: list[ObserveEvent] = []
     timeout = config.observe.task_timeout_minutes
+    quota_snap: Any = None
+    quota_read = False
 
     latest_uuids = {
         str(row.get("uuid", ""))
@@ -1049,6 +1070,18 @@ def _detect_unstarted_tasks(
                 if uuid in first_seen_map:
                     ledger_remove.append(uuid)
                 continue
+            row_engines = _row_engines(row)
+            if row_engines:
+                if not quota_read:
+                    quota_read = True
+                    quota_snap = _read_quota_snapshot(config, now)
+                if quota_snap is not None and all(
+                    _engine_is_paused(quota_snap.engines.get(e))
+                    for e in row_engines
+                ):
+                    if uuid in first_seen_map:
+                        ledger_remove.append(uuid)
+                    continue
             if uuid not in first_seen_map:
                 ledger_sets.append((uuid, now.isoformat()))
                 first_seen_map[uuid] = now.isoformat()
@@ -1102,6 +1135,24 @@ def _detect_unstarted_tasks(
             ),
         )
     return events
+
+
+def _read_quota_snapshot(config: "IssuesmithConfig", now: datetime) -> Any:
+    """Return the quota snapshot, or None (with one warning) when it cannot be read."""
+    from ghdag import GhdagError
+    from ghdag.quota import QuotaGate
+
+    path = config.paths.quota_state
+    try:
+        return QuotaGate(state_path=path).snapshot(now=now)
+    except (GhdagError, OSError) as exc:  # ConfigError is a GhdagError
+        logger.warning(
+            "cannot read quota state %s: %s; unstarted-task detection ignores "
+            "engine pauses until the file is fixed",
+            path,
+            exc,
+        )
+        return None
 
 
 def dataclass_replace_unstarted(obj: UnstartedTaskEvent, **changes: Any) -> UnstartedTaskEvent:
