@@ -112,8 +112,12 @@ def test_malformed_items_are_reported_and_survive_save(env):
 def test_status_lists_malformed_block(env, capsys):
     _write_blocks(env, ["x"])
     queue_mod.main(["status", "--json"])
-    out = capsys.readouterr().out
-    assert '"malformed"' in out
+    data = json.loads(capsys.readouterr().out)
+    assert any(b["kind"] == "malformed" and b["scope"] == "all" for b in data["blocks"])
+
+    queue_mod.main(["status"])
+    lines = capsys.readouterr().out.splitlines()
+    assert any("block scope=all kind=malformed" in line for line in lines)
 
 
 def test_failed_redispatch_completes_as_failed(env, monkeypatch):
