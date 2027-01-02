@@ -383,18 +383,18 @@ Gate ids in `GATE_REGISTRY` are usable in `steps.*.requires`. `input_kind` is th
 | `ac_contract` | worktree | no | yes | Enforce acceptance-contract `paths_must_exist` / `paths_must_not_exist` / `greps_must_be_empty` / `removed_trees` / `references_must_resolve` on the worktree |
 | `ac_format` | issue | no | yes | Acceptance-criteria YAML format in the Issue body |
 | `allow_paths_forbidden` | issue | yes | no | allow_paths / host_allow_paths overlap with `forbidden_pr_paths` (no repair loop) |
-| `base_freshness` | worktree | yes | yes | Worktree includes the configured base branch; auto-fix rebases onto it (merge commits dropped, uncommitted changes kept); conflicts and rebase failures raise an andon |
+| `base_freshness` | worktree | yes | yes | Worktree includes the configured base branch; auto-fix rebases onto it (merge commits dropped, uncommitted changes kept); conflicts and rebase failures raise an andon; an unreadable `origin/<base>` raises an error instead of passing |
 | `change_table_scope` | issue | no | yes | Change-table paths (target / host rows) stay within allow_paths / host_allow_paths |
 | `deps` | issue | no | yes | Declared Issue dependencies are satisfied |
 | `deps_format` | issue | no | yes | Dependencies section lists `#N` refs in table/list form, not prose-only |
 | `design_lint` | issue | no | yes | Design section rules (placeholders, vague acceptance criteria, change table shape) |
-| `external_leak` | worktree | no | yes | Secret patterns (GitHub token `ghp_`, AWS access key id `AKIA`, `sk-` API key) in changed files |
+| `external_leak` | worktree | no | yes | Secret patterns in changed files: GitHub tokens (`ghp_`, `gho_`, `ghs_`, `github_pat_`), Slack tokens (`xox*-`, `xapp-`), Google API keys (`AIza`), private key blocks, `sk-` / `sk-ant-` / `sk-proj-` API keys, AWS access key id `AKIA`, and `x-access-token:<token>@` URLs. Raises an error when `origin/<base>` cannot be read |
 | `lint` | worktree | no | yes | Lint command from the target repo declaration (`.issuesmith/checks.yaml` or skip when absent) |
 | `migration_plan` | issue | no | yes | Migration plan sections for `scope:migration` Issues |
 | `milestone_consistency` | issue | no | yes | Split plan present without the `scope:milestone` label |
 | `milestone_subdesign` | issue | no | yes | Milestone sub-design blocks, dependency inference and fixes |
 | `pin_bump` | issue | no | yes | Reject dependency pin changes in feature Issues |
-| `pr_scope` | worktree | no | yes | PR diff paths stay within allow_paths (plus derived test paths) |
+| `pr_scope` | worktree | no | yes | PR diff paths stay within allow_paths (plus derived test paths); deleted paths and the old path of a rename are checked too; raises an error when `origin/<base>` cannot be compared |
 | `publish_diff` | worktree | no | yes | `pyproject.toml` version-line changes and exact version asserts under `tests/` in the branch diff (same checks as publish) |
 | `scope_breadth` | issue | yes | no | allow_paths file and line counts stay under `scope_gate` limits; oversized scope must be split (no repair loop) |
 | `scope_coupling` | issue | no | yes | Caller / test coupling and deletion-reference rules |

@@ -211,3 +211,67 @@ def test_external_target_state() -> None:
     assert external_target_state("") == "unknown"
     assert external_target_state("   \n") == "unknown"
     assert external_target_state("```yaml\nfoo: bar\n```\n") == "unknown"
+
+
+_SECRET_FORMATS = {
+    "slack_xox": lambda: "xoxb-" + "1" * 12,
+    "slack_xapp": lambda: "xapp-" + "1" * 12,
+    "ghp": lambda: "ghp_" + "A" * 36,
+    "github_token_o": lambda: "gho_" + "A" * 36,
+    "github_token_s": lambda: "ghs_" + "A" * 36,
+    "github_pat": lambda: "github_pat_" + "A" * 30,
+    "google": lambda: "AIza" + "B" * 35,
+    "private_key": lambda: "-----BEGIN " + "RSA PRIVATE KEY-----",
+    "anthropic": lambda: "sk-ant-" + "a" * 30,
+    "openai_project": lambda: "sk-proj-" + "a" * 30,
+    "openai": lambda: "key = sk-" + "a" * 48,
+    "aws": lambda: "AKIA" + "B" * 16,
+    "x_access_token": lambda: "https://x-access-token:" + "a" * 30 + "@github.com",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_SECRET_FORMATS))
+def test_each_secret_format_is_reported(repos: Repos, name: str) -> None:
+    _commit(repos.wt, "leak.txt", _SECRET_FORMATS[name]() + "\n", "leak")
+    violations = ExternalLeakGate(repos.wt, [], "main").check("", [])
+    assert _rules(violations) == ["external_leak.secret_pattern"]
+
+
+def test_placeholder_urls_and_own_source_are_not_secrets(repos: Repos) -> None:
+    import issuesmith.gates.worktree as module
+
+    text = (
+        "https://x-access-token:{token}@github.com\n"
+        "x-access-token:$TOKEN@\n"
+        "x-access-token:${GH_TOKEN}@\n"
+    )
+    _commit(repos.wt, "urls.txt", text, "urls")
+    _commit(repos.wt, "src_copy.py", Path(module.__file__).read_text(), "src")
+    assert ExternalLeakGate(repos.wt, [], "main").check("", []) == []
+
+
+def test_changed_files_raises_when_base_is_unreadable(repos: Repos) -> None:
+    from issuesmith.gates import GateBuildError
+
+    with pytest.raises(GateBuildError, match="origin/no-such-branch"):
+        changed_files(repos.wt, "no-such-branch")
+
+
+def test_external_leak_raises_when_base_is_unreadable(repos: Repos) -> None:
+    from issuesmith.gates import GateBuildError
+
+    _commit(repos.wt, "leak.txt", _token() + "\n", "leak")
+    with pytest.raises(GateBuildError, match="origin/no-such-branch"):
+        ExternalLeakGate(repos.wt, [], "no-such-branch").check("", [])
+
+
+def test_base_freshness_raises_with_unborn_head(tmp_path: Path) -> None:
+    from issuesmith.gates import GateBuildError
+
+    origin = Repos(tmp_path).origin
+    wt = tmp_path / "unborn"
+    wt.mkdir()
+    _git(wt, "init", "-q", "-b", "work")
+    _git(wt, "remote", "add", "origin", str(origin))
+    with pytest.raises(GateBuildError, match="origin/main"):
+        BaseFreshnessGate(wt, "main").check("", [])

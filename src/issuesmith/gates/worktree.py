@@ -32,10 +32,25 @@ if TYPE_CHECKING:
 _CHANGED_FILES_EXCLUDE_PREFIXES: tuple[str, ...] = ("jobs/", "logs/", ".pipeline-state/")
 
 
+def _base_compare_error(base_branch: str, purpose: str, detail: str = ""):
+    """Build the error every gate raises when origin/<base_branch> cannot be read."""
+    from issuesmith.gates import GateBuildError
+
+    remote_ref = f"origin/{base_branch}"
+    message = f"cannot read {remote_ref} to {purpose}"
+    detail = detail.strip()[-300:].strip()
+    if detail:
+        message += f": {detail}"
+    return GateBuildError(message, hint=f"fetch {remote_ref} in the worktree")
+
+
 def changed_files(worktree_path: Path, base_branch: str) -> list[str]:
     """Return sorted changed files vs origin/<base_branch> plus uncommitted/untracked.
 
     Excludes files under jobs/, logs/, .pipeline-state/, and deleted files.
+
+    Raises GateBuildError when git cannot compare with origin/<base_branch> or
+    `git status` fails.
     """
     committed: set[str] = set()
     proc = subprocess.run(
@@ -43,8 +58,9 @@ def changed_files(worktree_path: Path, base_branch: str) -> list[str]:
         capture_output=True, text=True, check=False,
         cwd=str(worktree_path),
     )
-    if proc.returncode == 0:
-        committed.update(nul_fields(proc.stdout))
+    if proc.returncode != 0:
+        raise _base_compare_error(base_branch, "list changed files", proc.stderr)
+    committed.update(nul_fields(proc.stdout))
 
     status_files: set[str] = set()
     proc2 = subprocess.run(
@@ -52,14 +68,77 @@ def changed_files(worktree_path: Path, base_branch: str) -> list[str]:
         capture_output=True, text=True, check=False,
         cwd=str(worktree_path),
     )
-    if proc2.returncode == 0:
-        status_files.update(path for _xy, path in status_z_entries(proc2.stdout))
+    if proc2.returncode != 0:
+        from issuesmith.gates import GateBuildError
+
+        raise GateBuildError(
+            f"git status failed in {worktree_path}: {proc2.stderr.strip()[-300:]}",
+            hint="check that the worktree is a readable git checkout",
+        )
+    status_files.update(path for _xy, path in status_z_entries(proc2.stdout))
 
     all_files = committed | status_files
     return sorted(
         f for f in all_files
         if not any(f.startswith(p) for p in _CHANGED_FILES_EXCLUDE_PREFIXES)
         and (worktree_path / f).exists()
+    )
+
+
+def _name_status_z_entries(stdout: str) -> list[tuple[str, str, str | None]]:
+    """Parse `git diff --name-status -z` into (status, path, old_path).
+
+    For R/C entries ``path`` is the new path and ``old_path`` the source.
+    """
+    entries: list[tuple[str, str, str | None]] = []
+    tokens = stdout.split("\0")
+    i = 0
+    while i < len(tokens):
+        status = tokens[i]
+        if not status:
+            i += 1
+            continue
+        if status[0] in "RC":
+            if i + 2 < len(tokens) and tokens[i + 1] and tokens[i + 2]:
+                entries.append((status, tokens[i + 2], tokens[i + 1]))
+            i += 3
+            continue
+        if i + 1 < len(tokens) and tokens[i + 1]:
+            entries.append((status, tokens[i + 1], None))
+        i += 2
+    return entries
+
+
+def deleted_files(worktree_path: Path, base_branch: str) -> list[str]:
+    """Return sorted paths present at merge-base(HEAD, origin/<base>) that are gone now.
+
+    Covers committed and uncommitted deletions and the old path of a rename. Excludes
+    jobs/, logs/, .pipeline-state/ and paths that exist in the worktree. Raises
+    GateBuildError when git cannot compare with origin/<base_branch>.
+    """
+    mb = subprocess.run(
+        ["git", "merge-base", "HEAD", f"origin/{base_branch}"],
+        capture_output=True, text=True, check=False, cwd=str(worktree_path),
+    )
+    base = mb.stdout.strip()
+    if mb.returncode != 0 or not base:
+        raise _base_compare_error(base_branch, "list deleted files", mb.stderr)
+    proc = subprocess.run(
+        ["git", "diff", "--name-status", "--find-renames", "-z", base, "--"],
+        capture_output=True, text=True, check=False, cwd=str(worktree_path),
+    )
+    if proc.returncode != 0:
+        raise _base_compare_error(base_branch, "list deleted files", proc.stderr)
+    gone: set[str] = set()
+    for status, path, old_path in _name_status_z_entries(proc.stdout):
+        if status == "D":
+            gone.add(path)
+        elif status.startswith("R") and old_path:
+            gone.add(old_path)
+    return sorted(
+        f for f in gone
+        if not any(f.startswith(p) for p in _CHANGED_FILES_EXCLUDE_PREFIXES)
+        and not (worktree_path / f).exists()
     )
 
 
@@ -269,21 +348,11 @@ def _structural_change_paths(root: Path, base_branch: str, changed: list[str]) -
     if proc.returncode != 0:
         return set()
     paths: set[str] = set()
-    tokens = proc.stdout.split("\0")
-    i = 0
-    while i < len(tokens):
-        status = tokens[i]
-        if not status:
-            i += 1
-            continue
-        if status[0] in "RC":
-            if status[0] == "R" and i + 2 < len(tokens):
-                paths.update(p for p in tokens[i + 1:i + 3] if p)
-            i += 3
-            continue
-        if status in ("A", "D") and i + 1 < len(tokens) and tokens[i + 1]:
-            paths.add(tokens[i + 1])
-        i += 2
+    for status, path, old_path in _name_status_z_entries(proc.stdout):
+        if status in ("A", "D"):
+            paths.add(path)
+        elif status.startswith("R"):
+            paths.update(p for p in (old_path, path) if p)
     # Untracked adds are absent from `git diff`.
     for path in changed:
         if path not in paths and (root / path).exists() and not _exists_on_base(
@@ -631,23 +700,28 @@ class ExternalLeakGate:
     """Check changed files for accidental secret patterns (e.g. GitHub tokens)."""
 
     _LEAK_PATTERNS: tuple[str, ...] = (
+        r"xox[abpr]-[A-Za-z0-9-]+",
+        r"xapp-[A-Za-z0-9-]+",
         r"ghp_[A-Za-z0-9]{36}",
+        r"gh[os]_[A-Za-z0-9]{36,}",
+        r"github_pat_[A-Za-z0-9_]{20,}",
+        r"AIza[0-9A-Za-z_-]{35}",
+        r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
+        r"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}",
+        r"(?<![A-Za-z0-9])sk-proj-[A-Za-z0-9_-]{20,}",
+        r"(?<![A-Za-z0-9])sk-[A-Za-z0-9]{20,}",
         r"AKIA[0-9A-Z]{16}",
-        r"sk-[A-Za-z0-9]{48}",
+        r"x-access-token:[A-Za-z0-9_]{20,}@",
     )
 
     def __init__(
         self, worktree_path: Path, allow_paths: list[str], base_branch: str = "main"
     ) -> None:
         self._root = worktree_path
-        self._paths = allow_paths
         self._base_branch = base_branch
 
     def check(self, body: str, labels: list[str]) -> list[Violation]:
-        try:
-            files_to_check = changed_files(self._root, self._base_branch)
-        except Exception:
-            files_to_check = [p for p in self._paths if (self._root / p).exists()]
+        files_to_check = changed_files(self._root, self._base_branch)
         violations = []
         for p in files_to_check:
             full = self._root / p
@@ -723,35 +797,42 @@ class BaseFreshnessGate:
             check=False,
             cwd=str(self._root),
         )
-        if proc_merges.returncode == 0:
-            merge_shas = [
-                line.strip() for line in proc_merges.stdout.splitlines() if line.strip()
-            ]
-            if merge_shas:
-                shas = ", ".join(merge_shas)
-                base_ref = f"origin/{self._base}"
-                return [Violation(
-                    rule_id="base_freshness.merge_commit",
-                    severity="fail",
-                    message=(
-                        f"Work branch contains merge commit(s): {shas}. "
-                        f"Do not merge {base_ref} into the work branch. "
-                        f"The gate rebases onto {base_ref} (`{rebase_hint}`), "
-                        "which drops the merge commits."
-                    ),
-                    location=None,
-                    auto_fixable=True,
-                    fix_hint=rebase_hint,
-                )]
+        if proc_merges.returncode != 0:
+            raise _base_compare_error(
+                self._base, "compare HEAD with it", proc_merges.stderr
+            )
+        merge_shas = [
+            line.strip() for line in proc_merges.stdout.splitlines() if line.strip()
+        ]
+        if merge_shas:
+            shas = ", ".join(merge_shas)
+            base_ref = f"origin/{self._base}"
+            return [Violation(
+                rule_id="base_freshness.merge_commit",
+                severity="fail",
+                message=(
+                    f"Work branch contains merge commit(s): {shas}. "
+                    f"Do not merge {base_ref} into the work branch. "
+                    f"The gate rebases onto {base_ref} (`{rebase_hint}`), "
+                    "which drops the merge commits."
+                ),
+                location=None,
+                auto_fixable=True,
+                fix_hint=rebase_hint,
+            )]
         proc2 = subprocess.run(
             ["git", "rev-list", "--count", f"HEAD..origin/{self._base}"],
             capture_output=True, text=True, check=False,
             cwd=str(self._root),
         )
         try:
-            behind = int(proc2.stdout.strip() or "0")
+            if proc2.returncode != 0:
+                raise ValueError(proc2.stderr)
+            behind = int(proc2.stdout.strip())
         except ValueError:
-            behind = 0
+            raise _base_compare_error(
+                self._base, "compare HEAD with it", proc2.stderr
+            ) from None
         if behind == 0:
             return []
         return [Violation(
@@ -941,12 +1022,7 @@ def _load_declared_checks(worktree_path: Path, base_branch: str):
         check=False,
     )
     if verified.returncode != 0:
-        from issuesmith.gates import GateBuildError
-
-        raise GateBuildError(
-            f"cannot read {remote_ref} to load {_CHECKS_RELPATH}",
-            hint=f"fetch {remote_ref} in the worktree",
-        )
+        raise _base_compare_error(base_branch, f"load {_CHECKS_RELPATH}")
 
     try:
         if _exists_on_base(worktree_path, base_branch, _CHECKS_RELPATH):
@@ -963,12 +1039,7 @@ def _load_declared_checks(worktree_path: Path, base_branch: str):
                 check=False,
             )
             if shown.returncode != 0:
-                from issuesmith.gates import GateBuildError
-
-                raise GateBuildError(
-                    f"cannot read {remote_ref} to load {_CHECKS_RELPATH}",
-                    hint=f"fetch {remote_ref} in the worktree",
-                )
+                raise _base_compare_error(base_branch, f"load {_CHECKS_RELPATH}")
             return parse_target_checks(shown.stdout)
         return load_target_checks(worktree_path)
     except TargetChecksError as exc:
@@ -1047,6 +1118,7 @@ WORKTREE_GATES: dict[str, object] = {
 
 __all__ = [
     "changed_files",
+    "deleted_files",
     "untracked_files",
     "untracked_or_ignored",
     "WIP_TRAILER",
