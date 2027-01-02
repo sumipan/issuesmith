@@ -224,6 +224,17 @@ def test_review_rejection_reruns_the_range_and_posts_the_rereview_comment(line, 
     assert expected in line.comments()
 
 
+def test_unquoted_review_finding_with_hash_reaches_the_redo_payload_whole(line, capsys):
+    item = "a.py: step 7, the grep for Issue #123 criterion 3 is wrong"
+    reply = f"```ghdag\nstatus: failed\ncode: REVIEW_FAILED\nproblems:\n  - {item}\n```\n"
+    line.run("verify", capsys)
+    with scripted_replies({_REVIEW_KEY: reply}):
+        code, review1 = line.run("review", capsys)
+
+    assert code == 0
+    assert item in read_redo_section(review1)["previous_findings"]
+
+
 def test_redo_limit_hook_raises_repair_limit_from_the_written_payload(line, capsys):
     line.commit("stray.txt")
     _, verify1 = line.run("verify", capsys)

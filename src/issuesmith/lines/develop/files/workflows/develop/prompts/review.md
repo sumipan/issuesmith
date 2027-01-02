@@ -38,6 +38,9 @@ On fail, do not use body headings or bullet lists for findings. Emit one top-lev
 status: failed
 code: REVIEW
 problems:
-  - <problem 1>
-  - <problem 2>
+  - '<problem 1>'
+  - |
+    <problem 2, may span lines>
 ```
+
+Each `problems` item is one string, in single quotes (double any single quote inside) or as a `- |` block, because ` #` and `: ` in an unquoted item change its meaning.
