@@ -16,7 +16,9 @@ import yaml
 from issuesmith.cli_errors import fail
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
+from issuesmith.engine import write_reply_block
 from issuesmith.forge import get_forge
+from issuesmith.lines.develop import no_change
 from issuesmith.verbs import map_step_result
 
 
@@ -249,7 +251,9 @@ def _rev_parse(worktree: Path, ref: str) -> str:
     return proc.stdout.strip()
 
 
-def _empty_diff_andon(worktree: Path, context: dict[str, str]) -> StepResult:
+def _empty_diff_andon(
+    worktree: Path, context: dict[str, str], no_change_reason: str = ""
+) -> StepResult:
     base_branch = context["base_branch"]
     branch = (context.get("branch") or "").strip()
     if not branch:
@@ -275,7 +279,12 @@ def _empty_diff_andon(worktree: Path, context: dict[str, str]) -> StepResult:
             kind="blocked",
             rule_id="review.empty_diff",
             summary=summary,
-            facts={"branch": branch, "head": head, "base_head": base_head},
+            facts={
+                "branch": branch,
+                "head": head,
+                "base_head": base_head,
+                "no_change_reason": no_change_reason,
+            },
         ),
     )
 
@@ -385,8 +394,16 @@ def main(argv: list[str] | None = None) -> int:
             context=raw,
         )
     if diff == "":
+        accepted = no_change.accepted_for_head(
+            int(issue_number), Path(worktree), raw["base_branch"]
+        )
+        if accepted.accepted:
+            write_reply_block(outcome="ok", code="REVIEW_PASS")
+            return 0
         return map_step_result(
-            _empty_diff_andon(Path(worktree), raw), step_id="review", context=raw
+            _empty_diff_andon(Path(worktree), raw, accepted.reason),
+            step_id="review",
+            context=raw,
         )
     context = _enrich_review_context(raw, diff)
     small = {k: v for k, v in context.items() if k not in _CONTEXT_FILE_KEYS}

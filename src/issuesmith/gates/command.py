@@ -32,7 +32,7 @@ T = TypeVar("T")
 
 _OUTPUT_TAIL = 2000
 _PYTEST_TIMEOUT_DEFAULT_SEC = 1500.0
-_INTERRUPTED_RC: frozenset[int] = frozenset({143, 137, -15, -9})
+INTERRUPTED_RC: frozenset[int] = frozenset({143, 137, -15, -9})
 _SETUP_COMMAND_FAILURE_RULE_ID = ".".join(("setup", "command_failure"))
 
 
@@ -125,6 +125,39 @@ def _junit_failed_testcases(path: Path) -> list[tuple[str, str | None]] | None:
         file_attr = (elem.get("file") or "").strip() or None
         rows.append((test_id, file_attr))
     return rows
+
+
+_OUTCOME_RANK = {"passed": 0, "skipped": 1, "failed": 2, "error": 3}
+
+
+def read_junit_outcomes(path: Path) -> dict[str, str] | None:
+    """Map each test id to passed/failed/error/skipped; None when the XML is unreadable.
+
+    When an id appears more than once the worst outcome wins (error > failed > skipped > passed).
+    """
+    try:
+        root = ET.fromstring(path.read_text(encoding="utf-8"))
+    except (OSError, ET.ParseError):
+        return None
+    outcomes: dict[str, str] = {}
+    for elem in root.iter("testcase"):
+        name = (elem.get("name") or "").strip()
+        if not name:
+            continue
+        classname = (elem.get("classname") or "").strip()
+        test_id = f"{classname}::{name}" if classname else name
+        if elem.find("error") is not None:
+            outcome = "error"
+        elif elem.find("failure") is not None:
+            outcome = "failed"
+        elif elem.find("skipped") is not None:
+            outcome = "skipped"
+        else:
+            outcome = "passed"
+        prev = outcomes.get(test_id)
+        if prev is None or _OUTCOME_RANK[outcome] > _OUTCOME_RANK[prev]:
+            outcomes[test_id] = outcome
+    return outcomes
 
 
 def read_junit_failed_ids(path: Path) -> list[str] | None:
@@ -259,7 +292,7 @@ def _prepare_report(root: Path, rel: str) -> None:
         path.unlink()
 
 
-def _finalize_report(root: Path, rel: str) -> None:
+def finalize_report(root: Path, rel: str) -> None:
     if rel and not _is_tracked(root, rel):
         (root / rel).unlink(missing_ok=True)
 
@@ -363,7 +396,7 @@ def _run_on_baseline(
             return BaselineUnavailable(
                 f"command could not be started: {_first_line(str(exc))}"
             )
-        if rc in _INTERRUPTED_RC:
+        if rc in INTERRUPTED_RC:
             return BaselineUnavailable(f"command interrupted (rc={rc})")
         report = wt / report_path
         if report_path and not report.is_file():
@@ -605,7 +638,7 @@ class CommandLintGate:
                 return _raise_or_violations_from_setup(self._root, self._base, exc)
             return self._judge_sarif(rc, output)
         finally:
-            _finalize_report(self._root, self._report_path)
+            finalize_report(self._root, self._report_path)
 
     def _judge_sarif(self, rc: int, output: str) -> list[Violation]:
         if rc == 0:
@@ -803,12 +836,12 @@ class CommandTestsGate:
             return self._judge_exit_code(rc, output)
         finally:
             if self._report == "junit" and self._report_path:
-                _finalize_report(self._root, self._report_path)
+                finalize_report(self._root, self._report_path)
 
     def _judge_exit_code(self, rc: int, output: str) -> list[Violation]:
         if rc == 0:
             return []
-        if rc in _INTERRUPTED_RC:
+        if rc in INTERRUPTED_RC:
             return [_interrupted_violation(rc)]
         if rc == 124:
             return [Violation(
@@ -831,7 +864,7 @@ class CommandTestsGate:
     def _judge_junit(self, rc: int, output: str) -> list[Violation]:
         if rc == 0:
             return []
-        if rc in _INTERRUPTED_RC:
+        if rc in INTERRUPTED_RC:
             return [_interrupted_violation(rc)]
         if rc == 124:
             return [Violation(
@@ -1025,7 +1058,7 @@ class CommandTestsGate:
             rc, _ = self._run_cmd(extra_env=extra_env, prepare_report=False)
         except CommandStartError:
             return sorted(target_ids)
-        if rc in _INTERRUPTED_RC or rc == 124:
+        if rc in INTERRUPTED_RC or rc == 124:
             return sorted(target_ids)
         report = self._root / self._report_path
         rerun_ids = read_junit_failed_ids(report)

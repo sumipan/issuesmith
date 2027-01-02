@@ -143,6 +143,7 @@ _LEVELS: dict[str, dict[str, frozenset[str]]] = {
         "": context_hook.ISSUE_METADATA_KEYS,
         "scope_gate": _SCOPE_GATE_KEYS,
         "targets[]": _TARGET_ENTRY_KEYS,
+        "repairs_tests[]": context_hook._REPAIRS_TESTS_ENTRY_KEYS,
     },
 }
 _OPEN_LEVELS = {("issue-metadata", ""), ("issue-metadata", "scope_gate"), ("issue-metadata", "targets[]")}

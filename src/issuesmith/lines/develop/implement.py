@@ -10,11 +10,14 @@ from pathlib import Path
 from string import Template
 
 from issuesmith.andon import redesign_options
+from issuesmith.context_hook import parse_issue_metadata, parse_repairs_tests
+from issuesmith.errors import InvalidValueError
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import pre_llm_violations, run_order, text_without_reply_block
 from issuesmith.forge import get_forge
 from issuesmith.gates.worktree import count_commits_excluding_wip, undo_wip_commits
+from issuesmith.lines.develop import no_change
 from issuesmith.lines.develop._shared import (
     WIDEN_LINE,
     parse_path_patterns,
@@ -148,6 +151,62 @@ def _no_commit_widen_andon(ctx: StepContext, stdout: str, candidates: list[str])
     )
 
 
+def _no_commit_blocked(summary: str, reason: str = "") -> StepResult:
+    return StepResult(
+        status="andon",
+        andon=Andon(
+            kind="blocked",
+            rule_id="implement.no_commit",
+            summary=summary,
+            facts={"no_change_reason": reason} if reason else {},
+        ),
+    )
+
+
+def _no_change_comment(check: no_change.NoChangeCheck) -> str:
+    listing = "\n".join(f"- `{c.test_id}` ({c.file})" for c in check.tests)
+    return (
+        "No change was needed: every test this issue repairs already passes on the base "
+        f"commit {check.base_commit}.\n\n{listing}"
+    )
+
+
+def _no_commit_result(
+    issue: int,
+    body: str,
+    worktree: Path,
+    ctx: StepContext,
+    pending: PendingFindings | None,
+) -> StepResult:
+    plain = "implementation produced no commit"
+    try:
+        metadata = parse_issue_metadata(body)
+    except ValueError:
+        return _no_commit_blocked(plain)
+    try:
+        cases = parse_repairs_tests(metadata)
+    except InvalidValueError as exc:
+        return _no_commit_blocked(f"{plain}: {exc}")
+    if not cases:
+        return _no_commit_blocked(plain)
+    if pending is not None:
+        reason = "review findings are pending"
+    else:
+        check = no_change.check_repaired_tests(worktree, ctx.base_branch, cases)
+        if check.accepted:
+            no_change.write_record(issue, check)
+            try:
+                get_forge().issue_comment(issue, _no_change_comment(check))
+            except Exception as exc:
+                no_change.clear_record(issue)
+                reason = f"comment could not be posted: {exc}"
+            else:
+                return StepResult(status="done", markers=["IMPL_DONE"])
+        else:
+            reason = check.reason
+    return _no_commit_blocked(f"{plain}; no-change check refused: {reason}", reason)
+
+
 def run(ctx: StepContext, step: StepConfig) -> StepResult:
     """Invoke the implementation engine with the engine guards."""
     context = _context_from_step(ctx)
@@ -171,6 +230,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
     issue = int(ctx.issue_number)
     body = str(get_forge().issue_get(issue, fields=["body"]).get("body") or "")
     worktree = Path(ctx.worktree_path)
+    no_change.clear_record(issue)
     pending = pending_findings(issue, "implement")
     restored = undo_wip_commits(worktree, f"origin/{ctx.base_branch}")
     if restored > 0:
@@ -230,14 +290,7 @@ def run(ctx: StepContext, step: StepConfig) -> StepResult:
         candidates = widen_candidates(ctx, reply_widen_paths(run_result.stdout))
         if candidates:
             return StepResult(status="andon", andon=_no_commit_widen_andon(ctx, run_result.stdout, candidates))
-        return StepResult(
-            status="andon",
-            andon=Andon(
-                kind="blocked",
-                rule_id="implement.no_commit",
-                summary="implementation produced no commit",
-            ),
-        )
+        return _no_commit_result(issue, body, worktree, ctx, pending)
     if pending is not None:
         if head_of(str(worktree)) in pending.heads:
             listing = "; ".join(f"{r['rule_id']}: {r['message']}" for r in pending.findings)

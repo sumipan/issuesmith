@@ -38,6 +38,7 @@ from issuesmith.branch_reuse import previous_commits as _prev_commits
 from issuesmith.cli_errors import fail
 from issuesmith.config import get_config
 from issuesmith.errors import InvalidValueError, IssuesmithError
+from issuesmith.flaky_tests import FlakyTestCase
 
 logger = logging.getLogger(__name__)
 
@@ -350,6 +351,15 @@ def validate_issue_metadata(
             ),
         ))
 
+    try:
+        parse_repairs_tests(metadata)
+    except InvalidValueError as exc:
+        violations.append(MetadataViolation(
+            field="repairs_tests",
+            code="invalid_repairs_tests",
+            message=str(exc),
+        ))
+
     return violations
 
 
@@ -430,8 +440,56 @@ ISSUE_METADATA_KEYS: frozenset[str] = frozenset(
         "scope_gate",
         "split",
         "targets",
+        "repairs_tests",
     }
 )
+
+_REPAIRS_TESTS_ENTRY_KEYS: frozenset[str] = frozenset({"id", "file"})
+_REPAIRS_TESTS_HINT = (
+    "write repairs_tests as a non-empty list of mappings, for example:\n"
+    "repairs_tests:\n"
+    "  - id: tests.test_module::test_name\n"
+    "    file: tests/test_module.py"
+)
+
+
+def parse_repairs_tests(metadata: dict) -> tuple[FlakyTestCase, ...]:
+    """Return the tests this issue repairs; () when the key is absent or null.
+
+    Raises InvalidValueError (message starts with ``repairs_tests``) for any other shape.
+    """
+    raw = metadata.get("repairs_tests")
+    if raw is None:
+        return ()
+
+    def bad(reason: str) -> InvalidValueError:
+        return InvalidValueError(f"repairs_tests {reason}", hint=_REPAIRS_TESTS_HINT)
+
+    if not isinstance(raw, list) or not raw:
+        raise bad("must be a non-empty list of mappings with the keys id and file")
+    cases: list[FlakyTestCase] = []
+    seen: set[str] = set()
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            raise bad(f"entry {index} must be a mapping with the keys id and file")
+        keys = set(entry)
+        if keys != _REPAIRS_TESTS_ENTRY_KEYS:
+            raise bad(
+                f"entry {index} must have exactly the keys id and file (got {sorted(map(str, keys))})"
+            )
+        test_id, file = entry["id"], entry["file"]
+        if not isinstance(test_id, str) or not test_id.strip():
+            raise bad(f"entry {index}: id must be a non-empty string")
+        if not isinstance(file, str) or not file.strip():
+            raise bad(f"entry {index}: file must be a non-empty string")
+        norm = file.replace("\\", "/")
+        if norm.startswith("/") or ".." in norm.split("/"):
+            raise bad(f"entry {index}: file must be a relative path without '..'")
+        if test_id in seen:
+            raise bad(f"entry {index}: duplicate id {test_id!r}")
+        seen.add(test_id)
+        cases.append(FlakyTestCase(test_id=test_id, file=file))
+    return tuple(cases)
 
 
 def parse_issue_metadata(body: str) -> dict:

@@ -20,7 +20,7 @@ import pytest
 from ghdag.forge import get_forge
 
 from issuesmith.andon import from_comment
-from issuesmith.config import reset_config_cache
+from issuesmith.config import get_config, reset_config_cache
 from issuesmith.contract import StepContext
 from issuesmith.lines.develop import review as review_step
 from issuesmith.ops.dispatch import expand_context_file, parse_context
@@ -242,6 +242,56 @@ def test_dispatch_with_empty_diff_stops_with_an_andon(work, execs):
     assert _git(work, "rev-parse", "HEAD") in record.summary
     assert _git(work, "rev-parse", "origin/main") in record.summary
     assert "--from merge --mark-done review" in record.summary
+
+
+def _record_no_change(work: Path, issue: int, *, base_commit: str | None = None) -> Path:
+    from issuesmith.flaky_tests import FlakyTestCase
+    from issuesmith.lines.develop import no_change
+
+    head = _git(work, "rev-parse", "HEAD")
+    no_change.write_record(
+        issue, no_change.NoChangeCheck.ok(head, [FlakyTestCase("a::b", "tests/x.py")])
+    )
+    return get_config().paths.exec_jsonl.parent / "no-change" / f"{issue}.json"
+
+
+def test_dispatch_with_empty_diff_and_accepted_record_passes_review(work, execs, capsys):
+    issue = get_forge().issue_create("t", "body")
+    _git(work, "reset", "-q", "--hard", "origin/main")
+    _record_no_change(work, issue)
+
+    rc = review_step.main(_dispatch_args(work, issue))
+
+    assert rc == 0
+    assert execs == []
+    assert "code: REVIEW_PASS" in capsys.readouterr().out
+    assert _andons(issue) == []
+
+
+@pytest.mark.parametrize("damage", ["missing", "version", "malformed", "other_head"])
+def test_dispatch_with_empty_diff_and_unusable_record_stays_blocked(
+    work, execs, damage, caplog
+):
+    issue = get_forge().issue_create("t", "body")
+    _git(work, "reset", "-q", "--hard", "origin/main")
+    path = _record_no_change(work, issue)
+    if damage == "missing":
+        path.unlink()
+    elif damage == "version":
+        path.write_text(path.read_text().replace('"version": 1', '"version": 9'))
+    elif damage == "malformed":
+        path.write_text("{oops")
+    else:
+        path.write_text(path.read_text().replace(_git(work, "rev-parse", "HEAD"), "0" * 40))
+
+    with caplog.at_level("WARNING"):
+        rc = review_step.main(_dispatch_args(work, issue))
+
+    assert rc == 1
+    assert execs == []
+    assert _andons(issue)[0].rule_id == "review.empty_diff"
+    if damage == "malformed":
+        assert str(path) in caplog.text
 
 
 def test_dispatch_with_failed_diff_stops_with_an_andon(work, execs):

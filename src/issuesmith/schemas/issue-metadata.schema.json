@@ -57,6 +57,29 @@
       ],
       "description": "Origin tag. validate_context_hook_security requires ^[A-Za-z0-9._/-]+$ when non-empty."
     },
+    "repairs_tests": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Tests this issue repairs. When the implement step makes no commit, it runs these tests and finishes without a change only if every one passes. Ids must be unique; file is a relative path without '..'.",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "file"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "JUnit test id, classname::name."
+          },
+          "file": {
+            "type": "string",
+            "description": "Repository-relative path of the test file."
+          }
+        }
+      }
+    },
     "scope_gate": {
       "type": "object",
       "description": "Per-issue override of the scope gate. Other keys are not rejected.",
@@ -154,6 +177,12 @@
         "src/**"
       ],
       "split": "atomic",
+      "repairs_tests": [
+        {
+          "id": "tests.test_example::test_case",
+          "file": "tests/test_example.py"
+        }
+      ],
       "scope_gate": {
         "enabled": true,
         "max_files": 10,
