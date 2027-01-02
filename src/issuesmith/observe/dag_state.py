@@ -14,7 +14,7 @@ from typing import Literal
 
 from ghdag.io import read_jsonl
 
-from issuesmith.observe.jsonl import issue_from_exec_key
+from issuesmith.observe.jsonl import issue_from_exec_key, workflow_from_exec_key
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,11 @@ class DagState:
     step_running: bool = False
 
 
+def main_workflow_heads(config) -> frozenset[str]:
+    """Workflow heads that belong to the main workflow of ``config``."""
+    return frozenset({config.label_namespace, config.workflow_name()})
+
+
 def load_dag_states(
     exec_jsonl: Path,
     done_dir: Path,
@@ -61,10 +66,9 @@ def load_dag_states(
     issue_rows: dict[int, list[dict]] = {}
 
     from issuesmith.config import get_config as _get_config
-    if workflow is None:
-        workflow_prefix = _get_config().label_namespace + ":"
-    else:
-        workflow_prefix = workflow + ":"
+    accepted_heads = (
+        main_workflow_heads(_get_config()) if workflow is None else frozenset({workflow})
+    )
 
     try:
         rows, _skipped = read_jsonl(exec_jsonl)
@@ -73,7 +77,7 @@ def load_dag_states(
 
     for row in rows:
         key = str(row.get("idempotency_key", ""))
-        if not key.startswith(workflow_prefix):
+        if workflow_from_exec_key(key) not in accepted_heads:
             continue
         if not _is_pipeline_dag_key(key):
             continue

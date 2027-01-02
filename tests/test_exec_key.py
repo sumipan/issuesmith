@@ -12,7 +12,7 @@ from issuesmith.lines.develop.hooks import parse_line_key
 from issuesmith.metrics_events import record_step_started
 from issuesmith.observe import _issue_from_key
 from issuesmith.observe.dag_state import load_dag_states
-from issuesmith.observe.jsonl import issue_from_exec_key, parse_exec_key
+from issuesmith.observe.jsonl import issue_from_exec_key, parse_exec_key, workflow_from_exec_key
 
 BUNDLED = "src/issuesmith/lines/develop/files/issuesmith.yaml"
 
@@ -95,3 +95,48 @@ def test_parse_line_key() -> None:
     assert parse_line_key("W:develop:7:2", {"W"}) == ("develop", 7)
     assert parse_line_key("X:develop:7", {"W"}) is None
     assert parse_line_key("W:develop:7:1:9", {"W"}) is None
+
+
+def test_workflow_from_exec_key() -> None:
+    assert workflow_from_exec_key("W:develop:7:2") == "W"
+    assert workflow_from_exec_key("W::8373:1") == "W"
+    assert workflow_from_exec_key("W:develop:abc") is None
+    assert workflow_from_exec_key(None) is None
+    assert workflow_from_exec_key("Wx:develop:7") == "Wx"
+
+
+def test_load_dag_states_keeps_namespace_and_workflow_name_heads(
+    pytestconfig: pytest.Config,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wf = tmp_path / "workflow.yaml"
+    wf.write_text("name: acme\n", encoding="utf-8")
+    data = yaml.safe_load((pytestconfig.rootpath / BUNDLED).read_text())
+    data["paths"] = {**(data.get("paths") or {}), "workflow": str(wf)}
+    cfg_path = tmp_path / "issuesmith.yaml"
+    cfg_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    monkeypatch.setenv("ISSUESMITH_CONFIG", str(cfg_path))
+    reset_config_cache()
+    try:
+        from issuesmith.config import get_config
+
+        ns = get_config().label_namespace
+        assert ns != "acme"
+        exec_path = tmp_path / "exec.jsonl"
+        exec_path.write_text(
+            "".join(
+                json.dumps({"uuid": u, "idempotency_key": k}) + "\n"
+                for u, k in (
+                    ("u1", f"acme:develop:1:1"),
+                    ("u2", f"{ns}:develop:2:1"),
+                    ("u3", f"{ns}x:develop:3:1"),
+                    ("u4", "other:develop:4:1"),
+                )
+            ),
+            encoding="utf-8",
+        )
+        states = load_dag_states(exec_path, tmp_path / "done", tmp_path / "running")
+    finally:
+        reset_config_cache()
+    assert sorted(states) == [1, 2]

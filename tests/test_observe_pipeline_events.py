@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import yaml
 from ghdag.forge import LocalForge
 from ghdag.quota import QuotaGate
 
@@ -452,32 +453,61 @@ def _failure(
     *,
     age_minutes: float = 1,
     step: str = "impl",
-    failure_class: str = "timeout",
+    failure_class: str = "TIMEOUT",
     template: str | None = None,
-) -> dict:
-    tags = {"step": step, "failure_class": failure_class, "issue": issue}
-    if template:
-        tags["template"] = template
+) -> tuple[dict, dict]:
+    """Return ``(metrics kwargs, exec row)`` for one failed task."""
     finished = NOW - timedelta(minutes=age_minutes)
-    return {
+    task_uuid = f"task-{issue}"
+    kwargs = {
+        "role": "implementer",
+        "engine": "claude",
+        "model": "m",
+        "template": template,
         "status": "failed",
+        "started_at": finished.timestamp() - 10,
         "finished_at": finished.timestamp(),
-        "additional_tags": tags,
+        "usage": None,
+        "failure_class": failure_class,
     }
+    row = {
+        "uuid": task_uuid,
+        "idempotency_key": f"issuesmith:impl:{issue}:1",
+        "annotations": {"step_name": step},
+    }
+    return kwargs, row
 
 
-def _systemic(config, tmp_path, records) -> list[SystemicStepFailureEvent]:
-    path = tmp_path / "metrics.jsonl"
-    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+def _systemic(
+    config, tmp_path, records, monkeypatch=None
+) -> list[SystemicStepFailureEvent]:
+    from ghdag.io import append_jsonl
+
+    from issuesmith.engine import _record_task_metrics
+
+    config.paths.metrics.parent.mkdir(parents=True, exist_ok=True)
+    config.paths.exec_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    for kwargs, row in records:
+        mp = pytest.MonkeyPatch()
+        try:
+            mp.setenv("GHDAG_TASK_UUID", row["uuid"])
+            _record_task_metrics(**kwargs)
+        finally:
+            mp.undo()
+        append_jsonl(config.paths.exec_jsonl, row)
     events = observe(
         _snapshot(),
         _RecordingClient(),
         config,
-        metrics_path=path,
+        metrics_path=config.paths.metrics,
         now=NOW,
         github_api_low=False,
     )
     return _events(events, SystemicStepFailureEvent)
+
+
+def _rows(items):
+    return [_failure(*a, **kw) for a, kw in items]
 
 
 def test_systemic_failure_lists_issues_failing_in_the_same_step_and_class(
@@ -489,7 +519,7 @@ def test_systemic_failure_lists_issues_failing_in_the_same_step_and_class(
     (event,) = _systemic(config, tmp_path, records)
 
     assert event.step == "impl"
-    assert event.failure_class == "timeout"
+    assert event.failure_class == "TIMEOUT"
     assert event.issues == tuple(100 + i for i in range(count))
 
 
@@ -520,3 +550,50 @@ def test_systemic_failure_needs_the_configured_number_of_issues(
     records = [_failure(100 + i) for i in range(count - 1)]
 
     assert _systemic(config, tmp_path, records) == []
+
+
+def test_terminated_dag_is_reported_when_workflow_name_differs_from_namespace(
+    tmp_path: Path, tmp_config: Path, local_forge_root: Path
+) -> None:
+    wf = tmp_path / "wf.yaml"
+    wf.write_text("name: acme-flow\n", encoding="utf-8")
+    data = yaml.safe_load(tmp_config.read_text())
+    data["paths"] = {**(data.get("paths") or {}), "workflow": str(wf)}
+    tmp_config.write_text(yaml.safe_dump(data))
+    config_mod.reset_config_cache()
+    config = get_config()
+    assert config.workflow_name() != config.label_namespace
+
+    forge = LocalForge(tmp_path / "forge")
+    number = forge.issue_create("t", "b", labels=[])
+    exec_path = config.paths.exec_jsonl
+    exec_path.parent.mkdir(parents=True, exist_ok=True)
+    config.paths.done_dir.mkdir(parents=True, exist_ok=True)
+    exec_path.write_text(
+        json.dumps(
+            {
+                "idempotency_key": f"{config.workflow_name()}:impl:{number}:1",
+                "uuid": "u1",
+                "annotations": {"step_name": "impl"},
+            }
+        )
+        + "\n"
+    )
+    (config.paths.done_dir / "u1").write_text("1\n")
+
+    from issuesmith.observe.dag_state import load_dag_states
+
+    states = load_dag_states(
+        exec_path, config.paths.done_dir, config.paths.done_dir.parent / "running"
+    )
+    assert states[number].status == "failed"
+
+    events = observe(
+        _snapshot(observe_failure_watch_since=(NOW - timedelta(days=1)).isoformat()),
+        forge,
+        config,
+        now=NOW,
+        github_api_low=False,
+    )
+    (event,) = [e for e in _events(events, DagTerminatedEvent)]
+    assert event.issue == number

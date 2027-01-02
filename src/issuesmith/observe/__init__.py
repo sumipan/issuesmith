@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from ghdag.io import read_jsonl
 
-from issuesmith.observe.dag_state import load_dag_states
+from issuesmith.observe.dag_state import load_dag_states, main_workflow_heads
 from issuesmith.observe.events import (
     AllEnginesPausedEvent,
     ChainHaltedEvent,
@@ -33,7 +33,7 @@ from issuesmith.observe.events import (
     TaskTimeoutEvent,
     UnstartedTaskEvent,
 )
-from issuesmith.observe.jsonl import issue_from_exec_key
+from issuesmith.observe.jsonl import issue_from_exec_key, workflow_from_exec_key
 
 if TYPE_CHECKING:
     from ghdag.forge import ForgePort
@@ -425,21 +425,15 @@ def _detect_task_timeout(
 
 
 def _workflow_key_prefixes(config: "IssuesmithConfig") -> set[str]:
-    prefixes = {config.label_namespace, config.workflow_name()}
+    prefixes = set(main_workflow_heads(config))
     for wf in config.observe.workflows:
         prefixes.add(wf.name)
     return prefixes
 
 
 def _workflow_name_from_key(idempotency_key: str, prefixes: set[str]) -> str | None:
-    if not idempotency_key:
-        return None
-    head = idempotency_key.split(":", 1)[0]
+    head = workflow_from_exec_key(idempotency_key)
     return head if head in prefixes else None
-
-
-def _main_workflow_heads(config: "IssuesmithConfig") -> frozenset[str]:
-    return frozenset({config.label_namespace, config.workflow_name()})
 
 
 def _detect_orphan_exec(
@@ -476,7 +470,7 @@ def _detect_orphan_exec(
         if (done_dir / uuid_val).exists():
             continue
         issue = _issue_from_key(idempotency_key)
-        if workflow_name in _main_workflow_heads(config):
+        if workflow_name in main_workflow_heads(config):
             if issue in in_flight_issues:
                 continue
             if dag_states is not None and issue is not None:
@@ -593,7 +587,7 @@ def _namespace_for_key(key: str, config: "IssuesmithConfig") -> str:
     for wf in config.observe.workflows:
         if head == wf.name:
             return wf.label_namespace
-    if head in _main_workflow_heads(config):
+    if head in main_workflow_heads(config):
         return ""
     return head
 
@@ -624,9 +618,7 @@ def _known_exec_uuids(config: "IssuesmithConfig") -> set[str]:
     exec_path = config.paths.exec_jsonl
     if not exec_path.exists():
         return set()
-    prefixes = {config.label_namespace}
-    for wf in config.observe.workflows:
-        prefixes.add(wf.name)
+    prefixes = _workflow_key_prefixes(config)
     uuids: set[str] = set()
     for row in read_jsonl(exec_path)[0]:
         key = str(row.get("idempotency_key", ""))
@@ -1017,9 +1009,7 @@ def _detect_unstarted_tasks(
         if not stale:
             return []
         return [ObserveLedgerPatchEvent(unstarted_remove=stale)]
-    prefixes = {config.label_namespace}
-    for wf in config.observe.workflows:
-        prefixes.add(wf.name)
+    prefixes = _workflow_key_prefixes(config)
 
     dag_rows: dict[tuple[str, int], list[dict]] = {}
     dag_last_key: dict[tuple[str, int], str] = {}
@@ -1280,37 +1270,44 @@ def _detect_systemic_failure(
     if not path.exists():
         return []
 
+    from ghdag.metrics import read_metrics_records
+
     cutoff = now.timestamp() - window_minutes * 60
     groups: dict[tuple[str, str], set[int]] = {}
     groups_no_template: dict[tuple[str, str], bool] = {}
 
-    for record in read_jsonl(path)[0]:
-        if str(record.get("status", "")) != "failed":
-            continue
-        finished_at = record.get("finished_at")
-        if not isinstance(finished_at, (int, float)):
-            continue
-        if finished_at < cutoff:
-            continue
+    prefixes = _workflow_key_prefixes(config)
+    exec_rows: dict[str, dict] = {}
+    exec_path = config.paths.exec_jsonl
+    if exec_path.exists():
+        for row in read_jsonl(exec_path)[0]:
+            uuid_val = row.get("uuid")
+            if not isinstance(uuid_val, str) or not uuid_val:
+                continue
+            if _workflow_name_from_key(str(row.get("idempotency_key", "")), prefixes) is None:
+                continue
+            exec_rows[uuid_val] = row
 
-        tags = record.get("additional_tags") or {}
-        if not isinstance(tags, dict):
+    for record in read_metrics_records(path):
+        if record.status not in ("failed", "timeout", "failure"):
             continue
-
-        step = str(tags.get("step") or "")
-        failure_class = str(tags.get("failure_class") or "")
-        template = str(tags.get("template") or "")
-
-        if not step or not failure_class:
+        if record.failure_class is None or record.finished_at < cutoff:
             continue
+        tags = record.additional_tags or {}
+        failure_class = record.failure_class.value
+        template = tags.get("template") or ""
 
-        issue_raw = tags.get("issue")
-        if issue_raw is None:
-            issue_raw = record.get("correlation_id")
-        try:
-            issue_num = int(str(issue_raw)) if issue_raw is not None else None
-        except (ValueError, TypeError):
-            issue_num = None
+        task_uuid = tags.get("parent_uuid") or record.uuid
+        row = exec_rows.get(task_uuid)
+        step = ""
+        issue_num: int | None = None
+        if row is not None:
+            step = _row_step(row)
+            issue_num = _issue_from_key(str(row.get("idempotency_key", "")))
+        if issue_num is None:
+            issue_num = issue_from_exec_key(record.correlation_id)
+        if not step:
+            continue
 
         key = (step, failure_class)
         if key not in groups:
