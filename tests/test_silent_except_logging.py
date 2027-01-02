@@ -129,9 +129,14 @@ def test_consolidated_into_warns_on_read_failure(caplog):
 def test_consolidated_into_quiet_on_success(caplog):
     from issuesmith.milestone import _consolidated_into, _consolidated_marker
 
-    comments = [{"body": _consolidated_marker(12)}]
+    comments = [{"body": _consolidated_marker(12), "author": "bot"}]
+    client = NS(
+        get_issue_comments=lambda n: comments,
+        repo="o/r",
+        graphql=lambda q, v=None: {"viewer": {"login": "bot"}},
+    )
     with caplog.at_level(logging.WARNING, logger="issuesmith.milestone"):
-        assert _consolidated_into(NS(get_issue_comments=lambda n: comments), 9) == 12
+        assert _consolidated_into(client, 9) == 12
     assert not _warnings(caplog, "issuesmith.milestone")
 
 

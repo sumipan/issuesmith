@@ -113,8 +113,8 @@ def test_untrusted_comment_author_is_ignored(env):
     data = json.loads(path.read_text())
     data["user"] = {"login": "alice"}
     path.write_text(json.dumps(data))
-    _add_comment_by(env, n, "alice", _marker(n, "aaaa1111"))
-    _add_comment_by(env, n, "mallory", _marker(n, "bbbb2222"))
+    _add_comment_by(env, n, "local", _marker(n, "aaaa1111"))
+    _add_comment_by(env, n, "alice", _marker(n, "bbbb2222"))
 
     ctx = build_context(n)
 

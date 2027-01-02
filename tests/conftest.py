@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from issuesmith import comment_trust as comment_trust_mod
 from issuesmith import config as config_mod
 from issuesmith import env as env_mod
 from issuesmith import target_checks as target_checks_mod
@@ -78,3 +79,10 @@ def use_local_forge(tmp_path: Path) -> Callable[..., Path]:
 @pytest.fixture
 def local_forge_root(use_local_forge: Callable[..., Path]) -> Path:
     return use_local_forge()
+
+
+@pytest.fixture(autouse=True)
+def _reset_comment_trust_cache():
+    comment_trust_mod.reset_trust_cache()
+    yield
+    comment_trust_mod.reset_trust_cache()

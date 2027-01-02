@@ -8,6 +8,13 @@ from pathlib import Path
 
 from ghdag.forge import ForgePort
 
+from issuesmith.comment_trust import (
+    CommentKind,
+    CommentTrustUnavailableError,
+    TrustedComments,
+    trusted_comments,
+)
+
 
 def _git(cmd: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, check=False)
@@ -131,6 +138,22 @@ def _comment_has_result_marker(body: str) -> bool:
     return body.lstrip().startswith(RESULT_MARKER)
 
 
+def _result_kind(body: str) -> CommentKind | None:
+    return CommentKind.RESULT if _comment_has_result_marker(body) else None
+
+
+def _trusted_results(client: ForgePort, issue_number: int) -> TrustedComments:
+    return trusted_comments(
+        client, issue_number, client.get_issue_comments(issue_number), kind_of=_result_kind
+    )
+
+
+def _unavailable(issue_number: int) -> CommentTrustUnavailableError:
+    return CommentTrustUnavailableError(
+        f"cannot check who wrote the result comments of Issue #{issue_number}"
+    )
+
+
 def _result_value(value: str) -> str:
     return value if value else "-"
 
@@ -145,10 +168,11 @@ def write_result(
     version: str,
 ) -> bool:
     """Write the machine-readable merge result comment, or skip if one exists."""
-    for comment in client.get_issue_comments(issue_number):
-        body = str(comment.get("body") or "")
-        if _comment_has_result_marker(body):
-            return False
+    trust = _trusted_results(client, issue_number)
+    if any(_comment_has_result_marker(str(c.get("body") or "")) for c in trust.comments):
+        return False
+    if trust.trust_blocked:
+        raise _unavailable(issue_number)
     body = "\n".join(
         [
             RESULT_MARKER,
@@ -164,7 +188,8 @@ def write_result(
 
 def read_result(client: ForgePort, issue_number: int) -> dict[str, str] | None:
     """Parse the merge result comment for *issue_number*, if present."""
-    for comment in client.get_issue_comments(issue_number):
+    trust = _trusted_results(client, issue_number)
+    for comment in trust.comments:
         body = str(comment.get("body") or "")
         if not _comment_has_result_marker(body):
             continue
@@ -181,6 +206,8 @@ def read_result(client: ForgePort, issue_number: int) -> dict[str, str] | None:
             key, value = line.split(": ", 1)
             result[key] = value
         return result
+    if trust.trust_blocked:
+        raise _unavailable(issue_number)
     return None
 
 

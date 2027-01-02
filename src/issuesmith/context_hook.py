@@ -36,6 +36,7 @@ from issuesmith.branch_reuse import find_reusable_branch
 from issuesmith.branch_reuse import is_base_recorded as _is_base_recorded
 from issuesmith.branch_reuse import previous_commits as _prev_commits
 from issuesmith.cli_errors import fail
+from issuesmith.comment_trust import CommentKind, trusted_comments
 from issuesmith.config import get_config
 from issuesmith.errors import InvalidValueError, IssuesmithError
 from issuesmith.flaky_tests import FlakyTestCase
@@ -558,71 +559,14 @@ def _fetch_issue_body_from_api(issue_number: int) -> str | None:
         return None
 
 
-def _comment_author_login(comment: dict) -> str:
-    author = comment.get("author") if isinstance(comment, dict) else None
-    if isinstance(author, str):
-        # ghdag GitHubClient.get_issue_comments() flattens author to a login string
-        return author
-    if isinstance(author, dict):
-        login = author.get("login")
-        return str(login) if login else ""
-    user = comment.get("user") if isinstance(comment, dict) else None
-    if isinstance(user, dict):
-        login = user.get("login")
-        return str(login) if login else ""
-    return ""
+def _pipeline_branch_kind(body: str) -> CommentKind | None:
+    return CommentKind.PIPELINE_BRANCH if _PIPELINE_BRANCH_RE.search(body) else None
 
 
-def _fetch_issue_author_login(issue_number: int, issue_repo: str) -> str | None:
-    try:
-        from ghdag.forge import get_forge
-
-        data = get_forge(repo=issue_repo).issue_get(issue_number, fields=["user"])
-        user = data.get("user")
-        if isinstance(user, dict):
-            login = user.get("login")
-            return str(login) if login else None
-    except Exception:
-        return None
-    return None
-
-
-def _github_token_login() -> str | None:
-    try:
-        from ghdag.forge import get_forge
-
-        from issuesmith.forge_api import api_request
-
-        data = api_request(get_forge(), "/user")
-        if isinstance(data, dict):
-            login = data.get("login")
-            return str(login) if login else None
-    except Exception:
-        return None
-    return None
-
-
-def _pipeline_id_from_comments(
-    issue_number: int,
-    comments: list[dict],
-    *,
-    issue_author_login: str | None,
-    token_login: str | None,
-    enforce_author: bool,
-) -> str | None:
+def _pipeline_id_from_comments(issue_number: int, comments: list[dict]) -> str | None:
     """Restore pipeline_id from pipeline-branch comments. The last match wins."""
-    trusted: set[str] = set()
-    if issue_author_login:
-        trusted.add(issue_author_login)
-    if token_login:
-        trusted.add(token_login)
-
     found: str | None = None
     for comment in comments:
-        if enforce_author and trusted:
-            login = _comment_author_login(comment)
-            if login not in trusted:
-                continue
         body = comment.get("body", "") if isinstance(comment, dict) else ""
         for match in _PIPELINE_BRANCH_RE.finditer(body):
             num = int(match.group(1))
@@ -752,16 +696,18 @@ def build_context(
 
     # pipeline_id: 1) restore from pipeline-branch comment 2) reuse a branch 3) new uuid
     comments = _fetch_issue_comments_from_api(issue_number, issue_repo)
-    issue_author_login = (
-        None if caller_supplied_body else _fetch_issue_author_login(issue_number, issue_repo)
-    )
-    token_login = None if caller_supplied_body else _github_token_login()
-    restored_pipeline_id = _pipeline_id_from_comments(
+    from ghdag.forge import get_forge
+
+    trust = trusted_comments(
+        get_forge(repo=issue_repo),
         issue_number,
         comments,
-        issue_author_login=issue_author_login,
-        token_login=token_login,
-        enforce_author=not caller_supplied_body,
+        kind_of=_pipeline_branch_kind,
+    )
+    restored_pipeline_id = (
+        None
+        if trust.trust_blocked
+        else _pipeline_id_from_comments(issue_number, list(trust.comments))
     )
     if restored_pipeline_id:
         pipeline_id = restored_pipeline_id

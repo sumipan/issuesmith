@@ -22,6 +22,7 @@ from issuesmith.body_editor import (
     get_section_by_keyword,
 )
 from issuesmith.cli_errors import fail
+from issuesmith.comment_trust import CommentKind, trusted_comments
 from issuesmith.config import IssuesmithConfig, MilestoneChainConfig, get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import (
@@ -275,6 +276,10 @@ def _consolidated_marker(sibling: int) -> str:
     return f"<!-- issuesmith:consolidated-into: #{sibling} -->"
 
 
+def _consolidation_kind(body: str) -> CommentKind | None:
+    return CommentKind.CONSOLIDATION if _CONSOLIDATED_RE.search(body) else None
+
+
 def _consolidated_into(client: ForgePort, issue: int) -> int | None:
     """Sibling number from the last consolidation marker comment on ``issue``."""
     try:
@@ -290,10 +295,16 @@ def _consolidated_into(client: ForgePort, issue: int) -> int | None:
         return None
     if not isinstance(comments, list):
         return None
+    trust = trusted_comments(
+        client,
+        issue,
+        [c for c in comments if isinstance(c, dict)],
+        kind_of=_consolidation_kind,
+    )
+    if trust.trust_blocked:
+        return None
     found: int | None = None
-    for comment in comments:
-        if not isinstance(comment, dict):
-            continue
+    for comment in trust.comments:
         for match in _CONSOLIDATED_RE.finditer(str(comment.get("body") or "")):
             found = int(match.group(1))
     return found
