@@ -809,8 +809,13 @@ def test_failure_redacts_token_in_comment_record_and_andon(env):
 
 def test_token_across_the_cut_point_leaks_no_fragment(env):
     issue = env.issue("issuesmith:alpha-running")
-    filler = "x" * 48
-    lines = [filler] * 9 + [f"{filler[:10]} {_TOKEN} end"] + [filler] * 30
+    filler = "x" * 60
+    token_line = "x" * 9 + " " + _TOKEN + " " + "x" * 9
+    lines = [filler] * 10 + [token_line] + [filler] * 24
+    tail30 = "\n".join(lines[-30:])
+    start = len(tail30) - 1500
+    assert len(tail30) > 1500
+    assert tail30.index(_TOKEN) < start < tail30.index(_TOKEN) + len(_TOKEN)
     stderr = "\n".join(lines)
 
     _fail(env, issue, "a1", stderr=stderr, failure_class=FailureClass.PROCESS_ERROR)
