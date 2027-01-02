@@ -20,7 +20,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - observe: a terminated-DAG andon that failed to be raised is forgotten and its task uuid is not marked seen, so it is raised again on the next run.
 - observe: the red-main halt targets each phase that holds the `metrics.done_step` steps instead of a fixed `phase:develop`; with no such phase it raises a `main_red_halt_phase` andon instead of a halt that matches nothing.
 - observe: the reopen-guard comment for an unstarted task is posted once per task instead of on every run (new ledger field `observe_guard_commented`).
-- observe: the reopen-guard comment of a terminated DAG is also posted once per task uuid.
 - queue: a malformed `blocks` entry (not a list, not an object, or an object with a bad `kind`, `scope` or `until`) is no longer dropped or raised from `snapshot()`; it becomes a `kind=malformed`, scope `all` block that stops dispatch and shows in `queue status`, and saves keep the stored value unchanged.
 - queue: a failed ghdag redispatch or a failed resume completes the request as `failed`, frees the slot, puts the phase back, comments on the Issue once, and is no longer reported as dispatched.
 - queue: the in-flight entry and the outcome are recorded before the "dispatched" comment; a comment failure is retried on later ticks (`pending_comment`) and no longer ends the tick.

@@ -717,9 +717,12 @@ def test_unstarted_reopen_guard_failed_comment_is_retried(store, sink, forge):
     assert _guard_comments(forge, number) == 1
 
 
-def test_dag_reopen_guard_comment_posted_once(store, sink, forge):
+def test_dag_reopen_guard_comment_not_tracked_by_guard_ledger(store, sink, forge):
     number = forge.issue_create("t", "b")
     event = _dag(issue=number, reopen_guard=True, mark_seen=True)
-    execute(_eval(event), store, [sink], client=forge)
-    execute(_eval(event), store, [sink], client=forge)
+    actions = _eval(event)
+    assert actions[1] == ObserveLedgerPatchAction(seen_add=("u1",))
+    execute(actions, store, [sink], client=forge)
     assert _guard_comments(forge, number) == 1
+    assert store.snapshot().observe_guard_commented == ()
+    assert store.snapshot().observe_failure_seen == ("u1",)

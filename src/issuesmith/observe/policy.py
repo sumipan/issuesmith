@@ -215,9 +215,7 @@ def _evaluate_dag_terminated(event: DagTerminatedEvent, config: "ObserveConfig")
             uuid=event.failed_uuid,
         )
         actions.append(
-            IssueCommentAction(
-                issue=event.issue, body=body, once_uuid=event.failed_uuid
-            )
+            IssueCommentAction(issue=event.issue, body=body)
         )
         if event.mark_seen and event.failed_uuid:
             actions.append(_ledger_patch_for_seen(event.failed_uuid))
