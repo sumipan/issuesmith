@@ -87,6 +87,11 @@ def test_from_comment_skips_unknown_kind(caplog):
 
 
 class _Client:
+    repo = "o/r"
+
+    def graphql(self, query, variables=None):
+        return {"viewer": {"login": "bot"}}
+
     def __init__(self, comments):
         self.comments = comments
 
@@ -102,8 +107,8 @@ def _client():
 
     return _Client(
         [
-            {"body": to_comment(_record("blocked", id="good")), "created_at": "2026-01-01T00:00:00Z"},
-            {"body": _bad_comment(), "created_at": "2026-01-01T00:01:00Z"},
+            {"author": "bot", "body": to_comment(_record("blocked", id="good")), "created_at": "2026-01-01T00:00:00Z"},
+            {"author": "bot", "body": _bad_comment(), "created_at": "2026-01-01T00:01:00Z"},
         ]
     )
 
@@ -230,11 +235,16 @@ def test_auto_answer_refuses_resume_for_model_unavailable():
     andon = _model_andon()
 
     class Client:
+        repo = "o/r"
+
+        def graphql(self, query, variables=None):
+            return {"viewer": {"login": "bot"}}
+
         def list_issues(self, label=None, state=None):
             return [{"number": ISSUE}] if label and label.startswith("issuesmith:andon-") else []
 
         def get_issue_comments(self, number):
-            return [{"body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
+            return [{"author": "bot", "body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
 
     rule = SimpleNamespace(
         name="r", match={"step": "s"}, action="resume_from_review", max_per_issue=1

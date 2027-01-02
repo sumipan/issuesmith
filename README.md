@@ -87,6 +87,18 @@ Custom steps are described in [Protocols and extension points](#protocols-and-ex
 - `review`: the `review` gate checks the pull request; a rejection makes ghdag redo `implement`, `verify` and `review` with the findings, up to `redo.max` in the workflow. The andon limit comes from `steps.review.repair.max`.
 - `merge`: the pull request is merged and the worktree and branch are cleaned up.
 
+### Who may drive the line by comment
+
+The line acts on comments that carry its markers: andon records, answers and notes, result comments, pipeline branch comments and consolidation comments. `issuesmith.comment_trust` decides which of them are believed. Comments without a marker are never filtered.
+
+- Rule 1: a marked comment is believed when its author is the login of the line's own token.
+- Rule 2: a marked comment is also believed when its author has `admin` or `write` permission on the Issue repository (GitHub reports `maintain` as `write`).
+- Local forge: the line's login is `local`; only comments by `local` are believed, because the local forge has no collaborator list. No API call is made.
+
+A marked comment from any other author, or without an author, is skipped and logged as a warning that names the Issue, the comment id, the author, the kind and the reason (`no_author`, `no_write_permission`, `permission_unreadable`, `token_login_unreadable`); the body is never logged. A skipped andon answer leaves the andon open; a skipped record or note does not exist for the line. The `andon-answered-by` tag is plain text and never decides trust.
+
+When the token login or a permission cannot be read, the line does not guess: the comment is skipped, and a caller that would post a comment because it found no matching one posts nothing in that pass (`andon answer` raises `CommentTrustUnavailableError`; `answer_if_open`, auto answers, `andon note` and the closed-andon rows are skipped; `labels reconcile` leaves the labels unchanged). A definite permission is cached for the process; an unreadable one is retried after 300 seconds. To answer by comment, give the account write permission; otherwise answer with `python3 -m issuesmith andon answer` using the line's token.
+
 ### Reference line gates by step
 
 Gate ids for each step's `requires` list appear in the extracted `issuesmith.yaml`. Definitions are in [Gates](#gates).
@@ -132,6 +144,8 @@ Each andon gets a cause from its recorded facts and rule ids. When several rule 
 | `redesign` | Start a new design; offered only for steps after the design phase |
 | `reject` | Close the pull request, remove the Issue from the queue and close the Issue as not planned |
 
+Only answers posted with the line's token or by an account with write permission count; see [Who may drive the line by comment](#who-may-drive-the-line-by-comment).
+
 ### Milestone parents and children
 
 With `milestone_chain.enabled: true`, each queue tick moves a milestone Issue forward:
@@ -167,6 +181,8 @@ Run `python3 -m issuesmith tick --all` at a regular interval. For the current li
 | `GHDAG_REDO_ATTEMPT` | (set by ghdag) | Redo attempt number; internal |
 | `GHDAG_REDO_REASON_PATH` | (set by ghdag) | Path to the redo reason file; internal |
 | `GHDAG_REDO_PREVIOUS_RESULT` | (set by ghdag) | Path to the previous attempt's result; internal |
+
+The token (`GITHUB_TOKEN` or `GH_TOKEN`) must be able to read GraphQL `viewer.login` and `repos/{owner}/{repo}/collaborators/{login}/permission` on the Issue repository, so the line can tell who wrote a comment (see [Who may drive the line by comment](#who-may-drive-the-line-by-comment)). A GitHub App installation token cannot read `viewer`; marked comments by other accounts are then skipped unless the permission check alone confirms them.
 
 The names are listed in `issuesmith.env.ENV_VARS`; a test keeps this table in sync. The variables in `_REMOVED_ENV_VARS` (`config.py`) raise `ConfigError` when set.
 ### `issuesmith.yaml` keys
@@ -438,6 +454,7 @@ Usage mistakes exit **2**, failures exit **1**. An upstream `GhdagError` keeps g
 |---|---|---|---|---|
 | `AcContractError` | `issuesmith.ac_contract` | `IssuesmithError, ValueError` | `INVALID_VALUE` | The acceptance-criteria YAML contract exists but cannot be parsed as a mapping |
 | `AndonNotFoundError` | `issuesmith.andon` | `IssuesmithError, KeyError` | `NOT_FOUND` | No unanswered andon has the given id |
+| `CommentTrustUnavailableError` | `issuesmith.comment_trust` | `IssuesmithError, RuntimeError` | `FAILED` | The author of a marked comment could not be checked (`viewer.login` or the collaborator permission is unreadable), so nothing is posted on the strength of it |
 | `AutoFixIncomplete` | `issuesmith.repair` | `IssuesmithError, Exception` | `FAILED` | A gate's `fix()` ran but violations remain |
 | `ChildPlanError` | `issuesmith.verbs.children` | `IssuesmithError, RuntimeError` | `INVALID_VALUE` | Child-plan validation or creation failed with structured violations |
 | `CommandStartError` | `issuesmith.gates.command` | `IssuesmithError, RuntimeError` | `FAILED` | The configured lint/tests command or `python_bin_command` launcher could not be started |
@@ -599,6 +616,7 @@ With `wait_quota` or `wait_slot` the task exits 0 and ghdag keeps it pending. No
 | `issuesmith` | Package root for the ghdag workflow tools. |
 | `issuesmith.__main__` | Entry point for `python3 -m issuesmith`. |
 | `issuesmith.ac_contract` | Extract and run the acceptance-criteria YAML contract (`paths_must_exist` and the other keys). |
+| `issuesmith.comment_trust` | Decides which marked Issue comments are believed: the token login or a writer; owners of markers pass a classifier. |
 | `issuesmith.andon` | Typed stop-the-line signals posted as Issue comment yaml blocks; the posted record class is `AndonRecord`. |
 | `issuesmith.body_editor` | Utilities for deterministically editing H2 sections of an Issue body. |
 | `issuesmith.branch_reuse` | Locate and record reusable branches from earlier generations. |
@@ -730,6 +748,7 @@ With `wait_quota` or `wait_slot` the task exits 0 and ghdag keeps it pending. No
 | Resume stops and names `resume <issue> --rebuild`; the only andon answer offered is `design_changed` | Design or Acceptance Criteria edited after `prepare` recorded them in `issuesmith-design.json` | `python3 -m issuesmith andon answer <id> design_changed` or `python3 -m issuesmith resume <issue> --rebuild`; deletes the worktree and the branch, local and remote. Other resume answers are refused with `error[FAILED]` naming `design_changed` |
 | `implement.findings_unaddressed` after a resume | The resumed `implement` step left the head of the rejected review unchanged | Read the findings in the andon summary, fix them by hand or answer `resume_from_implement` again; a resume re-sends the findings and restarts the redo count |
 | `design.not_needed` andon | The design step searched the code and found the target unused, so the Issue may not be needed. The Issue body is left unchanged | `python3 -m issuesmith andon answer <id> reject` (close the Issue), `premise_confirmed` (proceed as written; reruns design without the premise check) or `resume_from_design` (rewrite the Issue first, then design runs again with the check). Agents never answer it |
+| An andon answer, record, note or other marker comment is ignored; the log says `comment trust: ... skipped` | The author is neither the token login nor an account with write permission, or the token cannot read `viewer.login` / the collaborator permission (`permission_unreadable`, `token_login_unreadable`) | Give the account write permission, answer with `python3 -m issuesmith andon answer <id> <action>`, or let the token read `viewer.login` and `repos/<owner>/<repo>/collaborators/<login>/permission` |
 | The design itself is wrong | The design phase produced the wrong plan | `python3 -m issuesmith andon answer <id> redesign` (offered on steps after the design phase) |
 
 ## Versioning and compatibility

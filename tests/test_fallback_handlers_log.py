@@ -154,3 +154,49 @@ def test_apply_auto_fixes_logs(caplog):
     w = [r for r in caplog.records if r.name == "issuesmith.repair" and r.levelno == logging.WARNING]
     assert out.blocking == [v] and not out.auto_fixed and len(w) == 1 and "mygate" in w[0].getMessage()
 
+
+
+def test_reconcile_fix_keeps_andon_label_when_answer_is_by_a_reader(
+    tmp_path, monkeypatch, pytestconfig
+):
+    _reconcile_env(tmp_path, monkeypatch, pytestconfig)
+    from issuesmith.andon import AndonRecord, _answer_comment, to_comment
+    from issuesmith.config import get_config
+    from issuesmith.ops.labels import reconcile
+
+    ns = get_config().label_namespace
+    kind = ANDON_KINDS[0]
+    andon = AndonRecord(
+        id=f"{ns}:1:review:0", kind=kind, issue=1, step="review", rule_id="r.x", summary="s"
+    )
+    comments = [
+        {"id": 1, "author": "bot", "body": to_comment(andon)},
+        {"id": 2, "author": "reader", "body": _answer_comment(andon.id, "resume", "human")},
+    ]
+
+    class C:
+        repo = "o/r"
+
+        def __init__(self):
+            self.updates = []
+
+        def graphql(self, query, variables=None):
+            return {"viewer": {"login": "bot"}}
+
+        def list_issues(self, label=None, state=None):
+            return [{"number": 1}] if label == f"{ns}:andon-{kind}" else []
+
+        def api_request(self, path, **_k):
+            if "collaborators" in path:
+                return {"permission": "read"}
+            return [{"number": 1, "labels": [{"name": f"{ns}:andon-{kind}"}]}]
+
+        def get_issue_comments(self, num):
+            return comments
+
+        def issue_update(self, num, **kw):
+            self.updates.append((num, kw))
+
+    c = C()
+    assert reconcile(c, fix=True) == []
+    assert c.updates == []

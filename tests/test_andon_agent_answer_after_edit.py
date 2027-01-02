@@ -200,6 +200,8 @@ def _answer_body(andon_id: str, *, answered_by: str = "agent") -> str:
 
 
 class _ListClient:
+    repo = "o/r"
+
     def __init__(
         self,
         andon,
@@ -212,7 +214,7 @@ class _ListClient:
 
         self.andon = andon
         self.comments = comments or [
-            {"body": to_comment(andon), "created_at": RAISED_AT},
+            {"author": "bot", "body": to_comment(andon), "created_at": RAISED_AT},
         ]
         self.last_edited_at = last_edited_at
         self.graphql_error = graphql_error
@@ -226,7 +228,9 @@ class _ListClient:
     def get_issue_comments(self, number):
         return self.comments
 
-    def graphql(self, query, variables):
+    def graphql(self, query, variables=None):
+        if "viewer" in query:
+            return {"viewer": {"login": "bot"}}
         self.graphql_calls += 1
         if self.graphql_error:
             raise RuntimeError("graphql down")
@@ -254,8 +258,8 @@ def test_list_prior_agent_answer_in_comments(config_env):
 
     andon = _issue_design_andon()
     comments = [
-        {"body": _answer_body(andon.id), "created_at": EDITED_BEFORE},
-        {"body": to_comment(andon), "created_at": RAISED_AT},
+        {"author": "bot", "body": _answer_body(andon.id), "created_at": EDITED_BEFORE},
+        {"author": "bot", "body": to_comment(andon), "created_at": RAISED_AT},
     ]
     client = _ListClient(andon, comments=comments)
     records = list_open_records(client)

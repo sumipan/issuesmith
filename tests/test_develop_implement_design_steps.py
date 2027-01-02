@@ -504,3 +504,34 @@ def test_wip_tip_is_restored_into_working_tree_before_llm(env, worktree, issue, 
     assert "## Unfinished work restored" in seen["order"]
     assert result.status == "done"
     assert result.markers == ["IMPL_DONE"]
+
+
+def test_premise_note_empty_when_answer_is_by_a_reader(env, worktree, issue, monkeypatch):
+    class _Reader:
+        repo = "o/r"
+
+        def graphql(self, query, variables=None):
+            return {"viewer": {"login": "bot"}}
+
+        def api_request(self, path, **kwargs):
+            return {"permission": "read"}
+
+        def issue_get(self, number, fields=None):
+            return LocalForge(env / "forge").issue_get(number, fields)
+
+        def get_issue_comments(self, number):
+            body = (
+                f"<!-- andon-answer -->\n<!-- andon-answer-id: issuesmith:{issue}:design:1 -->\n"
+                "<!-- andon-answer-action: premise_confirmed -->\nok\n"
+            )
+            return [{"id": 1, "author": "reader", "body": body}]
+
+    monkeypatch.setattr(design, "get_forge", lambda *a, **k: _Reader())
+    seen: list[list[str]] = []
+
+    def verifier(*args, **kwargs):
+        seen.append(list(args[2]))
+        return 0
+
+    design.run(_ctx(worktree, issue), get_config().steps["design"], verifier=verifier)
+    assert "premise_note=" in seen[0]

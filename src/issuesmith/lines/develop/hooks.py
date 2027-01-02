@@ -327,9 +327,10 @@ class DevelopLineHooks(AuditHooks):
             phase = phase_for_step(step, cfg)
             open_kinds: frozenset[str] | None
             try:
-                from issuesmith.andon import open_andon_kinds
+                from issuesmith.andon import open_andon_kinds, trusted_andon_comments
 
-                open_kinds = open_andon_kinds(list(get_forge().get_issue_comments(issue)))
+                trust = trusted_andon_comments(get_forge(), issue)
+                open_kinds = None if trust.trust_blocked else open_andon_kinds(list(trust.comments))
             except Exception as exc:  # noqa: BLE001 — fail toward a visible andon
                 logger.warning(
                     "%s", f"[develop_hooks] on_task_start: could not read comments of #{issue}: {exc}"

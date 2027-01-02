@@ -59,12 +59,17 @@ def _implement_blocker():
 
 
 class _OpenAndonClient:
+    repo = "o/r"
+
+    def graphql(self, query, variables=None):
+        return {"viewer": {"login": "bot"}}
+
     def __init__(self, andon, *, comments: list[dict] | None = None):
         from issuesmith.andon import to_comment
 
         self.andon = andon
         self.comments = comments or [
-            {"body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}
+            {"author": "bot", "body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}
         ]
         self.issue_comments: list[tuple[int, str]] = []
         self.project_calls: list[int] = []
@@ -255,6 +260,11 @@ def test_apply_auto_answers_escalates_blocked_entry(monkeypatch, capsys):
     )
 
     class _Client:
+        repo = "o/r"
+
+        def graphql(self, query, variables=None):
+            return {"viewer": {"login": "bot"}}
+
         def __init__(self):
             self.by_issue = {
                 ISSUE: blocked,
@@ -269,7 +279,7 @@ def test_apply_auto_answers_escalates_blocked_entry(monkeypatch, capsys):
 
         def get_issue_comments(self, number):
             andon = self.by_issue[number]
-            return [{"body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
+            return [{"author": "bot", "body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
 
         def issue_comment(self, number, body):
             self.issue_comments.append((number, body))
@@ -411,7 +421,7 @@ def test_second_answer_reports_already_answered_once_the_label_is_gone(monkeypat
 
         def issue_comment(self, number, body):
             super().issue_comment(number, body)
-            self.comments.append({"body": body, "created_at": "2026-01-02T00:00:00Z"})
+            self.comments.append({"author": "bot", "body": body, "created_at": "2026-01-02T00:00:00Z"})
 
     client = _LabelFollowingClient(_review_andon())
 

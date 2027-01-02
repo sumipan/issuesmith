@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from issuesmith.andon import premise_confirmed
+from issuesmith.andon import premise_confirmed, trusted_andon_comments
 from issuesmith.config import StepConfig, get_config
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import VerifiedFailure
@@ -127,8 +127,10 @@ def run(
         max_loops = 0
 
     verify_cmd = f"python3 -m issuesmith verify {step_id} {ctx.issue_number}"
-    comments = get_forge().get_issue_comments(int(ctx.issue_number))
-    if premise_confirmed(comments, int(ctx.issue_number), step_id):
+    trust = trusted_andon_comments(get_forge(), int(ctx.issue_number))
+    if not trust.trust_blocked and premise_confirmed(
+        list(trust.comments), int(ctx.issue_number), step_id
+    ):
         premise_note = get_config().language.message("design.premise_confirmed")
     else:
         premise_note = ""

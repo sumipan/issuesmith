@@ -293,7 +293,7 @@ def reconcile(
 
     With ``emit=False`` nothing is printed; the divergences are only returned.
     """
-    from issuesmith.andon import from_comment
+    from issuesmith.andon import from_comment, trusted_andon_comments
 
     cfg = _config()
     ns = cfg.label_namespace
@@ -334,7 +334,7 @@ def reconcile(
             if not isinstance(num, int):
                 continue
             try:
-                comments = client.get_issue_comments(num)
+                trust = trusted_andon_comments(client, num)
             except Exception as exc:
                 logger.warning(
                     "reconcile: comments of issue #%s could not be read (%s); "
@@ -344,7 +344,15 @@ def reconcile(
                 )
                 unknown.add(num)
                 continue
-            for comment in comments or []:
+            if trust.trust_blocked:
+                logger.warning(
+                    "reconcile: comment authors of issue #%s could not be checked; "
+                    "its labels are left unchanged",
+                    num,
+                )
+                unknown.add(num)
+                continue
+            for comment in trust.comments:
                 parsed = from_comment(comment.get("body", ""))
                 if parsed is not None:
                     andon_by_issue.setdefault(num, []).append(parsed)

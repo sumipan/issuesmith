@@ -18,6 +18,12 @@ from typing import Any, Callable, Collection, Iterator, Mapping, Protocol, runti
 import yaml
 
 from issuesmith import env
+from issuesmith.comment_trust import (
+    CommentKind,
+    CommentTrustUnavailableError,
+    TrustedComments,
+    trusted_comments,
+)
 from issuesmith.config import ConfigError
 from issuesmith.contract import ANDON_KINDS, check_andon_kind
 from issuesmith.errors import InvalidValueError, IssuesmithError
@@ -945,6 +951,29 @@ _VIA_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _VIA_JOB_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
+def _andon_kind_of(body: str) -> CommentKind | None:
+    """Classify a comment body by the andon formats owned by this module."""
+    if from_comment(body) is not None:
+        return CommentKind.ANDON_RECORD
+    if _ANSWER_RE.search(body) is not None:
+        return CommentKind.ANDON_ANSWER
+    if _NOTE_MARKER in body:
+        return CommentKind.ANDON_NOTE
+    return None
+
+
+def trusted_andon_comments(
+    client: Any, issue_number: int, comments: list[dict] | None = None
+) -> TrustedComments:
+    """Return the comments of an Issue without andon markers from untrusted authors.
+
+    Fetches the comments when ``comments`` is ``None``.
+    """
+    if comments is None:
+        comments = list(client.get_issue_comments(issue_number))
+    return trusted_comments(client, issue_number, list(comments), kind_of=_andon_kind_of)
+
+
 def _answer_comment(andon_id: str, action: str, answered_by: str) -> str:
     from issuesmith.config import get_config
 
@@ -1195,8 +1224,10 @@ def _fold_open_entries(comments: list[dict]) -> list[_OpenEntry]:
 def _iter_open_entries(client: Any) -> Iterator[_OpenEntry]:
     """Yield unanswered andons of open andon Issues, fetching each Issue's comments once."""
     for issue in iter_open_andon_issues(client):
-        comments = list(client.get_issue_comments(issue["number"]))
-        yield from _fold_open_entries(comments)
+        trust = trusted_andon_comments(client, issue["number"])
+        if trust.trust_blocked:
+            continue
+        yield from _fold_open_entries(list(trust.comments))
 
 
 def _enrich_andon_record(
@@ -1637,7 +1668,10 @@ def _find_andon_in_namespace(client: Any, andon_id: str, namespace: str) -> Ando
     for kind in _andon_label_kinds():
         label = f"{namespace}:andon-{kind}"
         for issue in client.list_issues(label=label, state="open"):
-            for comment in client.get_issue_comments(issue["number"]):
+            trust = trusted_andon_comments(client, issue["number"])
+            if trust.trust_blocked:
+                continue
+            for comment in trust.comments:
                 parsed = from_comment(str(comment.get("body") or ""))
                 if parsed is not None and parsed.id == andon_id:
                     return parsed
@@ -1659,7 +1693,7 @@ def _post_andon_comment(
     task_uuid: str = "",
 ) -> _Posted:
     fetch = getattr(client, "get_issue_comments", None)
-    comments = list(fetch(andon.issue)) if callable(fetch) else []
+    comments = list(trusted_andon_comments(client, andon.issue).comments) if callable(fetch) else []
     open_same_id = [e for e in _fold_open_entries(comments) if e.andon.id == andon.id]
     superseded = open_same_id[-1].andon if open_same_id else None
     prior, repeats, last_action = _rerun_history(comments, andon=andon)
@@ -1811,7 +1845,10 @@ def list_open_records(client: Any) -> list[dict[str, Any]]:
     """Return list_open() as dicts with enrichment fields and comment metadata."""
     records: list[dict[str, Any]] = []
     for issue in iter_open_andon_issues(client):
-        comments = list(client.get_issue_comments(issue["number"]))
+        trust = trusted_andon_comments(client, issue["number"])
+        if trust.trust_blocked:
+            continue
+        comments = list(trust.comments)
         entries = _fold_open_entries(comments)
         state: str | None = None
         issue_edited_at: str | None = None
@@ -1863,10 +1900,12 @@ def _answered_action_on_named_issue(client: Any, andon_id: str) -> str | None:
     if named is None:
         return None
     try:
-        comments = list(client.get_issue_comments(named[0]))
+        trust = trusted_andon_comments(client, named[0])
     except Exception:
         return None
-    return _last_answer_action(comments, andon_id)
+    if trust.trust_blocked:
+        return None
+    return _last_answer_action(list(trust.comments), andon_id)
 
 
 def answer(
@@ -1886,8 +1925,13 @@ def answer(
 
     target: AndonRecord | None = None
     answered_action: str | None = None
+    blocked_issues: list[int] = []
     for issue in iter_open_andon_issues(client):
-        comments = list(client.get_issue_comments(issue["number"]))
+        trust = trusted_andon_comments(client, issue["number"])
+        if trust.trust_blocked:
+            blocked_issues.append(int(issue["number"]))
+            continue
+        comments = list(trust.comments)
         open_match = [e for e in _fold_open_entries(comments) if e.andon.id == andon_id]
         if open_match:
             target = open_match[-1].andon
@@ -1897,6 +1941,11 @@ def answer(
             answered_action = last
 
     if target is None:
+        if blocked_issues and answered_action is None:
+            raise CommentTrustUnavailableError(
+                f"comment authors of Issue #{blocked_issues[0]} could not be checked; "
+                f"andon {andon_id} was not answered"
+            )
         if answered_action is None:
             answered_action = _answered_action_on_named_issue(client, andon_id)
         if answered_action is not None:
@@ -1925,7 +1974,13 @@ def answer(
             )
 
     with _answer_lock(target.issue, andon_id, action):
-        fresh = list(client.get_issue_comments(target.issue))
+        fresh_trust = trusted_andon_comments(client, target.issue)
+        if fresh_trust.trust_blocked:
+            raise CommentTrustUnavailableError(
+                f"comment authors of Issue #{target.issue} could not be checked; "
+                f"andon {andon_id} was not answered"
+            )
+        fresh = list(fresh_trust.comments)
         if not any(e.andon.id == andon_id for e in _fold_open_entries(fresh)):
             raise AndonNotFoundError(
                 andon_id, answered_action=_last_answer_action(fresh, andon_id)
@@ -2042,11 +2097,17 @@ def answer_if_open(
     if external_namespace is not None:
         target = _find_andon_in_namespace(client, andon_id, external_namespace)
         if target is not None:
-            comments = list(client.get_issue_comments(target.issue))
+            trust = trusted_andon_comments(client, target.issue)
+            if trust.trust_blocked:
+                return
+            comments = list(trust.comments)
             incident = _open_incident(comments, andon_id)
     else:
         for issue in iter_open_andon_issues(client):
-            comments = list(client.get_issue_comments(issue["number"]))
+            trust = trusted_andon_comments(client, issue["number"])
+            if trust.trust_blocked:
+                continue
+            comments = list(trust.comments)
             incident = _open_incident(comments, andon_id)
             for comment in comments:
                 parsed = from_comment(str(comment.get("body") or ""))
@@ -2084,9 +2145,13 @@ def answer_if_open(
         answered_extra["incident"] = incident
     _write_metrics(path, "andon_answered", target, answered_extra)
 
-def _count_auto_answer_notes(client: Any, issue: int, rule_name: str) -> int:
+def _count_auto_answer_notes(client: Any, issue: int, rule_name: str) -> int | None:
+    """Count auto-answer notes for the rule; ``None`` when comment authors cannot be checked."""
+    trust = trusted_andon_comments(client, issue)
+    if trust.trust_blocked:
+        return None
     count = 0
-    for comment in client.get_issue_comments(issue):
+    for comment in trust.comments:
         parsed = _parse_note(str(comment.get("body") or ""))
         if parsed is None:
             continue
@@ -2212,6 +2277,8 @@ def plan_auto_answers(
                 )
             continue
         used = _count_auto_answer_notes(client, andon.issue, matched_rule.name)
+        if used is None:
+            continue
         if used >= matched_rule.max_per_issue:
             plan.escalations.append(
                 {
@@ -2279,6 +2346,14 @@ def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
         action = str(entry["action"])
         rule_name = str(entry["rule"])
         issue = int(entry["issue"])
+        if trusted_andon_comments(client, issue).trust_blocked:
+            logger.warning(
+                "auto_answer: comment authors of issue #%s cannot be checked; "
+                "andon %s not answered this pass",
+                issue,
+                andon_id,
+            )
+            continue
         client.issue_comment(issue, _note_comment(andon_id, "auto_answer", rule_name))
         try:
             reason = answer(
@@ -2319,6 +2394,8 @@ def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
                     )
                 continue
             applied.append(entry)
+        except CommentTrustUnavailableError as exc:
+            logger.warning("auto_answer: andon %s not answered: %s", andon_id, exc)
         except AndonNotFoundError as exc:
             logger.info("auto_answer: andon %s not answered: %s", andon_id, exc)
         except ResumeBlockedError as exc:
@@ -2353,7 +2430,10 @@ def write_closed_andons(
     raw_state = str(data.get("state") or "") if isinstance(data, dict) else ""
     state = raw_state.lower()
     state_reason = data.get("state_reason") if isinstance(data, dict) else None
-    comments = list(client.get_issue_comments(issue))
+    trust = trusted_andon_comments(client, issue)
+    if trust.trust_blocked:
+        return after
+    comments = list(trust.comments)
     by_id: dict[str, _OpenEntry] = {}
     for entry in _fold_open_entries(comments):
         by_id[entry.andon.id] = entry
@@ -2399,6 +2479,7 @@ __all__ = [
     "raise_andon",
     "raise_step_andon",
     "redesign_options",
+    "trusted_andon_comments",
     "widen_resume_step",
     "write_closed_andons",
 ]

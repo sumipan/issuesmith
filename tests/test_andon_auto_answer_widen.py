@@ -68,9 +68,14 @@ def _andon(candidates, **kw):
 
 
 class _Client:
+    repo = "o/r"
+
+    def graphql(self, query, variables=None):
+        return {"viewer": {"login": "bot"}}
+
     def __init__(self, andon, notes=()):
-        self.comments = [{"body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
-        self.comments.extend({"body": n, "created_at": "2026-01-02T00:00:00Z"} for n in notes)
+        self.comments = [{"author": "bot", "body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
+        self.comments.extend({"author": "bot", "body": n, "created_at": "2026-01-02T00:00:00Z"} for n in notes)
         self.posted: list[tuple[int, str]] = []
         self.body = BODY
         self.updates: list[str] = []

@@ -98,7 +98,12 @@ class ObserveSnapshot:
                 return None
             self._comments_attempted.add(issue_num)
             try:
-                self.comments[issue_num] = client.get_issue_comments(issue_num)
+                from issuesmith.andon import trusted_andon_comments
+
+                fetched = list(client.get_issue_comments(issue_num))
+                trust = trusted_andon_comments(client, issue_num, fetched)
+                if not trust.trust_blocked:
+                    self.comments[issue_num] = list(trust.comments)
             except Exception:
                 logger.debug(
                     "observe: failed to read comments for issue #%s",

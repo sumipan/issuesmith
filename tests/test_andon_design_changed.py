@@ -77,9 +77,14 @@ def test_failed_rebuild_returns_one_line_reason(line):  # noqa: F811
 def test_listed_records_use_the_design_state_of_the_listed_body(line):  # noqa: F811
     from issuesmith.andon import list_open_records, to_comment
 
-    comments = [{"body": to_comment(_andon()), "created_at": "2026-01-01T00:00:00Z"}]
+    comments = [{"author": "bot", "body": to_comment(_andon()), "created_at": "2026-01-01T00:00:00Z"}]
 
     class _Client:
+        repo = "o/r"
+
+        def graphql(self, query, variables=None):
+            return {"viewer": {"login": "bot"}}
+
         def list_issues(self, label=None, state=None):
             return [{"number": ISSUE, "body": line.forge.body}]
 
@@ -96,11 +101,16 @@ def test_listed_records_use_the_design_state_of_the_listed_body(line):  # noqa: 
 
 
 class _AnswerClient:
+    repo = "o/r"
+
+    def graphql(self, query, variables=None):
+        return {"viewer": {"login": "bot"}}
+
     def __init__(self, forge, andon):
         from issuesmith.andon import to_comment
 
         self.forge = forge
-        self.comments = [{"body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
+        self.comments = [{"author": "bot", "body": to_comment(andon), "created_at": "2026-01-01T00:00:00Z"}]
         self.posted: list[str] = []
 
     def list_issues(self, label=None, state=None):
@@ -113,7 +123,7 @@ class _AnswerClient:
 
     def issue_comment(self, number, body):
         self.posted.append(body)
-        self.comments.append({"body": body, "created_at": "2026-01-02T00:00:00Z"})
+        self.comments.append({"author": "bot", "body": body, "created_at": "2026-01-02T00:00:00Z"})
 
     def issue_get(self, number, fields=None):
         return self.forge.issue_get(number, fields)

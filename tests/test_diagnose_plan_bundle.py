@@ -61,6 +61,12 @@ class _ApiForge:
         self._inner = inner
         self.answers = answers
 
+    repo = "o/r"
+
+    def graphql(self, query, variables=None):
+        # the local forge's comments are authored by "local"
+        return {"viewer": {"login": "local"}}
+
     def __getattr__(self, name):
         return getattr(self._inner, name)
 
