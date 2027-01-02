@@ -10,7 +10,10 @@ from issuesmith.pr_scope import check_pr_diff_scope
 
 
 class PrScopeGate:
-    """RequiresGate adapter: checks changed files (committed + uncommitted) against allow_paths.
+    """RequiresGate adapter: checks changed files against allow_paths.
+
+    Covers committed + uncommitted changes, including deleted paths and the old path of a
+    rename; raises GateBuildError when origin/<base> cannot be compared.
 
     Returns one Violation per out-of-allow-paths file with rule_id='pr_scope.out_of_allow'.
     Files allowed only via ``derived_allow_paths`` (#3756) are checked by the derived test
@@ -37,12 +40,13 @@ class PrScopeGate:
         cfg = get_config()
         derived_allow = cfg.derived_allow
         files = _worktree.changed_files(self._worktree_path, self._base_branch)
+        deleted = set(_worktree.deleted_files(self._worktree_path, self._base_branch))
         untracked = _worktree.untracked_files(self._worktree_path)
         violations: list[Violation] = []
         in_scope: list[str] = []
         out_of_scope: list[str] = []
 
-        for f in files:
+        for f in sorted(set(files) | deleted):
             file_violations = check_pr_diff_scope([f], self._allow_paths)
             if not file_violations:
                 in_scope.append(f)
@@ -101,7 +105,9 @@ class PrScopeGate:
                 guarded.append(f)
                 continue
             message = f"{f}: outside allow_paths"
-            if f.startswith("tests/"):
+            if f in deleted:
+                message = f"{f}: outside allow_paths (deleted)"
+            elif f.startswith("tests/"):
                 if not _worktree._exists_on_base(
                     self._worktree_path, self._base_branch, f
                 ):

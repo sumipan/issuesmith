@@ -120,3 +120,70 @@ def test_fix_removes_only_untracked_forbidden_files(wt):
     assert not (wt / "sub/x.lock").exists()
     assert (wt / "data.jsonl").exists()
     assert (wt / "notes.txt").exists()
+
+
+def test_committed_delete_outside_allow_is_reported(wt):
+    _git(wt, "rm", "-q", "README.md")
+    _git(wt, "commit", "-m", "rm")
+    got = _gate(wt).check("", [])
+    assert [(v.rule_id, v.location) for v in got] == [("pr_scope.out_of_allow", "README.md")]
+    assert "(deleted)" in got[0].message
+
+
+def test_uncommitted_delete_outside_allow_is_reported(wt):
+    (wt / "README.md").unlink()
+    got = _gate(wt).check("", [])
+    assert [(v.rule_id, v.location) for v in got] == [("pr_scope.out_of_allow", "README.md")]
+    assert "(deleted)" in got[0].message
+
+
+@pytest.mark.parametrize("commit", [True, False])
+def test_rename_out_of_place_reports_old_path(wt, commit):
+    _write(wt, "src/keep.py")
+    _git(wt, "mv", "README.md", "src/README.md")
+    if commit:
+        _git(wt, "commit", "-m", "mv")
+    got = _by_loc(_gate(wt).check("", []))
+    assert set(got) == {"README.md"}
+
+
+@pytest.mark.parametrize("commit", [True, False])
+def test_delete_inside_allow_is_clean(wt, commit):
+    _commit(wt, "src/a.py")
+    _git(wt, "push", "origin", "feat/x")
+    _git(wt, "fetch", "origin")
+    _git(wt, "rm", "-q", "src/a.py")
+    if commit:
+        _git(wt, "commit", "-m", "rm")
+    assert _gate(wt).check("", []) == []
+
+
+def test_delete_under_jobs_is_ignored(wt, tmp_path):
+    seed = tmp_path / "seed"
+    _write(seed, "jobs/x.txt")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "-m", "jobs")
+    _git(seed, "push", "origin", "main")
+    _git(wt, "pull", "origin", "main")
+    _git(wt, "rm", "-q", "jobs/x.txt")
+    _git(wt, "commit", "-m", "rm")
+    assert _gate(wt).check("", []) == []
+
+
+def test_file_added_on_base_after_branch_point_is_not_deleted(wt, tmp_path):
+    seed = tmp_path / "seed"
+    _write(seed, "later.txt")
+    _git(seed, "add", ".")
+    _git(seed, "commit", "-m", "later")
+    _git(seed, "push", "origin", "main")
+    _git(wt, "fetch", "origin")
+    _write(wt, "src/a.py")
+    assert _gate(wt).check("", []) == []
+
+
+def test_unreadable_base_raises(wt):
+    from issuesmith.gates import GateBuildError
+
+    _commit(wt, "docs/a.md")
+    with pytest.raises(GateBuildError, match="origin/no-such-branch"):
+        PrScopeGate(wt, ["src/**"], "no-such-branch").check("", [])

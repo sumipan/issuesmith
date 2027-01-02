@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - andon answer: answering one andon keeps the andon label while other andons of the Issue are still open (same kind, other kinds, and external namespaces)
 - labels reconcile: Issues whose comments cannot be read, or whose andon label listing failed, are left unchanged (with a warning) instead of losing their andon label under `--fix`
 - andon auto-answer: a failed resume after an automatic answer is recorded as a `resume_failed` escalation, logged as an error and commented on the Issue; the text output shows the reason
+- pr_scope: deleted files and the old path of a rename are checked against `allow_paths`; an unreadable `origin/<base>` raises an error in `changed_files`, `pr_scope`, `external_leak` and `base_freshness` instead of reading as "no changes"
+- base_freshness: a failed `git rev-list` raises an error instead of reading as 0 commits behind
+- external_leak: also detects GitHub (`gho_`, `ghs_`, `github_pat_`), Slack, Google API, `sk-ant-`, `sk-proj-` and shorter `sk-` keys, private key blocks and `x-access-token:<token>@` URLs
 - develop merge: the step only merges the pull request opened from the issue's own branch; pull requests from other branches are no longer taken by title or body mentions, and `find_pr` matches issue numbers in titles on a digit boundary
 - design fingerprint and design lint: `*` checkboxes are treated like `-`
 - children: creating child Issues stops when the existing child list cannot be read, so no duplicate children are created
