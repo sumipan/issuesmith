@@ -284,6 +284,31 @@ def test_main_red_halts_develop(tmp_path, variant):
     assert "t1, t2" in actions[1].evidence
 
 
+def test_main_red_halts_phase_of_done_step(tmp_config, monkeypatch):
+    from issuesmith import config as config_mod
+
+    text = tmp_config.read_text().replace("done_step: merge", "done_step: design")
+    tmp_config.write_text(text)
+    config_mod.reset_config_cache()
+    actions = _eval(_RED)
+    assert _types(actions) == [HaltAction, AndonAction]
+    assert actions[0].scope == "phase:design"
+    assert actions[0].event_kind == "main_red"
+
+
+def test_main_red_without_halt_phase_raises_andon_not_halt(monkeypatch, store, sink):
+    import issuesmith.projection as projection
+
+    monkeypatch.setattr(projection, "phase_for_step", lambda step, cfg: None)
+    actions = _eval(_RED)
+    assert HaltAction not in _types(actions)
+    andon = next(a for a in actions if getattr(a, "key", "") == "main_red_halt_phase")
+    assert "metrics.done_step" in andon.summary
+    execute(actions, store, [sink])
+    assert _blocks(store) == []
+    assert {r.id for r in sink.records} >= {andon.andon_id}
+
+
 def test_main_red_without_halt_on_red_resumes(tmp_path):
     actions = _eval(_RED, config=_health(tmp_path, halt_on_red=False))
     assert _types(actions) == [ResumeAction, AndonAction]
@@ -624,3 +649,77 @@ def test_other_andon_resolution_is_forgotten(store, sink, forge):
     execute([action], store, [sink], client=forge)
     execute([], store, [sink], client=forge)
     assert store._load_state_unlocked()["observe_andons"] == []
+
+
+# ---------------------------------------------------------------------------
+# 7. Once-only semantics
+# ---------------------------------------------------------------------------
+
+
+class _FlakyClient:
+    """Forge double whose first ``fail`` comment/andon calls raise."""
+
+    def __init__(self, forge: LocalForge, fail: int = 1) -> None:
+        self._forge = forge
+        self.fail = fail
+
+    def __getattr__(self, name):
+        return getattr(self._forge, name)
+
+    def issue_comment(self, number, body):
+        if self.fail > 0:
+            self.fail -= 1
+            raise RuntimeError("forge down")
+        return self._forge.issue_comment(number, body)
+
+
+def _guard_comments(forge: LocalForge, number: int) -> int:
+    return sum("already reopened" in c["body"] for c in forge.get_issue_comments(number))
+
+
+def test_failed_andon_is_retried_and_uuid_seen_only_after_raise(store, sink, forge):
+    number = forge.issue_create("t", "b")
+    client = _FlakyClient(forge)
+    event = _dag(issue=number, issue_state="CLOSED", mark_seen=True, namespace="ns")
+    execute(_eval(event), store, [sink], client=client)
+    assert _andon_comment_count(forge, number) == 0
+    assert "u1" not in store.snapshot().observe_failure_seen
+    execute(_eval(event), store, [sink], client=client)
+    assert _andon_comment_count(forge, number) == 1
+    assert "u1" in store.snapshot().observe_failure_seen
+
+
+def test_successful_andon_posted_once_and_seen_immediately(store, sink, forge):
+    number = forge.issue_create("t", "b")
+    event = _dag(issue=number, issue_state="CLOSED", mark_seen=True, namespace="ns")
+    execute(_eval(event), store, [sink], client=forge)
+    assert "u1" in store.snapshot().observe_failure_seen
+    execute(_eval(event), store, [sink], client=forge)
+    assert _andon_comment_count(forge, number) == 1
+
+
+def test_unstarted_reopen_guard_comment_posted_once(store, sink, forge):
+    number = forge.issue_create("t", "b")
+    event = _unstarted(issue=number, issue_state="CLOSED", reopen_guard=True)
+    execute(_eval(event), store, [sink], client=forge)
+    execute(_eval(event), store, [sink], client=forge)
+    assert _guard_comments(forge, number) == 1
+    assert "u9" in store.snapshot().observe_guard_commented
+
+
+def test_unstarted_reopen_guard_failed_comment_is_retried(store, sink, forge):
+    number = forge.issue_create("t", "b")
+    client = _FlakyClient(forge)
+    event = _unstarted(issue=number, issue_state="CLOSED", reopen_guard=True)
+    execute(_eval(event), store, [sink], client=client)
+    assert store.snapshot().observe_guard_commented == ()
+    execute(_eval(event), store, [sink], client=client)
+    assert _guard_comments(forge, number) == 1
+
+
+def test_dag_reopen_guard_comment_posted_once(store, sink, forge):
+    number = forge.issue_create("t", "b")
+    event = _dag(issue=number, reopen_guard=True, mark_seen=True)
+    execute(_eval(event), store, [sink], client=forge)
+    execute(_eval(event), store, [sink], client=forge)
+    assert _guard_comments(forge, number) == 1

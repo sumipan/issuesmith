@@ -510,6 +510,7 @@ class QueueSnapshot:
     observe_failure_watch_since: str | None = None
     observe_failure_seen: tuple[str, ...] = ()
     observe_reopened: tuple[str, ...] = ()
+    observe_guard_commented: tuple[str, ...] = ()
     observe_unstarted_first_seen: tuple[tuple[str, str], ...] = ()
     waiting_deps: tuple[WaitingDepsEntry, ...] = ()
     issue_phases: Mapping[int, Mapping[str, str]] = field(default_factory=dict)
@@ -665,6 +666,7 @@ def default_state() -> dict[str, Any]:
         "observe_failure_watch_since": None,
         "observe_failure_seen": [],
         "observe_reopened": [],
+        "observe_guard_commented": [],
         "observe_unstarted_first_seen": {},
         "waiting_deps": [],
     }
@@ -959,6 +961,7 @@ class QueueStore:
             observe_failure_watch_since=state.get("observe_failure_watch_since"),
             observe_failure_seen=tuple(state.get("observe_failure_seen") or []),
             observe_reopened=tuple(state.get("observe_reopened") or []),
+            observe_guard_commented=tuple(state.get("observe_guard_commented") or []),
             observe_unstarted_first_seen=tuple(
                 (str(k), str(v))
                 for k, v in (state.get("observe_unstarted_first_seen") or {}).items()
@@ -1504,6 +1507,16 @@ class QueueStore:
             state["observe_andons"] = sorted(known | set(ids))
             self._save_state_unlocked(state)
 
+    def forget_observe_andons(self, ids: set[str]) -> None:
+        """Forget ``ids`` so the next sync sees them as new and raises them again."""
+        if not ids:
+            return
+        with self.lock():
+            state = self._load_state_unlocked()
+            known = set(state.get("observe_andons") or [])
+            state["observe_andons"] = sorted(known - set(ids))
+            self._save_state_unlocked(state)
+
     def sync_open_andon_issues(
         self, numbers: set[int], *, commit: bool = True
     ) -> dict[int, str] | None:
@@ -1545,6 +1558,7 @@ class QueueStore:
         reopened_add: tuple[str, ...] = (),
         unstarted_set: tuple[tuple[str, str], ...] = (),
         unstarted_remove: tuple[str, ...] = (),
+        guard_commented_add: tuple[str, ...] = (),
     ) -> None:
         """Atomically merge observe failure / unstarted ledger fields."""
         if (
@@ -1554,6 +1568,7 @@ class QueueStore:
             and not reopened_add
             and not unstarted_set
             and not unstarted_remove
+            and not guard_commented_add
         ):
             return
         with self.lock():
@@ -1570,6 +1585,11 @@ class QueueStore:
                 reopened_known = set(state.get("observe_reopened") or [])
                 reopened_known |= set(reopened_add)
                 state["observe_reopened"] = sorted(reopened_known)
+            if guard_commented_add or unstarted_remove:
+                guard = set(state.get("observe_guard_commented") or [])
+                guard |= set(guard_commented_add)
+                guard -= {str(u) for u in unstarted_remove}
+                state["observe_guard_commented"] = sorted(guard)
             if unstarted_set or unstarted_remove:
                 raw = dict(state.get("observe_unstarted_first_seen") or {})
                 for task_uuid, ts in unstarted_set:

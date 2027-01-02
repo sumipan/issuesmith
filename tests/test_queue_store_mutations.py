@@ -296,3 +296,19 @@ def test_enqueue_with_seed_key_is_not_repeated(store: QueueStore) -> None:
     again = _enqueue(store, 1, seed_key="seed-1")
     assert first.created and not again.created
     assert list(store.snapshot().requests) == [first.request_id]
+
+
+def test_forget_observe_andons_makes_ids_new_again(store: QueueStore) -> None:
+    store.sync_observe_andons({"a", "b"})
+    store.forget_observe_andons(set())
+    store.forget_observe_andons({"a"})
+    new_ids, resolved = store.sync_observe_andons({"a", "b"})
+    assert new_ids == {"a"}
+    assert resolved == set()
+
+
+def test_guard_commented_add_and_unstarted_remove(store: QueueStore) -> None:
+    store.merge_observe_ledger(guard_commented_add=("u1", "u2"))
+    assert store.snapshot().observe_guard_commented == ("u1", "u2")
+    store.merge_observe_ledger(unstarted_remove=("u1",))
+    assert store.snapshot().observe_guard_commented == ("u2",)

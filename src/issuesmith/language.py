@@ -169,6 +169,10 @@ _EN_MESSAGES: dict[str, str] = {
         "DAG failed again on Issue #{issue} ({workflow}/{step}, uuid={uuid}) "
         "but it was already reopened once; leaving the Issue closed."
     ),
+    "policy.main_red_no_halt_phase": (
+        "main is red but no phase to halt was found: set metrics.done_step to a step "
+        "listed in phases[].steps (done steps: {steps})"
+    ),
     "policy.unstarted_task": (
         "Runnable task has no start markers for {minutes} minutes "
         "(workflow={workflow}, step={step}, uuid={uuid}, key={key})."

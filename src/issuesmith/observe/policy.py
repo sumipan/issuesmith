@@ -58,6 +58,8 @@ class AndonAction:
     rule_id: str = ""
     facts: dict[str, Any] = field(default_factory=dict)
     incident: str = ""
+    # Task uuid to mark seen only once this andon was raised.
+    failed_uuid: str = ""
 
     @property
     def andon_id(self) -> str:
@@ -82,6 +84,8 @@ class ResumeAction:
 class IssueCommentAction:
     issue: int
     body: str
+    # Non-empty: post once per uuid (recorded in the observe ledger after a successful post).
+    once_uuid: str = ""
 
 
 @dataclass(frozen=True)
@@ -183,6 +187,7 @@ def _dag_terminated_andon(event: DagTerminatedEvent, *, reason: str) -> AndonAct
         rule_id=event.result_code,
         facts=_dag_terminated_facts(event),
         incident=incident,
+        failed_uuid=event.failed_uuid,
     )
 
 
@@ -209,7 +214,11 @@ def _evaluate_dag_terminated(event: DagTerminatedEvent, config: "ObserveConfig")
             step=event.failed_step,
             uuid=event.failed_uuid,
         )
-        actions.append(IssueCommentAction(issue=event.issue, body=body))
+        actions.append(
+            IssueCommentAction(
+                issue=event.issue, body=body, once_uuid=event.failed_uuid
+            )
+        )
         if event.mark_seen and event.failed_uuid:
             actions.append(_ledger_patch_for_seen(event.failed_uuid))
         return actions
@@ -283,7 +292,9 @@ def _evaluate_unstarted(event: UnstartedTaskEvent, config: "ObserveConfig") -> l
             step=event.step,
             uuid=event.uuid,
         )
-        actions.append(IssueCommentAction(issue=event.issue, body=body))
+        actions.append(
+            IssueCommentAction(issue=event.issue, body=body, once_uuid=event.uuid)
+        )
         return actions
 
     if event.needs_reopen:
@@ -446,14 +457,32 @@ def _evaluate_one(event: ObserveEvent, config: "ObserveConfig") -> list[Action]:
         )
         mh = config.main_health
         if mh is None or mh.halt_on_red:
-            return [
+            scopes = _main_red_halt_scopes()
+            if not scopes:
+                from issuesmith.config import get_config as _get_config
+
+                cfg = _get_config()
+                return [
+                    andon,
+                    AndonAction(
+                        kind="broken",
+                        issue=0,
+                        summary=cfg.language.message(
+                            "policy.main_red_no_halt_phase",
+                            steps=", ".join(cfg.metrics.done_steps) or "(unset)",
+                        ),
+                        key="main_red_halt_phase",
+                    ),
+                ]
+            halts: list[Action] = [
                 HaltAction(
-                    scope="phase:develop",
+                    scope=scope,
                     reason=f"main red at {sha12}: {event.reason}",
                     event_kind="main_red",
-                ),
-                andon,
+                )
+                for scope in scopes
             ]
+            return [*halts, andon]
         return [
             ResumeAction(
                 reason=f"main red at {sha12}: halt_on_red disabled",
@@ -484,6 +513,20 @@ def _strip_generation(key: str) -> str:
     if len(parts) >= 4 and parts[-1].isdigit():
         return ":".join(parts[:-1])
     return key
+
+
+def _main_red_halt_scopes() -> tuple[str, ...]:
+    """Phase scopes holding the configured completion (merge-producing) steps."""
+    from issuesmith.config import get_config as _get_config
+    from issuesmith.projection import phase_for_step
+
+    cfg = _get_config()
+    scopes: list[str] = []
+    for step in cfg.metrics.done_steps:
+        name = phase_for_step(step, cfg)
+        if name is not None and f"phase:{name}" not in scopes:
+            scopes.append(f"phase:{name}")
+    return tuple(scopes)
 
 
 def _resolve_phase_scope(step: str, config: "ObserveConfig") -> str:
@@ -651,6 +694,10 @@ def execute(
         list(issueless.values()), now=datetime.now(timezone.utc).isoformat()
     )
 
+    unraised: set[str] = set()
+    unseen: set[str] = set()
+    ledger_patches: list[ObserveLedgerPatchAction] = []
+
     for action in actions:
         if isinstance(action, HaltAction):
             store.add_block(
@@ -696,7 +743,15 @@ def execute(
                 try:
                     raise_andon(client, andon, sinks=sinks)
                 except Exception:
-                    logger.exception("raise_andon failed for %s", action.andon_id)
+                    logger.exception(
+                        "raise_andon failed for %s on issue #%s; "
+                        "retrying on the next observe run",
+                        action.andon_id,
+                        action.issue,
+                    )
+                    unraised.add(action.andon_id)
+                    if action.failed_uuid:
+                        unseen.add(action.failed_uuid)
                 continue
             for sink in sinks:
                 try:
@@ -726,13 +781,18 @@ def execute(
                     )
 
         elif isinstance(action, IssueCommentAction):
-            if client is not None:
+            if action.once_uuid and action.once_uuid in store.snapshot().observe_guard_commented:
+                logger.debug("comment already posted for %s", action.once_uuid)
+            elif client is not None:
                 try:
                     client.issue_comment(action.issue, action.body)
                 except Exception:
                     logger.exception(
                         "issue_comment failed for #%s", action.issue,
                     )
+                else:
+                    if action.once_uuid:
+                        store.merge_observe_ledger(guard_commented_add=(action.once_uuid,))
 
         elif isinstance(action, ReopenIssueAction):
             if client is not None:
@@ -742,17 +802,21 @@ def execute(
                     logger.exception("reopen_issue failed for #%s", action.issue)
 
         elif isinstance(action, ObserveLedgerPatchAction):
-            store.merge_observe_ledger(
-                watch_since=action.watch_since,
-                seen_add=action.seen_add,
-                seen_remove=action.seen_remove,
-                reopened_add=action.reopened_add,
-                unstarted_set=action.unstarted_set,
-                unstarted_remove=action.unstarted_remove,
-            )
+            ledger_patches.append(action)
 
         elif isinstance(action, WaitAction):
             logger.debug("wait: %s", action.reason)
+
+    for patch in ledger_patches:
+        store.merge_observe_ledger(
+            watch_since=patch.watch_since,
+            seen_add=tuple(u for u in patch.seen_add if u not in unseen),
+            seen_remove=patch.seen_remove,
+            reopened_add=patch.reopened_add,
+            unstarted_set=patch.unstarted_set,
+            unstarted_remove=patch.unstarted_remove,
+        )
+    store.forget_observe_andons(unraised)
 
     if client is not None:
         try:
