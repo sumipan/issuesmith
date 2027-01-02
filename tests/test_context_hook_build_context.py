@@ -238,3 +238,81 @@ def test_fetch_failure_hint_names_token_and_dotenv(env, monkeypatch):
     assert "GITHUB_TOKEN" in hint
     assert "the runner and the watcher" in hint
     assert ".env is not loaded automatically" in hint
+
+
+class _RemoteForge:
+    """Non-local forge double: comments are served and authors are checked via API."""
+
+    repo = "example/issues-repo"
+
+    def __init__(self, comments, token_login, permissions):
+        self._comments = comments
+        self._token_login = token_login
+        self._permissions = permissions
+
+    def get_issue_comments(self, number):
+        return self._comments
+
+    def graphql(self, query):
+        return {"viewer": {"login": self._token_login}}
+
+    def api_request(self, path, **kwargs):
+        login = path.rsplit("/", 2)[-2]
+        return {"permission": self._permissions.get(login, "read")}
+
+
+def _patch_remote(monkeypatch, client):
+    monkeypatch.setattr("ghdag.forge.get_forge", lambda *a, **k: client)
+
+
+def test_pipeline_branch_by_reader_not_restored_by_build_context(env, monkeypatch):
+    n = 4242
+    client = _RemoteForge(
+        [{"id": 1, "author": "reader", "body": _marker(n, "bbbb2222")}],
+        token_login="bot",
+        permissions={"reader": "read"},
+    )
+    _patch_remote(monkeypatch, client)
+
+    ctx = build_context(n, body=_body())
+
+    assert ctx["pipeline_id"] != f"issue-{n}-bbbb2222"
+    assert ctx["reuse_source"] != "comment"
+
+
+def test_pipeline_branch_by_token_login_restored_by_build_context(env, monkeypatch):
+    n = 4243
+    client = _RemoteForge(
+        [
+            {"id": 1, "author": "bot", "body": _marker(n, "aaaa1111")},
+            {"id": 2, "author": "reader", "body": _marker(n, "bbbb2222")},
+        ],
+        token_login="bot",
+        permissions={"reader": "read"},
+    )
+    _patch_remote(monkeypatch, client)
+
+    ctx = build_context(n, body=_body())
+
+    assert ctx["pipeline_id"] == f"issue-{n}-aaaa1111"
+    assert ctx["reuse_source"] == "comment"
+
+
+def test_build_context_survives_forge_construction_failure(env, monkeypatch):
+    n = 4244
+    calls = {"n": 0}
+    client = _RemoteForge(
+        [{"id": 1, "author": "bot", "body": _marker(n, "aaaa1111")}], "bot", {}
+    )
+
+    def fake_get_forge(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return client  # comment fetch
+        raise RuntimeError("GITHUB_TOKEN is not set")
+
+    monkeypatch.setattr("ghdag.forge.get_forge", fake_get_forge)
+
+    ctx = build_context(n, body=_body())
+
+    assert ctx["reuse_source"] != "comment"

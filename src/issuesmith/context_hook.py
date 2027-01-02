@@ -696,19 +696,29 @@ def build_context(
 
     # pipeline_id: 1) restore from pipeline-branch comment 2) reuse a branch 3) new uuid
     comments = _fetch_issue_comments_from_api(issue_number, issue_repo)
-    from ghdag.forge import get_forge
+    restored_pipeline_id = None
+    if comments:
+        from ghdag.forge import get_forge
 
-    trust = trusted_comments(
-        get_forge(repo=issue_repo),
-        issue_number,
-        comments,
-        kind_of=_pipeline_branch_kind,
-    )
-    restored_pipeline_id = (
-        None
-        if trust.trust_blocked
-        else _pipeline_id_from_comments(issue_number, list(trust.comments))
-    )
+        try:
+            trust_client = get_forge(repo=issue_repo)
+        except Exception as exc:
+            logger.warning(
+                "Issue #%s (%s): cannot build a forge client to check comment authors (%s); "
+                "ignoring pipeline-branch comments",
+                issue_number, issue_repo, exc,
+            )
+        else:
+            trust = trusted_comments(
+                trust_client,
+                issue_number,
+                comments,
+                kind_of=_pipeline_branch_kind,
+            )
+            if not trust.trust_blocked:
+                restored_pipeline_id = _pipeline_id_from_comments(
+                    issue_number, list(trust.comments)
+                )
     if restored_pipeline_id:
         pipeline_id = restored_pipeline_id
         previous_commits_str = ""
