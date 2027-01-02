@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ghdag.forge import LocalForge
+from ghdag.forge import GitHubApiError, LocalForge
 
 from issuesmith.config import get_config
 from issuesmith.contract import parse_frontmatter_fields
@@ -41,6 +41,7 @@ class _Forge(LocalForge):
     paginate = True
     sub_issues = True
     flaky_comments = False
+    fail_issue_get_once: int | None = None  # next issue_get(n) raises a 502
 
     def api_request(self, path: str, **kwargs: Any) -> Any:
         if self.rest == "down" or (kwargs.get("paginate") and not self.paginate):
@@ -69,6 +70,12 @@ class _Forge(LocalForge):
             raise RuntimeError("sub-issue API unavailable")
         return super().list_sub_issues(parent_number)
 
+    def issue_get(self, number: int, *args: Any, **kwargs: Any) -> Any:
+        if self.fail_issue_get_once == number:
+            self.fail_issue_get_once = None
+            raise GitHubApiError("Bad Gateway", status_code=502)
+        return super().issue_get(number, *args, **kwargs)
+
     def get_issue_comments(self, number: int) -> Any:
         if self.flaky_comments:
             self.flaky_comments = False  # fail the first listing only
@@ -81,12 +88,12 @@ def _config(tmp_config: Path) -> None:
     """Every test reads the bundled config copy (chain enabled)."""
 
 
-def _make_forge(tmp_path: Path, **flags: Any) -> _Forge:
+def _make_forge(tmp_path: Path, *, filler: bool = True, **flags: Any) -> _Forge:
     forge = _Forge(tmp_path / "forge")
     for name, value in flags.items():
         setattr(forge, name, value)
-    # Resolved dependency refs need three digits; start real issues past 99.
-    while forge.issue_create("filler", "") < 99:
+    # Kept only for existing tests; new tests pass filler=False so numbers start at 1.
+    while filler and forge.issue_create("filler", "") < 99:
         pass
     return forge
 
@@ -375,15 +382,131 @@ def test_unusable_rest_listing_means_no_children_and_no_candidates(tmp_path, sto
     forge = _make_forge(tmp_path, rest=rest)
     milestone = forge.milestone_create("m")
     parent = _parent(forge, split_done=True, milestone=milestone)
-    _child(forge, parent, 1, milestone=milestone, link=False)
+    child = _child(forge, parent, 1, milestone=milestone, link=False)
 
     advance_milestone_chains(store, forge)
     assert store.get_milestone_chain(parent) == {}
 
     store.update_milestone_chain(parent, {"stage": "active"})
     advance_milestone_chains(store, forge)
-    assert store.get_milestone_chain(parent)["stage"] == "halted"
+    assert store.get_milestone_chain(parent)["stage"] == "active"
+    assert _comments(forge, parent) == 0
     assert _total_requests(store) == 0
+
+    forge.rest = "ok"
+    advance_milestone_chains(store, forge)
+    assert store.get_milestone_chain(parent)["stage"] == "children_validated"
+    assert _requests(store, child, _phases()[2]) == 1
+
+
+def test_transient_dependency_error_does_not_halt_chain(forge, store) -> None:
+    _, _, impl = _phases()
+    milestone = forge.milestone_create("m")
+    parent = _parent(forge, split_done=True, milestone=milestone)
+    dep = int(forge.issue_create("dep", ""))
+    child = _child(forge, parent, 1, milestone=milestone, dep=f"#{dep}")
+    forge.issue_close(dep, reason="completed")
+    forge.fail_issue_get_once = dep
+
+    advance_milestone_chains(store, forge)
+    assert store.get_milestone_chain(parent).get("stage") != "halted"
+    assert _comments(forge, parent) == 0
+    assert _requests(store, child, impl) == 0
+
+    advance_milestone_chains(store, forge)
+    assert store.get_milestone_chain(parent)["stage"] == "children_validated"
+    assert _requests(store, child, impl) == 1
+
+
+def test_missing_dependency_still_halts_chain(forge, store) -> None:
+    milestone = forge.milestone_create("m")
+    parent = _parent(forge, split_done=True, milestone=milestone)
+    _child(forge, parent, 1, milestone=milestone, dep="#98765")
+
+    advance_milestone_chains(store, forge)
+
+    assert store.get_milestone_chain(parent)["stage"] == "halted"
+    assert _comments(forge, parent) == 1
+    assert "V4 dependency #98765 not found" in forge.get_issue_comments(parent)[0]["body"]
+
+
+def test_unchecked_dependency_is_not_reported_as_passed(forge) -> None:
+    milestone = forge.milestone_create("m")
+    parent = _parent(forge, split_done=True, milestone=milestone)
+    dep = int(forge.issue_create("dep", ""))
+    child = _child(forge, parent, 1, milestone=milestone, dep=f"#{dep}")
+    forge.fail_issue_get_once = dep
+
+    result = validate_children(
+        forge.issue_get(parent), [forge.issue_get(child)], client=forge
+    )
+
+    assert result.incomplete
+    assert not result.passed
+    assert "could not be checked" in result.results[0].unchecked[0]
+
+
+def test_dependency_on_low_numbered_issue_passes_validation(tmp_path, store) -> None:
+    _, _, impl = _phases()
+    forge = _make_forge(tmp_path, filler=False)
+    milestone = forge.milestone_create("m")
+    parent = _parent(forge, split_done=True, milestone=milestone)
+    a = _child(forge, parent, 1, milestone=milestone)
+    b = _child(forge, parent, 2, milestone=milestone, dep=f"#{a}")
+    assert a < 100
+
+    advance_milestone_chains(store, forge)
+    assert store.get_milestone_chain(parent)["stage"] == "children_validated"
+    assert _requests(store, a, impl) == 1
+    assert _requests(store, b, impl) == 0
+
+    forge.issue_close(a, reason="completed")
+    advance_milestone_chains(store, forge)
+    assert _requests(store, b, impl) == 1
+
+
+def _request_id(store: QueueStore, issue: int, phase: str) -> str:
+    return next(
+        rid for rid, r in store.snapshot().requests.items() if r.issue == issue and r.phase == phase
+    )
+
+
+def test_operator_dequeue_keeps_child_out_until_enqueued_again(forge, store) -> None:
+    _, _, impl = _phases()
+    _, a, _ = _chain_with_children(forge)
+    advance_milestone_chains(store, forge)
+    store.dequeue_by_operator(_request_id(store, a, impl), "not now")
+
+    advance_milestone_chains(store, forge)
+    advance_milestone_chains(store, forge)
+    assert _requests(store, a, impl) == 1
+
+    store.enqueue(issue=a, phase=impl, source="cli", actor_kind="human", priority="normal", requested_by=["tester"])
+    advance_milestone_chains(store, forge)
+    snap = store.snapshot()
+    active = [r for r in snap.active_requests if r.issue == a and r.phase == impl]
+    assert len(active) == 1
+
+
+def test_dropped_rejected_and_skipped_children_are_queued_again(forge, store) -> None:
+    _, _, impl = _phases()
+    _, a, b = _chain_with_children(forge)
+    advance_milestone_chains(store, forge)
+
+    store.drop_stopped_issue(a, "stopped")
+    store.complete(_request_id(store, b, impl), "rejected")
+    advance_milestone_chains(store, forge)
+    assert _requests(store, a, impl) == 2
+    assert _requests(store, b, impl) == 2
+
+    store.complete(_request_id_active(store, b, impl), "skipped")
+    advance_milestone_chains(store, forge)
+    assert _requests(store, b, impl) == 3
+
+
+def _request_id_active(store: QueueStore, issue: int, phase: str) -> str:
+    snap = store.snapshot()
+    return next(r.request_id for r in snap.active_requests if r.issue == issue and r.phase == phase)
 
 
 def test_consolidated_child_counts_as_merged_sibling(forge, store) -> None:

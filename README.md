@@ -142,6 +142,8 @@ With `milestone_chain.enabled: true`, each queue tick moves a milestone Issue fo
 3. Children are queued for the implementation phase when their dependencies are done. With `auto_develop: false`, this step is left to you.
 4. When every child is closed, the parent is closed.
 
+A read failure does not halt the chain: when the child list or a dependency cannot be read, the tick is skipped with a warning and the chain retries on the next tick. Only a dependency that answers "not found" halts it. A child that a person removed with `queue dequeue` stays out of the chain until it is queued again with `queue enqueue`; a child dropped by the tool, rejected or skipped is queued again.
+
 A milestone parent itself is never implemented: `prepare` stops with the rule id `prepare.milestone_parent`.
 
 ### Periodic pass

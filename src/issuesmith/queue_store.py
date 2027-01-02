@@ -36,6 +36,9 @@ PRIORITIES: tuple[str, ...] = ("high", "normal", "low")
 PRIORITY_RANK = {"high": 0, "normal": 1, "low": 2}
 
 RESUME_PAYLOAD_META_KEY = "resume_payload"
+# request_meta mark for a request completed as ``dequeued`` by a person.
+DEQUEUED_BY_KEY = "dequeued_by"
+DEQUEUED_BY_OPERATOR = "operator"
 
 SCHEMA_VERSION = 1
 
@@ -491,6 +494,24 @@ class QueueSnapshot:
     @property
     def active_requests(self) -> list[QueueRequest]:
         return [self.requests[rid] for rid in self.active_order if rid in self.requests]
+
+    def operator_dequeued(self, issue: int, phase: str) -> bool:
+        """True when the latest request for issue+phase was dequeued by a person."""
+        latest_id: str | None = None
+        latest_at: datetime | None = None
+        for rid, req in self.requests.items():
+            if req.issue != issue or req.phase != phase:
+                continue
+            at = _parse_requested_at(req.requested_at)
+            if latest_at is None or at >= latest_at:
+                latest_id, latest_at = rid, at
+        if latest_id is None or latest_id not in self.completed_request_ids:
+            return False
+        meta = self.request_meta.get(latest_id) or {}
+        return (
+            meta.get("outcome") == "dequeued"
+            and meta.get(DEQUEUED_BY_KEY) == DEQUEUED_BY_OPERATOR
+        )
 
 
 def _parse_requested_at(value: str) -> datetime:
@@ -1192,6 +1213,14 @@ class QueueStore:
     def is_force(self, snap: QueueSnapshot, request_id: str) -> bool:
         meta = snap.request_meta.get(request_id) or {}
         return bool(meta.get("force"))
+
+    def dequeue_by_operator(self, request_id: str, reason: str) -> None:
+        """Complete *request_id* as dequeued by a person (the chain keeps it out)."""
+        self.complete(
+            request_id,
+            "dequeued",
+            extra_meta={"reason": reason, DEQUEUED_BY_KEY: DEQUEUED_BY_OPERATOR},
+        )
 
     def complete(self, request_id: str, outcome: str, *, extra_meta: dict[str, Any] | None = None) -> None:
         with self.lock():

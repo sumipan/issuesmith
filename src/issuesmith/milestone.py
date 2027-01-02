@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from ghdag.forge import ForgePort, get_forge
+from ghdag.forge import ForgePort, GitHubApiError, get_forge
 
 from issuesmith.body_editor import (
     filter_section_by_paths,
@@ -151,8 +151,8 @@ _HEADING_SPLIT_RE = re.compile(r"(?m)^(#{1,6}\s+.+)$")
 _TABLE_ROW_RE = re.compile(r"^\|")
 _TABLE_SEPARATOR_RE = re.compile(r"^\|[\s\-:|]+\|$")
 _PLAN_REF_RE = re.compile(r"^\|\s*(\d+)\s*\|")
-# Resolved Issue reference (3+ digits), told apart from a plan ref (sub N row number).
-_RESOLVED_ISSUE_REF_RE = re.compile(r"#(\d{3,})\b")
+# A resolved Issue reference is any `#N`; a plan row reference has no `#`.
+_RESOLVED_ISSUE_REF_RE = re.compile(r"#(\d+)\b")
 _TERMINAL_NEGATIVE_OUTCOMES = frozenset({"rejected", "dequeued", "skipped"})
 
 
@@ -161,12 +161,19 @@ class ChildValidation:
     issue: int
     passed: bool
     failures: list[str]
+    # Checks that could not be completed (as opposed to checks that failed).
+    unchecked: list[str] = field(default_factory=list)
 
 
 @dataclass
 class ValidateChildrenResult:
     passed: bool
     results: list[ChildValidation]
+
+    @property
+    def incomplete(self) -> bool:
+        """True when any child has a check that could not be completed."""
+        return any(item.unchecked for item in self.results)
 
 
 def _classify_child_terminal(client: ForgePort, issue_number: int) -> str:
@@ -525,10 +532,8 @@ def _dependency_refs_unresolved(body: str) -> list[str]:
             continue
         if _RESOLVED_ISSUE_REF_RE.search(line):
             # Even when the first cell is a row number (the dependencies table SUB1
-            # writes), a resolved `#NNNN` on the same row means the dependency is
-            # resolved. On 2026-09-10 `| 1 | #2999 (...) | OPEN |` in #3000 (written by
-            # SUB1) was taken for plan ref #1 and the milestone chain stopped on
-            # validation failed.
+            # writes), a resolved `#N` on the same row means the dependency is
+            # resolved.
             continue
         for match in _PLAN_REF_RE.finditer(line):
             failures.append(f"unresolved plan ref #{match.group(1)} in dependency table")
@@ -536,7 +541,7 @@ def _dependency_refs_unresolved(body: str) -> list[str]:
 
 
 def check_v6_dependency_refs(body: str, resolved_dep: str) -> list[str]:
-    """Pre-creation V6: dependency section declares resolved #NNNN refs."""
+    """Pre-creation V6: dependency section declares resolved #N refs."""
     lang = _lang()
     dep = (resolved_dep or "").strip()
     if not dep or dep == lang.no_deps_word:
@@ -568,6 +573,7 @@ def validate_children(
             continue
         body = str(child.get("body") or "")
         failures: list[str] = []
+        unchecked: list[str] = []
 
         child_repo = _target_repo_from_body(body)
         expected_repo, plan_err = _expected_child_target_repo(parent_body, child)
@@ -588,8 +594,13 @@ def validate_children(
         for dep in deps:
             try:
                 client.issue_get(dep, fields=["number"])
-            except Exception:
-                failures.append(f"V4 dependency #{dep} not found")
+            except GitHubApiError as exc:
+                if exc.status_code == 404:
+                    failures.append(f"V4 dependency #{dep} not found")
+                else:
+                    unchecked.append(f"V4 dependency #{dep} could not be checked: {exc}")
+            except Exception as exc:
+                unchecked.append(f"V4 dependency #{dep} could not be checked: {exc}")
 
         if issue_phases is not None:
             recorded = issue_phases.get(child_num)
@@ -607,10 +618,16 @@ def validate_children(
             )
 
         results.append(
-            ChildValidation(issue=child_num, passed=not failures, failures=failures)
+            ChildValidation(
+                issue=child_num,
+                passed=not failures and not unchecked,
+                failures=failures,
+                unchecked=unchecked,
+            )
         )
 
-    passed = bool(results) and all(item.passed for item in results)
+    incomplete = any(item.unchecked for item in results)
+    passed = bool(results) and not incomplete and all(item.passed for item in results)
     return ValidateChildrenResult(passed=passed, results=results)
 
 
@@ -730,9 +747,12 @@ def _has_request(
     """True when an active or successfully-completed request exists for issue+phase.
 
     Completed requests with outcome in ``rejected`` / ``dequeued`` / ``skipped``
-    do not count as already enqueued (chain may re-enqueue after deps resolve).
+    do not count as already enqueued (chain may re-enqueue after deps resolve),
+    except a dequeue made by a person: it counts until a newer request exists.
     """
     _ = store
+    if snap.operator_dequeued(issue, phase):
+        return True
     positive_completed = {
         rid
         for rid in snap.completed_request_ids
@@ -917,7 +937,16 @@ def advance_milestone_chains(
         if chain.get("stage") == "halted":
             continue
 
-        children = list_chain_children(client, parent_num, parent)
+        chain_children = read_chain_children(client, parent_num, parent)
+        if chain_children.unreadable_reason is not None:
+            logger.warning(
+                "milestone chain: child list of parent #%s is unreadable (%s); "
+                "retrying on the next tick",
+                parent_num,
+                chain_children.unreadable_reason,
+            )
+            continue
+        children = list(chain_children.children)
 
         # C2: validate children and enqueue develop.
         if chain.get("stage") != "children_validated":
@@ -941,6 +970,14 @@ def advance_milestone_chains(
                 )
             else:
                 validation = ValidateChildrenResult(passed=True, results=[])
+            if validation.incomplete:
+                logger.warning(
+                    "milestone chain: validation of parent #%s is incomplete (%s); "
+                    "retrying on the next tick",
+                    parent_num,
+                    "; ".join(t for item in validation.results for t in item.unchecked),
+                )
+                continue
             if not validation.passed:
                 items = [
                     _msg("chain_validation_item", issue=item.issue, failures="; ".join(item.failures))
