@@ -239,6 +239,15 @@ _EN_MESSAGES: dict[str, str] = {
         " WARNING: ghdag redispatch failed (rc={rc}); run"
         " `ghdag trigger {issue} --handler {handler} --redispatch` manually."
     ),
+    "queue.dispatch_failed": (
+        "## issuesmith queue: start failed for request `{request_id}`\n\n"
+        "Nothing was started; the request is completed as failed and the phase label was put back.{note}"
+    ),
+    "queue.resume_failed": (
+        "## issuesmith queue: resume failed for request `{request_id}`\n\n{reason}\n\n"
+        "The request is completed as failed. Fix the cause, then run"
+        " `issuesmith resume {issue} --from <step>` again."
+    ),
     "queue.dispatched": (
         "issuesmith queue dispatched `{label}` for request `{request_id}`.{note}"
     ),

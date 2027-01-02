@@ -140,14 +140,15 @@ def store(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "scope,until", [("team:x", None), ("all", "tomorrow")]
 )
-def test_stored_invalid_block_still_raises(store, scope, until):
+def test_stored_invalid_block_becomes_malformed(store, scope, until):
     import json
 
     raw = json.dumps(
         {"blocks": [{"scope": scope, "kind": "k", "reason": "", "until": until, "set_by": "t"}]}
     ).encode()
     store.state_path.write_bytes(raw)
-    with pytest.raises(QueueValidationError) as ei:
-        store.snapshot()
-    assert ei.value.code == "INVALID_VALUE"
+    blocks = store.snapshot().blocks
+    assert len(blocks) == 1
+    assert blocks[0].kind == "malformed"
+    assert blocks[0].scope == "all"
     assert store.state_path.read_bytes() == raw

@@ -1788,6 +1788,54 @@ def _ensure_comment(
     client.issue_comment(issue_number, f"{body}\n\n{marker}")
 
 
+def _post_or_defer_comment(
+    store: QueueStore,
+    client: ForgePort,
+    request_id: str,
+    issue_number: int,
+    outcome: str,
+    body: str,
+) -> None:
+    try:
+        _ensure_comment(client, issue_number, request_id, outcome, body)
+    except Exception as exc:
+        logger.warning(
+            "queue comment deferred issue=#%s request=%s outcome=%s: %s",
+            issue_number,
+            request_id,
+            outcome,
+            exc,
+        )
+        store.update_meta(
+            request_id,
+            {"pending_comment": {"issue": issue_number, "outcome": outcome, "body": body}},
+        )
+
+
+def _retry_pending_comments(store: QueueStore, client: ForgePort) -> None:
+    for request_id, meta in list(store.snapshot().request_meta.items()):
+        pending = meta.get("pending_comment") if isinstance(meta, dict) else None
+        if not isinstance(pending, dict):
+            continue
+        try:
+            _ensure_comment(
+                client,
+                int(pending["issue"]),
+                request_id,
+                str(pending["outcome"]),
+                str(pending["body"]),
+            )
+        except Exception as exc:
+            logger.warning(
+                "queue pending comment still failing issue=#%s request=%s: %s",
+                pending.get("issue"),
+                request_id,
+                exc,
+            )
+            continue
+        store.update_meta(request_id, {"pending_comment": None})
+
+
 def _apply_pass_through(
     store: QueueStore,
     client: ForgePort,
@@ -2258,8 +2306,25 @@ def _apply_resume_plan_dispatch(
     entry: PlanEntry,
     req: QueueRequest,
     issue: dict[str, Any],
-) -> DispatchStarted:
+) -> DispatchStarted | None:
     from issuesmith.resume import dispatch_queued_from_step_resume
+
+    lang = get_config().language
+
+    def _report_failure(reason: str) -> None:
+        _post_or_defer_comment(
+            store,
+            client,
+            entry.request_id,
+            req.issue,
+            "resume_failed",
+            lang.message(
+                "queue.resume_failed",
+                request_id=entry.request_id,
+                issue=req.issue,
+                reason=reason,
+            ),
+        )
 
     snap = store.snapshot()
     meta = snap.request_meta.get(entry.request_id) or {}
@@ -2271,10 +2336,8 @@ def _apply_resume_plan_dispatch(
             "failed",
             extra_meta={"reason": str(exc)},
         )
-        engine = entry.engine or _resolve_engine(req.phase)
-        return DispatchStarted(
-            issue=req.issue, label="", request_id=entry.request_id, engine=engine
-        )
+        _report_failure(str(exc))
+        return None
 
     candidate_repo, candidate_paths = _issue_target_meta(issue)
     role = _phase_role_map()[req.phase]
@@ -2288,19 +2351,27 @@ def _apply_resume_plan_dispatch(
         target_repo=candidate_repo or None,
     )
     rc = dispatch_queued_from_step_resume(req.issue, payload)
-    if rc == 0:
-        store.complete(
-            entry.request_id,
-            "dispatched",
-            extra_meta={"resume_from": payload.from_step},
-        )
-    else:
+    if rc != 0:
         store.remove_in_flight(req.issue)
         store.complete(
             entry.request_id,
             "failed",
             extra_meta={"reason": f"resume recover failed (rc={rc})"},
         )
+        logger.error(
+            "queue resume failed issue=#%s request=%s from_step=%s rc=%s",
+            req.issue,
+            entry.request_id,
+            payload.from_step,
+            rc,
+        )
+        _report_failure(f"resume from step {payload.from_step} failed (rc={rc})")
+        return None
+    store.complete(
+        entry.request_id,
+        "dispatched",
+        extra_meta={"resume_from": payload.from_step},
+    )
     return DispatchStarted(
         issue=req.issue, label="", request_id=entry.request_id, engine=engine
     )
@@ -2310,7 +2381,7 @@ def _apply_plan_dispatch(
     store: QueueStore,
     client: ForgePort,
     entry: PlanEntry,
-) -> DispatchStarted:
+) -> DispatchStarted | None:
     snap = store.snapshot()
     req = store.effective_request(snap, entry.request_id)
     if req is None:
@@ -2328,35 +2399,60 @@ def _apply_plan_dispatch(
 
     from issuesmith.ops.labels import project_issue
 
+    lang = get_config().language
     label = get_config().phase_labels(req.phase)[0]
-    project_issue(
-        client,
-        req.issue,
-        lambda st: replace(st, phases={**st.phases, req.phase: "ready"}),
-        raise_on_error=True,
-    )
+    previous: list[str | None] = []
+
+    def _to_ready(st: Any) -> Any:
+        previous.append(st.phases.get(req.phase))
+        return replace(st, phases={**st.phases, req.phase: "ready"})
+
+    project_issue(client, req.issue, _to_ready, raise_on_error=True)
     handler = _phase_handler_map().get(req.phase)
     redispatch_note = ""
     if handler and _handler_key_consumed(handler, req.issue):
         rc = _trigger_ghdag_redispatch(
             req.issue, handler, reason=f"queue request {entry.request_id} ({req.source})"
         )
-        redispatch_note = (
-            get_config().language.message("queue.redispatch_ok")
-            if rc == 0
-            else get_config().language.message(
-                "queue.redispatch_failed", rc=rc, issue=req.issue, handler=handler
+        if rc != 0:
+            store.complete(
+                entry.request_id,
+                "failed",
+                extra_meta={"reason": f"ghdag redispatch failed (rc={rc})"},
             )
-        )
-    _ensure_comment(
-        client,
-        req.issue,
-        entry.request_id,
-        "dispatched",
-        get_config().language.message(
-            "queue.dispatched", label=label, request_id=entry.request_id, note=redispatch_note
-        ),
-    )
+            prior = previous[0] if previous else None
+
+            def _restore(st: Any) -> Any:
+                phases = dict(st.phases)
+                if prior is None:
+                    phases.pop(req.phase, None)
+                else:
+                    phases[req.phase] = prior
+                return replace(st, phases=phases)
+
+            project_issue(client, req.issue, _restore)
+            logger.error(
+                "queue start failed issue=#%s request=%s: ghdag redispatch rc=%s",
+                req.issue,
+                entry.request_id,
+                rc,
+            )
+            _post_or_defer_comment(
+                store,
+                client,
+                entry.request_id,
+                req.issue,
+                "dispatch_failed",
+                lang.message(
+                    "queue.dispatch_failed",
+                    request_id=entry.request_id,
+                    note=lang.message(
+                        "queue.redispatch_failed", rc=rc, issue=req.issue, handler=handler
+                    ),
+                ),
+            )
+            return None
+        redispatch_note = lang.message("queue.redispatch_ok")
     store.add_in_flight(
         req.issue,
         engine,
@@ -2366,6 +2462,16 @@ def _apply_plan_dispatch(
         target_repo=candidate_repo or None,
     )
     store.complete(entry.request_id, "dispatched", extra_meta={"label": label})
+    _post_or_defer_comment(
+        store,
+        client,
+        entry.request_id,
+        req.issue,
+        "dispatched",
+        lang.message(
+            "queue.dispatched", label=label, request_id=entry.request_id, note=redispatch_note
+        ),
+    )
     return DispatchStarted(
         issue=req.issue, label=label, request_id=entry.request_id, engine=engine
     )
@@ -2409,6 +2515,7 @@ def apply(
     client: ForgePort,
     queue_plan: QueuePlan,
 ) -> list[DispatchStarted]:
+    _retry_pending_comments(store, client)
     if store.snapshot().revision != queue_plan.revision:
         return []
     from issuesmith.ops.labels import LabelProjectionError
@@ -2418,7 +2525,9 @@ def apply(
         if entry.decision != "dispatch":
             continue
         try:
-            started.append(_apply_plan_dispatch(store, client, entry))
+            result = _apply_plan_dispatch(store, client, entry)
+            if result is not None:
+                started.append(result)
         except LabelProjectionError as exc:
             store.update_meta(
                 entry.request_id,
@@ -2492,6 +2601,7 @@ def dispatch_one(
             _record_plan_wait_reasons(store, brake_plan, now=now)
         return DispatchResult(dispatched=False, reason=brake, pruned=pruned)
 
+    _retry_pending_comments(store, client)
     advance_milestone_chains(store, client, get_config())
 
     snap = store.snapshot()

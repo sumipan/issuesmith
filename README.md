@@ -368,7 +368,7 @@ The queue files are located by `paths.queue`, `paths.queue_state` and `paths.que
 |---|---|
 | `queue enqueue --issue N --phase {design,split,develop} --source S --actor-kind {human,automation} --priority {high,normal,low} --requested-by X [--force]` | Queue an Issue for a configured phase |
 | `queue tick [--seed PATH]` | Triage and dispatch queued requests |
-| `queue status [--json]` | Show queue state including `blocks[]` (scope, kind, reason, until, set_by); `--json` also emits a dispatch `plan` snapshot; each active request line shows its recorded wait reason (`wait=<label>`); open andons that belong to no Issue are listed as `observe andon` lines (`observe_andons` in JSON) |
+| `queue status [--json]` | Show queue state including `blocks[]` (scope, kind, reason, until, set_by); a malformed `blocks` entry in the state file is shown as `kind=malformed`, scope `all`, and stops all dispatch until it is fixed by hand (a mapping entry can also be removed with `queue unblock`); `--json` also emits a dispatch `plan` snapshot; each active request line shows its recorded wait reason (`wait=<label>`); open andons that belong to no Issue are listed as `observe andon` lines (`observe_andons` in JSON) |
 | `queue doctor [--json]` | Report untracked in-flight Issues and stale in_flight entries of finished Issues; if the forge client cannot be built it prints `error[FAILED]` and exits 1 |
 | `queue unblock [--kind K] [--scope S]` | Remove matching entries from `blocks[]` |
 | `queue dequeue --request-id ID [--reason R]` | Remove a request |

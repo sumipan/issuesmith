@@ -361,6 +361,14 @@
           "type": "string",
           "minLength": 1
         },
+        "queue.dispatch_failed": {
+          "type": "string",
+          "minLength": 1
+        },
+        "queue.resume_failed": {
+          "type": "string",
+          "minLength": 1
+        },
         "queue.dispatched": {
           "type": "string",
           "minLength": 1

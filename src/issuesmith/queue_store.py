@@ -273,12 +273,35 @@ def _block_from_dict(data: dict[str, Any]) -> QueueBlock:
     return QueueBlock(scope=scope, kind=kind, reason=reason, until=until, set_by=set_by)
 
 
-def _blocks_effective(raw_blocks: list[Any], *, now: datetime) -> tuple[QueueBlock, ...]:
+MALFORMED_BLOCK_KIND = "malformed"
+
+
+def _malformed_block(where: str, reason: str) -> QueueBlock:
+    return QueueBlock(
+        scope="all",
+        kind=MALFORMED_BLOCK_KIND,
+        reason=f"malformed queue block {where}: {reason}; fix or remove this entry in the queue state file",
+        until=None,
+        set_by="issuesmith",
+    )
+
+
+def _blocks_effective(raw_blocks: Any, *, now: datetime) -> tuple[QueueBlock, ...]:
+    if raw_blocks is None:
+        return ()
+    if not isinstance(raw_blocks, list):
+        return (_malformed_block("blocks", f"expected a list, got {type(raw_blocks).__name__}"),)
     effective: list[QueueBlock] = []
-    for item in raw_blocks:
+    for idx, item in enumerate(raw_blocks):
+        where = f"blocks[{idx}]"
         if not isinstance(item, dict):
+            effective.append(_malformed_block(where, f"expected an object, got {type(item).__name__}"))
             continue
-        block = _block_from_dict(item)
+        try:
+            block = _block_from_dict(item)
+        except QueueValidationError as exc:
+            effective.append(_malformed_block(where, str(exc)))
+            continue
         until_dt = _parse_block_until(block.until)
         if until_dt is not None and until_dt <= now:
             continue
@@ -294,11 +317,13 @@ def _derive_halt_fields(blocks: tuple[QueueBlock, ...]) -> tuple[bool, str, str 
     return True, primary.scope, primary.reason or None, primary.kind or None
 
 
-def _ensure_blocks_in_state(state: dict[str, Any]) -> list[dict[str, Any]]:
+def _ensure_blocks_in_state(state: dict[str, Any]) -> list[Any]:
     raw = state.get("blocks")
+    if raw is None:
+        return []
     if isinstance(raw, list):
-        return [dict(x) for x in raw if isinstance(x, dict)]
-    return []
+        return [dict(x) if isinstance(x, dict) else x for x in raw]
+    return [raw]
 
 
 @dataclass(frozen=True)
@@ -789,7 +814,11 @@ class QueueStore:
     def _save_state_unlocked(self, state: dict[str, Any]) -> None:
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
         to_save = dict(state)
-        to_save["blocks"] = _ensure_blocks_in_state(state)
+        raw_blocks = state.get("blocks")
+        if raw_blocks is not None and not isinstance(raw_blocks, list):
+            to_save["blocks"] = raw_blocks
+        else:
+            to_save["blocks"] = _ensure_blocks_in_state(state)
         payload = json.dumps(to_save, ensure_ascii=False, indent=2) + "\n"
         atomic_write_text(self.state_path, payload)
 
@@ -910,8 +939,7 @@ class QueueStore:
             if rid not in completed and rid not in active_order and rid not in waiting_ids:
                 active_order.append(rid)
         now = datetime.now(timezone.utc)
-        raw_blocks = _ensure_blocks_in_state(state)
-        blocks = _blocks_effective(raw_blocks, now=now)
+        blocks = _blocks_effective(state.get("blocks"), now=now)
         halt, halt_scope, halt_reason, halt_event = _derive_halt_fields(blocks)
         return QueueSnapshot(
             schema_version=int(state.get("schema_version", SCHEMA_VERSION)),
@@ -1274,6 +1302,8 @@ class QueueStore:
             new_dict = block.to_dict()
             replaced = False
             for idx, existing in enumerate(blocks):
+                if not isinstance(existing, dict):
+                    continue
                 if existing.get("scope") == block.scope and existing.get("kind") == block.kind:
                     if existing != new_dict:
                         blocks[idx] = new_dict
@@ -1296,7 +1326,7 @@ class QueueStore:
         with self.lock():
             state = self._load_state_unlocked()
             blocks = _ensure_blocks_in_state(state)
-            kept: list[dict[str, Any]] = []
+            kept: list[Any] = []
             removed = 0
             for item in blocks:
                 if not isinstance(item, dict):

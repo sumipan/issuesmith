@@ -9,9 +9,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- language pack: messages `queue.dispatch_failed` and `queue.resume_failed` (comments posted when a queue start or resume fails).
 - implement, review, merge: an issue can list tests it repairs with the metadata key `repairs_tests`. When the implement step makes no commit, it runs the listed tests with the `.issuesmith/checks.yaml` command and finishes without a change only if every test passes on a clean worktree at `origin/<base>`; review then passes the empty diff and merge closes the issue. Otherwise `implement.no_commit` names the refusal reason. `issuesmith.gates.command.read_junit_outcomes` returns the per-test outcome of a JUnit report.
 - metrics: metrics.done_step accepts a list of step ids; metrics rework and metrics leadtime count a completion under any listed name, and entries other than the first known step may be former step names.
 - cli: `--json` for `deps check`, `config show`, `gate-preflight` and `main-health`; with it their errors, including argument errors, are JSON on stdout. `main-health --json` prints one object (`status`, `sha`, `reason`, `failing`, `checked_at`, `output_tail`, `created_worktree`). `answer_from_comment` (`issuesmith.andon`) and `plan` (`issuesmith.queue`) are listed in the README Public API table.
+
+### Fixed
+
+- queue: a malformed `blocks` entry (not a list, not an object, or an object with a bad `kind`, `scope` or `until`) is no longer dropped or raised from `snapshot()`; it becomes a `kind=malformed`, scope `all` block that stops dispatch and shows in `queue status`, and saves keep the stored value unchanged.
+- queue: a failed ghdag redispatch or a failed resume completes the request as `failed`, frees the slot, puts the phase back, comments on the Issue once, and is no longer reported as dispatched.
+- queue: the in-flight entry and the outcome are recorded before the "dispatched" comment; a comment failure is retried on later ticks (`pending_comment`) and no longer ends the tick.
 
 ### Changed
 
