@@ -1,11 +1,14 @@
 """Ghdag redo helpers: environment, check steps, and result sections."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
+import subprocess
 import sys
 import traceback
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -143,6 +146,38 @@ def _read_previous_payload() -> dict | None:
     if not redo.previous_result.is_file():
         return None
     return read_redo_section(redo.previous_result)
+
+
+def _worktree_state(worktree: str) -> tuple[str, str] | None:
+    """Snapshot of HEAD and worktree content; ``None`` when there is no worktree."""
+    if not worktree:
+        return None
+
+    def _git(*args: str) -> str:
+        proc = subprocess.run(
+            ["git", "-C", worktree, *args],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise OSError(
+                proc.stderr.decode("utf-8", "replace").strip()
+                or f"git {args[0]} exited {proc.returncode}"
+            )
+        return proc.stdout.decode("utf-8", "replace")
+
+    try:
+        head = _git("rev-parse", "HEAD").strip()
+        status = _git("status", "--porcelain=v1", "--untracked-files=all")
+        diff = _git("diff", "HEAD", "--binary")
+    except OSError as exc:
+        logger.warning(
+            "worktree %s: git state could not be read; treating it as changed: %s",
+            worktree,
+            exc,
+        )
+        return ("?", uuid.uuid4().hex)
+    return (head, hashlib.sha256((status + diff).encode("utf-8")).hexdigest())
 
 
 def run_check(
@@ -299,15 +334,18 @@ def run_check(
         raise_andon(get_forge(), full)
         return 1
 
+    auto_fix_rounds = 0
+
     def _run_auto_fix_loop(
         cur_blocking: list[Violation],
         *,
         inp: ContractInput,
-    ) -> tuple[list[Violation], ContractInput]:
-        auto_fix_round = 0
+    ) -> tuple[list[Violation], bool]:
+        nonlocal auto_fix_rounds
+        worktree = context.get("worktree_path", "")
         while cur_blocking:
             has_auto_fixable = any(v.auto_fixable for v in cur_blocking)
-            if has_auto_fixable and auto_fix_round >= MAX_AUTO_FIX_ROUNDS:
+            if has_auto_fixable and auto_fix_rounds >= MAX_AUTO_FIX_ROUNDS:
                 waived = [
                     v
                     for v in cur_blocking
@@ -325,12 +363,21 @@ def run_check(
             elif has_auto_fixable:
                 assert last_result is not None
                 merged = replace(last_result, blocking=cur_blocking)
+                before = _worktree_state(worktree)
                 merged, inp = apply_auto_fixes(merged, gates_map, inp)
+                after = _worktree_state(worktree)
+                auto_fix_rounds += 1
+                if before is not None and before != after:
+                    logger.debug(
+                        "step %s: auto-fix round %d changed the worktree; evaluating again",
+                        step_id,
+                        auto_fix_rounds,
+                    )
+                    return [], True
                 cur_blocking = list(merged.blocking)
-                auto_fix_round += 1
                 continue
             break
-        return cur_blocking, inp
+        return cur_blocking, False
 
     def _evaluate_gate_ids(gate_ids: tuple[str, ...], eval_body: str) -> int | None:
         nonlocal last_result
@@ -361,24 +408,32 @@ def run_check(
             )
         return None
 
-    if req_ids:
-        exit_code = _evaluate_gate_ids(req_ids, body)
-        if exit_code is not None:
-            return exit_code
-        assert last_result is not None
-        blocking = list(last_result.blocking)
-        inp = ContractInput(body=body, labels=labels)
-        blocking, _inp = _run_auto_fix_loop(blocking, inp=inp)
+    def phases():
+        if req_ids:
+            yield req_ids, body
+        if has_accepts:
+            yield step_cfg.accepts, fetch_fresh_issue_body(context)
 
-    if not blocking and has_accepts:
-        body = fetch_fresh_issue_body(context)
-        exit_code = _evaluate_gate_ids(step_cfg.accepts, body)
-        if exit_code is not None:
-            return exit_code
-        assert last_result is not None
-        blocking = list(last_result.blocking)
-        inp = ContractInput(body=body, labels=labels)
-        blocking, _inp = _run_auto_fix_loop(blocking, inp=inp)
+    while True:
+        gates_map.clear()
+        blocking = []
+        restart = False
+        for phase_ids, phase_body in phases():
+            exit_code = _evaluate_gate_ids(phase_ids, phase_body)
+            if exit_code is not None:
+                return exit_code
+            assert last_result is not None
+            blocking, tree_changed = _run_auto_fix_loop(
+                list(last_result.blocking),
+                inp=ContractInput(body=phase_body, labels=labels),
+            )
+            if tree_changed:
+                restart = True
+                break
+            if blocking:
+                break
+        if not restart:
+            break
 
     if not blocking:
         _write_pass(evaluated=True)
