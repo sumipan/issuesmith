@@ -6,7 +6,6 @@ the review engine tier; otherwise the engine tier is ``None``.
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 from collections.abc import Iterable

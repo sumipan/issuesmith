@@ -14,8 +14,8 @@ from issuesmith.ac_contract import (
     normalize_reference_entry,
 )
 from issuesmith.config import get_config
-from issuesmith.contract import acceptance_criteria_section
 from issuesmith.context_hook import parse_issue_metadata
+from issuesmith.contract import acceptance_criteria_section
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.scope_gate import resolve_scope_root
 
