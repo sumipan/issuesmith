@@ -10,11 +10,11 @@ from pathlib import Path
 from string import Template
 
 from issuesmith.andon import redesign_options
-from issuesmith.context_hook import parse_issue_metadata, parse_repairs_tests
-from issuesmith.errors import InvalidValueError
 from issuesmith.config import StepConfig, get_config
+from issuesmith.context_hook import parse_issue_metadata, parse_repairs_tests
 from issuesmith.contract import Andon, StepContext, StepResult
 from issuesmith.engine import pre_llm_violations, run_order, text_without_reply_block
+from issuesmith.errors import InvalidValueError
 from issuesmith.forge import get_forge
 from issuesmith.gates.worktree import count_commits_excluding_wip, undo_wip_commits
 from issuesmith.lines.develop import no_change
