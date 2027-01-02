@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - validation: `Violation`, `GateEntry` and `QueueBlock` now reject invalid values when constructed. `Violation.severity` must be `fail` or `warn`, `GateEntry.input_kind` must be `issue`, `worktree` or `artifact`, and `QueueBlock.scope` / `until` must use the block forms (`all`, `phase:<name>`, `repo:owner/name`; `until` null or an ISO 8601 time with a timezone). `resolve_gate` turns a bad host `GateEntry` into `ConfigError`. Migration: values that could be constructed before (another severity, an unknown input kind, a malformed scope or `until`) now raise `InvalidValueError` / `QueueValidationError`; use `fail`/`warn`, one of the three input kinds, and the block forms.
+- scope gates: a check that had something to verify but could not read the clone or git now reports a `warn` violation instead of passing silently: `scope_coupling.root_unavailable`, `scope_coupling.git_unavailable`, `milestone_subdesign.deletion_check_unavailable`, `scope_breadth.measure_failed`, `scope.measure_failed`, `allow_paths_forbidden.metadata_unreadable`. `measure_scope` raises `ScopeMeasureError` when `git ls-files` fails, `check_scope` returns a failed verdict (`scope not measured`), and the git helpers of `scope_coupling` raise `ScopeCheckUnavailable`. `deletion_references_for_body` logs a warning and returns `{}` when the check cannot run (`deletion_references_checked` raises)
+- ac_contract gate: now runs `removed_trees` (against the worktree `HEAD`) and `references_must_resolve`; malformed values and unreadable YAML sources are violations; `run_checks` fails `removed_trees` when `git ls-tree` fails (for example a missing `base_ref`). Issues that passed before can now fail
+- ac_complete, review ticking, ac_format and dependency references: counting, ticking and reading now cover items below `###` subheadings and `*` bullets. Issues that passed before can now fail
+
 ### Breaking
 
 - dispatch: a step without `check_of` no longer runs the `repair` step inside the task. A blocking violation left after the automatic fixes raises a `decision` andon. `steps.<id>.repair` on a step without `check_of` fails with `ConfigError`. Migration: move the gates to a step with `check_of: <maker>` and add a `redo:` entry to the workflow; remove `repair` from steps without `check_of`.
@@ -28,6 +32,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - gates: the `scope` gate (`issuesmith.gates.scope`) is removed. Migration: use `pr_scope` and `scope_breadth`.
 - api: unused public functions are removed. `issuesmith.scope_gate`: `format_comment`, `record_p0_trip_metric`. `issuesmith.gates.worktree`: `is_external_target`. `issuesmith.pr_scope`: `check_pr_scope_with_derived`. `issuesmith.verbs.children`: `widen_allow_paths`. `issuesmith.worktree`: `fetch_base_with_retry`, `github_client`. Migration: none; nothing in the package calls them.
 - cli: the `convert-to-milestone` command and the module `issuesmith.convert_to_milestone` are removed. `ensure_milestone` is now in `issuesmith.milestone`. Migration: to move an Issue back to the milestone path, add the configured `milestone_label` to it and requeue the design phase with `issuesmith queue enqueue --issue N --phase <design phase>` or `issuesmith resume N --phase <design phase>`.
+
+### Fixed
+
+- tests gate: failures are compared by full test ID including parameters, so a newly failing parameter of a test is no longer counted as pre-existing because another parameter fails on the base branch; the diagnostic rerun compares parameters the same way
+- recovery: `frozen_orders_for_issue` matches the whole Issue number in order files, so the order and worktree of Issue 123 are no longer used for Issue 12
+- task failure comment, record and `task.failed` andon: known secret formats in the stderr tail (private keys, GitHub tokens, `sk-` API keys, AWS access key ids, `x-access-token` URL credentials) are replaced by `[REDACTED:<name>]` before the tail is cut and stored
+- final rejection: when the redo result cannot be read (no result path, missing or non-UTF-8 file, no usable redo section, no step), a `repair_limit` andon with `facts.redo_result` is raised instead of nothing; the hook no longer raises
+- engine: the `review` role no longer passes `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_REPOSITORIES` or `GITHUB_REPOSITORY` into the LLM child process
+- redo check (`run_check`): the gates are evaluated again after an auto-fix changes the worktree (for example a rebase onto the base branch), including the `requires` gates when the change happened in the `accepts` phase, so a pass or a rejection always describes the final tree; auto-fix rounds stay capped by `MAX_AUTO_FIX_ROUNDS` across restarts
+- andon answer: answering one andon keeps the andon label while other andons of the Issue are still open (same kind, other kinds, and external namespaces)
+- labels reconcile: Issues whose comments cannot be read, or whose andon label listing failed, are left unchanged (with a warning) instead of losing their andon label under `--fix`
+- andon auto-answer: a failed resume after an automatic answer is recorded as a `resume_failed` escalation, logged as an error and commented on the Issue; the text output shows the reason
+- develop merge: the step only merges the pull request opened from the issue's own branch; pull requests from other branches are no longer taken by title or body mentions, and `find_pr` matches issue numbers in titles on a digit boundary
+- design fingerprint and design lint: `*` checkboxes are treated like `-`
+- children: creating child Issues stops when the existing child list cannot be read, so no duplicate children are created
+
 ## 0.248.4 - 2027-01-02
 
 ### Fixed

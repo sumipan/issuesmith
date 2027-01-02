@@ -79,7 +79,8 @@ def test_gate_preflight_step_fails_on_violation(env, body_file, capsys):
     payload = json.loads(out)
     assert code == 1
     assert payload["step"] == "prepare"
-    assert {v["severity"] for v in payload["violations"]} == {"fail"}
+    assert "fail" in {v["severity"] for v in payload["violations"]}
+    assert {v["severity"] for v in payload["violations"]} <= {"fail", "warn"}
     assert all(v["gate"] in get_config().steps["prepare"].requires for v in payload["violations"])
     assert payload["skipped"] == ["deps"]
 

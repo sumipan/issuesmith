@@ -286,6 +286,25 @@ def _check_parent_deleted_path_ac_contradiction(body: str) -> list[Violation]:
     )
 
 
+def _no_clone_reason(metadata: dict) -> str:
+    target_repo = (metadata.get("target_repo") or "").strip()
+    return f"no clone for {target_repo!r} under {get_config().paths.external_dir}"
+
+
+def _deletion_check_unavailable(check_name: str, cause: str, design: str) -> Violation:
+    return Violation(
+        rule_id="milestone_subdesign.deletion_check_unavailable",
+        severity="warn",
+        message=f"deletion {check_name} check was not run: {cause}",
+        location=f"## {design}",
+        auto_fixable=False,
+        fix_hint=(
+            "clone the target repo into .claude/external/<repo> as a readable git "
+            "repository and re-run the gate"
+        ),
+    )
+
+
 def _check_deletion_referrer_dependency(
     body: str,
     sub_blocks: list[tuple[int, str]],
@@ -299,15 +318,20 @@ def _check_deletion_referrer_dependency(
         for _, _, change_type, content in change_rows_with_content(block)
     ):
         return []
+    design = get_config().sections["design"]
+    check_name = "referrer dependency"
     try:
         metadata = parse_issue_metadata(body)
-    except Exception:
-        return []
+    except Exception as exc:
+        return [_deletion_check_unavailable(check_name, f"the metadata block cannot be parsed ({exc})", design)]
     root = scope_coupling.resolve_scope_root(metadata, get_config())
     if root is None:
-        return []
+        return [_deletion_check_unavailable(check_name, _no_clone_reason(metadata), design)]
     allow_paths = sorted(_allow_paths_union(body))
-    _, sibling_handled = scope_coupling._deletion_hits(body, allow_paths, root)
+    try:
+        _, sibling_handled = scope_coupling._deletion_hits(body, allow_paths, root)
+    except scope_coupling.ScopeCheckUnavailable as exc:
+        return [_deletion_check_unavailable(check_name, exc.reason, design)]
 
     deletions_by_sub: dict[int, list[str]] = {}
     for sub_num, block in sub_blocks:
@@ -1184,14 +1208,18 @@ class MilestoneSubdesignRules:
             for _, _, change_type in extract_change_table_rows(block)
         ):
             return []
+        design = get_config().sections["design"]
+        check_name = "reference orphan"
         try:
             metadata = parse_issue_metadata(body)
-        except Exception:
-            return []
+        except Exception as exc:
+            return [_deletion_check_unavailable(check_name, f"the metadata block cannot be parsed ({exc})", design)]
         if scope_coupling.resolve_scope_root(metadata, get_config()) is None:
-            return []
-        refs = scope_coupling.deletion_references_for_body(body)
-        design = get_config().sections["design"]
+            return [_deletion_check_unavailable(check_name, _no_clone_reason(metadata), design)]
+        try:
+            refs = scope_coupling.deletion_references_checked(body)
+        except scope_coupling.ScopeCheckUnavailable as exc:
+            return [_deletion_check_unavailable(check_name, exc.reason, design)]
         return [
             Violation(
                 rule_id="milestone_subdesign.deletion_reference_orphan",

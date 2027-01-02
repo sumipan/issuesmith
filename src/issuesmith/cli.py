@@ -707,7 +707,10 @@ def _cmd_andon(argv: list[str]) -> int:
                 f"rule={entry['rule']} action={entry['action']}"
             )
         for entry in answer_plan.escalations:
-            print(f"escalation {entry.get('kind')} issue #{entry.get('issue', '-')}")
+            line = f"escalation {entry.get('kind')} issue #{entry.get('issue', '-')}"
+            if entry.get("summary"):
+                line += f": {entry['summary']}"
+            print(line)
         return 0
 
     if args.subcmd == "answer":

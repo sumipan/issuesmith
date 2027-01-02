@@ -35,6 +35,9 @@ from issuesmith.errors import InvalidValueError, IssuesmithError
 
 _SECTION_END = r"(?=^##(?!#)|\Z)"
 
+# Acceptance checkbox line: group 1 = indent + bullet (- or *) + space, group 2 = mark.
+AC_CHECKBOX_RE = re.compile(r"^(\s*[-*]\s+)\[([ xX])\]", re.MULTILINE)
+
 
 @lru_cache(maxsize=8)
 def _compile_sub_header(prefix: str) -> re.Pattern[str]:
@@ -84,6 +87,8 @@ def replace_plan_dep_refs(cell: str, repl: Callable[[int], str]) -> str:
 CONTRACT_EXTRACTORS: frozenset[str] = frozenset(
     {
         "first_section",
+        "acceptance_criteria_span",
+        "acceptance_criteria_section",
         "parse_table_rows",
         "_parse_table_rows",
         "extract_change_table_rows",
@@ -105,6 +110,29 @@ def first_section(body: str, heading: str) -> str | None:
         re.MULTILINE | re.DOTALL,
     )
     return match.group(1) if match else None
+
+
+def acceptance_criteria_span(body: str) -> tuple[int, int] | None:
+    """Return (start, end) offsets of the acceptance criteria section body, or None.
+
+    The heading line is excluded. Decorated headings (``## 7. Acceptance Criteria (AC)``)
+    match. The section ends at the next H2 heading or the end of the body.
+    """
+    heading = get_config().sections["acceptance_criteria"]
+    match = re.search(
+        rf"^##[^#\n]*{re.escape(heading)}[^\n]*\n(.*?){_SECTION_END}",
+        body,
+        re.MULTILINE | re.DOTALL,
+    )
+    return match.span(1) if match else None
+
+
+def acceptance_criteria_section(body: str) -> str | None:
+    """Return the acceptance criteria section body, or None when it is missing."""
+    span = acceptance_criteria_span(body)
+    if span is None:
+        return None
+    return body[span[0] : span[1]]
 
 
 def _backtick_run_len(line: str, i: int) -> int:
@@ -562,6 +590,9 @@ __all__ = [
     "WAITING",
     "change_paths_for_repo",
     "extract_change_table_rows",
+    "AC_CHECKBOX_RE",
+    "acceptance_criteria_section",
+    "acceptance_criteria_span",
     "first_section",
     "iter_sub_blocks",
     "normalize_path",

@@ -18,10 +18,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from issuesmith.config import IssuesmithConfig, ScopeGateConfig
+from issuesmith.errors import IssuesmithError
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ScopeMeasureError",
     "ScopeMeasure",
     "ScopeVerdict",
     "evaluate",
@@ -30,6 +32,12 @@ __all__ = [
     "parse_allow_paths_from_ctx",
     "resolve_scope_root",
 ]
+
+
+class ScopeMeasureError(IssuesmithError, RuntimeError):
+    """``git ls-files`` failed, so allow_paths could not be measured."""
+
+    code = "FAILED"
 
 
 @dataclass(frozen=True)
@@ -206,7 +214,10 @@ def _count_lines(worktree_root: Path, rel: str) -> int:
 
 
 def measure_scope(worktree_root: Path, allow_paths: list[str]) -> ScopeMeasure:
-    """Count tracked files matching allow_paths under worktree_root."""
+    """Count tracked files matching allow_paths under worktree_root.
+
+    Raises :class:`ScopeMeasureError` when ``git ls-files`` fails.
+    """
     if not allow_paths:
         return ScopeMeasure(files=0, lines=0, by_dir={}, skipped_binary=0, skipped_jsonl=0)
 
@@ -216,7 +227,11 @@ def measure_scope(worktree_root: Path, allow_paths: list[str]) -> ScopeMeasure:
         check=False,
     )
     if proc.returncode != 0:
-        return ScopeMeasure(files=0, lines=0, by_dir={}, skipped_binary=0, skipped_jsonl=0)
+        stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise ScopeMeasureError(
+            f"git ls-files exited {proc.returncode} in {worktree_root}: {stderr}",
+            hint="make sure the measurement root is a git repository",
+        )
 
     tracked = [p for p in proc.stdout.decode("utf-8", errors="replace").split("\0") if p]
     matched = sorted({p for p in tracked if _matches(p, allow_paths)})

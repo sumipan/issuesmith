@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -56,10 +55,6 @@ class CommandStartError(IssuesmithError, RuntimeError):
             message,
             hint=hint or "check PATH and the command argv",
         )
-
-
-def _func_id(test_id: str) -> str:
-    return re.sub(r"\[.*\]$", "", test_id)
 
 
 def run_command(
@@ -405,7 +400,7 @@ def _baseline_junit_failed(
     *,
     head_cases: Sequence[FlakyTestCase] = (),
 ) -> set[str] | BaselineUnavailable:
-    """Return func-level IDs failing on the baseline ref, or unavailable with reason."""
+    """Return full test IDs (including parameters) failing on the baseline ref, or unavailable with reason."""
 
     baseline_ref = _baseline_ref(root, base_branch)
     on_base = [
@@ -422,7 +417,7 @@ def _baseline_junit_failed(
             ids = read_junit_failed_ids(report)
             if ids is None:
                 return BaselineUnavailable(f"report unreadable: {report_path}")
-            return {_func_id(i) for i in ids}
+            return set(ids)
 
         return _run_on_baseline(
             root, base_branch, command, report_path, worker_legacy
@@ -446,7 +441,7 @@ def _baseline_junit_failed(
         ids = read_junit_failed_ids(report)
         if ids is None:
             return BaselineUnavailable(f"report unreadable: {report_path}")
-        return {_func_id(i) for i in ids}
+        return set(ids)
 
     return _run_on_baseline(
         root,
@@ -906,7 +901,7 @@ class CommandTestsGate:
         for test_id in ids:
             if (
                 baseline_set is not None
-                and _func_id(test_id) in baseline_set
+                and test_id in baseline_set
             ):
                 preexisting_ids.append(test_id)
             else:
@@ -1047,11 +1042,11 @@ class CommandTestsGate:
         }
         if rc == 0:
             return sorted(inconclusive)
-        rerun_failed = {_func_id(i) for i in rerun_ids}
+        rerun_failed = set(rerun_ids)
         still_failing = {
             test_id
             for test_id in target_ids
-            if _func_id(test_id) in rerun_failed
+            if test_id in rerun_failed
         } | inconclusive
         return sorted(still_failing)
 

@@ -111,7 +111,7 @@ Returns a `severity="fail"` violation when the Issue body (code excluded) matche
 | rule_id | Condition | severity |
 |---------|------|---------|
 | `ac_complete.ac_section_missing` | The acceptance criteria section (`## <sections.acceptance_criteria>`) does not exist | `warn` |
-| `ac_complete.unchecked_ac` | The section has one or more unchecked checkboxes (`- [ ]`) | `fail` |
+| `ac_complete.unchecked_ac` | The section has one or more unchecked checkboxes (`- [ ]` or `* [ ]`, including items below `###` subheadings) | `fail` |
 
 Returns an empty list when the section exists and has zero unchecked checkboxes.
 
@@ -125,6 +125,7 @@ Runs before LLM when the host registers this gate on P0. Compares Issue YAML
 | rule_id | Condition | severity |
 |---------|-----------|----------|
 | `allow_paths_forbidden.overlap` | A normalized allow path overlaps a forbidden pattern (`fnmatch` either way) | `fail` |
+| `allow_paths_forbidden.metadata_unreadable` | The leading yaml metadata block cannot be parsed, so nothing was checked | `warn` |
 
 ## gate-preflight CLI
 

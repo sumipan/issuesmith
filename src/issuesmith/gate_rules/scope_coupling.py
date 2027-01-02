@@ -18,12 +18,26 @@ from issuesmith.body_editor import get_section
 from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import change_paths_for_repo, extract_change_table_rows
+from issuesmith.errors import IssuesmithError
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.gate_rules.common import parse_allow_paths
 from issuesmith.gitcmd import grep_z_lines, nul_fields
 from issuesmith.scope_gate import resolve_scope_root
 
 logger = logging.getLogger(__name__)
+
+class ScopeCheckUnavailable(IssuesmithError, RuntimeError):
+    """A scope check had something to verify but git could not answer."""
+
+    code = "FAILED"
+
+    def __init__(self, reason: str) -> None:
+        self.reason = reason
+        super().__init__(
+            f"scope check unavailable: {reason}",
+            hint="make sure the target clone is a readable git repository with a commit",
+        )
+
 
 # Python builtins and common verbs that generate too many false-positive grep hits.
 _DEFAULT_IGNORE_SYMBOLS: frozenset[str] = frozenset("""
@@ -128,15 +142,35 @@ def _parent_number_re() -> re.Pattern[str]:
 
 
 def _tracked_path_exists(repo_path: Path, base_branch: str, path: str) -> bool:
-    """Return True when ``path`` is tracked at ``base_branch`` in ``repo_path``."""
+    """Return True when ``path`` is tracked at ``base_branch`` in ``repo_path``.
+
+    Raises :class:`ScopeCheckUnavailable` when no ref can be resolved.
+    """
+    resolved_any = False
     for ref in (f"origin/{base_branch}", base_branch, "HEAD"):
-        proc = subprocess.run(
-            ["git", "-C", str(repo_path), "cat-file", "-e", f"{ref}:{path}"],
-            capture_output=True,
-            check=False,
-        )
+        try:
+            verify = subprocess.run(
+                ["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet",
+                 f"{ref}^{{commit}}"],
+                capture_output=True,
+                check=False,
+            )
+            if verify.returncode != 0:
+                continue
+            resolved_any = True
+            proc = subprocess.run(
+                ["git", "-C", str(repo_path), "cat-file", "-e", f"{ref}:{path}"],
+                capture_output=True,
+                check=False,
+            )
+        except OSError as exc:
+            raise ScopeCheckUnavailable(f"git could not run in {repo_path}: {exc}") from exc
         if proc.returncode == 0:
             return True
+    if not resolved_any:
+        raise ScopeCheckUnavailable(
+            f"no commit found for origin/{base_branch}, {base_branch} or HEAD in {repo_path}"
+        )
     return False
 
 
@@ -311,36 +345,31 @@ def _tracked_files(repo_path: Path) -> list[str]:
             ["git", "-C", str(repo_path), "ls-files", "-z"],
             capture_output=True, text=True, check=False,
         )
-        if proc.returncode != 0:
-            return []
-        return nul_fields(proc.stdout)
-    except Exception:
-        return []
+    except OSError as exc:
+        raise ScopeCheckUnavailable(f"git ls-files could not run in {repo_path}: {exc}") from exc
+    if proc.returncode != 0:
+        first = (proc.stderr or "").strip().splitlines()[:1]
+        raise ScopeCheckUnavailable(
+            f"git ls-files exited {proc.returncode} in {repo_path}"
+            + (f": {first[0]}" if first else "")
+        )
+    return nul_fields(proc.stdout)
 
 
 def _stem_is_unique_in_repo(stem: str, repo_path: Path) -> bool:
     """Return True if exactly one tracked file in repo_path has this stem."""
-    try:
-        return sum(1 for f in _tracked_files(repo_path) if Path(f).stem == stem) == 1
-    except Exception:
-        return False
+    return sum(1 for f in _tracked_files(repo_path) if Path(f).stem == stem) == 1
 
 
 def _dirname_is_unique_in_repo(name: str, repo_path: Path) -> bool:
     """True when exactly one tracked file parent directory has basename ``name``."""
-    try:
-        parents = {str(Path(f).parent) for f in _tracked_files(repo_path)}
-        return sum(1 for parent in parents if Path(parent).name == name) == 1
-    except Exception:
-        return False
+    parents = {str(Path(f).parent) for f in _tracked_files(repo_path)}
+    return sum(1 for parent in parents if Path(parent).name == name) == 1
 
 
 def _filename_is_unique_in_repo(name: str, repo_path: Path) -> bool:
     """Return True if exactly one tracked file in repo_path has this basename."""
-    try:
-        return sum(1 for f in _tracked_files(repo_path) if Path(f).name == name) == 1
-    except Exception:
-        return False
+    return sum(1 for f in _tracked_files(repo_path) if Path(f).name == name) == 1
 
 
 def _deletion_search_key_kinds(
@@ -384,12 +413,19 @@ def _deletion_search_key_kinds(
 
 def _git_grep_lines(root: Path, pattern: str, pathspec: str) -> list[tuple[str, str]]:
     """Return ``(relative_path, line_body)`` from ``git grep -n --fixed-strings``."""
-    cmd = ["git", "-C", str(root), "grep", "-n", "-z", "-I", "--fixed-strings", "--", pattern]
+    cmd = ["git", "-C", str(root), "grep", "-n", "-z", "-I", "--fixed-strings", "-e", pattern]
     if pathspec:
-        cmd.append(pathspec)
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        cmd.extend(["--", pathspec])
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise ScopeCheckUnavailable(f"git grep could not run in {root}: {exc}") from exc
     if proc.returncode not in (0, 1):
-        return []
+        first = (proc.stderr or "").strip().splitlines()[:1]
+        raise ScopeCheckUnavailable(
+            f"git grep exited {proc.returncode} in {root}"
+            + (f": {first[0]}" if first else "")
+        )
     return grep_z_lines(proc.stdout)
 
 
@@ -700,11 +736,11 @@ def _deletion_violations(
     return violations
 
 
-def deletion_references_for_body(body: str) -> dict[str, list[str]]:
-    """Resolve allow_paths / base checkout from ``body`` and run the deletion reference check.
+def deletion_references_checked(body: str) -> dict[str, list[str]]:
+    """Like :func:`deletion_references_for_body` but raises when the check cannot run.
 
-    Used at dispatch time and after a dependency merges.
-    Returns ``{}`` when the body has no allow_paths or the target clone is missing.
+    Raises :class:`ScopeCheckUnavailable` when the root is ``None`` and the body has
+    deleted paths, or when git fails. Returns ``{}`` when there is nothing to check.
     """
     cfg = get_config()
     try:
@@ -716,8 +752,31 @@ def deletion_references_for_body(body: str) -> dict[str, list[str]]:
         return {}
     root = resolve_scope_root(metadata, cfg)
     if root is None:
+        target_repo = (metadata.get("target_repo") or "").strip()
+        if _deleted_paths(body, target_repo):
+            raise ScopeCheckUnavailable(
+                f"no clone for {target_repo!r} under {cfg.paths.external_dir}"
+            )
         return {}
     return uncovered_deletion_references(body, allow_paths, root)
+
+
+def deletion_references_for_body(body: str) -> dict[str, list[str]]:
+    """Resolve allow_paths / base checkout from ``body`` and run the deletion reference check.
+
+    Used at dispatch time and after a dependency merges.
+    Returns ``{}`` when the body has no allow_paths, or when the check cannot run
+    (logged as a warning).
+    """
+    try:
+        return deletion_references_checked(body)
+    except ScopeCheckUnavailable as exc:
+        logger.warning(
+            "scope_coupling: deletion reference check skipped (%s); "
+            "clone the target repo under the external dir and make sure git can read it.",
+            exc.reason,
+        )
+        return {}
 
 
 def format_deletion_references(refs: dict[str, list[str]], lead: str) -> str:
@@ -729,6 +788,30 @@ def format_deletion_references(refs: dict[str, list[str]], lead: str) -> str:
         blocks.append("\n".join(lines))
     blocks.append("Add them to `allow_paths` or `paths_must_not_exist`.")
     return "\n\n".join(blocks)
+
+
+def _has_deletion_work(body: str) -> bool:
+    """True when the body has deletion rows or ``paths_must_not_exist`` entries."""
+    try:
+        metadata = parse_issue_metadata(body)
+    except Exception:
+        metadata = {}
+    target_repo = (metadata.get("target_repo") or "").strip()
+    if _deleted_paths(body, target_repo):
+        return True
+    raw = _contract_or_empty(body).get("paths_must_not_exist") or []
+    return any(str(p).strip() for p in raw)
+
+
+def _unavailable_violation(rule_id: str, message: str, fix_hint: str) -> Violation:
+    return Violation(
+        rule_id=rule_id,
+        severity="warn",
+        message=message,
+        location=None,
+        auto_fixable=False,
+        fix_hint=fix_hint,
+    )
 
 
 class ScopeCouplingRules:
@@ -745,15 +828,46 @@ class ScopeCouplingRules:
 
         root = resolve_scope_root(metadata, cfg)
         if root is None:
-            return []
+            if not _has_deletion_work(body):
+                return []
+            target_repo = (metadata.get("target_repo") or "").strip()
+            return [
+                _unavailable_violation(
+                    "scope_coupling.root_unavailable",
+                    "deletion references were not checked: no clone for "
+                    f"{target_repo!r} under {cfg.paths.external_dir}",
+                    "clone the target repo into .claude/external/<repo> "
+                    "(same layout P0 uses) and re-run the gate",
+                )
+            ]
 
-        hits, sibling = _deletion_hits(body, allow_paths, root)
-        violations = _deletion_violations(
-            hits,
-            sibling,
-            out_of_scope_heading=get_config().language.out_of_scope_heading,
-        )
-        violations.extend(check_paths_must_not_exist_contract(body, root))
+        violations: list[Violation] = []
+        unavailable: list[str] = []
+        try:
+            hits, sibling = _deletion_hits(body, allow_paths, root)
+            violations.extend(
+                _deletion_violations(
+                    hits,
+                    sibling,
+                    out_of_scope_heading=cfg.language.out_of_scope_heading,
+                )
+            )
+        except ScopeCheckUnavailable as exc:
+            unavailable.append(f"deletion references: {exc.reason}")
+        try:
+            violations.extend(check_paths_must_not_exist_contract(body, root))
+        except ScopeCheckUnavailable as exc:
+            unavailable.append(f"paths_must_not_exist: {exc.reason}")
+        if unavailable:
+            violations.append(
+                _unavailable_violation(
+                    "scope_coupling.git_unavailable",
+                    "scope coupling was not fully checked because git could not read "
+                    f"{root}: " + "; ".join(unavailable),
+                    "make sure the target clone is a git repository with a commit "
+                    "and re-run the gate",
+                )
+            )
         return violations
 
 

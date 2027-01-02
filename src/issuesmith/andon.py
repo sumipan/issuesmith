@@ -1127,8 +1127,15 @@ def _with_andon(kind: str) -> Callable[[IssueState], IssueState]:
     return lambda st: replace(st, andon_kinds=st.andon_kinds | {kind})
 
 
-def _without_andon(kind: str) -> Callable[[IssueState], IssueState]:
-    return lambda st: replace(st, andon_kinds=st.andon_kinds - {kind})
+def _open_kinds_after(
+    comments: list[dict], answered_id: str, namespace: str
+) -> frozenset[str]:
+    """Kinds of the unanswered andons of `namespace` on the Issue, leaving out `answered_id`."""
+    return frozenset(
+        e.andon.kind
+        for e in _fold_open_entries(comments)
+        if e.andon.id != answered_id and andon_namespace(e.andon) == namespace
+    )
 
 
 def iter_open_andon_issues(client: Any) -> Iterator[dict]:
@@ -1926,7 +1933,10 @@ def answer(
         incident = _open_incident(fresh, andon_id)
         reply = _answer_comment(andon_id, action, answered_by)
         client.issue_comment(target.issue, reply)
-        project_issue(client, target.issue, _without_andon(target.kind))
+        remaining = _open_kinds_after(fresh, andon_id, _ns())
+        project_issue(
+            client, target.issue, lambda st: replace(st, andon_kinds=remaining)
+        )
 
         path = metrics_path if metrics_path is not None else _default_metrics_path()
         recorded_via = via if via else "unknown"
@@ -2028,6 +2038,7 @@ def answer_if_open(
 
     target: AndonRecord | None = None
     incident = ""
+    comments: list[dict] = []
     if external_namespace is not None:
         target = _find_andon_in_namespace(client, andon_id, external_namespace)
         if target is not None:
@@ -2052,12 +2063,16 @@ def answer_if_open(
     reply = _answer_comment(andon_id, action, "observe")
     client.issue_comment(target.issue, reply)
     if external_namespace is not None:
-        client.issue_update(
-            target.issue,
-            labels_remove=[f"{external_namespace}:andon-{target.kind}"],
-        )
+        if target.kind not in _open_kinds_after(comments, andon_id, external_namespace):
+            client.issue_update(
+                target.issue,
+                labels_remove=[f"{external_namespace}:andon-{target.kind}"],
+            )
     else:
-        project_issue(client, target.issue, _without_andon(target.kind))
+        remaining = _open_kinds_after(comments, andon_id, cfg_ns)
+        project_issue(
+            client, target.issue, lambda st: replace(st, andon_kinds=remaining)
+        )
 
     path = metrics_path if metrics_path is not None else _default_metrics_path()
     answered_extra: dict[str, Any] = {
@@ -2254,7 +2269,9 @@ def plan_auto_answers(
 def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
     """Apply a plan: note first, then answer (so counts advance even if answer fails).
 
-    Entries whose answer was refused are removed from ``plan.answers``.
+    Entries whose answer was refused or whose resume failed are removed from
+    ``plan.answers``; a failed resume is also recorded as a ``resume_failed``
+    escalation, logged and commented on the Issue.
     """
     applied: list[dict[str, Any]] = []
     for entry in list(plan.answers):
@@ -2264,13 +2281,43 @@ def apply_auto_answers(client: Any, plan: AutoAnswerPlan) -> AutoAnswerPlan:
         issue = int(entry["issue"])
         client.issue_comment(issue, _note_comment(andon_id, "auto_answer", rule_name))
         try:
-            answer(
+            reason = answer(
                 client,
                 andon_id,
                 action,
                 answered_by=f"rule:{rule_name}",
                 via="auto_answer",
             )
+            if isinstance(reason, str) and reason:
+                logger.error(
+                    "auto_answer: resume after answer %s (rule %s) failed on issue #%s: %s",
+                    andon_id,
+                    rule_name,
+                    issue,
+                    reason,
+                )
+                plan.escalations.append(
+                    {
+                        "kind": "resume_failed",
+                        "issue": issue,
+                        "andon_id": andon_id,
+                        "rule": rule_name,
+                        "summary": reason,
+                    }
+                )
+                try:
+                    client.issue_comment(
+                        issue,
+                        f"auto_answer `{rule_name}`: andon `{andon_id}` was answered "
+                        f"`{action}`, but the resume failed: {reason}",
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "auto_answer: could not post resume failure comment on issue #%s: %s",
+                        issue,
+                        exc,
+                    )
+                continue
             applied.append(entry)
         except AndonNotFoundError as exc:
             logger.info("auto_answer: andon %s not answered: %s", andon_id, exc)

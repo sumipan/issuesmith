@@ -161,3 +161,10 @@ def test_unresolvable_repository_is_a_worktree_failure(cfg, tmp_path, monkeypatc
     result = _run_prepare(cfg, monkeypatch, tmp_path / "wt", "", **ctx_fields)
     assert result.status == "andon"
     assert result.andon.rule_id == "prepare.worktree_failed"
+
+
+def test_star_checkbox_tick_keeps_fingerprint(cfg):
+    from issuesmith.design_snapshot import fingerprint
+
+    assert fingerprint(_body(cfg, "d", "* [ ] a")) == fingerprint(_body(cfg, "d", "* [x] a"))
+    assert fingerprint(_body(cfg, "d", "- [ ] a")) == fingerprint(_body(cfg, "d", "- [X] a"))

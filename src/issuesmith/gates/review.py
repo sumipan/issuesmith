@@ -6,7 +6,6 @@ the review engine tier; otherwise the engine tier is ``None``.
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -17,6 +16,7 @@ from typing import TYPE_CHECKING, Literal, Mapping
 from ghdag.forge import get_forge
 
 from issuesmith.config import ReviewConfig, TierConfig, get_config
+from issuesmith.contract import AC_CHECKBOX_RE, acceptance_criteria_span
 from issuesmith.gate_registry import Violation
 from issuesmith.gate_rules.ac_complete_rules import get_unchecked_count
 from issuesmith.gates import (
@@ -187,22 +187,14 @@ def _revert_failed_violation(step_id: str, reason: str) -> Violation:
 
 def _check_acceptance_criteria(body: str) -> str:
     """Check AC-section boxes in *body*; leave text outside that section unchanged."""
-    heading = get_config().sections["acceptance_criteria"]
-    match = re.search(
-        rf"^##\s+{re.escape(heading)}\s*\n(.*?)(?=^##|\Z)",
-        body,
-        re.MULTILINE | re.DOTALL,
-    )
-    if not match:
+    span = acceptance_criteria_span(body)
+    if span is None:
         return body
-    section = match.group(1)
-    new_section = re.sub(
-        r"^(\s*-\s+)\[ \]",
-        r"\1[x]",
-        section,
-        flags=re.MULTILINE,
+    start, end = span
+    new_section = AC_CHECKBOX_RE.sub(
+        lambda m: m.group(0) if m.group(2) != " " else f"{m.group(1)}[x]",
+        body[start:end],
     )
-    start, end = match.span(1)
     return body[:start] + new_section + body[end:]
 
 

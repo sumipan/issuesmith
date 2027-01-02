@@ -6,7 +6,7 @@ import yaml
 
 from issuesmith.config import get_config
 from issuesmith.context_hook import parse_issue_metadata, validate_issue_metadata
-from issuesmith.contract import extract_change_table_rows
+from issuesmith.contract import AC_CHECKBOX_RE, extract_change_table_rows
 from issuesmith.gate_registry import GATE_REGISTRY, Violation
 from issuesmith.gate_rules.ac_format_rules import extract_yaml_block, get_ac_section
 from issuesmith.gate_rules.common import strip_code_regions
@@ -188,7 +188,12 @@ def _extract_sub_ac_section(block: str) -> str | None:
 
 
 def _extract_ac_checkbox_items(section: str) -> list[str]:
-    return re.findall(r"^\s*-\s+\[[ xX]\]\s+(.*)$", section, re.MULTILINE)
+    items: list[str] = []
+    for line in section.splitlines():
+        m = AC_CHECKBOX_RE.match(line)
+        if m and line[m.end() :][:1].isspace():
+            items.append(line[m.end() :].strip())
+    return items
 
 
 def _sub_location(sub_num: int) -> str:

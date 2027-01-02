@@ -13,7 +13,7 @@ from ghdag.dag import AuditHooks
 from issuesmith.config import IssuesmithConfig, PhaseConfig, get_config
 from issuesmith.forge import get_forge
 from issuesmith.observe.jsonl import parse_exec_key
-from issuesmith.task_failure import COMMENT_MARKER, format_record
+from issuesmith.task_failure import COMMENT_MARKER, format_record, redact_secrets
 
 if TYPE_CHECKING:
     from ghdag.dag import Task
@@ -42,8 +42,16 @@ def parse_line_key(key: object, namespaces: Collection[str]) -> tuple[str, int] 
     return parsed[1], parsed[2]
 
 
+_REDO_REASON_TEXT = {
+    "no_result_path": "no result path",
+    "result_missing": "result file missing",
+    "no_redo_section": "no usable redo section",
+    "no_step": "no step in the redo section",
+}
+
+
 def _stderr_tail(text: str) -> str:
-    stripped = (text or "").strip()
+    stripped = redact_secrets((text or "").strip())
     if not stripped:
         return ""
     tail = "\n".join(stripped.splitlines()[-_STDERR_TAIL_LINES :])
@@ -494,38 +502,60 @@ class DevelopLineHooks(AuditHooks):
         super().on_task_rejected(uuid, task, retry_depth, is_final, metrics)
         if not is_final:
             return
-        result_path = getattr(task, "result_path", None)
-        if not result_path:
-            return
+        try:
+            self._raise_final_rejection_andon(task)
+        except Exception as exc:  # noqa: BLE001 — runner must not crash on andon errors
+            logger.warning("%s", f"[develop_hooks] on_task_rejected andon failed: {exc}")
+
+    def _raise_final_rejection_andon(self, task: Task) -> None:
         try:
             runner = self._runner_config()
         except Exception as exc:  # noqa: BLE001 — runner must not crash on config errors
             logger.warning("%s", f"[develop_hooks] config load failed: {exc}")
             return
-        path = Path(str(result_path))
-        if not path.is_absolute():
-            path = runner.root / path
+        fields = self._task_fields(task)
+        if fields is None:
+            return
+        cfg, issue_num, task_step = fields
+        from issuesmith.ops.redo_check import read_redo_section
+
+        payload: dict | None = None
+        reason = ""
+        result_path = getattr(task, "result_path", None)
+        if not result_path:
+            reason = "no_result_path"
+        else:
+            path = Path(str(result_path))
+            if not path.is_absolute():
+                path = runner.root / path
+            if not path.is_file():
+                reason = "result_missing"
+            else:
+                try:
+                    payload = read_redo_section(path)
+                except (OSError, ValueError):
+                    payload = None
+                if payload is None:
+                    reason = "no_redo_section"
+                elif not str(payload.get("step") or ""):
+                    reason = "no_step"
+        if reason:
+            self._raise_unreadable_redo_andon(cfg, runner, issue_num, task_step, reason)
+            return
+        assert payload is not None
+        self._raise_readable_redo_andon(runner, issue_num, payload)
+
+    def _raise_readable_redo_andon(self, runner, issue_num: int, payload: dict) -> None:
         from issuesmith.andon import AndonRecord, redesign_options
         from issuesmith.andon import raise_step_andon as raise_andon
-        from issuesmith.forge import get_forge
         from issuesmith.gate_registry import Violation
         from issuesmith.ops.dispatch import (
             build_andon_options,
             make_andon_facts,
             workflow_name,
         )
-        from issuesmith.ops.redo_check import read_redo_section
 
-        payload = read_redo_section(path)
-        if payload is None:
-            return
         step_id = str(payload.get("step") or "")
-        if not step_id:
-            return
-        fields = self._task_fields(task)
-        if fields is None:
-            return
-        _cfg, issue_num, _annot_step = fields
         violations = [
             Violation(
                 rule_id=str(item.get("rule_id") or ""),
@@ -563,10 +593,45 @@ class DevelopLineHooks(AuditHooks):
                 rule_ids={v.rule_id for v in violations} if violations else None,
             ),
         )
-        try:
-            raise_andon(get_forge(), full_andon)
-        except Exception as exc:  # noqa: BLE001 — runner must not crash on andon errors
-            logger.warning("%s", f"[develop_hooks] on_task_rejected andon failed: {exc}")
+        raise_andon(get_forge(), full_andon)
+
+    def _raise_unreadable_redo_andon(
+        self, cfg, runner, issue_num: int, task_step: str, reason: str
+    ) -> None:
+        from issuesmith.andon import AndonRecord, redesign_options
+        from issuesmith.andon import raise_step_andon as raise_andon
+        from issuesmith.ops.dispatch import make_andon_facts, workflow_name
+        from issuesmith.queue_decision import label_names
+
+        data = get_forge().issue_get(issue_num, fields=["labels"])
+        prefix = f"{cfg.label_namespace}:andon-"
+        if any(n.startswith(prefix) for n in label_names(data)):
+            return
+        context = {
+            "issue_number": str(issue_num),
+            "workflow_name": runner.workflow_name(),
+        }
+        workflow = workflow_name(context)
+        reason_text = _REDO_REASON_TEXT.get(reason, reason)
+        record = AndonRecord(
+            id=f"{workflow}:{issue_num}:{task_step}:0",
+            kind="decision",
+            issue=issue_num,
+            step=task_step,
+            summary=(
+                f"requires evaluation failed after redo limit in step {task_step}; "
+                f"the redo result could not be read ({reason_text})"
+            ),
+            options=[*redesign_options(task_step), "reject"],
+            facts=make_andon_facts(
+                step_id=task_step,
+                context=context,
+                trigger="repair_limit",
+                rule_ids=None,
+                extra={"redo_result": reason},
+            ),
+        )
+        raise_andon(get_forge(), record)
 
 
 HOOKS_CLASS = DevelopLineHooks

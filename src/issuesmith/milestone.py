@@ -27,6 +27,7 @@ from issuesmith.context_hook import parse_issue_metadata
 from issuesmith.contract import (
     change_paths_for_repo,
     extract_change_table_rows,
+    first_section,
     parse_frontmatter_fields,
     parse_table_rows,
     replace_plan_dep_refs,
@@ -48,6 +49,7 @@ from issuesmith.queue_decision import label_names
 from issuesmith.queue_store import QueueSnapshot, QueueStore
 
 __all__ = [
+    "ChainChildren",
     "PARENT_SECTION_BLOCK_RE",
     "SplitPlanError",
     "Sub1State",
@@ -59,6 +61,7 @@ __all__ = [
     "link_sub_issue",
     "list_chain_children",
     "list_scope_milestone_parents",
+    "read_chain_children",
     "milestone_consolidate",
     "milestone_number",
     "parent_section_refs",
@@ -546,14 +549,9 @@ def check_v3_cjk_placeholders(
 
 def _dependency_refs_unresolved(body: str) -> list[str]:
     deps_heading = get_config().sections["dependencies"]
-    section_match = re.search(
-        rf"^##\s+{re.escape(deps_heading)}\s*\n(.*?)(?=^##|\Z)",
-        body,
-        re.MULTILINE | re.DOTALL,
-    )
-    if not section_match:
+    section = first_section(body, deps_heading)
+    if section is None:
         return []
-    section = section_match.group(1)
     failures: list[str] = []
     for line in section.splitlines():
         if not _TABLE_ROW_RE.match(line.strip()):
@@ -651,20 +649,44 @@ def validate_children(
     return ValidateChildrenResult(passed=passed, results=results)
 
 
+class _ListingReadError(RuntimeError):
+    """A forge listing could not be read (as opposed to being empty)."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChainChildren:
+    """Children of a chain parent, or the reason they could not be read."""
+
+    children: tuple[dict[str, Any], ...]
+    unreadable_reason: str | None
+
+    @classmethod
+    def read(cls, children: Sequence[dict[str, Any]]) -> ChainChildren:
+        return cls(children=tuple(children), unreadable_reason=None)
+
+    @classmethod
+    def unreadable(
+        cls, reason: str, children: Sequence[dict[str, Any]] = ()
+    ) -> ChainChildren:
+        return cls(children=tuple(children), unreadable_reason=reason)
+
+
 def _list_milestone_children(client: ForgePort, milestone_number: int) -> list[dict[str, Any]]:
+    path = f"issues?state=all&milestone={milestone_number}&per_page=100"
     try:
-        raw = api_request(
-            client,
-            f"issues?state=all&milestone={milestone_number}&per_page=100",
-            paginate=True,
-        )
-    except Exception:
-        try:
-            raw = api_request(client, f"issues?state=all&milestone={milestone_number}&per_page=100")
-        except Exception:
-            return []
-    if not isinstance(raw, list):
+        raw = api_request(client, path, paginate=True)
+    except NotImplementedError:
+        # No milestone listing on this client: nothing to check, not a read failure.
         return []
+    except Exception as first:
+        logger.debug("paginated milestone listing failed, retrying once: %s", first)
+        try:
+            raw = api_request(client, path)
+        except Exception as exc:
+            logger.warning("milestone listing failed after retry: %s", exc)
+            raise _ListingReadError(f"milestone listing failed: {exc}") from exc
+    if not isinstance(raw, list):
+        raise _ListingReadError(f"milestone listing returned {type(raw).__name__}")
     children: list[dict[str, Any]] = []
     for item in raw:
         if not isinstance(item, dict):
@@ -675,6 +697,48 @@ def _list_milestone_children(client: ForgePort, milestone_number: int) -> list[d
     return children
 
 
+def read_chain_children(
+    client: ForgePort,
+    parent_number: int,
+    parent: dict[str, Any],
+) -> ChainChildren:
+    """Read children via ``list_sub_issues``, with milestone API fallback.
+
+    Unlike :func:`list_chain_children`, a listing that could not be read is
+    reported as unreadable instead of being folded into "no children".
+    """
+    children: list[dict[str, Any]] = []
+    primary_failure: str | None = None
+    list_fn = getattr(client, "list_sub_issues", None)
+    if callable(list_fn):
+        try:
+            raw = list_fn(parent_number)
+        except Exception as exc:
+            primary_failure = f"list_sub_issues failed: {exc}"
+        else:
+            if isinstance(raw, list):
+                children = [item for item in raw if isinstance(item, dict)]
+            else:
+                primary_failure = f"list_sub_issues returned {type(raw).__name__}"
+
+    fallback_failure: str | None = None
+    if not children:
+        parent_milestone = milestone_number(parent)
+        if parent_milestone is not None:
+            try:
+                children = _list_milestone_children(client, parent_milestone)
+            except _ListingReadError as exc:
+                fallback_failure = str(exc)
+
+    children = [child for child in children if child.get("number") != parent_number]
+    if children:
+        return ChainChildren.read(children)
+    reasons = [r for r in (primary_failure, fallback_failure) if r]
+    if reasons:
+        return ChainChildren.unreadable("; ".join(reasons))
+    return ChainChildren.read(())
+
+
 def list_chain_children(
     client: ForgePort,
     parent_number: int,
@@ -682,26 +746,17 @@ def list_chain_children(
 ) -> list[dict[str, Any]]:
     """List children via ``list_sub_issues``, with milestone API fallback.
 
-    Primary: ``client.list_sub_issues(parent_number)``.
-    Fallback: when that returns empty and the parent has a milestone number,
-    use ``_list_milestone_children`` (legacy chains without sub-issue links).
+    Returns ``[]`` when the listing cannot be read and logs the reason.
     """
-    children: list[dict[str, Any]] = []
-    list_fn = getattr(client, "list_sub_issues", None)
-    if callable(list_fn):
-        try:
-            raw = list_fn(parent_number)
-        except Exception:
-            raw = []
-        if isinstance(raw, list):
-            children = [item for item in raw if isinstance(item, dict)]
-
-    if not children:
-        parent_milestone = milestone_number(parent)
-        if parent_milestone is not None:
-            children = _list_milestone_children(client, parent_milestone)
-
-    return [child for child in children if child.get("number") != parent_number]
+    result = read_chain_children(client, parent_number, parent)
+    if result.unreadable_reason is not None:
+        logger.warning(
+            "child list of parent %s is unreadable (%s); "
+            "retry when the forge listing API answers",
+            parent_number,
+            result.unreadable_reason,
+        )
+    return list(result.children)
 
 
 def _has_request(

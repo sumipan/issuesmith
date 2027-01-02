@@ -313,6 +313,8 @@ def reconcile(
 
     # Collect open andons per issue
     andon_by_issue: dict[int, list] = {}
+    failed_labels: set[str] = set()
+    unknown: set[int] = set()
     for kind in ANDON_KINDS:
         label = f"{ns}:{ANDON_PREFIX}{kind}"
         try:
@@ -323,6 +325,7 @@ def reconcile(
                 label,
                 exc,
             )
+            failed_labels.add(label)
             continue
         for ai in (andon_issues or []):
             if not isinstance(ai, dict):
@@ -332,8 +335,15 @@ def reconcile(
                 continue
             try:
                 comments = client.get_issue_comments(num)
-            except Exception:
-                comments = []
+            except Exception as exc:
+                logger.warning(
+                    "reconcile: comments of issue #%s could not be read (%s); "
+                    "its labels are left unchanged, run labels reconcile again",
+                    num,
+                    exc,
+                )
+                unknown.add(num)
+                continue
             for comment in comments or []:
                 parsed = from_comment(comment.get("body", ""))
                 if parsed is not None:
@@ -360,6 +370,8 @@ def reconcile(
             continue
 
         current_labels = _label_names(issue.get("labels", []))
+        if num in unknown or failed_labels & set(current_labels):
+            continue
         stored_phases = store.issue_phases(num)
         to_add, to_remove = label_delta(
             current_labels,

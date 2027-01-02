@@ -578,3 +578,59 @@ def test_premise_confirmed_resumes_the_andon_step_with_force(forge, env, monkeyp
     assert _ans(forge, env, andon_id, "premise_confirmed") is None
 
     assert calls == [(issue, "design", True)]
+
+
+# --- the label follows the andons still open ----------------------------------
+
+
+def _raise_ns(forge, env, issue, gen, kind, namespace):
+    andon_id = f"{namespace}:{issue}:{STEP}:{gen}"
+    raise_andon(
+        forge,
+        AndonRecord(
+            id=andon_id, kind=kind, issue=issue, step=STEP, summary="s", namespace=namespace
+        ),
+        metrics_path=env / "metrics.jsonl",
+    )
+    return andon_id
+
+
+def _andon_labels(forge, issue):
+    return {n for n in _labels(forge, issue) if ":andon-" in n}
+
+
+@pytest.mark.parametrize("fn", ["answer", "answer_if_open"])
+def test_answering_one_of_two_same_kind_keeps_the_other_listed(forge, env, ghdag, fn):
+    issue = _issue(forge)
+    first = _raise(forge, env, issue, 1)
+    second = _raise(forge, env, issue, 2)
+    call = answer if fn == "answer" else answer_if_open
+    call(forge, first, "split", metrics_path=env / "metrics.jsonl")
+    assert _andon_labels(forge, issue)
+    assert [r["id"] for r in list_open_records(forge)] == [second]
+    call(forge, second, "split", metrics_path=env / "metrics.jsonl")
+    assert not _andon_labels(forge, issue)
+
+
+@pytest.mark.parametrize("fn", ["answer", "answer_if_open"])
+def test_answering_the_labelled_kind_restores_the_other_kind(forge, env, ghdag, fn):
+    issue = _issue(forge)
+    low = _raise(forge, env, issue, 1, kind="blocked")
+    high = _raise(forge, env, issue, 2, kind="broken")
+    assert _andon_labels(forge, issue) == {f"{get_config().label_namespace}:andon-broken"}
+    call = answer if fn == "answer" else answer_if_open
+    call(forge, high, "split", metrics_path=env / "metrics.jsonl")
+    assert _andon_labels(forge, issue) == {f"{get_config().label_namespace}:andon-blocked"}
+    assert [r["id"] for r in list_open_records(forge)] == [low]
+
+
+def test_external_namespace_label_stays_while_another_of_its_kind_is_open(forge, env):
+    issue = _issue(forge)
+    other = "other"
+    first = _raise_ns(forge, env, issue, 1, "blocked", other)
+    second = _raise_ns(forge, env, issue, 2, "blocked", other)
+    label = f"{other}:andon-blocked"
+    answer_if_open(forge, first, "ack", metrics_path=env / "metrics.jsonl", namespace=other)
+    assert label in _labels(forge, issue)
+    answer_if_open(forge, second, "ack", metrics_path=env / "metrics.jsonl", namespace=other)
+    assert label not in _labels(forge, issue)

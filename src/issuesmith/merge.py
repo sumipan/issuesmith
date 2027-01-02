@@ -7,6 +7,7 @@ or ``jobs/`` paths.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -96,6 +97,10 @@ def list_pulls(
     return data if isinstance(data, list) else []
 
 
+def _title_mentions_issue(title: str, issue_number: int) -> bool:
+    return re.search(rf"(?<!\d)#{issue_number}(?!\d)", title) is not None
+
+
 def find_pr(
     client: ForgePort,
     repo: str,
@@ -104,7 +109,6 @@ def find_pr(
 ) -> PrSearchResult:
     """Progressive PR search: branch -> title -> body Refs #N -> closed."""
     branch = branch.strip()
-    title_markers = (f"#{issue_number}", f"Issue #{issue_number}")
 
     if branch:
         head = _head_param(repo, branch)
@@ -123,7 +127,7 @@ def find_pr(
         title = p.get("title") or ""
         if branch and branch in title:
             return PrSearchResult(p["number"], str(p.get("state") or ""), "title")
-        if any(m in title for m in title_markers):
+        if _title_mentions_issue(title, issue_number):
             return PrSearchResult(p["number"], str(p.get("state") or ""), "title")
 
     for p in open_pulls:
@@ -145,7 +149,7 @@ def find_pr(
             continue
         title = p.get("title") or ""
         body = p.get("body") or ""
-        if any(m in title for m in title_markers) or body_refs_issue(body, issue_number):
+        if _title_mentions_issue(title, issue_number) or body_refs_issue(body, issue_number):
             return PrSearchResult(p["number"], str(p.get("state") or ""), "closed")
 
     return PrSearchResult(None, "", "")

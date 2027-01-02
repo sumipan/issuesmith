@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -669,3 +670,117 @@ def test_previous_findings_reach_the_gates_on_a_redo(
     )
     _run(capsys, issue, worktree)
     assert seen == ["- fix x"]
+
+
+# 9. the tree changes during an auto-fix ------------------------------------
+
+_PY = sys.executable
+
+
+def _declare_checks(work: Path, checks: dict) -> None:
+    """Commit ``.issuesmith/checks.yaml`` and ``tracked.txt`` on main, then rebuild ``feat``."""
+    _git(work, "checkout", "-q", "main")
+    (work / ".issuesmith").mkdir(exist_ok=True)
+    (work / ".issuesmith" / "checks.yaml").write_text(yaml.safe_dump(checks))
+    (work / "tracked.txt").write_text("base\n")
+    _git(work, "add", "-A")
+    _git(work, "commit", "-q", "-m", "declare checks")
+    _git(work, "push", "-q", "origin", "main")
+    _git(work, "fetch", "-q", "origin")
+    _git(work, "checkout", "-q", "-B", "feat", "main")
+
+
+def _push_base_commit(work: Path, tmp_path: Path, name: str) -> None:
+    """Push a new commit adding ``name`` to origin/main so that ``feat`` is behind."""
+    other = tmp_path / "other"
+    _git(tmp_path, "clone", "-q", "-b", "main", str(tmp_path / "origin.git"), str(other))
+    _git(other, "config", "user.email", "t@example.invalid")
+    _git(other, "config", "user.name", "t")
+    (other / name).write_text("x\n")
+    _git(other, "add", name)
+    _git(other, "commit", "-q", "-m", f"base adds {name}")
+    _git(other, "push", "-q", "origin", "main")
+    _git(work, "fetch", "-q", "origin")
+
+
+def _fails_when_broken() -> str:
+    return "import os, sys; sys.exit(1 if os.path.exists('broken.txt') else 0)"
+
+
+def _count_lines(path: Path) -> int:
+    return len(path.read_text().split()) if path.exists() else 0
+
+
+def _behind_setup(make_env, worktree, tmp_path, checks, requires, accepts=()):
+    _declare_checks(worktree, checks)
+    _commit(worktree, "ok.txt")
+    _push_base_commit(worktree, tmp_path, "broken.txt")
+    return make_env(requires, accepts=accepts)
+
+
+def test_rebase_that_breaks_tests_is_rejected(make_env, worktree, capsys, tmp_path):
+    checks = {"test": {"command": [_PY, "-c", _fails_when_broken()]}}
+    issue = _behind_setup(make_env, worktree, tmp_path, checks, ["base_freshness", "tests"])
+
+    _, out = _run(capsys, issue, worktree)
+
+    reply = _reply(out)
+    assert reply.status == "rejected"
+    assert "tests.command_failure" in reply.reason
+    assert "CHK_PASS" not in out
+    assert (worktree / "broken.txt").exists()
+    assert "base adds broken.txt" in subprocess.run(
+        ["git", "log", "--format=%s"], cwd=worktree, capture_output=True, text=True
+    ).stdout
+
+
+def test_rebase_reruns_tests_on_the_rebased_tree(make_env, worktree, capsys, tmp_path):
+    counter = tmp_path / "tests.count"
+    cmd = f"open({str(counter)!r}, 'a').write('x\\n')"
+    checks = {"test": {"command": [_PY, "-c", cmd]}}
+    issue = _behind_setup(make_env, worktree, tmp_path, checks, ["base_freshness", "tests"])
+
+    _, out = _run(capsys, issue, worktree)
+
+    assert _reply(out).code == "CHK_PASS"
+    assert _count_lines(counter) == 2
+    assert (worktree / "broken.txt").exists()
+
+
+def test_fix_in_accepts_phase_restarts_requires(make_env, worktree, capsys, tmp_path):
+    checks = {"test": {"command": [_PY, "-c", _fails_when_broken()]}}
+    issue = _behind_setup(
+        make_env, worktree, tmp_path, checks, ["tests"], accepts=["base_freshness"]
+    )
+
+    _, out = _run(capsys, issue, worktree)
+
+    assert "CHK_PASS" not in out
+    reply = _reply(out)
+    assert reply.status == "rejected"
+    assert "tests.command_failure" in reply.reason
+
+
+def test_auto_fix_rounds_are_capped_across_restarts(make_env, worktree, capsys, tmp_path):
+    from issuesmith.ops.dispatch import MAX_AUTO_FIX_ROUNDS
+
+    counter = tmp_path / "fix.count"
+    fix = (
+        f"open({str(counter)!r}, 'a').write('x\\n'); "
+        "open('tracked.txt', 'a').write('fix\\n')"
+    )
+    checks = {
+        "lint": {
+            "command": [_PY, "-c", "import sys; sys.exit(1)"],
+            "fix_command": [_PY, "-c", fix],
+        }
+    }
+    _declare_checks(worktree, checks)
+    issue = make_env(["lint"])
+
+    _, out = _run(capsys, issue, worktree)
+
+    assert _count_lines(counter) == MAX_AUTO_FIX_ROUNDS
+    reply = _reply(out)
+    assert reply.status == "rejected"
+    assert "lint.command_failure" in reply.reason

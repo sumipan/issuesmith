@@ -218,3 +218,106 @@ def test_existing_child_found_through_milestone_without_link(
     other = int(forge.issue_create(_row_title(1), "stray", milestone=milestone))
 
     assert _entry(forge, parent, 1).existing == other
+
+
+def _boom(*_a: Any, **_k: Any) -> Any:
+    raise RuntimeError("forge down")
+
+
+def _break_primary(forge: LocalForge, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(forge, "list_sub_issues", _boom)
+
+
+def _break_milestone(forge: LocalForge, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(forge, "api_request", _boom)
+
+
+def test_plan_refuses_when_both_listings_raise(
+    forge: LocalForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = _make_parent(forge)
+    plan_children(forge, parent, repo=_repo())  # ensures the milestone
+    _break_primary(forge, monkeypatch)
+    _break_milestone(forge, monkeypatch)
+    before = len(forge.list_all_issues(state="all"))
+
+    with pytest.raises(ChildPlanError) as exc:
+        plan_children(forge, parent, repo=_repo())
+
+    text = "; ".join(exc.value.violations)
+    assert str(parent) in text
+    assert "forge down" in text
+    assert len(forge.list_all_issues(state="all")) == before
+
+
+def test_plan_refuses_when_primary_is_not_a_list_and_milestone_empty(
+    forge: LocalForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = _make_parent(forge)
+    plan_children(forge, parent, repo=_repo())
+    monkeypatch.setattr(forge, "list_sub_issues", lambda *_a, **_k: None)
+
+    with pytest.raises(ChildPlanError) as exc:
+        plan_children(forge, parent, repo=_repo())
+
+    assert "list_sub_issues returned NoneType" in "; ".join(exc.value.violations)
+
+
+def test_create_child_refuses_when_listing_becomes_unreadable(
+    forge: LocalForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = _make_parent(forge)
+    entry = _entry(forge, parent, 1)
+    _break_primary(forge, monkeypatch)
+    _break_milestone(forge, monkeypatch)
+
+    created: list[int] = []
+    real_create = forge.issue_create
+
+    def recording_create(*args: Any, **kwargs: Any) -> Any:
+        created.append(1)
+        return real_create(*args, **kwargs)
+
+    monkeypatch.setattr(forge, "issue_create", recording_create)
+
+    with pytest.raises(ChildPlanError) as exc:
+        create_child(forge, parent, entry)
+
+    assert "cannot read the child list" in "; ".join(exc.value.violations)
+    assert created == []
+
+
+def test_create_child_reuses_child_when_primary_raises_but_milestone_has_it(
+    forge: LocalForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    parent = _make_parent(forge)
+    milestone = plan_children(forge, parent, repo=_repo()).milestone_number
+    other = int(forge.issue_create(_row_title(1), "stray", milestone=milestone))
+    entry = _entry(forge, parent, 1)
+    real = forge.list_sub_issues
+    calls: list[int] = []
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("forge down")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(forge, "list_sub_issues", flaky)
+    count = len(forge.list_all_issues(state="all"))
+
+    assert create_child(forge, parent, entry) == other
+    assert len(forge.list_all_issues(state="all")) == count
+
+
+def test_create_child_creates_when_both_listings_are_empty(
+    forge: LocalForge,
+) -> None:
+    parent = _make_parent(forge)
+    entry = _entry(forge, parent, 1)
+    count = len(forge.list_all_issues(state="all"))
+
+    number = create_child(forge, parent, entry)
+
+    assert len(forge.list_all_issues(state="all")) == count + 1
+    assert forge.issue_get(number)["title"] == _row_title(1)

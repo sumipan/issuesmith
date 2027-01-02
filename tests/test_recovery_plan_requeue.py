@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 import yaml
@@ -483,3 +484,41 @@ def test_handler_records_match_base_and_suffixed_keys_only(env):
         {"idempotency_key": _key(handler, 55), "command": "c"},
     )
     assert [r["command"] for r in recovery._handler_records(handler, 5)] == ["a", "b"]
+
+
+_ORDER_FORMS = {
+    "end_of_line": "issue_number={n}\nworktree_path={wt}\n",
+    "closing_quote": '"issue_number={n}" \\\nworktree_path={wt}\n',
+    "before_space": "issue_number={n} target_worktree_path={wt}\n",
+}
+
+
+@pytest.mark.parametrize("form", sorted(_ORDER_FORMS))
+def test_frozen_orders_do_not_match_an_issue_number_with_the_same_prefix(env, form):
+    jobs = env / "jobs"
+    jobs.mkdir(exist_ok=True)
+    template = _ORDER_FORMS[form]
+    other = jobs / "1-shell-order-a.md"
+    other.write_text(template.format(n=123, wt="/other"))
+    assert recovery.frozen_orders_for_issue(12) == []
+    assert recovery._worktree_path_for_issue(12, []) is None
+    mine = jobs / "2-shell-order-b.md"
+    mine.write_text(template.format(n=12, wt="trees/mine"))
+    assert recovery.frozen_orders_for_issue(12) == [mine]
+    assert recovery.frozen_orders_for_issue(123) == [other]
+    assert recovery._worktree_path_for_issue(12, []) == env / "trees" / "mine"
+    assert recovery._worktree_path_for_issue(123, []) == Path("/other")
+
+
+def test_plan_does_not_recover_from_the_order_of_a_longer_issue_number(env):
+    issue = _issue()
+    step = _step_for(get_config().phases[-1].name)
+    longer = int(f"{issue}3")
+    wt = env / "wt"
+    wt.mkdir()
+    jobs = env / "jobs"
+    jobs.mkdir(exist_ok=True)
+    (jobs / "1-shell-order-a.md").write_text(f"issue_number={longer}\nworktree_path={wt}\n")
+    p = recovery.plan(issue, step, set())
+    assert p.action == "redispatch"
+    assert p.reason == "prerequisites broken: frozen order not found"
