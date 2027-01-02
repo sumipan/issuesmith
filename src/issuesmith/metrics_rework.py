@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -358,12 +358,13 @@ def _step_executions(event_rows: list[dict[str, Any]]) -> dict[str, Execution]:
 def _done_times(
     executions: Iterable[Execution],
     shell_by_uuid: Mapping[str, dict[str, Any]],
-    done_step: str,
+    done_step: str | Collection[str],
     tz: ZoneInfo,
 ) -> list[tuple[int, datetime]]:
+    names = frozenset({done_step}) if isinstance(done_step, str) else frozenset(done_step)
     out: list[tuple[int, datetime]] = []
     for ex in executions:
-        if ex.step != done_step:
+        if ex.step not in names:
             continue
         if not _execution_success(ex.parent_uuid, shell_by_uuid):
             continue
@@ -606,7 +607,7 @@ def compute(
             issues[row_issue].cost_usd += value
             week_cost[cost_week] += value
 
-    done_step = config.metrics.done_step
+    done_step = config.metrics.done_steps
     done_by_week: dict[str, set[int]] = defaultdict(set)
     first_pass_by_week: dict[str, set[int]] = defaultdict(set)
     for issue_num, done_ts in _done_times(all_executions, shell_by_uuid, done_step, tz):

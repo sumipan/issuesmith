@@ -327,6 +327,9 @@ def test_config_schema_rejects_wrong_scalar_types():
     assert validate({**base, "steps": {"x": {"module": None}}}, schema) == []
     assert validate({**base, "metrics": {"done_step": 3}}, schema)
     assert validate({**base, "metrics": {"done_step": None}}, schema) == []
+    assert validate({**base, "metrics": {"done_step": "merge"}}, schema) == []
+    assert validate({**base, "metrics": {"done_step": ["merge", "finish"]}}, schema) == []
+    assert validate({**base, "metrics": {"done_step": []}}, schema)
 
 
 @pytest.mark.parametrize("route", [[["claude"]], [["claude", 4.7]], []])

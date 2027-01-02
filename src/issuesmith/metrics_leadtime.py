@@ -331,7 +331,7 @@ def compute(
     shell_rows_by_uuid = shell_by_uuid(task_rows)
     step_started = step_executions(event_rows)
     all_executions = sorted(step_started.values(), key=lambda ex: (ex.issue, ex.step, ex.ts))
-    done_step = config.metrics.done_step
+    done_step = config.metrics.done_steps
     done_pairs = done_times(all_executions, shell_rows_by_uuid, done_step, tz)
     done_by_issue = _last_done_per_issue(done_pairs)
     queue_by_issue = _queue_requests(queue_path, tz)

@@ -736,6 +736,51 @@ def test_done_step_may_name_a_phase_only_step(tmp_path: Path) -> None:
     assert "ship" not in cfg.steps
 
 
+def test_done_step_list_loads_as_tuple(tmp_path: Path) -> None:
+    cfg = _load(tmp_path, steps={"merge": {"module": "m"}}, metrics={"done_step": [" merge ", "finish"]})
+    assert cfg.metrics.done_step == ("merge", "finish")
+    assert cfg.metrics.done_steps == ("merge", "finish")
+
+
+def test_done_steps_of_string_and_unset(tmp_path: Path) -> None:
+    assert _load(tmp_path, steps={"merge": {"module": "m"}}, metrics={"done_step": "merge"}).metrics.done_steps == ("merge",)
+    assert _load(tmp_path).metrics.done_steps == ()
+
+
+@pytest.mark.parametrize(
+    ("value", "needle"),
+    [
+        ({"a": 1}, "metrics.done_step must be a string"),
+        ([], "metrics.done_step must be a non-empty list"),
+        (["merge", 3], "metrics.done_step[1] must be a string"),
+        (["merge", "  "], "metrics.done_step[1] must not be blank"),
+    ],
+)
+def test_done_step_bad_shapes_are_rejected(tmp_path: Path, value: Any, needle: str) -> None:
+    err = _rejects(
+        tmp_path,
+        needle,
+        code="CONFIG_ERROR",
+        steps={"merge": {"module": "m"}},
+        metrics={"done_step": value},
+    )
+    assert err.hint
+
+
+def test_done_step_list_needs_one_known_step(tmp_path: Path) -> None:
+    cfg = _load(tmp_path, steps={"merge": {"module": "m"}}, metrics={"done_step": ["old-name", "merge"]})
+    assert cfg.metrics.done_step == ("old-name", "merge")
+    err = _rejects(
+        tmp_path,
+        "metrics.done_step lists no known step: mrege, old",
+        code="CONFIG_ERROR",
+        steps={"merge": {"module": "m"}},
+        metrics={"done_step": ["mrege", "old"]},
+    )
+    assert "did you mean: merge" in (err.hint or "")
+    assert "former step names" in (err.hint or "")
+
+
 def test_done_step_unset_loads(tmp_path: Path) -> None:
     assert _load(tmp_path).metrics.done_step is None
 

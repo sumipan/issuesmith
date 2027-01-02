@@ -523,9 +523,18 @@ class ScopeSizeConfig:
 class MetricsConfig:
     """Rework metrics options (``issuesmith.yaml`` ``metrics:`` section, #4431)."""
 
-    done_step: str | None = None
+    done_step: str | tuple[str, ...] | None = None
     repair_templates: tuple[str, ...] = ()
     cause_targets: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def done_steps(self) -> tuple[str, ...]:
+        """Every step name that counts as a completion, in written order."""
+        if self.done_step is None:
+            return ()
+        if isinstance(self.done_step, str):
+            return (self.done_step,)
+        return self.done_step
 
 
 @dataclass(frozen=True)
@@ -1787,6 +1796,24 @@ def _build_scope_size(
     )
 
 
+def _build_done_step_list(raw_list: list[Any]) -> tuple[str, ...]:
+    if not raw_list:
+        raise ConfigError(
+            "metrics.done_step must be a non-empty list of step ids",
+            hint="list at least one step id, e.g. [merge, finish], or use a single string",
+        )
+    names: list[str] = []
+    for i, entry in enumerate(raw_list):
+        name = _as_str(entry, f"metrics.done_step[{i}]", expected="a step id").strip()
+        if not name:
+            raise ConfigError(
+                f"metrics.done_step[{i}] must not be blank",
+                hint="write a step id, or remove the entry",
+            )
+        names.append(name)
+    return tuple(names)
+
+
 def _build_metrics(raw: Mapping[str, Any] | None) -> MetricsConfig:
     defaults = MetricsConfig()
     if raw:
@@ -1795,11 +1822,13 @@ def _build_metrics(raw: Mapping[str, Any] | None) -> MetricsConfig:
         return defaults
     if "done_step" in raw:
         done_raw = raw.get("done_step")
-        done_step = (
-            None
-            if done_raw is None
-            else (_as_str(done_raw, "metrics.done_step", expected="a step id").strip() or None)
-        )
+        done_step: str | tuple[str, ...] | None
+        if done_raw is None:
+            done_step = None
+        elif isinstance(done_raw, list):
+            done_step = _build_done_step_list(done_raw)
+        else:
+            done_step = _as_str(done_raw, "metrics.done_step", expected="a step id").strip() or None
     else:
         done_step = defaults.done_step
     if "repair_templates" in raw:
@@ -2289,6 +2318,15 @@ def _validate_done_step(cfg: IssuesmithConfig) -> None:
     known = set(cfg.steps)
     for phase in cfg.phases:
         known.update(phase.steps or (phase.entry_step,))
+    if isinstance(name, tuple):
+        if any(n in known for n in name):
+            return
+        close = difflib.get_close_matches(name[0], sorted(known), n=1, cutoff=0.6)
+        base = f"did you mean: {close[0]}" if close else f"known steps: {', '.join(sorted(known))}"
+        raise ConfigError(
+            f"metrics.done_step lists no known step: {', '.join(name)}",
+            hint=f"{base}; the other entries may be former step names, but at least one must be a current step",
+        )
     if name in known:
         return
     close = difflib.get_close_matches(name, sorted(known), n=1, cutoff=0.6)
