@@ -502,13 +502,89 @@ def test_rejection_that_is_not_final_raises_nothing(env):
     assert env.labels(issue) == {"issuesmith:beta-running"}
 
 
-def test_final_rejection_without_a_redo_section_raises_nothing(env):
+def _assert_unreadable_andon(env: Env, issue: int, code: str, step: str = "b1") -> None:
+    from issuesmith.andon import redesign_options
+
+    (andon,) = _andons(env, issue)
+    assert andon.kind == "decision" and andon.step == step
+    assert andon.options == [*redesign_options(step), "reject"] == ["redesign", "reject"]
+    assert andon.facts["trigger"] == "repair_limit"
+    assert andon.facts["redo_result"] == code
+    assert "the redo result could not be read" in andon.summary
+    assert andon.summary.startswith(f"requires evaluation failed after redo limit in step {step}")
+
+
+def test_final_rejection_without_result_path_raises_andon(env):
+    issue = env.issue("issuesmith:beta-running")
+
+    _reject(env, issue, None, is_final=True)
+
+    _assert_unreadable_andon(env, issue, "no_result_path")
+
+
+def test_final_rejection_with_missing_result_file_raises_andon(env):
+    issue = env.issue("issuesmith:beta-running")
+
+    _reject(env, issue, env.root / "missing.md", is_final=True)
+
+    _assert_unreadable_andon(env, issue, "result_missing")
+
+
+def test_final_rejection_without_a_redo_section_raises_andon(env):
     issue = env.issue("issuesmith:beta-running")
     plain = env.root / "plain.md"
     plain.write_text("no redo here\n")
 
     _reject(env, issue, plain, is_final=True)
+
+    _assert_unreadable_andon(env, issue, "no_redo_section")
+
+
+def test_final_rejection_with_broken_json_raises_andon(env):
+    issue = env.issue("issuesmith:beta-running")
+    broken = env.root / "broken.md"
+    broken.write_text("reply\n```issuesmith-redo\n{not json\n```\n")
+
+    _reject(env, issue, broken, is_final=True)
+
+    _assert_unreadable_andon(env, issue, "no_redo_section")
+
+
+def test_final_rejection_with_section_without_step_raises_andon(env):
+    issue = env.issue("issuesmith:beta-running")
+    result = _redo_result(env, {"violations": []})
+
+    _reject(env, issue, result, is_final=True)
+
+    _assert_unreadable_andon(env, issue, "no_step")
+
+
+def test_final_rejection_with_non_utf8_result_does_not_raise(env):
+    issue = env.issue("issuesmith:beta-running")
+    bad = env.root / "bad.md"
+    bad.write_bytes(b"\xff\xfe\x80 not utf-8\n")
+
+    _reject(env, issue, bad, is_final=True)
+
+    _assert_unreadable_andon(env, issue, "no_redo_section")
+
+
+def test_unreadable_final_rejection_on_an_issue_with_an_andon_label_adds_nothing(env):
+    issue = env.issue("issuesmith:beta-running", "issuesmith:andon-decision")
+
     _reject(env, issue, None, is_final=True)
+
+    assert _andons(env, issue) == []
+
+
+def test_final_rejection_of_a_task_not_from_a_configured_line_posts_nothing(env):
+    issue = env.issue("issuesmith:beta-running")
+    task = Task(
+        uuid="u1", command="true", idempotency_key=f"other:beta:{issue}",
+        annotations={"step_name": "b1"}, result_path=None,
+    )
+
+    DevelopLineHooks().on_task_rejected("u1", task, 2, True, _metrics())
 
     assert env.comments(issue) == []
 
@@ -704,3 +780,44 @@ def test_rejected_hook_warns_when_runner_config_is_broken(env, caplog):
         _run_hook(env, "rejected", task)
 
     assert "[develop_hooks] config load failed" in caplog.text
+
+
+# --- secrets in stderr -------------------------------------------------------
+
+_TOKEN = "ghp_" + "Ab3dE6gH9jK2mN5pQ8sT1vW4yZ7aC0eF3hJ6"
+
+
+def test_failure_redacts_token_in_comment_record_and_andon(env):
+    from issuesmith.andon import classify_cause
+
+    issue = env.issue("issuesmith:alpha-running")
+
+    _fail(env, issue, "a1", stderr=f"token {_TOKEN}\nerror[CONFIG_ERROR]: bad",
+          failure_class=FailureClass.PROCESS_ERROR)
+
+    comments = env.comments(issue)
+    failure = next(c for c in comments if COMMENT_MARKER in c)
+    assert _TOKEN not in failure
+    assert "[REDACTED:github_token]" in failure
+    (record,) = parse_records(failure)
+    assert "[REDACTED:github_token]" in record["stderr_tail"]
+    (andon,) = _andons(env, issue)
+    assert _TOKEN not in andon.facts["stderr_tail"]
+    assert "[REDACTED:github_token]" in andon.facts["stderr_tail"]
+    assert classify_cause(andon) == "line_defect"
+
+
+def test_token_across_the_cut_point_leaks_no_fragment(env):
+    issue = env.issue("issuesmith:alpha-running")
+    filler = "x" * 48
+    lines = [filler] * 9 + [f"{filler[:10]} {_TOKEN} end"] + [filler] * 30
+    stderr = "\n".join(lines)
+
+    _fail(env, issue, "a1", stderr=stderr, failure_class=FailureClass.PROCESS_ERROR)
+
+    texts = env.comments(issue)
+    (andon,) = _andons(env, issue)
+    texts.append(andon.facts["stderr_tail"])
+    for text in texts:
+        for k in range(len(_TOKEN) - 7):
+            assert _TOKEN[k : k + 8] not in text

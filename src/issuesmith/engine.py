@@ -91,6 +91,9 @@ def _configured_engine_roles() -> frozenset[str] | None:
     )
 
 
+# ``design`` keeps the tokens because its order reads and edits the Issue.
+_ROLES_WITHOUT_GITHUB_ENV = frozenset({"implementation", "review"})
+
 _LLM_GITHUB_ENV_DENY = (
     "GITHUB_TOKEN",
     "GH_TOKEN",
@@ -249,7 +252,9 @@ def _engine_child_env(role: str, bin_dirs: tuple[Path, ...]) -> Iterator[None]:
     for key in (_PATH_ENV, "VIRTUAL_ENV"):
         values[key] = target.get(key)
     github_ctx = (
-        _without_env(_LLM_GITHUB_ENV_DENY) if role == "implementation" else nullcontext()
+        _without_env(_LLM_GITHUB_ENV_DENY)
+        if role in _ROLES_WITHOUT_GITHUB_ENV
+        else nullcontext()
     )
     with env_vars.scoped(values), github_ctx:
         yield

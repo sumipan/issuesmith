@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - tests gate: failures are compared by full test ID including parameters, so a newly failing parameter of a test is no longer counted as pre-existing because another parameter fails on the base branch; the diagnostic rerun compares parameters the same way
 - recovery: `frozen_orders_for_issue` matches the whole Issue number in order files, so the order and worktree of Issue 123 are no longer used for Issue 12
+- task failure comment, record and `task.failed` andon: known secret formats in the stderr tail (private keys, GitHub tokens, `sk-` API keys, AWS access key ids, `x-access-token` URL credentials) are replaced by `[REDACTED:<name>]` before the tail is cut and stored
+- final rejection: when the redo result cannot be read (no result path, missing or non-UTF-8 file, no usable redo section, no step), a `repair_limit` andon with `facts.redo_result` is raised instead of nothing; the hook no longer raises
+- engine: the `review` role no longer passes `GITHUB_TOKEN`, `GH_TOKEN`, `GITHUB_REPOSITORIES` or `GITHUB_REPOSITORY` into the LLM child process
 - redo check (`run_check`): the gates are evaluated again after an auto-fix changes the worktree (for example a rebase onto the base branch), including the `requires` gates when the change happened in the `accepts` phase, so a pass or a rejection always describes the final tree; auto-fix rounds stay capped by `MAX_AUTO_FIX_ROUNDS` across restarts
 - andon answer: answering one andon keeps the andon label while other andons of the Issue are still open (same kind, other kinds, and external namespaces)
 - labels reconcile: Issues whose comments cannot be read, or whose andon label listing failed, are left unchanged (with a warning) instead of losing their andon label under `--fix`
