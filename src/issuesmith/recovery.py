@@ -124,14 +124,14 @@ def frozen_orders_for_issue(issue: int) -> list[Path]:
     jobs_dir = _jobs_dir()
     if not jobs_dir.is_dir():
         return []
-    marker = f"issue_number={issue}"
+    pattern = re.compile(rf"issue_number={issue}(?!\d)")
     found: list[Path] = []
     for path in sorted(jobs_dir.glob("*-shell-order-*.md")):
         try:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if marker in text:
+        if pattern.search(text):
             found.append(path)
     return found
 

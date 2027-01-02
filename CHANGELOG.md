@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- tests gate: failures are compared by full test ID including parameters, so a newly failing parameter of a test is no longer counted as pre-existing because another parameter fails on the base branch; the diagnostic rerun compares parameters the same way
+- recovery: `frozen_orders_for_issue` matches the whole Issue number in order files, so the order and worktree of Issue 123 are no longer used for Issue 12
 - redo check (`run_check`): the gates are evaluated again after an auto-fix changes the worktree (for example a rebase onto the base branch), including the `requires` gates when the change happened in the `accepts` phase, so a pass or a rejection always describes the final tree; auto-fix rounds stay capped by `MAX_AUTO_FIX_ROUNDS` across restarts
 - andon answer: answering one andon keeps the andon label while other andons of the Issue are still open (same kind, other kinds, and external namespaces)
 - labels reconcile: Issues whose comments cannot be read, or whose andon label listing failed, are left unchanged (with a warning) instead of losing their andon label under `--fix`

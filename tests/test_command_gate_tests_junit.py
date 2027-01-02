@@ -215,21 +215,65 @@ def test_failure_also_failing_on_base_is_preexisting(tmp_path: Path) -> None:
     assert recorded.base_commit == _origin_main(work)
 
 
-def test_preexisting_failure_matches_on_function_not_parameters(tmp_path: Path) -> None:
+def test_new_failure_of_another_parameter_is_not_preexisting(
+    tmp_path: Path, tmp_config: Path
+) -> None:
     base = _data([
         _case(OTHER_FILE, "test_x[1]", fail=False),
         _case(OTHER_FILE, "test_x[2]", fail=True),
     ])
     branch = _data([
         _case(OTHER_FILE, "test_x[1]", fail=True),
-        _case(OTHER_FILE, "test_x[2]", fail=False),
+        _case(OTHER_FILE, "test_x[2]", fail=True),
+    ])
+    work = _make_repo(tmp_path, base, branch)
+    gate = _gate(work)
+
+    violations = gate.check("", [])
+
+    assert [(v.rule_id, v.location) for v in violations] == [
+        ("tests.junit_failure", "tests.test_other::test_x[1]")
+    ]
+    assert [f.test_id for f in gate.preexisting_failures] == ["tests.test_other::test_x[2]"]
+
+
+def test_same_parameter_failing_on_base_and_branch_is_preexisting(tmp_path: Path) -> None:
+    base = _data([
+        _case(OTHER_FILE, "test_x[1]", fail=False),
+        _case(OTHER_FILE, "test_x[2]", fail=True),
+    ])
+    branch = _data([
+        _case(OTHER_FILE, "test_x[1]", fail=False),
+        _case(OTHER_FILE, "test_x[2]", fail=True),
     ])
     work = _make_repo(tmp_path, base, branch)
     gate = _gate(work)
 
     assert gate.check("", []) == []
 
-    assert [f.test_id for f in gate.preexisting_failures] == ["tests.test_other::test_x[1]"]
+    assert [f.test_id for f in gate.preexisting_failures] == ["tests.test_other::test_x[2]"]
+
+
+def test_rerun_compares_parameters_of_one_test_separately(
+    tmp_path: Path, tmp_config: Path
+) -> None:
+    fail1 = _case(OTHER_FILE, "test_x[1]", fail=True)
+    fail2 = _case(OTHER_FILE, "test_x[2]", fail=True)
+    pass1 = _case(OTHER_FILE, "test_x[1]", fail=False)
+    pass2 = _case(OTHER_FILE, "test_x[2]", fail=False)
+    work = _make_repo(
+        tmp_path,
+        _data([pass1, pass2]),
+        _data([fail1, fail2], rerun={"cases": [fail1, pass2], "rc": 1}),
+    )
+    gate = _gate(work)
+
+    violations = gate.check("", [])
+
+    assert sorted((v.rule_id, v.location) for v in violations) == [
+        ("tests.flaky", "tests.test_other::test_x[2]"),
+        ("tests.junit_failure", "tests.test_other::test_x[1]"),
+    ]
 
 
 def test_out_of_scope_failure_passing_on_rerun_is_flaky(tmp_path: Path) -> None:
