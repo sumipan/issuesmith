@@ -640,11 +640,15 @@ def _list_milestone_children(client: ForgePort, milestone_number: int) -> list[d
     path = f"issues?state=all&milestone={milestone_number}&per_page=100"
     try:
         raw = api_request(client, path, paginate=True)
+    except NotImplementedError:
+        # No milestone listing on this client: nothing to check, not a read failure.
+        return []
     except Exception as first:
-        logger.warning("paginated milestone listing failed, retrying once: %s", first)
+        logger.debug("paginated milestone listing failed, retrying once: %s", first)
         try:
             raw = api_request(client, path)
         except Exception as exc:
+            logger.warning("milestone listing failed after retry: %s", exc)
             raise _ListingReadError(f"milestone listing failed: {exc}") from exc
     if not isinstance(raw, list):
         raise _ListingReadError(f"milestone listing returned {type(raw).__name__}")
