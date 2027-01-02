@@ -1298,12 +1298,12 @@ def _detect_systemic_failure(
         template = tags.get("template") or ""
 
         task_uuid = tags.get("parent_uuid") or record.uuid
-        row = exec_rows.get(task_uuid)
+        exec_row = exec_rows.get(task_uuid)
         step = ""
         issue_num: int | None = None
-        if row is not None:
-            step = _row_step(row)
-            issue_num = _issue_from_key(str(row.get("idempotency_key", "")))
+        if exec_row is not None:
+            step = _row_step(exec_row)
+            issue_num = _issue_from_key(str(exec_row.get("idempotency_key", "")))
         if issue_num is None:
             issue_num = issue_from_exec_key(record.correlation_id)
         if not step:
