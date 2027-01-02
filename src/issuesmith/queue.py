@@ -3190,7 +3190,7 @@ def dequeue_payload(*, request_id: str, reason: str = "") -> dict[str, Any]:
     issue_num = req.issue if req is not None else None
     if req is not None:
         _record_wait_reason_ended(store, request_id, req.issue, now=_now_local())
-    store.complete(request_id, "dequeued", extra_meta={"reason": reason})
+    store.dequeue_by_operator(request_id, reason)
 
     if req is not None:
         try:

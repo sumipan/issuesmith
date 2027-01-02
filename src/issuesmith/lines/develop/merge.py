@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import enum
 import re
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
+
+import yaml
 
 from issuesmith import env as env_vars
 from issuesmith.config import StepConfig, get_config
@@ -44,6 +48,7 @@ _STATE_WAIT_SECONDS = 3.0
 _CHECK_WAIT_SECONDS = 15.0
 _CHECK_WAIT_ATTEMPTS = 28
 _CHECK_GRACE_ATTEMPTS = 3
+_CHECK_HISTORY_LIMIT = 5
 _PASSING_CHECK_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 _ACTIONS_RUN_ID_RE = re.compile(r"/actions/runs/(\d+)")
 _BASE_CHANGED_MAX = 3
@@ -334,13 +339,87 @@ def _pr_checks_failed_andon(
     )
 
 
+class _CheckEvidenceSource(enum.Enum):
+    RECENT_PULL_REQUEST = "recent_pull_request"
+    WORKFLOW_FILE = "workflow_file"
+
+
+@dataclass(frozen=True)
+class _CheckEvidence:
+    source: _CheckEvidenceSource
+    detail: str
+
+    def describe(self) -> str:
+        if self.source is _CheckEvidenceSource.RECENT_PULL_REQUEST:
+            return f"recent pull request {self.detail} had checks"
+        return f"{self.detail} runs on pull_request"
+
+
+def _triggers_on_pull_request(trigger) -> bool:
+    names = {"pull_request", "pull_request_target"}
+    if isinstance(trigger, str):
+        return trigger in names
+    if isinstance(trigger, list):
+        return any(isinstance(item, str) and item in names for item in trigger)
+    if isinstance(trigger, dict):
+        return any(isinstance(key, str) and key in names for key in trigger)
+    return False
+
+
+def _workflow_check_evidence(worktree: Path) -> _CheckEvidence | None:
+    directory = worktree / ".github" / "workflows"
+    if not directory.is_dir():
+        return None
+    files = sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+    for path in files:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            continue
+        trigger = data.get("on", data.get(True))
+        if _triggers_on_pull_request(trigger):
+            return _CheckEvidence(_CheckEvidenceSource.WORKFLOW_FILE, path.relative_to(worktree).as_posix())
+    return None
+
+
+def _find_check_evidence(client, repo: str, worktree: Path) -> _CheckEvidence | None:
+    pulls = client.pr_list(state="closed", repo=repo or None, limit=_CHECK_HISTORY_LIMIT)
+    for row in pulls or []:
+        number = row.get("number") if isinstance(row, dict) else None
+        if not isinstance(number, int) or isinstance(number, bool):
+            continue
+        if client.pr_checks(number, repo=repo or None):
+            return _CheckEvidence(_CheckEvidenceSource.RECENT_PULL_REQUEST, f"#{number}")
+    return _workflow_check_evidence(worktree)
+
+
+def _no_check_registered_andon(pr: int, waited_seconds: int, evidence: _CheckEvidence | None) -> StepResult:
+    expected = f" ({evidence.describe()})" if evidence is not None else ""
+    return StepResult(
+        status="andon",
+        andon=Andon(
+            kind="blocked",
+            rule_id="merge.pr_checks_timeout",
+            summary=(
+                f"PR #{pr}: no check was registered after {waited_seconds}s although checks are expected"
+                f"{expected}. If the workflows skip this pull request (for example with path filters), "
+                "no check will appear; otherwise CI may be slow to start."
+            ),
+        ),
+    )
+
+
 def _wait_pr_checks(
     client,
     repo: str,
     pr: int,
     polls_left: int,
+    *,
+    worktree: Path,
 ) -> tuple[StepResult | None, int, list[str]]:
     grace_empty = 0
+    saw_check = False
+    evidence: _CheckEvidence | None = None
+    evidence_read = False
     max_wait_seconds = int(_CHECK_WAIT_ATTEMPTS * _CHECK_WAIT_SECONDS)
     rerun_passed_names: list[str] = []
     while polls_left > 0:
@@ -359,11 +438,33 @@ def _wait_pr_checks(
         if not checks:
             grace_empty += 1
             if grace_empty >= _CHECK_GRACE_ATTEMPTS:
-                return None, polls_left, rerun_passed_names
+                if not evidence_read:
+                    try:
+                        evidence = _find_check_evidence(client, repo, worktree)
+                    except Exception as exc:  # noqa: BLE001
+                        return (
+                            StepResult(
+                                status="andon",
+                                andon=Andon(
+                                    kind="broken",
+                                    rule_id="merge.pr_checks_error",
+                                    summary=(
+                                        f"PR #{pr}: no check registered and could not read "
+                                        f"whether checks are expected: {exc}"
+                                    ),
+                                ),
+                            ),
+                            polls_left,
+                            [],
+                        )
+                    evidence_read = True
+                if evidence is None:
+                    return None, polls_left, rerun_passed_names
             if polls_left > 0:
                 _sleep(_CHECK_WAIT_SECONDS)
             continue
         grace_empty = 0
+        saw_check = True
         pending, failed = _classify_checks(checks)
         if failed:
             display, names, run_ids = _failed_check_rerun_info(checks)
@@ -444,6 +545,8 @@ def _wait_pr_checks(
             _sleep(_CHECK_WAIT_SECONDS)
             continue
         return None, polls_left, rerun_passed_names
+    if not saw_check:
+        return _no_check_registered_andon(pr, max_wait_seconds, evidence), polls_left, []
     return (
         StepResult(
             status="andon",
@@ -508,7 +611,9 @@ def _merge_via_pr(
         if _mergeable_blocked(state):
             return _blocked_andon(pr, state)
 
-        wait_result, polls_left, rerun_checks = _wait_pr_checks(pr_client, pr_repo, pr, polls_left)
+        wait_result, polls_left, rerun_checks = _wait_pr_checks(
+            pr_client, pr_repo, pr, polls_left, worktree=worktree
+        )
         if wait_result is not None:
             return wait_result
 

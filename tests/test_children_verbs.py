@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ghdag.forge import LocalForge
+from ghdag.forge import GitHubApiError, LocalForge
 
 from issuesmith.body_editor import get_section, split_h2_sections
 from issuesmith.config import get_config
@@ -15,6 +15,7 @@ from issuesmith.verbs.children import (
     ChildPlanError,
     create_child,
     plan_children,
+    validate_children,
 )
 
 
@@ -34,10 +35,15 @@ class _HttpForge(LocalForge):
 @pytest.fixture
 def forge(tmp_path: Path, tmp_config: Path) -> _HttpForge:
     client = _HttpForge(tmp_path / "forge")
-    # Resolved dependency refs need three digits; start real issues past 99.
+    # Kept for the existing tests; new tests use ``bare_forge`` (numbers start at 1).
     while client.issue_create("filler", "") < 99:
         pass
     return client
+
+
+@pytest.fixture
+def bare_forge(tmp_path: Path, tmp_config: Path) -> _HttpForge:
+    return _HttpForge(tmp_path / "forge")
 
 
 def _row_file(n: int) -> str:
@@ -63,6 +69,7 @@ def _parent_body(
     plan: bool = True,
     plan_order: tuple[int, ...] = (1, 2),
     deps: dict[int, str] | None = None,
+    rows: int = 2,
 ) -> str:
     cfg = get_config()
     lang = cfg.language
@@ -71,7 +78,7 @@ def _parent_body(
     parts = [f"```yaml\ntarget_repo: {repo}\nbase_branch: main\n```", ""]
     if design:
         parts += [f"## {sections['design']}", ""]
-        for n in (1, 2):
+        for n in range(1, rows + 1):
             parts += [
                 f"#### {lang.sub_header_prefix}{n}: {_row_title(n)}",
                 "",
@@ -83,14 +90,14 @@ def _parent_body(
             ]
         if plan:
             row_deps = deps or {1: lang.no_deps_word, 2: "#1"}
-            rows = [
+            plan_rows = [
                 [str(n), _row_title(n), repo, f"scope {n}", row_deps[n]]
                 for n in plan_order
             ]
             parts += [
                 f"### {sections['sub_plan']}",
                 "",
-                _table(lang.sub_plan_columns, rows),
+                _table(lang.sub_plan_columns, plan_rows),
                 "",
             ]
     parts += [f"## {sections['acceptance_criteria']}", "", "- [ ] works", ""]
@@ -321,3 +328,84 @@ def test_create_child_creates_when_both_listings_are_empty(
 
     assert len(forge.list_all_issues(state="all")) == count + 1
     assert forge.issue_get(number)["title"] == _row_title(1)
+
+
+def test_plan_row_number_equal_to_issue_number_names_intended_issue(
+    bare_forge: LocalForge,
+) -> None:
+    forge = bare_forge
+    lang = get_config().language
+    parent = int(
+        forge.issue_create(
+            "Parent",
+            _parent_body(
+                rows=3,
+                plan_order=(1, 2, 3),
+                deps={1: lang.no_deps_word, 2: lang.no_deps_word, 3: "#1"},
+            ),
+            labels=[get_config().milestone_label],
+        )
+    )
+    milestone = plan_children(forge, parent, repo=_repo()).milestone_number
+    # Row 1 -> Issue 2 and row 2 -> Issue 3: Issue numbers equal other plan row numbers.
+    for n in (1, 2):
+        number = int(forge.issue_create(_row_title(n), "existing", milestone=milestone))
+        forge.add_sub_issue(parent, number)
+    assert forge.issue_get(parent)["number"] == 1
+
+    entry = _entry(forge, parent, 3)
+
+    assert entry.dependencies == (2,)
+    assert entry.unresolved_rows == ()
+    created = create_child(forge, parent, entry)
+    body = str(forge.issue_get(created)["body"])
+    dep_section = get_section(body, get_config().sections["dependencies"])
+    assert "#2" in dep_section
+    assert "#3" not in dep_section
+
+
+def test_create_child_refuses_dependency_on_row_without_issue(
+    bare_forge: LocalForge,
+) -> None:
+    forge = bare_forge
+    parent = int(
+        forge.issue_create(
+            "Parent",
+            _parent_body(deps={1: get_config().language.no_deps_word, 2: "#1"}),
+            labels=[get_config().milestone_label],
+        )
+    )
+    entry = _entry(forge, parent, 2)
+    assert entry.unresolved_rows == (1,)
+    count = len(forge.list_all_issues(state="all"))
+
+    with pytest.raises(ChildPlanError) as excinfo:
+        create_child(forge, parent, entry)
+
+    assert "row 2" in str(excinfo.value)
+    assert len(forge.list_all_issues(state="all")) == count
+
+
+def test_validate_children_reports_dependency_check_that_could_not_complete(
+    bare_forge: LocalForge,
+) -> None:
+    forge = bare_forge
+    parent = int(
+        forge.issue_create(
+            "Parent", _parent_body(), labels=[get_config().milestone_label]
+        )
+    )
+    create_child(forge, parent, _entry(forge, parent, 1))
+    child = create_child(forge, parent, _entry(forge, parent, 2))
+    dep = 2  # row 1's Issue
+    original = forge.issue_get
+
+    def flaky(number: int, *args: Any, **kwargs: Any) -> Any:
+        if number == dep and kwargs.get("fields") == ["number"]:
+            raise GitHubApiError("Bad Gateway", status_code=502)
+        return original(number, *args, **kwargs)
+
+    forge.issue_get = flaky  # type: ignore[method-assign]
+    violations = validate_children(forge, parent, [original(child)])
+
+    assert any("could not be checked" in v for v in violations)

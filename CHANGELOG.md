@@ -36,6 +36,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- milestone chain: a child list or dependency that cannot be read (for example a 502) no longer halts the chain or posts a comment; the tick is skipped with a warning and retried on the next tick, and only a dependency that answers 404 reports `V4 dependency #N not found`; `verbs/children.validate_children` also returns a violation for a dependency check that could not be completed
+- milestone chain: dependencies on Issues numbered below 100 are accepted; `create_child` refuses a row that depends on a plan row without an Issue yet, and a plan row number equal to an Issue number no longer changes the dependencies of a child
+- milestone chain: a child removed with `queue dequeue` (CLI or MCP) is not queued again by later ticks until it is queued with `queue enqueue`; drops by the tool, `rejected` and `skipped` keep the current behaviour
+- develop merge: when no check is registered after the grace polls, the step checks whether the repository runs checks on pull requests (recent closed pull requests, else workflow files with a `pull_request` trigger); if so it keeps waiting and raises `merge.pr_checks_timeout` ("no check was registered") instead of merging, and raises `merge.pr_checks_error` when that cannot be read
 - tests gate: failures are compared by full test ID including parameters, so a newly failing parameter of a test is no longer counted as pre-existing because another parameter fails on the base branch; the diagnostic rerun compares parameters the same way
 - recovery: `frozen_orders_for_issue` matches the whole Issue number in order files, so the order and worktree of Issue 123 are no longer used for Issue 12
 - task failure comment, record and `task.failed` andon: known secret formats in the stderr tail (private keys, GitHub tokens, `sk-` API keys, AWS access key ids, `x-access-token` URL credentials) are replaced by `[REDACTED:<name>]` before the tail is cut and stored

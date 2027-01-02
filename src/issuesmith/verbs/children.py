@@ -69,6 +69,8 @@ class ChildPlanEntry:
     allow_paths: tuple[str, ...]
     draft_body: str
     depends_on_rows: tuple[int, ...] = ()
+    # Plan rows in the dependency cell that have no Issue yet.
+    unresolved_rows: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,27 +107,39 @@ def _label_names(issue: dict[str, Any]) -> list[str]:
     return names
 
 
-def _issue_numbers_from_resolved(
+@dataclass(frozen=True, slots=True)
+class _PlanRowDependencies:
+    issues: tuple[int, ...]
+    unresolved_rows: tuple[int, ...]
+
+
+def _plan_row_dependencies(
+    dep_raw: str,
     resolved: str,
     *,
     row_to_issue: dict[int, int],
     table_row_count: int,
-) -> tuple[int, ...]:
+) -> _PlanRowDependencies:
+    """Split a plan dependency cell into Issue numbers and rows without an Issue."""
     lang = get_config().language
-    dep = (resolved or "").strip()
+    dep = (dep_raw or "").strip()
     if not dep or dep == lang.no_deps_word:
-        return ()
-    nums: list[int] = []
-    issue_ids = set(row_to_issue.values())
-    for token in _ISSUE_REF_RE.findall(dep):
-        number = int(token)
-        if number in row_to_issue:
-            nums.append(row_to_issue[number])
-        elif number in issue_ids:
-            nums.append(number)
-        elif number > table_row_count:
-            nums.append(number)
-    return tuple(dict.fromkeys(nums))
+        return _PlanRowDependencies(issues=(), unresolved_rows=())
+    kept = {int(token) for token in _ISSUE_REF_RE.findall(resolved or "")}
+    issues: list[int] = []
+    unresolved: list[int] = []
+    for ref in plan_dep_refs(dep_raw):
+        if ref <= table_row_count:
+            if ref in row_to_issue:
+                issues.append(row_to_issue[ref])
+            else:
+                unresolved.append(ref)
+        elif ref in kept:
+            issues.append(ref)
+    return _PlanRowDependencies(
+        issues=tuple(dict.fromkeys(issues)),
+        unresolved_rows=tuple(dict.fromkeys(unresolved)),
+    )
 
 
 def _parent_plan_gate(body: str) -> list[str]:
@@ -476,19 +490,22 @@ def plan_children(client: ForgePort, parent_number: int, *, repo: str) -> ChildP
             allow_paths=paths,
         )
         existing = existing_by_title.get(row.title)
+        row_deps = _plan_row_dependencies(
+            row.dep_raw,
+            resolved_dep,
+            row_to_issue=row_to_issue,
+            table_row_count=table_row_count,
+        )
         entry = ChildPlanEntry(
             row_number=row.row_num,
             title=row.title,
             repo=row.repo,
             existing=existing,
-            dependencies=_issue_numbers_from_resolved(
-                resolved_dep,
-                row_to_issue=row_to_issue,
-                table_row_count=table_row_count,
-            ),
+            dependencies=row_deps.issues,
             allow_paths=tuple(paths),
             draft_body=draft,
             depends_on_rows=depends_map.get(row.row_num, ()),
+            unresolved_rows=row_deps.unresolved_rows,
         )
         entries.append(entry)
         if existing is not None:
@@ -529,6 +546,15 @@ def create_child(
         _require_child_linked(client, parent_number, entry.existing)
         _record_design_done(client, entry.existing, only_when_empty=True)
         return entry.existing
+    if entry.unresolved_rows:
+        rows = ", ".join(str(n) for n in entry.unresolved_rows)
+        raise ChildPlanError(
+            (
+                f"row {entry.row_number} ({entry.title}): depends on plan row(s) "
+                f"{rows} that have no Issue yet",
+            ),
+            hint="create the rows it depends on first",
+        )
 
     parent = client.issue_get(
         parent_number,
@@ -595,4 +621,6 @@ def validate_children(
     for item in result.results:
         for failure in item.failures:
             violations.append(f"#{item.issue}: {failure}")
+        for text in item.unchecked:
+            violations.append(f"#{item.issue}: {text}")
     return tuple(violations)

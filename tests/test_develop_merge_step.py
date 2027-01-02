@@ -260,44 +260,118 @@ def test_url_and_push_helpers():
 
 
 class _Checks:
-    def __init__(self, *rounds, error=None):
+    def __init__(self, *rounds, error=None, closed=None, history_checks=None, pr_list_error=None):
         self.rounds = list(rounds)
         self.error = error
+        self.closed = closed or []
+        self.history_checks = history_checks or {}
+        self.pr_list_error = pr_list_error
+        self.polled = 0
+
+    def pr_list(self, *, state=None, repo=None, limit=None, **_):
+        if self.pr_list_error:
+            raise self.pr_list_error
+        return self.closed
 
     def pr_checks(self, number, repo=None):
+        if number in self.history_checks:
+            return self.history_checks[number]
+        self.polled += 1
         if self.error:
             raise self.error
         return self.rounds.pop(0) if len(self.rounds) > 1 else self.rounds[0]
 
 
-def test_wait_pr_checks_polls_pending_until_passing(monkeypatch):
+def test_wait_pr_checks_polls_pending_until_passing(monkeypatch, tmp_path):
     pending = [{"name": "ci", "status": "queued"}]
     ok = [{"name": "ci", "status": "completed", "conclusion": "success"}]
     sleeps = []
     monkeypatch.setattr(merge, "_sleep", sleeps.append)
-    res, left, rerun = merge._wait_pr_checks(_Checks(pending, ok), REPO, 1, 5)
+    res, left, rerun = merge._wait_pr_checks(_Checks(pending, ok), REPO, 1, 5, worktree=tmp_path)
     assert res is None and rerun == [] and left == 3
     assert len(sleeps) == 1
 
 
-def test_wait_pr_checks_times_out_when_still_pending(monkeypatch):
+def test_wait_pr_checks_times_out_when_still_pending(monkeypatch, tmp_path):
     pending = [{"name": "ci", "status": "queued"}]
     monkeypatch.setattr(merge, "_sleep", lambda s: None)
-    res, _, _ = merge._wait_pr_checks(_Checks(pending), REPO, 1, 2)
+    res, _, _ = merge._wait_pr_checks(_Checks(pending), REPO, 1, 2, worktree=tmp_path)
     assert res.andon.rule_id == "merge.pr_checks_timeout"
     assert "ci" in res.andon.summary
 
 
-def test_wait_pr_checks_reports_check_errors():
-    res, _, _ = merge._wait_pr_checks(_Checks([], error=RuntimeError("boom")), REPO, 1, 2)
+def test_wait_pr_checks_reports_check_errors(tmp_path):
+    res, _, _ = merge._wait_pr_checks(_Checks([], error=RuntimeError("boom")), REPO, 1, 2, worktree=tmp_path)
     assert res.andon.rule_id == "merge.pr_checks_error"
     assert "boom" in res.andon.summary
 
 
-def test_wait_pr_checks_accepts_no_checks_after_grace(monkeypatch):
+def test_wait_pr_checks_accepts_no_checks_after_grace(monkeypatch, tmp_path):
     monkeypatch.setattr(merge, "_sleep", lambda s: None)
-    res, _, _ = merge._wait_pr_checks(_Checks([]), REPO, 1, 10)
+    client = _Checks([])
+    res, _, _ = merge._wait_pr_checks(client, REPO, 1, 10, worktree=tmp_path)
     assert res is None
+    assert client.polled == merge._CHECK_GRACE_ATTEMPTS
+
+
+_PASSING = [{"name": "ci", "status": "completed", "conclusion": "success"}]
+
+
+def test_wait_pr_checks_andons_when_expected_checks_never_register(monkeypatch, tmp_path):
+    monkeypatch.setattr(merge, "_sleep", lambda s: None)
+    client = _Checks([], closed=[{"number": 7}], history_checks={7: _PASSING})
+    res, _, _ = merge._wait_pr_checks(client, REPO, 1, 10, worktree=tmp_path)
+    assert res.andon.rule_id == "merge.pr_checks_timeout"
+    for text in ("PR #1", "no check was registered", "#7", "path filters"):
+        assert text in res.andon.summary
+
+
+def test_wait_pr_checks_waits_for_checks_after_grace_when_expected(monkeypatch, tmp_path):
+    monkeypatch.setattr(merge, "_sleep", lambda s: None)
+    client = _Checks([], [], [], [], _PASSING, closed=[{"number": 7}], history_checks={7: _PASSING})
+    res, _, _ = merge._wait_pr_checks(client, REPO, 1, 10, worktree=tmp_path)
+    assert res is None
+    failing = [{"name": "ci", "status": "completed", "conclusion": "failure"}]
+    client = _Checks([], [], [], [], failing, closed=[{"number": 7}], history_checks={7: _PASSING})
+    res, _, _ = merge._wait_pr_checks(client, REPO, 1, 10, worktree=tmp_path)
+    assert res.andon.rule_id == "merge.pr_checks_failed"
+
+
+def test_wait_pr_checks_uses_workflow_file_when_no_history(monkeypatch, tmp_path):
+    monkeypatch.setattr(merge, "_sleep", lambda s: None)
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "ci.yml").write_text("on:\n  pull_request: {}\njobs: {}\n")
+    res, _, _ = merge._wait_pr_checks(_Checks([]), REPO, 1, 10, worktree=tmp_path)
+    assert res.andon.rule_id == "merge.pr_checks_timeout"
+    assert ".github/workflows/ci.yml" in res.andon.summary
+    (wf / "ci.yml").write_text("on: push\njobs: {}\n")
+    res, _, _ = merge._wait_pr_checks(_Checks([]), REPO, 1, 10, worktree=tmp_path)
+    assert res is None
+
+
+def test_wait_pr_checks_andons_when_expectation_unreadable(monkeypatch, tmp_path):
+    monkeypatch.setattr(merge, "_sleep", lambda s: None)
+    client = _Checks([], pr_list_error=RuntimeError("no list"))
+    res, _, _ = merge._wait_pr_checks(client, REPO, 1, 10, worktree=tmp_path)
+    assert res.andon.rule_id == "merge.pr_checks_error"
+    assert "no list" in res.andon.summary
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "bad.yml").write_text("on: [unclosed\n")
+    res, _, _ = merge._wait_pr_checks(_Checks([]), REPO, 1, 10, worktree=tmp_path)
+    assert res.andon.rule_id == "merge.pr_checks_error"
+
+
+def test_merge_via_pr_does_not_merge_when_expected_checks_missing(monkeypatch, tmp_path):
+    monkeypatch.setattr(merge, "_sleep", lambda s: None)
+    monkeypatch.setattr(merge, "_wait_merge_state", lambda *a, **k: {"mergeable": "MERGEABLE"})
+    merged = []
+    monkeypatch.setattr(merge, "merge_pr", lambda *a, **k: merged.append(1))
+    client = _Checks([], closed=[{"number": 7}], history_checks={7: _PASSING})
+    res = merge._merge_via_pr(tmp_path, client, REPO, 1, "feat/x", "main")
+    assert res.andon.rule_id == "merge.pr_checks_timeout"
+    assert merged == []
 
 
 def _host_with_worktrees(
