@@ -128,7 +128,7 @@ def test_load_dag_states_keeps_namespace_and_workflow_name_heads(
             "".join(
                 json.dumps({"uuid": u, "idempotency_key": k}) + "\n"
                 for u, k in (
-                    ("u1", f"acme:develop:1:1"),
+                    ("u1", "acme:develop:1:1"),
                     ("u2", f"{ns}:develop:2:1"),
                     ("u3", f"{ns}x:develop:3:1"),
                     ("u4", "other:develop:4:1"),

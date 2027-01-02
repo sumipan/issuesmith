@@ -478,9 +478,7 @@ def _failure(
     return kwargs, row
 
 
-def _systemic(
-    config, tmp_path, records, monkeypatch=None
-) -> list[SystemicStepFailureEvent]:
+def _systemic(config, tmp_path, records) -> list[SystemicStepFailureEvent]:
     from ghdag.io import append_jsonl
 
     from issuesmith.engine import _record_task_metrics
@@ -504,10 +502,6 @@ def _systemic(
         github_api_low=False,
     )
     return _events(events, SystemicStepFailureEvent)
-
-
-def _rows(items):
-    return [_failure(*a, **kw) for a, kw in items]
 
 
 def test_systemic_failure_lists_issues_failing_in_the_same_step_and_class(
